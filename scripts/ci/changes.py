@@ -49,7 +49,7 @@ def decide(files: list[str], everything: bool = False) -> dict:
     out["all"] = False
     for f in files:
         if match(f, DOCS_READ_BY_TESTS):
-            out.update(api=True, static=False)
+            out.update(api=True)          # (never clears a flag another file in the same change already set)
             out["frontend"].add("web")
             continue
         if match(f, BACKUP_IMAGE):
@@ -80,6 +80,9 @@ def decide(files: list[str], everything: bool = False) -> dict:
             out.update(static=True, api=True, build=True, e2e=True, tooling=True)
             out["frontend"] |= set(APPS)
             out["all"] = True
+    if out["all"]:   # "run everything" means everything, whichever file said so: the aggregate jobs fail on any skip
+        out.update(static=True, api=True, build=True, e2e=True, tooling=True, backup_image=True)
+        out["frontend"] = set(APPS)
     return out
 
 
