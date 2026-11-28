@@ -125,9 +125,31 @@ ap=$(dco ps -q api 2>/dev/null)
 for k in MESSAGING_PAID_ENABLED MESSAGING_LEGACY_SMS_ENABLED MESSAGING_LEGACY_SMS_MIGRATION_MODE MESSAGING_TERMII_REPORTS_ENABLED; do printf '%s=%s\n' "$k" "$(dx "$ap" printenv "$k" 2>/dev/null)"; done
 if [ -n "$sc" ]; then dx "$sc" sh -c '. /ops/env.sh; rclone lsf --files-only "backup:${BACKUP_BUCKET}/dumps/daily"' 2>/dev/null | sort | tail -n 4; fi
 df -h /var/lib/docker /opt/school-kit 2>&1 | cut -c1-100
-echo
+echo; echo "== PROBE: the exact baseline. Copy everything from the next line to PROBE-END and give it back; it holds no secret"
+for svc in api render-worker web portal cbt; do
+  c=$(dco ps -q "$svc" 2>/dev/null); [ -n "$c" ] || continue
+  iid=$(docker inspect -f '{{.Image}}' "$c" </dev/null)
+  rd=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$iid" </dev/null 2>/dev/null | grep "school-kit-$svc@" | head -n 1)
+  lab=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$iid" </dev/null 2>/dev/null)
+  echo "PROBE image $svc ${rd:-NONE}"; echo "PROBE label $svc ${lab:-NONE}"
+done
+docker image ls --digests --no-trunc --format '{{.Repository}} {{.Digest}} {{.ID}}' </dev/null | grep 'school-kit-migrate' | while read -r repo dig id; do
+  lab=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$id" </dev/null 2>/dev/null)
+  echo "PROBE migrate-image $repo@$dig ${lab:-NONE}"
+done
+echo "PROBE pg_major $(dx "$pg" psql -XqAt -U postgres -d school_kit -c "SELECT current_setting('server_version_num')::int/10000" 2>/dev/null)"
+dx "$pg" psql -XqAt -U postgres -d school_kit -c "SELECT 'PROBE migration '||migration_name||' '||checksum||' '||CASE WHEN finished_at IS NOT NULL THEN 't' ELSE 'f' END||' '||CASE WHEN rolled_back_at IS NOT NULL THEN 't' ELSE 'f' END FROM _prisma_migrations ORDER BY migration_name" 2>/dev/null
+for f in invoice-565.override.yml releases/25e54017aa0d41870ab3988f1c55be3d00cab54e/candidate.yml; do [ -r "$f" ] && echo "PROBE overlay $f"; done
+echo "PROBE-END"
+echo "== done: nothing was changed, nothing was written"
 } 2>&1
 ```
+
+The last section, `PROBE`, is machine-readable: paste its lines back and the baseline manifest is built from them with
+`scripts/release/baseline-manifest.sh probe.txt baseline.json` (it refuses unless every image has a registry digest, the migration
+runner matches the API's commit, and the server's `_prisma_migrations` rows equal that commit's migrations exactly). If the
+migration runner image is not on the server, add `--migrate-image ghcr.io/voclain1/school-kit-migrate@sha256:...` from the release
+that built that commit.
 
 How to read it: C1 idle; C2 `config rc=0`, no `MISSING:` image, one `crond`, original `ops` not running; C3 the host and
 container `device inode sha` lines identical, and the site-file lists identical; C4 one block each for API, web and portal,

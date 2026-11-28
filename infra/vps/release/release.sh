@@ -36,13 +36,15 @@ phase_ge() { [ "$(rank "$(state_get phase)")" -ge "$(rank "$1")" ]; }
 terminal() { case "$(state_get phase)" in ''|ROLLED_BACK|ABORTED) return 0 ;; COMPLETE) acceptance_ok ;; *) return 1 ;; esac; }
 # What was actually checked, kept in the state by whichever step ran the checks (step_verify, or full_readiness for adopt and
 # NOOP): record_acceptance never claims more than that, and release_tool.py acceptance_check refuses anything but internal+edge.
-persist_verified() {
+VERIFIED_SCOPE=""; VERIFIED_CHECKS=""
+verified_strings() {
   local sc="" ch
   case " $ACCEPT_SCOPES_PASSED " in *" internal "*) sc=internal ;; esac
   case " $ACCEPT_SCOPES_PASSED " in *" edge "*) sc="${sc:+$sc+}edge" ;; esac
   ch=$(tr ' ' '\n' <<<"$ACCEPT_CHECKS_PASSED" | grep -v '^$' | sort -u | paste -sd, - || true)
-  state_set verified_scope="${sc:-none}" verified_checks="$ch" >/dev/null
+  VERIFIED_SCOPE=${sc:-none}; VERIFIED_CHECKS=$ch
 }
+persist_verified() { verified_strings; state_set verified_scope="$VERIFIED_SCOPE" verified_checks="$VERIFIED_CHECKS" >/dev/null; }
 # Full readiness for the two paths that never run a release (adopt, and a NOOP "already running"): the same internal and edge
 # acceptance a release passes, before anything is recorded. The baselines are written first when they do not exist yet.
 # shellcheck disable=SC2034  # SAVE_BASELINE and BASELINE_FILE are read by the sourced acceptance checks
@@ -50,26 +52,27 @@ full_readiness() { # manifest
   ACCEPT_SCOPES_PASSED=""; ACCEPT_CHECKS_PASSED=""; CHECK_FAILED=0
   maintenance_active && { log "BLOCK the edge is in maintenance: readiness cannot be shown, so no acceptance is recorded"; return 1; }
   MANIFEST=$1
-  if [ -f "$D/baseline/$M_ID.env" ]; then BASELINE_FILE="$D/baseline/$M_ID.env"; SAVE_BASELINE=""; else BASELINE_FILE=""; SAVE_BASELINE="$D/baseline/$M_ID.env"; fi
-  caddy_fingerprint > "$D/caddy.fingerprint"
-  caddy_adapt > "$D/caddy.adapted.before.json" 2>/dev/null || { rm -f "$D/caddy.adapted.before.json"; warn "could not record Caddy's adapted routing"; }
+  if [ -f "$BASELINE_DIR/$M_ID.env" ]; then BASELINE_FILE="$BASELINE_DIR/$M_ID.env"; SAVE_BASELINE=""; else BASELINE_FILE=""; SAVE_BASELINE="$BASELINE_DIR/$M_ID.env"; fi
+  caddy_fingerprint > "$CADDY_FINGERPRINT_FILE"
+  caddy_adapt > "$CADDY_ADAPTED_BEFORE_FILE" 2>/dev/null || { rm -f "$CADDY_ADAPTED_BEFORE_FILE"; warn "could not record Caddy's adapted routing"; }
   run_acceptance "$1" internal || { SAVE_BASELINE=""; return 1; }
   SAVE_BASELINE=""
   run_acceptance "$1" edge || return 1
-  persist_verified
+  verified_strings          # what was checked, held in memory: the caller records it only when it commits
 }
-record_acceptance() { # durable, synced record that acceptance passed for $M_ID
-  mkdir -p "$D/acceptance"
-  local scope checks; scope=$(state_get verified_scope); checks=$(state_get verified_checks)
-  python3 - "$M_ID" "$M_SHA" "${scope:-none}" "$checks" > "$D/acceptance/$M_ID.json.new" <<'PY'
+record_acceptance() { # durable, synced record that acceptance passed for $M_ID; RECORD_TO (adopt) writes it somewhere else first
+  local out=${RECORD_TO:-$D/acceptance/$M_ID.json}; mkdir -p "$(dirname "$out")"
+  local scope checks
+  if [ -n "${RECORD_TO:-}" ]; then scope=$VERIFIED_SCOPE; checks=$VERIFIED_CHECKS; else scope=$(state_get verified_scope); checks=$(state_get verified_checks); fi
+  python3 - "$M_ID" "$M_SHA" "${scope:-none}" "$checks" > "$out.new" <<'PY'
 import json, sys, datetime
 rid, sha, scope, checks = sys.argv[1:5]
 print(json.dumps({"release_id": rid, "manifest_sha256": sha, "accepted_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "scope": scope, "checks": [c for c in checks.split(",") if c]}, sort_keys=True, separators=(",", ":")))
 PY
-  sync "$D/acceptance/$M_ID.json.new" 2>/dev/null || true
-  mv -f "$D/acceptance/$M_ID.json.new" "$D/acceptance/$M_ID.json"
-  sync "$D/acceptance" 2>/dev/null || true
+  sync "$out.new" 2>/dev/null || true
+  mv -f "$out.new" "$out"
+  sync "$(dirname "$out")" 2>/dev/null || true
 }
 # Any exit of an apply that is not a recorded final state is a FAILURE, including exit status 0: a script that is cut short
 # (end-of-input, a swallowed heredoc, `exit 0` in the wrong place) reports success having done a fraction of the work.
@@ -126,6 +129,7 @@ write_override() { # manifest outfile [only-services...]
 }
 
 # --------------------------------------------------------------------------- adopt
+# shellcheck disable=SC2034  # the *_FILE globals set here are read by the sourced library and acceptance checks
 cmd_adopt() {
   local mfile="" extras=()
   while [ $# -gt 0 ]; do case $1 in --manifest) mfile=$2; shift 2 ;; --extra-file) extras+=("$2"); shift 2 ;; *) usage ;; esac; done
@@ -135,23 +139,44 @@ cmd_adopt() {
   terminal || fail_exit 3 "a release is in state $(state_get phase); resolve it first"
   load_manifest "$mfile"
   local x; for x in "${extras[@]}"; do [ -r "$x" ] || fail_exit 3 "overlay $x is not readable"; done
-  : > "$D/compose-extra"; for x in "${extras[@]}"; do echo "$x" >> "$D/compose-extra"; done
+  # NOTHING the server already holds is touched until every check has passed: the recorded overlays, the current and previous
+  # release, the protected-infrastructure baseline, the Caddy snapshots, the money baseline, the state and the acceptance
+  # records all stay exactly as they were. Everything adoption produces is built in a candidate directory and moved into
+  # place at the very end. A failed adoption leaves no unaccepted baseline and no discarded history.
+  local cand="$D/adopt.candidate"; rm -rf "$cand"; mkdir -p "$cand/baseline" "$cand/acceptance"
+  : > "$cand/compose-extra"; for x in "${extras[@]}"; do echo "$x" >> "$cand/compose-extra"; done
+  COMPOSE_EXTRA_FILE="$cand/compose-extra"; PROTECTED_SNAPSHOT_FILE="$cand/protected.snapshot"; CADDY_IDENTITY_FILE="$cand/caddy.identity"; BASELINE_DIR="$cand/baseline"
+  CADDY_FINGERPRINT_FILE="$cand/caddy.fingerprint"; CADDY_ADAPTED_BEFORE_FILE="$cand/caddy.adapted.before.json"
+  adopt_refuse() { local code=$1; shift; event adopt_refused release_id="$M_ID" reason="$(printf '%s' "$*" | cut -c1-200)"; rm -rf "$cand"; fail_exit "$code" "$* (nothing was adopted; the previous baseline, history and records are untouched)"; }
   MANIFEST=$M; PHASE=adopt; CHECK_FAILED=0
-  rdc config --quiet || fail_exit 3 "compose does not validate with the given overlays"
-  local pgmajor; pgmajor=$(sql -c "SELECT current_setting('server_version_num')::int / 10000")
-  [ "$pgmajor" = "$(mf pg_major)" ] || fail_exit 3 "running PostgreSQL major ($pgmajor) differs from the manifest ($(mf pg_major))"
-  check_images || fail_exit 3 "what is running is not what the manifest says: build a manifest for the deployed commit"
-  check_migrations || fail_exit 3 "the database does not match the manifest's migrations"
-  mkdir -p "$D/releases/$M_ID"; cp "$M" "$D/releases/$M_ID/manifest.json"
-  echo "$M_ID" > "$D/current"; rm -f "$D/previous"
-  protected_save
-  [ -s "$D/releases/$M_ID/manifest.json" ] && [ "$(sha256sum "$D/releases/$M_ID/manifest.json" | cut -d' ' -f1)" = "$M_SHA" ] || fail_exit 1 "the retained manifest for $M_ID is missing or differs from the manifest being adopted"
-  full_readiness "$M" || fail_exit 1 "the running system is not fully ready (internal and edge acceptance): nothing was adopted and no acceptance was recorded"
-  record_acceptance
-  state_set release_id="$M_ID" manifest_sha256="$M_SHA" phase=COMPLETE trigger=adopt mutated=false accepted=true >/dev/null
+  rdc config --quiet || adopt_refuse 3 "compose does not validate with the given overlays"
+  local pgmajor; pgmajor=$(sql -c "SELECT current_setting('server_version_num')::int / 10000") || adopt_refuse 3 "the database could not be queried"
+  [ "$pgmajor" = "$(mf pg_major)" ] || adopt_refuse 3 "running PostgreSQL major ($pgmajor) differs from the manifest ($(mf pg_major))"
+  check_images || adopt_refuse 3 "what is running is not what the manifest says: build a manifest for the deployed commit"
+  check_migrations || adopt_refuse 3 "the database does not match the manifest's migrations"
+  protected_save                                 # into the candidate directory
+  full_readiness "$M" || adopt_refuse 1 "the running system is not fully ready (internal and edge acceptance)"
+  RECORD_TO="$cand/acceptance/$M_ID.json" record_acceptance
+  # ---- commit: every check passed. Order: files, then the retained manifest, then `previous`/`current`, then the state.
+  local old; old=$(current_id)
+  mkdir -p "$D/releases/$M_ID" "$D/baseline" "$D/acceptance"
+  cp "$M" "$D/releases/$M_ID/manifest.json"
+  [ "$(sha256sum "$D/releases/$M_ID/manifest.json" | cut -d' ' -f1)" = "$M_SHA" ] || { rm -rf "$cand"; fail_exit 1 "the retained manifest for $M_ID could not be written correctly; the baseline was not switched"; }
+  [ ! -f "$cand/baseline/$M_ID.env" ] || mv -f "$cand/baseline/$M_ID.env" "$D/baseline/$M_ID.env"
+  mv -f "$cand/acceptance/$M_ID.json" "$D/acceptance/$M_ID.json"
+  mv -f "$cand/compose-extra" "$D/compose-extra"; mv -f "$cand/protected.snapshot" "$D/protected.snapshot"; mv -f "$cand/caddy.identity" "$D/caddy.identity"
+  mv -f "$cand/caddy.fingerprint" "$D/caddy.fingerprint"
+  if [ -f "$cand/caddy.adapted.before.json" ]; then mv -f "$cand/caddy.adapted.before.json" "$D/caddy.adapted.before.json"; else rm -f "$D/caddy.adapted.before.json"; fi
+  rm -rf "$cand"
+  COMPOSE_EXTRA_FILE="$D/compose-extra"; PROTECTED_SNAPSHOT_FILE="$D/protected.snapshot"; CADDY_IDENTITY_FILE="$D/caddy.identity"; BASELINE_DIR="$D/baseline"
+  CADDY_FINGERPRINT_FILE="$D/caddy.fingerprint"; CADDY_ADAPTED_BEFORE_FILE="$D/caddy.adapted.before.json"
+  # history is kept: the release that was current becomes `previous` (it is never erased by a re-baseline)
+  if [ -n "$old" ] && [ "$old" != "$M_ID" ]; then echo "$old" > "$D/previous.new"; mv -f "$D/previous.new" "$D/previous"; fi
+  echo "$M_ID" > "$D/current.new"; mv -f "$D/current.new" "$D/current"
+  state_set release_id="$M_ID" manifest_sha256="$M_SHA" phase=COMPLETE trigger=adopt mutated=false accepted=true error= verified_scope="$VERIFIED_SCOPE" verified_checks="$VERIFIED_CHECKS" >/dev/null
   acceptance_ok || { local why; why=$(acceptance_why); state_set accepted=false >/dev/null; fail_exit 1 "the acceptance record for the adopted baseline does not verify: $why"; }
-  event adopted release_id="$M_ID" manifest_sha256="$M_SHA"
-  ok "adopted $M_ID as the baseline release; the overlays recorded: ${#extras[@]}"
+  event adopted release_id="$M_ID" manifest_sha256="$M_SHA" previous="${old:-none}"
+  ok "adopted $M_ID as the baseline release; the overlays recorded: ${#extras[@]}${old:+; the release that was current ($old) is kept as previous}"
 }
 
 # --------------------------------------------------------------------------- plan / stage / approve
@@ -545,6 +570,7 @@ cmd_apply() {
     fi
     if [ "${REVERIFY:-0}" != 1 ]; then
       full_readiness "$M" || { state_set phase=ABORTED error=readiness >/dev/null; fail_exit 1 "$M_ID is already running but the system is not fully ready: no acceptance was recorded"; }
+      persist_verified
     fi
     record_acceptance; state_set phase=COMPLETE accepted=true >/dev/null
     acceptance_ok || { local why; why=$(acceptance_why); state_set accepted=false >/dev/null; fail_exit 9 "the acceptance record does not verify: $why"; }

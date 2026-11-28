@@ -686,6 +686,10 @@ def acceptance_check(d: str) -> tuple[bool, str]:
         return False, "the acceptance record is for a different manifest checksum"
     if not rec.get("accepted_at"):
         return False, "the acceptance record has no timestamp"
+    if st.get("phase") == "COMPLETE":
+        cur = (_read_bytes(os.path.join(d, "current")) or b"").decode("utf-8", "replace").strip()
+        if cur != rid:
+            return False, f"the state is COMPLETE for {rid} but the current release is '{cur or 'none'}'"
     if rec.get("scope") != "internal+edge":
         return False, f"the acceptance record covers only '{rec.get('scope')}', not internal+edge"
     if not rec.get("checks"):

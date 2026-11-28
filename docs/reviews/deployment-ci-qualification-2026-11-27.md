@@ -165,6 +165,20 @@ three parallel shards (14, 14 and 9 scenarios, each 90 minutes, each with its ow
 qualification` that needs all three. A step in the `unit` job fails if the matrix and `scenarios.sh` do not name every
 scenario exactly once. No scenario or assertion changed.
 
+## 4e. Adoption ordering (2026-11-28)
+
+Found while preparing the production baseline: `adopt` overwrote the recorded overlays, `current`, `previous` (it deleted it) and
+the protected-infrastructure baseline, and wrote the retained manifest and Caddy snapshots, BEFORE running the readiness checks, and
+`full_readiness` wrote the acceptance scopes into the state. A refused adoption therefore left an unaccepted baseline in
+place and discarded the release history. Now everything is built in `deployments/adopt.candidate/` and committed only after every
+check passed (files, retained manifest, `previous`, `current`, state, in that order); `acceptance_check` additionally requires that a
+`COMPLETE` state names the release that is `current`, so a crash inside the commit window reads as INTERRUPTED. s38 compares every
+file under `deployments/` before and after a refusal for a readiness failure, an unreadable overlay, an overlay compose rejects and a
+manifest for something that is not running, then shows rollback still works and a successful re-adoption keeps the old release as
+`previous`. Identity of a running image is now its image ID, not the spelling of its reference, so a server running by tag can be
+adopted without recreating anything (s39). `scripts/release/baseline-manifest.sh` builds the baseline from a read-only probe
+and refuses on any disagreement (16 tests).
+
 ## 5. Measured behaviour
 
 Measured on the final run (a laptop-class sandbox with four cores; the real VPS and real images will

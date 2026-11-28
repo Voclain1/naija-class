@@ -1020,6 +1020,83 @@ PY
   check "(e) an internal-only record does not complete a release" contains "$(R status --json)" "not internal+edge"
 }
 
+d_fingerprint() { # every file adoption could change under deployments/, with its checksum (append-only logs, staging and scratch excluded)
+  (cd "$SK/deployments" && find . -type f ! -name run.log ! -name history.jsonl ! -name 'apply.lock' ! -path './staging/*' ! -path './alerts/*' ! -path './diagnostics/*' ! -path './adopt.candidate/*' ! -name '.applied.*' ! -name 'state.json.tmp*' -print0 | sort -z | xargs -0 sha256sum)
+}
+
+s38() { # FINAL REVIEW: a failed adoption changes NOTHING: no unaccepted baseline, no discarded history, no overwritten records
+  stack_reset || return 1
+  local d="$SK/deployments" r0 app appb
+  R apply "$W/m/app.json" >/dev/null 2>&1
+  r0=$(rid r0); app=$(rid app)
+  check "setup: app is current and r0 is its previous (release history exists)" eq "$(current):$(cat "$d/previous")" "$app:$r0"
+  # a manifest with a NEW release id but the images that are running (so it passes the identity checks and meets readiness)
+  python3 - "$W/m/app.json" "$W/m/appb.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1])); m["release_id"] = "20261127T125900Z-" + m["git_sha"][:12]; json.dump(m, open(sys.argv[2], "w"), indent=2)
+PY
+  appb=$(python3 "$TOOLS/release_tool.py" jget "$W/m/appb.json" release_id)
+  check "setup: the new baseline manifest validates" eq "$(python3 "$TOOLS/release_tool.py" validate "$W/m/appb.json" 2>&1)" ok
+  printf 'services:\n  api:\n    labels:\n      skq.adopt.test: "1"\n' > "$SK/adopt-overlay.yml"
+  d_fingerprint > "$W/d.before"
+  untouched_adopt() { local what=$1; check "$what: nothing under deployments/ changed" eq "$(d_fingerprint | sha256sum)" "$(sha256sum < "$W/d.before")"
+    check "$what: current and previous are exactly as they were" eq "$(current):$(cat "$d/previous")" "$app:$r0"
+    check "$what: the state is still the accepted release, with a valid record" eq "$(state release_id):$(state accepted):$(R status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["acceptance"]["valid"])')" "$app:true:True"
+    check "$what: no baseline, record or retained manifest exists for the refused release" bash -c "[ ! -e $d/releases/$appb ] && [ ! -e $d/acceptance/$appb.json ] && [ ! -e $d/baseline/$appb.env ] && [ ! -e $d/adopt.candidate ]"
+    check "$what: the journal says the adoption was refused" contains "$(hist)" adopt_refused; }
+  # (a) readiness fails (a duplicate Paystack reference) AFTER the identity checks have passed
+  psql_q -c "INSERT INTO payments (id,school_id,invoice_id,amount,status,paystack_reference,allocated_kobo) VALUES ('dup1','school-a','inv1',1000,'SUCCESS','ref-001',1000)" >/dev/null
+  R adopt --manifest "$W/m/appb.json" --extra-file adopt-overlay.yml >/dev/null 2>&1; local rc=$?
+  check "(a) a failed readiness check refuses the adoption (exit 1)" eq "$rc" 1
+  untouched_adopt "(a)"
+  check "(a) the recorded overlays did not become the candidate's" bash -c "! grep -q adopt-overlay $d/compose-extra 2>/dev/null"
+  # (b) early refusals
+  R adopt --manifest "$W/m/appb.json" --extra-file does-not-exist.yml >/dev/null 2>&1; rc=$?
+  check "(b) an unreadable overlay: refused (exit 3)" eq "$rc" 3; untouched_adopt "(b)"
+  printf 'services: [this is not valid\n' > "$SK/bad-overlay.yml"
+  R adopt --manifest "$W/m/appb.json" --extra-file bad-overlay.yml >/dev/null 2>&1; rc=$?
+  check "(c) an overlay compose rejects: refused (exit 3)" eq "$rc" 3; untouched_adopt "(c)"
+  R adopt --manifest "$W/m/r0.json" >/dev/null 2>&1; rc=$?
+  check "(d) a manifest for what is NOT running: refused (exit 3)" eq "$rc" 3
+  check "(d) ...and nothing changed" eq "$(d_fingerprint | sha256sum)" "$(sha256sum < "$W/d.before")"
+  # the previous release is still a working rollback target after all those refusals
+  psql_q -c "DELETE FROM payments WHERE id = 'dup1'" >/dev/null
+  R rollback >/dev/null 2>&1; check "(e) after the refusals the system still rolls back normally (exit 0)" eq "$?" 0
+  check "(e) ...rolled back to the kept previous release" eq "$(current)" "$r0"
+  R apply "$W/m/app.json" >/dev/null 2>&1
+  # (f) success: only now does the baseline move, with history kept
+  R adopt --manifest "$W/m/appb.json" --extra-file adopt-overlay.yml >/dev/null 2>&1; rc=$?
+  check "(f) with everything ready the adoption succeeds" eq "$rc" 0
+  check "(f) the new baseline is current and the release that was current is KEPT as previous" eq "$(current):$(cat "$d/previous")" "$appb:$app"
+  check "(f) the overlays, the baseline, the retained manifest and the acceptance record are in place" bash -c "grep -q adopt-overlay $d/compose-extra && [ -s $d/baseline/$appb.env ] && [ -s $d/releases/$appb/manifest.json ] && [ -s $d/acceptance/$appb.json ]"
+  check "(f) the state is COMPLETE for it, accepted, and the record verifies" eq "$(state release_id):$(state phase):$(R status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["acceptance"]["valid"])')" "$appb:COMPLETE:True"
+  check "(f) no candidate directory is left" test ! -e "$d/adopt.candidate"
+  # (g) the state-follows-current rule: a COMPLETE state for a release that is not current never counts as accepted
+  echo "$r0" > "$d/current"
+  check "(g) COMPLETE for $appb while current is $r0 reads as INTERRUPTED, not accepted" contains "$(R status)" "run:         INTERRUPTED"
+  echo "$appb" > "$d/current"
+  check "(g) restored: accepted again" contains "$(R status --json)" '"valid": true'
+}
+
+s39() { # a server that runs by TAG (as production did before releases pinned digests) can be adopted without recreating anything
+  stack_reset || return 1
+  docker tag "$(img r0 api)" localhost:5000/skq-api-tagged:r0
+  sed -i "s#image: $(img r0 api)#image: localhost:5000/skq-api-tagged:r0#" "$SK/release.override.yml"
+  (cd "$SK" && docker compose --env-file deploy.env -f docker-compose.yml -f backup-ops.override.yml -f release.override.yml up -d --no-deps --pull never api >/dev/null 2>&1)
+  local _; for _ in $(seq 1 40); do curl -fsS -m 2 "http://127.0.0.1:$P_API/api/v1/health" >/dev/null 2>&1 && break; sleep 1; done
+  check "the API container is referenced by a tag, not by the digest" contains "$(running_image api)" "skq-api-tagged:r0"
+  local before; before=$(cid_of api)
+  R adopt --manifest "$W/m/r0.json" >/dev/null 2>&1; local rc=$?
+  check "adoption of the same image under a tag succeeds (exit 0)" eq "$rc" 0
+  check "...the container was not recreated" eq "$(cid_of api)" "$before"
+  check "...and the log says it is the same image" contains "$(run_log)" "referenced as skq-api-tagged:r0 rather than by digest"
+  docker tag "$(img app api)" localhost:5000/skq-api-tagged:r0       # the tag now names a different image; recreate the container on it
+  (cd "$SK" && docker compose --env-file deploy.env -f docker-compose.yml -f backup-ops.override.yml -f release.override.yml up -d --no-deps --pull never api >/dev/null 2>&1)
+  for _ in $(seq 1 40); do curl -fsS -m 2 "http://127.0.0.1:$P_API/api/v1/health" >/dev/null 2>&1 && break; sleep 1; done
+  R adopt --manifest "$W/m/r0.json" >/dev/null 2>&1; rc=$?
+  check "a DIFFERENT image under the same tag is still refused (exit 3)" eq "$rc" 3
+}
+
 run_scenarios() {
   scenario s01 "application-only release: scoped, maintenance-free, no protected restarts" s01
   scenario s02 "additive schema release: approval gate, no maintenance, checksum recorded" s02
@@ -1057,5 +1134,7 @@ run_scenarios() {
   scenario s35 "REVIEW 1 route accounting resolves services, aliases and addresses; unknown and dynamic upstreams fail closed; a decision never covers a writer" s35
   scenario s36 "REVIEW 2 Caddy bind-mount source, device, inode and content verified in every state; an unverifiable mount blocks mutation" s36
   scenario s37 "REVIEW 3 adopt and NOOP records reflect the checks performed; retained manifest must exist and match" s37
+  scenario s38 "FINAL REVIEW 4 a failed adoption changes nothing: no unaccepted baseline, no discarded history; success keeps history" s38
+  scenario s39 "adoption by image identity: a server running by tag is adopted without recreating anything" s39
   scenario s23 "tool installer: verified, atomic, never under a running release" s23
 }

@@ -597,10 +597,22 @@ class AcceptanceRecord(unittest.TestCase):
         os.makedirs(os.path.join(self.d, "acceptance")); os.makedirs(os.path.join(self.d, "releases", self.RID))
         with open(os.path.join(self.d, "releases", self.RID, "manifest.json"), "wb") as fh:
             fh.write(self.MANIFEST)
+        with open(os.path.join(self.d, "current"), "w") as fh:
+            fh.write(self.RID + "\n")
         self.write_state(); self.write_record()
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_a_complete_state_for_a_release_that_is_not_the_current_one_is_refused(self):
+        with open(os.path.join(self.d, "current"), "w") as fh:
+            fh.write("20261127T130000Z-bbbbbbbbbbbb\n")
+        ok, why = t.acceptance_check(self.d)
+        self.assertFalse(ok); self.assertIn("current release", why)
+        os.unlink(os.path.join(self.d, "current"))
+        self.assertFalse(t.acceptance_check(self.d)[0])
+        self.write_state(phase="ROLLED_BACK")             # only COMPLETE is bound to `current`
+        self.assertTrue(t.acceptance_check(self.d)[0])
 
     def write_state(self, **over):
         st = {"release_id": self.RID, "manifest_sha256": self.SHA, "accepted": True, "phase": "COMPLETE"}; st.update(over)

@@ -253,6 +253,17 @@ production still in maintenance. Nothing failed; nothing had finished. The perma
   also saves the money baselines and Caddy snapshots first), and the record lists the checks that ran
   (`scope`, `checks`). A record whose scope is not `internal+edge`, or whose retained manifest is missing or differs,
   does not complete anything. A NOOP over a system that is not fully ready is refused and records nothing.
+- **Adoption is all-or-nothing** (2026-11-28). Everything `adopt` produces (the recorded overlays, the protected-infrastructure
+  baseline, the Caddy snapshots, the money baseline, the retained manifest, the acceptance record) is built in
+  `deployments/adopt.candidate/` while the full internal and edge acceptance runs against the candidate's own overlays, and is moved
+  into place only after every check passed. A refused adoption leaves `current`, `previous`, the state, every record and the
+  recorded overlays exactly as they were (qualification s38 compares every file). A successful re-adoption keeps the release that was
+  current as `previous` and never erases history. A `COMPLETE` state only counts while it names the release that is `current`.
+  Identity is the image ID, so a server that still runs by tag (as production did before releases pinned digests) is adopted
+  without recreating anything (s39); a different image under the same tag is still refused.
+- **The exact baseline manifest** is built from a read-only probe, not from memory: `scripts/release/baseline-manifest.sh`
+  (see the activation assessment) refuses unless every service has a registry digest, the migration runner matches the API's
+  commit, and the server's `_prisma_migrations` rows equal that commit's migrations in name, checksum and state.
 - **Route accounting before maintenance.** `caddy adapt` is read for every route. Hosts the maintenance rewrite closes
   (API, web, portal, the school-address site) and routes that reach nothing of School Kit's pass. A route that
   reaches a School Kit upstream (`api`, `web`, `portal`, `cbt`, `render-worker`, the database, or their loopback

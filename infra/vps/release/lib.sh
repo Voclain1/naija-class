@@ -39,10 +39,18 @@ acceptance_why() { TOOL acceptance-check --dir "$D" 2>&1 || true; }
 # Same file order as the operators' tooling (ops-tools/lib.sh `dco`): base, adopted overlays,
 # the pinned scheduler override, and the release override LAST, so a plain compose command can
 # never fall back to the APP_TAG image.
+# Where the recorded overlays, the protected-infrastructure baseline and the Caddy identity live. `adopt` points these at a
+# candidate directory while it proves readiness and moves them into place only once everything passed (cmd_adopt).
+COMPOSE_EXTRA_FILE=${COMPOSE_EXTRA_FILE:-$D/compose-extra}
+PROTECTED_SNAPSHOT_FILE=${PROTECTED_SNAPSHOT_FILE:-$D/protected.snapshot}
+CADDY_IDENTITY_FILE=${CADDY_IDENTITY_FILE:-$D/caddy.identity}
+BASELINE_DIR=${BASELINE_DIR:-$D/baseline}
+CADDY_FINGERPRINT_FILE=${CADDY_FINGERPRINT_FILE:-$D/caddy.fingerprint}
+CADDY_ADAPTED_BEFORE_FILE=${CADDY_ADAPTED_BEFORE_FILE:-$D/caddy.adapted.before.json}
 rdc() {
   local files=(-f "${SK_COMPOSE_FILE:-docker-compose.yml}") x
-  if [ -s "$D/compose-extra" ]; then
-    while IFS= read -r x; do [ -z "$x" ] || files+=(-f "$x"); done < "$D/compose-extra"
+  if [ -s "$COMPOSE_EXTRA_FILE" ]; then
+    while IFS= read -r x; do [ -z "$x" ] || files+=(-f "$x"); done < "$COMPOSE_EXTRA_FILE"
   fi
   [ ! -f backup-ops.override.yml ] || files+=(-f backup-ops.override.yml)
   local rel=${RELEASE_OVERRIDE_FILE:-release.override.yml}
@@ -79,16 +87,16 @@ protected_snapshot() {
 # a release unsafe, because maintenance is a file on disk. Drift is reported, and maintenance is
 # re-asserted if it should be on.
 caddy_identity() { local c; c=$(cid_any caddy); [ -z "$c" ] || identity "$c"; }
-protected_save() { protected_snapshot > "$D/protected.snapshot"; caddy_identity > "$D/caddy.identity"; }
+protected_save() { protected_snapshot > "$PROTECTED_SNAPSHOT_FILE"; caddy_identity > "$CADDY_IDENTITY_FILE"; }
 protected_assert() { # label
   local now; now=$(protected_snapshot) || { bad "protected infrastructure could not be inspected ($1)"; return 1; }
-  if [ "$(caddy_identity)" != "$(cat "$D/caddy.identity" 2>/dev/null)" ]; then
+  if [ "$(caddy_identity)" != "$(cat "$CADDY_IDENTITY_FILE" 2>/dev/null)" ]; then
     warn "Caddy was restarted by something other than this release ($1); its configuration is on disk, so the edge is unchanged"
-    caddy_identity > "$D/caddy.identity"
+    caddy_identity > "$CADDY_IDENTITY_FILE"
     if [ -f "$D/MAINTENANCE" ]; then caddy_apply "$D/Caddyfile.maintenance" to_maintenance && ok "maintenance re-asserted after the Caddy restart" || { bad "maintenance could not be re-asserted after the Caddy restart"; return 1; }; fi
   fi
-  if [ "$now" = "$(cat "$D/protected.snapshot")" ]; then return 0; fi
-  bad "protected infrastructure changed ($1): $(diff <(cat "$D/protected.snapshot") <(printf '%s\n' "$now") | grep '^[<>]' | sed 's/ [0-9a-f]\{64\}/ <id>/' | tr '\n' ';')"
+  if [ "$now" = "$(cat "$PROTECTED_SNAPSHOT_FILE")" ]; then return 0; fi
+  bad "protected infrastructure changed ($1): $(diff <(cat "$PROTECTED_SNAPSHOT_FILE") <(printf '%s\n' "$now") | grep '^[<>]' | sed 's/ [0-9a-f]\{64\}/ <id>/' | tr '\n' ';')"
   return 1
 }
 

@@ -52,7 +52,13 @@ check_images() {
     if [ -z "$c" ]; then bad "$s is not running"; pass=1; continue; fi
     img=$(docker inspect -f '{{.Config.Image}}' "$c"); id=$(docker inspect -f '{{.Image}}' "$c")
     want=$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)
-    if [ "$img" = "$ref" ] && [ -n "$want" ] && [ "$id" = "$want" ]; then ok "$s runs the manifest image (sha256:${ref##*@sha256:})"; else bad "$s does NOT run the manifest image"; pass=1; fi
+    # Identity is the image ID: the container's image must be the very image the manifest's digest names. How the container
+    # spells it (a tag from an earlier deploy, or the digest a release pins) does not matter, so a server that runs by tag can
+    # be adopted without recreating anything.
+    if [ -n "$want" ] && [ "$id" = "$want" ]; then
+      ok "$s runs the manifest image (sha256:${ref##*@sha256:})"
+      [ "$img" = "$ref" ] || info "$s is referenced as ${img##*/} rather than by digest; it is the same image"
+    else bad "$s does NOT run the manifest image"; pass=1; fi
     restarts=$(docker inspect -f '{{.RestartCount}}' "$c")
     if [ "$restarts" -gt "${RELEASE_MAX_RESTARTS:-2}" ] || [ "$(docker inspect -f '{{.State.Restarting}}' "$c")" = true ]; then bad "$s is crash-looping (restarts=$restarts)"; pass=1; fi
   done
@@ -224,9 +230,9 @@ caddy_live() {
 DEGRADED_VERIFICATION=""
 check_caddy_routing() {
   local t; t=$(mktemp -d); local rc=0
-  if [ -f "$D/caddy.adapted.before.json" ]; then
+  if [ -f "$CADDY_ADAPTED_BEFORE_FILE" ]; then
     caddy_adapt > "$t/now.json" 2>/dev/null || { bad "could not adapt the live Caddyfile"; rm -rf "$t"; return 1; }
-    if TOOL caddy-equivalent "$D/caddy.adapted.before.json" "$t/now.json" >/dev/null; then ok "the routing is equivalent to before the release (route-group numbering ignored, every route and handler compared)"; else bad "the Caddy routing differs from before the release"; rc=1; fi
+    if TOOL caddy-equivalent "$CADDY_ADAPTED_BEFORE_FILE" "$t/now.json" >/dev/null; then ok "the routing is equivalent to before the release (route-group numbering ignored, every route and handler compared)"; else bad "the Caddy routing differs from before the release"; rc=1; fi
   else warn "no pre-release routing snapshot: the before/after routing comparison is skipped"; fi
   # the configuration Caddy is RUNNING must be the one the file on disk adapts to (a reload that did not take is a silent failure)
   if caddy_live > "$t/live.json" 2>/dev/null && [ -s "$t/live.json" ]; then
@@ -251,8 +257,8 @@ check_caddy_routing_live_only() {
   rm -rf "$t"; return "$rc"
 }
 check_caddy_untouched() {
-  [ -f "$D/caddy.fingerprint" ] || { warn "no Caddy fingerprint was recorded for this release"; return 0; }
-  if [ "$(caddy_fingerprint)" = "$(cat "$D/caddy.fingerprint")" ]; then ok "Caddyfile and every site file (BetGenius, school domains, the rest) are byte-for-byte as before the release"; else bad "Caddyfile or a site file differs from before the release"; return 1; fi
+  [ -f "$CADDY_FINGERPRINT_FILE" ] || { warn "no Caddy fingerprint was recorded for this release"; return 0; }
+  if [ "$(caddy_fingerprint)" = "$(cat "$CADDY_FINGERPRINT_FILE")" ]; then ok "Caddyfile and every site file (BetGenius, school domains, the rest) are byte-for-byte as before the release"; else bad "Caddyfile or a site file differs from before the release"; return 1; fi
 }
 
 # Before a maintenance window: every route Caddy serves must be accounted for. `caddy adapt` is the source of truth (it follows
@@ -317,6 +323,6 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   while [ $# -gt 0 ]; do
     case $1 in --save-baseline) SAVE_BASELINE=$2; shift 2 ;; --baseline) BASELINE_FILE=$2; shift 2 ;; *) echo "unknown option $1" >&2; exit 64 ;; esac
   done
-  [ -f "$D/protected.snapshot" ] || protected_save
+  [ -f "$PROTECTED_SNAPSHOT_FILE" ] || protected_save
   run_acceptance "$MANIFEST" "$scope"
 fi
