@@ -136,12 +136,33 @@ wait_healthy() { # service [tries]
 # (Paystack and other senders retry 5xx; nothing is silently dropped at the edge).
 MAINT_MARK='# RELEASE-MAINTENANCE'
 caddy_exec() { rdc exec -T caddy "$@"; }
+# What the Caddy container reads must BE the files on the host this tooling edits: the mount's source, the device and inode of
+# the Caddyfile, its content, and every site file's content (release_tool.py caddy_mount_verify), in whatever state the files
+# are in. A container that cannot be inspected, or a mount that cannot be verified, blocks every mutation.
+caddy_mount_ok() {
+  local t c why rc=0; t=$(mktemp -d); c=$(cid_any caddy || true)
+  if [ -z "$c" ] || [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" != true ]; then
+    log "BLOCK the Caddy container is not running, so its mounts cannot be verified; Caddy's files are not changed"; rm -rf "$t"; return 1
+  fi
+  docker inspect -f '{{json .Mounts}}' "$c" > "$t/mounts.json" 2>/dev/null || echo null > "$t/mounts.json"
+  caddy_exec stat -c '%d %i' /etc/caddy/Caddyfile > "$t/cstat" 2>/dev/null || rm -f "$t/cstat"
+  caddy_exec sha256sum /etc/caddy/Caddyfile > "$t/csha" 2>/dev/null || rm -f "$t/csha"
+  caddy_exec find /etc/caddy/sites -maxdepth 1 -name '*.caddy' -exec sha256sum {} + > "$t/csites" 2>/dev/null || rm -f "$t/csites"
+  if fault caddy_mount_unverifiable; then rm -f "$t/cstat"; fi
+  why=$(TOOL caddy-mount-verify --mounts "$t/mounts.json" ${t:+--cstat "$t/cstat" --csha "$t/csha" --csites "$t/csites"} 2>&1) || rc=$?
+  rm -rf "$t"
+  [ "$rc" = 0 ] && return 0
+  log "BLOCK Caddy's mounts cannot be verified, so its files are not changed: $why"
+  event caddy_mount_unverified detail="$(printf '%s' "$why" | cut -c1-300)"
+  return 1
+}
 # `caddy_apply FILE [DIRECTION]`: validate inside the container, overwrite IN PLACE (a bind-mounted file keeps its inode),
 # CHECK the write, reload. With a DIRECTION (to_maintenance | to_original) the durable record's write intent is set to
 # pending BEFORE the first byte changes and to done only after the bytes are verified, so a crash in between is
 # recognisable as an interrupted write rather than mistaken for somebody else's edit.
 caddy_apply() {
   local dir=${2:-}
+  caddy_mount_ok || return 1
   caddy_exec sh -c 'cat > /tmp/Caddyfile.candidate' < "$1" || return 1
   caddy_exec caddy validate --config /tmp/Caddyfile.candidate --adapter caddyfile >/dev/null 2>&1 || return 1
   if [ -n "$dir" ] && [ -f "$D/caddy.record.json" ]; then TOOL caddy-record intent --dir "$D" --direction "$dir" --status pending || return 1; fi
@@ -186,6 +207,7 @@ caddy_recover() {
       return 1 ;;
   esac
   # INTERRUPTED: the intent was pending, the file is the same inode and a strict prefix of what was being written.
+  caddy_mount_ok || return 1
   warn "an interrupted write to Caddy's files was found ($CADDY_DETAIL; direction $CADDY_DIRECTION): completing it from the durable record"
   local src
   if [ "$CADDY_DIRECTION" = to_maintenance ]; then src="$D/Caddyfile.maintenance"; else src="$D/Caddyfile.pre-release"; fi
@@ -201,6 +223,7 @@ caddy_recover() {
 # and refused, and the saved originals stay where they are.
 caddy_restore_original() {
   [ -e "$D/Caddyfile.pre-release" ] || return 0
+  caddy_mount_ok || return 1
   caddy_classify
   case $CADDY_VERDICT in UNRELATED_EDIT|RECORD_INVALID)
     log "BLOCK refusing to restore over Caddy's files: $CADDY_VERDICT ($CADDY_DETAIL). Nothing was overwritten; the saved originals are in $D"
@@ -224,6 +247,7 @@ edge_code() { edge_curl "$1" 2>/dev/null || echo 000; }
 maintenance_active() { grep -q "^$MAINT_MARK\$" Caddyfile 2>/dev/null; }
 maintenance_on() { # release-id
   grep -q '^# BATCH3-MAINTENANCE$' Caddyfile && { log "BLOCK coordinated cutover maintenance is active; refusing"; return 1; }
+  caddy_mount_ok || return 1
   if ! maintenance_active; then
     [ -e "$D/Caddyfile.pre-release" ] || cp -p Caddyfile "$D/Caddyfile.pre-release"
     mkdir -p "$D/sites.pre-release"

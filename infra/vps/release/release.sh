@@ -34,9 +34,39 @@ phase_ge() { [ "$(rank "$(state_get phase)")" -ge "$(rank "$1")" ]; }
 # COMPLETE is final ONLY with its durable acceptance record (state `accepted`, plus acceptance/<release>.json). A process that
 # stops early, whatever exit status it reports, therefore never looks like a finished release.
 terminal() { case "$(state_get phase)" in ''|ROLLED_BACK|ABORTED) return 0 ;; COMPLETE) acceptance_ok ;; *) return 1 ;; esac; }
+# What was actually checked, kept in the state by whichever step ran the checks (step_verify, or full_readiness for adopt and
+# NOOP): record_acceptance never claims more than that, and release_tool.py acceptance_check refuses anything but internal+edge.
+persist_verified() {
+  local sc="" ch
+  case " $ACCEPT_SCOPES_PASSED " in *" internal "*) sc=internal ;; esac
+  case " $ACCEPT_SCOPES_PASSED " in *" edge "*) sc="${sc:+$sc+}edge" ;; esac
+  ch=$(tr ' ' '\n' <<<"$ACCEPT_CHECKS_PASSED" | grep -v '^$' | sort -u | paste -sd, - || true)
+  state_set verified_scope="${sc:-none}" verified_checks="$ch" >/dev/null
+}
+# Full readiness for the two paths that never run a release (adopt, and a NOOP "already running"): the same internal and edge
+# acceptance a release passes, before anything is recorded. The baselines are written first when they do not exist yet.
+# shellcheck disable=SC2034  # SAVE_BASELINE and BASELINE_FILE are read by the sourced acceptance checks
+full_readiness() { # manifest
+  ACCEPT_SCOPES_PASSED=""; ACCEPT_CHECKS_PASSED=""; CHECK_FAILED=0
+  maintenance_active && { log "BLOCK the edge is in maintenance: readiness cannot be shown, so no acceptance is recorded"; return 1; }
+  MANIFEST=$1
+  if [ -f "$D/baseline/$M_ID.env" ]; then BASELINE_FILE="$D/baseline/$M_ID.env"; SAVE_BASELINE=""; else BASELINE_FILE=""; SAVE_BASELINE="$D/baseline/$M_ID.env"; fi
+  caddy_fingerprint > "$D/caddy.fingerprint"
+  caddy_adapt > "$D/caddy.adapted.before.json" 2>/dev/null || { rm -f "$D/caddy.adapted.before.json"; warn "could not record Caddy's adapted routing"; }
+  run_acceptance "$1" internal || { SAVE_BASELINE=""; return 1; }
+  SAVE_BASELINE=""
+  run_acceptance "$1" edge || return 1
+  persist_verified
+}
 record_acceptance() { # durable, synced record that acceptance passed for $M_ID
   mkdir -p "$D/acceptance"
-  printf '{"release_id":"%s","manifest_sha256":"%s","accepted_at":"%s","scope":"internal+edge"}\n' "$M_ID" "$M_SHA" "$(date -u +%FT%TZ)" > "$D/acceptance/$M_ID.json.new"
+  local scope checks; scope=$(state_get verified_scope); checks=$(state_get verified_checks)
+  python3 - "$M_ID" "$M_SHA" "${scope:-none}" "$checks" > "$D/acceptance/$M_ID.json.new" <<'PY'
+import json, sys, datetime
+rid, sha, scope, checks = sys.argv[1:5]
+print(json.dumps({"release_id": rid, "manifest_sha256": sha, "accepted_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "scope": scope, "checks": [c for c in checks.split(",") if c]}, sort_keys=True, separators=(",", ":")))
+PY
   sync "$D/acceptance/$M_ID.json.new" 2>/dev/null || true
   mv -f "$D/acceptance/$M_ID.json.new" "$D/acceptance/$M_ID.json"
   sync "$D/acceptance" 2>/dev/null || true
@@ -115,6 +145,8 @@ cmd_adopt() {
   mkdir -p "$D/releases/$M_ID"; cp "$M" "$D/releases/$M_ID/manifest.json"
   echo "$M_ID" > "$D/current"; rm -f "$D/previous"
   protected_save
+  [ -s "$D/releases/$M_ID/manifest.json" ] && [ "$(sha256sum "$D/releases/$M_ID/manifest.json" | cut -d' ' -f1)" = "$M_SHA" ] || fail_exit 1 "the retained manifest for $M_ID is missing or differs from the manifest being adopted"
+  full_readiness "$M" || fail_exit 1 "the running system is not fully ready (internal and edge acceptance): nothing was adopted and no acceptance was recorded"
   record_acceptance
   state_set release_id="$M_ID" manifest_sha256="$M_SHA" phase=COMPLETE trigger=adopt mutated=false accepted=true >/dev/null
   acceptance_ok || { local why; why=$(acceptance_why); state_set accepted=false >/dev/null; fail_exit 1 "the acceptance record for the adopted baseline does not verify: $why"; }
@@ -315,9 +347,11 @@ step_switch() {
 }
 step_verify() {
   MANIFEST=$M; PHASE=internal; BASELINE_FILE="$D/baseline/$M_ID.env"; [ -f "$BASELINE_FILE" ] || BASELINE_FILE=""
+  ACCEPT_SCOPES_PASSED=""; ACCEPT_CHECKS_PASSED=""
   run_acceptance "$M" internal || return 1
   if maintenance_active; then maintenance_off || return 1; fi
   run_acceptance "$M" edge || return 1
+  persist_verified
 }
 promote() {
   local prev; prev=$(current_id)
@@ -494,7 +528,7 @@ cmd_apply() {
       *) fail_exit 3 "state is $prior: run 'release.sh resume' or 'release.sh rollback', not a new release" ;;
     esac
     state_set phase=PLANNED release_id="$M_ID" manifest_sha256="$M_SHA" trigger="$RELEASE_TRIGGER" run_id="${RELEASE_RUN_ID:-run-$$}" \
-      started_at="$(date -u +%FT%TZ)" mutated=false error= previous_release="$(current_id)" fix_forward="$fixfwd" accepted=false exit_unexpected=false >/dev/null
+      started_at="$(date -u +%FT%TZ)" mutated=false error= previous_release="$(current_id)" fix_forward="$fixfwd" accepted=false exit_unexpected=false verified_scope= verified_checks= >/dev/null
     event started release_id="$M_ID" trigger="$RELEASE_TRIGGER" manifest_sha256="$M_SHA"
   fi
   RUN_ACTIVE=1; trap premature_guard EXIT
@@ -508,6 +542,9 @@ cmd_apply() {
   if [ "$(pj class <<<"$PLAN")" = NOOP ]; then
     if [ "${REVERIFY:-0}" = 1 ]; then step_verify || { state_set phase=SWITCHED >/dev/null; fail_exit 1 "acceptance did not pass again: the release is not COMPLETE"; }
       mkdir -p "$D/releases/$M_ID"; cp "$M" "$D/releases/$M_ID/manifest.json"   # acceptance has just passed in full: the kept copy is re-written from the staged manifest
+    fi
+    if [ "${REVERIFY:-0}" != 1 ]; then
+      full_readiness "$M" || { state_set phase=ABORTED error=readiness >/dev/null; fail_exit 1 "$M_ID is already running but the system is not fully ready: no acceptance was recorded"; }
     fi
     record_acceptance; state_set phase=COMPLETE accepted=true >/dev/null
     acceptance_ok || { local why; why=$(acceptance_why); state_set accepted=false >/dev/null; fail_exit 9 "the acceptance record does not verify: $why"; }

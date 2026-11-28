@@ -686,15 +686,32 @@ def acceptance_check(d: str) -> tuple[bool, str]:
         return False, "the acceptance record is for a different manifest checksum"
     if not rec.get("accepted_at"):
         return False, "the acceptance record has no timestamp"
+    if rec.get("scope") != "internal+edge":
+        return False, f"the acceptance record covers only '{rec.get('scope')}', not internal+edge"
+    if not rec.get("checks"):
+        return False, "the acceptance record lists no checks that were performed"
     kept = _sha_path(os.path.join(d, "releases", str(rid), "manifest.json"))
-    if kept is not None and kept != sha:
+    if kept is None:
+        return False, "the manifest retained for this release is missing"
+    if kept != sha:
         return False, "the manifest kept for this release differs from the accepted checksum"
     return True, f"release {rid} accepted with manifest {sha[:12]}"
 
 
 # --------------------------------------------------------------------------- production route accounting
-SK_UPSTREAM_NAMES = {"api", "web", "portal", "cbt", "render-worker", "postgres", "redis"}
-SK_LOOPBACK_PORTS = {"3000", "3001", "3002", "3003", "4000", "4001"}
+# Every upstream of every route is RESOLVED against what Docker really runs (container names, compose service names,
+# network aliases, addresses, published host ports), never judged by the spelling of its name. Classes:
+#   writer    : an API, worker, database, queue, scheduler or any other School Kit service that is not a front end
+#   frontend  : web, portal, cbt, landing (no database of their own; they call the API, which a window stops)
+#   other     : a container of another compose project (BetGenius ...)
+#   unknown   : a name or address nothing local answers to, a loopback port no School Kit container publishes, a
+#               placeholder, a unix socket: cannot be shown to avoid a writer
+#   dynamic   : upstreams discovered at request time: never acceptable
+# A route is rejected unless it is closed by the maintenance rewrite, reaches only `other`, or is covered by an operator
+# decision that is valid for what it reaches: accept-live only for front ends, accept-external only for the exact
+# upstream written in the decision and only when it is not local. A decision never covers a writer.
+SK_FRONTENDS = {"web", "portal", "cbt", "landing"}   # landing: the marketing site, which has no database and calls no School Kit write path
+LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1", "host.docker.internal"}
 
 
 def _dials(o) -> list[str]:
@@ -711,15 +728,85 @@ def _dials(o) -> list[str]:
     return found
 
 
-def _is_sk_dial(dial: str) -> bool:
-    host, _, port = dial.rpartition(":")
-    host = (host or dial).strip("[]").lower()
-    return host in SK_UPSTREAM_NAMES or (host in ("127.0.0.1", "localhost", "::1", "host.docker.internal") and port in SK_LOOPBACK_PORTS)
+def _has_dynamic_upstreams(o) -> bool:
+    if isinstance(o, dict):
+        if "dynamic_upstreams" in o:
+            return True
+        return any(_has_dynamic_upstreams(v) for v in o.values())
+    if isinstance(o, list):
+        return any(_has_dynamic_upstreams(v) for v in o)
+    return False
 
 
-def _host_only(value: str) -> str:
-    value = re.sub(r"^https?://", "", value.strip().strip("\"'"))
-    return value.split("/")[0].split(":")[0].lower()
+def _split_dial(dial: str) -> tuple[str, str]:
+    d = dial.strip()
+    if d.startswith("["):
+        host, _, rest = d[1:].partition("]")
+        return host.lower(), rest.lstrip(":")
+    host, sep, port = d.rpartition(":")
+    return (host.lower(), port) if sep else (d.lower(), "")
+
+
+def docker_inventory(inspected: list, project: str) -> list[dict]:
+    """Flatten `docker inspect` of every container into what resolution needs."""
+    inv = []
+    for c in inspected:
+        labels = (c.get("Config") or {}).get("Labels") or {}
+        nets = ((c.get("NetworkSettings") or {}).get("Networks")) or {}
+        names, ips = {(c.get("Name") or "").lstrip("/").lower()}, set()
+        host = ((c.get("Config") or {}).get("Hostname") or "").lower()
+        if host:
+            names.add(host)
+        svc = labels.get("com.docker.compose.service")
+        if svc:
+            names.add(svc.lower())
+        for n in nets.values():
+            names.update(a.lower() for a in (n.get("Aliases") or []))
+            for key in ("IPAddress", "GlobalIPv6Address"):
+                if n.get(key):
+                    ips.add(n[key].lower())
+        ports = set()
+        for plist in ((c.get("NetworkSettings") or {}).get("Ports") or {}).values():
+            for pb in plist or []:
+                if pb.get("HostPort"):
+                    ports.add(str(pb["HostPort"]))
+        in_project = labels.get("com.docker.compose.project") == project
+        inv.append({"names": names, "ips": ips, "ports": ports, "service": svc or "", "ours": in_project,
+                    "hostnet": (c.get("HostConfig") or {}).get("NetworkMode") == "host"})
+    return inv
+
+
+def resolve_dial(dial: str, inv: list[dict]) -> tuple[str, str]:
+    """-> (class, detail). Fails closed: anything that cannot be tied to a known container is `unknown`."""
+    if "{" in dial or dial.startswith(("unix", "/")) or "unix/" in dial:
+        return "dynamic", f"{dial} (a placeholder or socket cannot be resolved)"
+    host, port = _split_dial(dial)
+    if not host:
+        return "unknown", dial
+    hits = []
+    if host in LOOPBACK_NAMES:
+        hits = [c for c in inv if port and port in c["ports"]]
+    else:
+        hits = [c for c in inv if host in c["names"] or host in c["ips"]]
+    if not hits:
+        return "unknown", f"{dial} (nothing local answers to it)"
+    if any(c["ours"] and c["service"] not in SK_FRONTENDS for c in hits):
+        return "writer", f"{dial} -> {sorted({c['service'] for c in hits if c['ours']})}"
+    if any(c["ours"] for c in hits):
+        return "frontend", f"{dial} -> {sorted({c['service'] for c in hits if c['ours']})}"
+    return "other", dial
+
+
+def _is_local_address(dial: str) -> bool:
+    import ipaddress
+    host, _ = _split_dial(dial)
+    if host in LOOPBACK_NAMES or "." not in host and ":" not in host:
+        return True          # a bare name is a docker/host name: local by construction
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
 
 
 def _subst_env(text: str, env: dict) -> str | None:
@@ -736,6 +823,11 @@ def _subst_env(text: str, env: dict) -> str | None:
     return None if unresolved or "{env." in out else out
 
 
+def _host_only(value: str) -> str:
+    value = re.sub(r"^https?://", "", value.strip().strip("\"'"))
+    return value.split("/")[0].split(":")[0].lower()
+
+
 def site_file_hosts(text: str, env: dict) -> tuple[list[str], list[str]]:
     """Addresses of the top-level site blocks in one site file -> (resolved hosts, addresses that could not be resolved)."""
     hosts, bad = [], []
@@ -750,30 +842,150 @@ def site_file_hosts(text: str, env: dict) -> tuple[list[str], list[str]]:
     return hosts, bad
 
 
-def caddy_route_audit(config: dict, managed: set[str], accepted: dict[str, str], expected_site_hosts: list[str], unresolved: list[str]) -> dict:
-    """Account for every route in the adapted configuration before a maintenance window.
-    maintained = hosts the maintenance rewrite closes; unrelated = routes that reach nothing of School Kit's;
-    accepted_live = School Kit upstreams an operator decided, in writing, may stay up; unclassified = anything else
-    that reaches a School Kit upstream (REJECTED); missing = a site file whose host is not in the adapted configuration."""
-    rep = {"maintained": [], "unrelated": [], "accepted_live": [], "unclassified": [], "missing": [], "unresolved": sorted(unresolved)}
+def caddy_route_audit(config: dict, managed: set[str], decisions: dict, expected_site_hosts: list[str], unresolved: list[str],
+                      inventory: list[dict]) -> dict:
+    """Account for every route in the adapted configuration before a maintenance window (classes above).
+    decisions: {host: ("accept-live", reason)} and {host: ("accept-external", dial, reason)} entries are lists of tuples."""
+    rep = {"maintained": [], "unrelated": [], "accepted_live": [], "accepted_external": [], "unclassified": [], "missing": [],
+           "unresolved": sorted(unresolved), "invalid_decisions": []}
     seen: set[str] = set()
     for srv in (config.get("apps", {}).get("http", {}).get("servers", {}) or {}).values():
         for r in srv.get("routes", []) or []:
             hosts = [h.lower() for h in _hosts_of(r)]
             seen.update(hosts)
-            sk = sorted({x for x in _dials(r) if _is_sk_dial(x)})
             label = ",".join(hosts) or "(any host)"
             if hosts and all(h in managed for h in hosts):
                 rep["maintained"].append(label)
-            elif not sk:
+                continue
+            dials = sorted(set(_dials(r)))
+            kinds = [(d, *resolve_dial(d, inventory)) for d in dials]
+            if _has_dynamic_upstreams(r):
+                kinds.append(("(dynamic upstreams)", "dynamic", "upstreams chosen at request time"))
+            if not kinds:
                 rep["unrelated"].append(label)
-            elif hosts and all(h in managed or h in accepted for h in hosts):
-                rep["accepted_live"].append(label)
-            else:
-                rep["unclassified"].append({"hosts": label, "upstreams": sk})
+                continue
+            worst = {k for _, k, _ in kinds}
+            if "dynamic" in worst:
+                rep["unclassified"].append({"hosts": label, "why": "dynamic upstreams cannot be accounted for", "upstreams": [x[2] for x in kinds if x[1] == "dynamic"]})
+                continue
+            if "writer" in worst:
+                dec = [d for h in hosts for d in decisions.get(h, [])]
+                if dec:
+                    rep["invalid_decisions"].append({"hosts": label, "why": "a decision cannot cover a route that reaches a writer or a service that requires maintenance"})
+                rep["unclassified"].append({"hosts": label, "why": "reaches a School Kit service that a window stops", "upstreams": [x[2] for x in kinds if x[1] == "writer"]})
+                continue
+            if "unknown" in worst:
+                ok = True
+                for d, k, detail in kinds:
+                    if k != "unknown":
+                        continue
+                    allowed = any(e[0] == "accept-external" and e[1].lower() == d.lower() for h in hosts for e in decisions.get(h, []))
+                    if not allowed or _is_local_address(d):
+                        ok = False
+                        rep["unclassified"].append({"hosts": label, "why": "an upstream nothing local answers to" + (" (a local address cannot be accepted as external)" if allowed else ""), "upstreams": [detail]})
+                if ok:
+                    rep["accepted_external"].append(label)
+                continue
+            if "frontend" in worst:
+                if hosts and all(any(e[0] == "accept-live" for e in decisions.get(h, [])) or h in managed for h in hosts):
+                    rep["accepted_live"].append(label)
+                else:
+                    rep["unclassified"].append({"hosts": label, "why": "reaches a School Kit front end and is neither closed nor decided", "upstreams": [x[2] for x in kinds if x[1] == "frontend"]})
+                continue
+            rep["unrelated"].append(label)
     rep["missing"] = sorted(h for h in set(expected_site_hosts) if h not in seen)
-    rep["ok"] = not (rep["unclassified"] or rep["missing"] or rep["unresolved"])
+    rep["ok"] = not (rep["unclassified"] or rep["missing"] or rep["unresolved"] or rep["invalid_decisions"])
     return rep
+
+
+# --------------------------------------------------------------------------- Caddy bind-mount verification
+def _mount_source(mounts: list, dest: str) -> str | None:
+    """The host path that `dest` inside the container is served from, through the longest matching mount."""
+    best = None
+    for m in mounts or []:
+        d = (m.get("Destination") or "").rstrip("/")
+        if d and (dest == d or dest.startswith(d + "/")) and (best is None or len(d) > len(best[0])):
+            best = (d, m)
+    if not best:
+        return None
+    d, m = best
+    if m.get("Type") != "bind":
+        return None
+    return os.path.normpath(os.path.join(m.get("Source") or "", dest[len(d):].lstrip("/")))
+
+
+def caddy_mount_facts(a) -> dict:
+    """Gather the host side directly and the container side from the text the caller captured with `docker exec`."""
+    def read(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                return fh.read()
+        except (OSError, TypeError):
+            return None
+    errors: list[str] = []
+    try:
+        mounts = json.loads(read(a.mounts) or "null") or []
+    except ValueError:
+        mounts, errors = [], ["docker inspect output is unreadable"]
+    host: dict = {}
+    try:
+        st = os.stat(a.caddyfile)
+        host["caddyfile_path"] = os.path.realpath(a.caddyfile)
+        host["caddyfile"] = {"dev": str(st.st_dev), "ino": str(st.st_ino), "sha": _sha_path(a.caddyfile)}
+    except OSError as e:
+        errors.append(f"the host Caddyfile cannot be read: {e}")
+    if os.path.isdir(a.sites):
+        host["sites_dir"] = os.path.realpath(a.sites)
+        host["sites"] = {os.path.basename(f): _sha_path(f) for f in sorted(glob.glob(os.path.join(a.sites, "*.caddy")))}
+    cont = None
+    cstat, csha = (read(a.cstat) or "").split(), (read(a.csha) or "").split()
+    if len(cstat) >= 2 and csha:
+        cont = {"caddyfile": {"dev": cstat[0], "ino": cstat[1], "sha": csha[0]}, "sites": None}
+        raw = read(a.csites)
+        if raw is not None:
+            cont["sites"] = {os.path.basename(l.split(None, 1)[1].strip()): l.split()[0] for l in raw.splitlines() if len(l.split(None, 1)) == 2}
+    return {"mounts": mounts, "host": host, "container": cont, "errors": errors}
+
+
+def caddy_mount_verify(facts: dict) -> list[str]:
+    """Every reason the Caddy container may NOT be seeing the files on the host that the tooling is about to change.
+    Empty list = verified. Anything missing, inaccessible or different is a reason: an unverifiable mount blocks mutation.
+    Checked in every state of the files (original, maintenance, partial, edited): the source of the mount, device and
+    inode of the Caddyfile, its content, and the content of every site file."""
+    why: list[str] = []
+    host, cont = facts.get("host") or {}, facts.get("container")
+    if facts.get("errors"):
+        why += [str(e) for e in facts["errors"]]
+    if not cont or not cont.get("caddyfile"):
+        return why + ["the Caddy container could not be inspected (not running, or exec failed)"]
+    hf, cf = host.get("caddyfile") or {}, cont["caddyfile"]
+    src = _mount_source(facts.get("mounts"), "/etc/caddy/Caddyfile")
+    if src is None:
+        why.append("/etc/caddy/Caddyfile is not a bind mount from the host")
+    elif os.path.realpath(src) != host.get("caddyfile_path"):
+        why.append(f"the Caddyfile mount's source ({src}) is not the host file ({host.get('caddyfile_path')})")
+    if (hf.get("dev"), hf.get("ino")) != (cf.get("dev"), cf.get("ino")):
+        why.append(f"the container's Caddyfile (device:inode {cf.get('dev')}:{cf.get('ino')}) is not the host file ({hf.get('dev')}:{hf.get('ino')})")
+    if hf.get("sha") != cf.get("sha"):
+        why.append("the container reads different Caddyfile content than the host holds")
+    if host.get("sites_dir"):
+        ssrc = _mount_source(facts.get("mounts"), "/etc/caddy/sites")
+        if ssrc is None:
+            why.append("/etc/caddy/sites is not a bind mount from the host")
+        elif os.path.realpath(ssrc) != host["sites_dir"]:
+            why.append(f"the sites mount's source ({ssrc}) is not the host directory ({host['sites_dir']})")
+        hs, cs = host.get("sites") or {}, cont.get("sites")
+        if cs is None:
+            why.append("the container's site files could not be read")
+        else:
+            for name in sorted(set(hs) | set(cs)):
+                if name not in cs:
+                    why.append(f"site file {name} is on the host but not visible to Caddy")
+                elif name not in hs:
+                    why.append(f"site file {name} is visible to Caddy but not on the host")
+                elif hs[name] != cs[name]:
+                    why.append(f"site file {name} differs between the host and what Caddy reads")
+    return why
 
 
 # --------------------------------------------------------------------------- redaction
@@ -935,6 +1147,10 @@ def main(argv=None) -> int:
     ra = sub.add_parser("caddy-route-audit", help="account for every route of the adapted Caddy configuration before maintenance")
     ra.add_argument("adapted"); ra.add_argument("--env-file", required=True); ra.add_argument("--sites-dir", default="sites")
     ra.add_argument("--decisions"); ra.add_argument("--managed-site", default="school-addresses.caddy")
+    ra.add_argument("--containers", required=True, help="docker inspect JSON of every container"); ra.add_argument("--project", required=True)
+    mv2 = sub.add_parser("caddy-mount-verify", help="verify Caddy's bind mounts against the host files")
+    mv2.add_argument("--mounts", required=True); mv2.add_argument("--cstat"); mv2.add_argument("--csha"); mv2.add_argument("--csites")
+    mv2.add_argument("--caddyfile", default="Caddyfile"); mv2.add_argument("--sites", default="sites")
     sub.add_parser("redact")
 
     a = p.parse_args(argv)
@@ -1033,16 +1249,26 @@ def main(argv=None) -> int:
                 unresolved += [f"{os.path.basename(f)}: {x}" for x in bad]
                 if os.path.basename(f) == a.managed_site:
                     managed.update(hs)
-            decisions: dict[str, str] = {}
+            decisions: dict[str, list] = {}
             if a.decisions and os.path.exists(a.decisions):
                 with open(a.decisions, encoding="utf-8") as fh:
                     for line in fh:
-                        parts = line.split(None, 2)
-                        if len(parts) >= 3 and parts[1] == "accept-live" and not parts[0].startswith("#"):
-                            decisions[parts[0].lower()] = parts[2].strip()
-            rep = caddy_route_audit(load_manifest(a.adapted), managed, decisions, expected, unresolved)
+                        parts = line.split(None, 3)
+                        if len(parts) < 3 or parts[0].startswith("#"):
+                            continue
+                        if parts[1] == "accept-live":
+                            decisions.setdefault(parts[0].lower(), []).append(("accept-live", " ".join(parts[2:])))
+                        elif parts[1] == "accept-external" and len(parts) >= 4:
+                            decisions.setdefault(parts[0].lower(), []).append(("accept-external", parts[2], parts[3].strip()))
+            with open(a.containers, encoding="utf-8") as fh:
+                inspected = json.load(fh)
+            rep = caddy_route_audit(load_manifest(a.adapted), managed, decisions, expected, unresolved, docker_inventory(inspected, a.project))
             out(rep)
             return 0 if rep["ok"] else 3
+        elif a.cmd == "caddy-mount-verify":
+            reasons = caddy_mount_verify(caddy_mount_facts(a))
+            print("verified" if not reasons else "UNVERIFIED: " + "; ".join(reasons))
+            return 0 if not reasons else 3
         elif a.cmd == "redact":
             sys.stdout.write(redact(sys.stdin.read()))
     except Refusal as e:

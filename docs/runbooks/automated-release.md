@@ -232,6 +232,27 @@ production still in maintenance. Nothing failed; nothing had finished. The perma
   verify reads as INTERRUPTED and `resume` runs acceptance again in full before recording anything.
 - **Unreadable Caddy admin configuration fails acceptance.** Only the monitor may report it, separately, as
   DEGRADED verification (exit 0, a `monitor-degraded` alert).
+- **Route accounting resolves upstreams** (final review, 2026-11-28). Every upstream of every route is resolved against what
+  Docker runs (container names, compose service names, network aliases, addresses, published ports); the spelling of a
+  name proves nothing. A route is closed by the rewrite, reaches only another project's containers (unrelated), or is
+  rejected. Rejected unless decided: a route to a **front end** (`web`, `portal`, `cbt`, `landing`). Rejected whatever
+  is written: a route to a **writer** (`api`, `render-worker`, PostgreSQL, Redis, the scheduler, any other School Kit
+  service), a **dynamic** upstream (chosen at request time, a placeholder or a socket), and a decision that names a
+  writer. An upstream nothing local answers to is **unknown** and fails closed unless the operator names that exact
+  upstream as external; a local or private address can never be accepted as external. Decision file lines:
+  `HOST accept-live REASON` (front ends only) and `HOST accept-external UPSTREAM REASON`.
+  `deploy.sh` and `deploy-landing.sh` write `cbt.caddy` (`cbt:3000`) and `landing.caddy` (`landing:3000`): each needs its
+  one `accept-live` line before a release that needs maintenance can begin.
+- **Caddy's mounts are verified before every change, in every state of the files.** `docker inspect` must show the
+  Caddyfile and `sites/` bind-mounted from the host files this tooling edits, the device and inode the container sees
+  must equal the host's, and the content (Caddyfile and every site file) must be identical on both sides. A Caddy that is
+  not running, cannot be inspected or fails any of these blocks `maintenance on`, recovery, restore, rollback and
+  `maintenance off`, and fails edge acceptance and the monitor. A file replaced by an editor shows up here as a different
+  inode; recreate the container (`docker compose up -d --force-recreate --no-deps caddy`) once the host file is right.
+- **Adopt and NOOP are not shortcuts.** Both run the full internal and edge acceptance before recording anything (adopt
+  also saves the money baselines and Caddy snapshots first), and the record lists the checks that ran
+  (`scope`, `checks`). A record whose scope is not `internal+edge`, or whose retained manifest is missing or differs,
+  does not complete anything. A NOOP over a system that is not fully ready is refused and records nothing.
 - **Route accounting before maintenance.** `caddy adapt` is read for every route. Hosts the maintenance rewrite closes
   (API, web, portal, the school-address site) and routes that reach nothing of School Kit's pass. A route that
   reaches a School Kit upstream (`api`, `web`, `portal`, `cbt`, `render-worker`, the database, or their loopback
@@ -262,10 +283,12 @@ production still in maintenance. Nothing failed; nothing had finished. The perma
    (and `CBT_ENV_FILE`), and optionally `RESEND_API_KEY` + `RELEASE_ALERT_EMAIL`. Set variable `PG_MAJOR=18`.
 3. Read the production Caddyfile and compare it with `infra/vps/Caddyfile`: it must contain exactly one
    `{$API_HOST} {`, `{$WEB_HOST} {` and `{$PORTAL_HOST} {` block. If not, fix this before anything else.
-3a. List every site file in `sites/` and decide each host that reaches a School Kit upstream (typically
-   `cbt.schoolkit.ng`, and any custom school domain proxying to the portal): either it is closed by the maintenance
-   rewrite or write `HOST accept-live REASON` in `deployments/caddy-route-decisions.conf`. Without it, a release that
-   needs maintenance is refused at preflight (that is the point).
+3a. List every site file in `sites/` and decide each host that reaches a School Kit front end (expected: the exam
+   app `cbt.*`, the marketing site, and any custom school domain proxying to the portal): either it is closed by the
+   maintenance rewrite or write `HOST accept-live REASON` in `deployments/caddy-route-decisions.conf`. A route to a
+   writer cannot be decided and must be fixed in the Caddyfile. Without the lines, a release that needs maintenance is
+   refused at preflight (that is the point). The read-only commands to gather this are in
+   `docs/reviews/release-activation-assessment-2026-11-28.md`.
 4. Run `release.yml` with action `plan`. This installs the tools on the server and prints the plan;
    it will say `NO_BASELINE`. Nothing else has changed.
 5. Build a manifest for **the commit that is running now** and adopt it:

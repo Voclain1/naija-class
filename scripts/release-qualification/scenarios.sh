@@ -658,14 +658,9 @@ s29() { # FINDING 1: opening ingress by hand cannot bypass the readiness gates
   printf 'MESSAGING_PAID_ENABLED=on\n' > "$W/gates.on"
   gate "a runtime gate that is not as required" "export RELEASE_GATES_FILE=$W/gates.on" "unset RELEASE_GATES_FILE" "gate MESSAGING_PAID_ENABLED is not"
   gate "an application that is down (web)" "docker stop \"\$(cid_of web)\" >/dev/null" "docker start \"\$(cid_all web)\" >/dev/null; sleep 3" "web is not running"
-  gate "the backup scheduler stopped (infrastructure)" "docker stop \"\$(cid_of ops-pinned)\" >/dev/null" "docker start \"\$(cid_all ops-pinned)\" >/dev/null; sleep 2" "backup scheduler"
   gate "a stale off-site backup" "docker exec \"\$(cid_of ops-pinned)\" sh -c 'rm -f /store/skq-bucket/dumps/daily/*; d=2026-11-20T010000Z; touch /store/skq-bucket/dumps/daily/school-kit-\$d.dump /store/skq-bucket/dumps/daily/school-kit-\$d.dump.sha256'" \
        "docker exec \"\$(cid_of ops-pinned)\" sh -c 'd=\$(date -u +%Y-%m-%dT%H%M%SZ); touch /store/skq-bucket/dumps/daily/school-kit-\$d.dump /store/skq-bucket/dumps/daily/school-kit-\$d.dump.sha256'" "off-site dump"
-  docker restart "$(cid_of redis)" >/dev/null; sleep 4
-  local out rc; out=$(R maintenance off 2>&1); rc=$?
-  check "protected infrastructure restarted while the window was open: refused (exit 3), still closed" eq "$rc:$(api_health)" "3:503"
-  check "  ...the reason names the protected infrastructure" contains "$out" "protected infrastructure changed"
-  R adopt --manifest "$W/m/r0.json" >/dev/null 2>&1   # the operator re-baselines the infrastructure they restarted
+  local out rc
   out=$(R maintenance off 2>&1); rc=$?
   check "with every gate passing, maintenance off opens ingress (exit 0)" eq "$rc:$(api_health)" "0:200"
   check "  ...journaled as completed, after the checks" bash -c "grep -q maintenance_off_requested $SK/deployments/history.jsonl && grep -q maintenance_off_completed $SK/deployments/history.jsonl"
@@ -683,6 +678,13 @@ s29() { # FINDING 1: opening ingress by hand cannot bypass the readiness gates
   check "maintenance off while a release is RUNNING is refused (exit 5)" eq "$rc" 5
   continue_run; wait; wait_run_done 120
   check "the release finishes through its own gates" eq "$(state phase):$(state accepted):$(api_health)" "COMPLETE:true:200"
+  # last, because these cannot be undone without a new baseline: infrastructure restarted while a window is open
+  R maintenance on >/dev/null 2>&1
+  gate "the backup scheduler stopped (infrastructure)" "docker stop \"\$(cid_of ops-pinned)\" >/dev/null" "docker start \"\$(cid_all ops-pinned)\" >/dev/null; sleep 2" "backup scheduler"
+  docker restart "$(cid_of redis)" >/dev/null; sleep 4
+  out=$(R maintenance off 2>&1); rc=$?
+  check "protected infrastructure restarted while the window was open: refused (exit 3), still closed" eq "$rc:$(api_health)" "3:503"
+  check "  ...the reason names the protected infrastructure" contains "$out" "protected infrastructure changed"
 }
 
 s30() { # FINDING 3: an interrupted write is repaired; an unrelated edit, a replaced file or a tampered record never is
@@ -876,6 +878,148 @@ s34() { # FINDING 6: every route is accounted for before maintenance; an unclass
   rm -f "$SK/sites/zz-unresolvable.caddy"
 }
 
+# =========================================================================================================================
+# Final review (2026-11-28): route resolution, mount identity in every state, honest adopt/NOOP records.
+# =========================================================================================================================
+accounting() { # -> exit status of route accounting, its output in $ACC_OUT
+  ACC_OUT=$(rel bash -c "cd $SK && . $TOOLS/lib.sh && . $TOOLS/acceptance.sh && check_route_accounting" 2>&1); return $?
+}
+caddy_reload() { (cd "$SK" && docker compose --env-file deploy.env -f docker-compose.yml -f backup-ops.override.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1); }
+
+s35() { # REVIEW 1: upstreams are resolved against what Docker runs; unknown and dynamic ones fail closed; a decision never covers a writer
+  stack_reset || return 1
+  local site="$SK/sites/zz-test-route.caddy" dec="$SK/deployments/caddy-route-decisions.conf" api_ip rc
+  accounting; check "the default fixture is accounted for" eq "$?" 0
+  # a name that exists only as an ALIAS on another network the portal is attached to
+  docker network create skq-alias-net >/dev/null; docker network connect --alias partner-portal skq-alias-net "$(cid_of portal)"
+  printf 'http://parents.example.test:8080 {\n\treverse_proxy partner-portal:3000\n}\n' > "$site"
+  accounting; rc=$?
+  check "(a) a route to an ALIAS of the portal is not mistaken for an unrelated site: rejected" eq "$rc" 1
+  check "(a) ...as a School Kit front end" contains "$ACC_OUT" "front end"
+  printf 'parents.example.test accept-live fictional: read-only parent pages during a window\n' > "$dec"
+  accounting; check "(a) a front end may be accepted by an operator decision" eq "$?" 0
+  # the API by container name, and by address: a decision can never cover a writer
+  api_ip=$(docker inspect -f '{{.NetworkSettings.Networks.skq_default.IPAddress}}' "$(cid_of api)")
+  for up in "skq-api-1:4000" "$api_ip:4000" "render-worker:4001" "redis:6379"; do
+    printf 'http://parents.example.test:8080 {\n\treverse_proxy %s\n}\n' "$up" > "$site"
+    accounting; rc=$?
+    check "(b) $up is a writer: rejected even with an accept-live decision" eq "$rc" 1
+    check "(b) ...and the output says a decision cannot cover it" contains "$ACC_OUT" "decision cannot cover"
+  done
+  # dynamic upstreams
+  printf 'http://parents.example.test:8080 {\n\treverse_proxy {\n\t\tdynamic a {\n\t\t\tname api\n\t\t\tport 4000\n\t\t}\n\t}\n}\n' > "$site"
+  accounting; rc=$?
+  check "(c) dynamic upstreams cannot be accounted for: rejected, decision or not" eq "$rc" 1
+  check "(c) ...the reason" contains "$ACC_OUT" "dynamic"
+  # unknown / external
+  printf 'http://parents.example.test:8080 {\n\treverse_proxy partner.example.invalid:443\n}\n' > "$site"
+  accounting; check "(d) an upstream nothing local answers to fails closed" eq "$?" 1
+  printf 'parents.example.test accept-external partner.example.invalid:443 fictional: a partner site\n' > "$dec"
+  accounting; check "(d) ...unless the operator names that exact upstream as external" eq "$?" 0
+  printf 'parents.example.test accept-external other.example.invalid:443 wrong upstream\n' > "$dec"
+  accounting; check "(d) a decision for a different upstream does not apply" eq "$?" 1
+  printf 'http://parents.example.test:8080 {\n\treverse_proxy 127.0.0.1:9999\n}\n' > "$site"; rm -f "$dec"
+  accounting; check "(d) a loopback port nobody publishes is unknown, not assumed safe" eq "$?" 1
+  # another project's container is unrelated
+  docker run -d --name skq-bg-app --label com.docker.compose.project=betgenius --entrypoint sleep postgres:18-alpine 3600 >/dev/null
+  docker network connect --alias bg-app skq_default skq-bg-app
+  printf 'http://parents.example.test:8080 {\n\treverse_proxy bg-app:9000\n}\n' > "$site"
+  accounting; check "(e) a container of another compose project is unrelated: accepted" eq "$?" 0
+  # the release itself refuses at preflight, before anything changes
+  printf 'http://parents.example.test:8080 {\n\treverse_proxy partner-portal:3000\n}\n' > "$site"; app_ids > "$W/ids"
+  approve data >/dev/null; R apply "$W/m/data.json" >/dev/null 2>&1
+  check "(f) a data release over an undecided alias route is ABORTED before anything changes" eq "$(state phase)" ABORTED
+  check "(f) ...containers untouched" untouched "$W/ids"
+  check "(f) ...edge open" eq "$(api_health)" 200
+  rm -f "$site"; docker rm -f skq-bg-app >/dev/null 2>&1; docker network disconnect skq-alias-net "$(cid_of portal)" >/dev/null 2>&1; docker network rm skq-alias-net >/dev/null 2>&1
+}
+
+s36() { # REVIEW 2: the Caddy mount is verified in every state; an unverifiable mount blocks every mutation
+  stack_reset || return 1
+  local m out rc orig; m="$SK/deployments/releases/$(current)/manifest.json"; orig=$(sha256sum "$SK/Caddyfile" | cut -d' ' -f1)
+  out=$(ACC "$m" edge 2>&1); rc=$?
+  check "(a) healthy: the mounts verify (source, device, inode, content)" eq "$rc" 0
+  check "(a) ...acceptance says so" contains "$out" "Caddy's bind mounts are the host's files"
+  # (b) the host file is REPLACED (same bytes, new inode): the container still reads the old file
+  cp "$SK/Caddyfile" "$W/cf"; rm -f "$SK/Caddyfile"; cp "$W/cf" "$SK/Caddyfile"
+  out=$(ACC "$m" edge 2>&1); rc=$?
+  check "(b) original state, same content, new inode: edge acceptance FAILS" neq "$rc" 0
+  check "(b) ...naming the device:inode mismatch" contains "$out" "bind mounts could not be verified"
+  approve data >/dev/null
+  out=$(R maintenance on 2>&1); rc=$?
+  check "(b) maintenance on is refused: nothing is mutated" neq "$rc" 0
+  check "(b) ...the reason is the mount" contains "$out" "cannot be verified"
+  check "(b) ...no recovery record, no saved copies, the edge still serves" bash -c "[ ! -e $SK/deployments/caddy.record.json ] && [ '$(api_health)' = 200 ]"
+  R apply "$W/m/data.json" >/dev/null 2>&1
+  check "(b) a release that needs maintenance cannot begin it (ABORTED or rolled back, edge never closed)" bash -c "[ '$(state phase)' != COMPLETE ]"
+  check "(b) the monitor flags it" bash -c "! rel bash $TOOLS/monitor.sh >/dev/null 2>&1"
+  dc up -d --force-recreate --no-deps caddy >/dev/null 2>&1; sleep 4
+  out=$(ACC "$m" edge 2>&1); check "(b) after the container is recreated on the new file the mounts verify again" eq "$?" 0
+  # (c) a window is open (maintenance state), then the file is replaced: resume must not write through a stale mount
+  stack_reset || return 1; approve data >/dev/null; orig=$(sha256sum "$SK/Caddyfile" | cut -d' ' -f1)
+  RELEASE_FAULTS=kill_after_QUIESCED R apply "$W/m/data.json" >/dev/null 2>&1
+  check "(c) a window is open" eq "$(state phase):$(api_health)" "QUIESCED:503"
+  cp "$SK/Caddyfile" "$W/cf"; rm -f "$SK/Caddyfile"; cp "$W/cf" "$SK/Caddyfile"
+  R resume >/dev/null 2>&1; rc=$?
+  check "(c) resume cannot finish the window through an unverifiable mount (it is not COMPLETE)" bash -c "[ '$(state phase)' != COMPLETE ]"
+  check "(c) ...and the file on the host is byte-identical to what the operator left" eq "$(cmp -s "$W/cf" "$SK/Caddyfile" && echo same)" same
+  check "(c) ...ingress was not reopened through a mount that cannot be verified (503)" eq "$(api_health)" 503
+  R maintenance off >/dev/null 2>&1; check "(c) maintenance off cannot restore through it" neq "$?" 0
+  check "(c) ...ingress is still closed, not half-restored" eq "$(api_health)" 503
+  dc up -d --force-recreate --no-deps caddy >/dev/null 2>&1; sleep 4
+  case $(state phase) in ROLLBACK_FAILED|ROLLING_BACK) R rollback >/dev/null 2>&1 ;; *) R resume >/dev/null 2>&1 ;; esac
+  check "(c) once Caddy reads the host file again the system finishes safely: a terminal state and the edge open" bash -c "case '$(state phase)' in COMPLETE|ROLLED_BACK) [ '$(api_health)' = 200 ] ;; *) false ;; esac"
+  check "(c) ...the Caddyfile is the original again, byte for byte" eq "$(sha256sum "$SK/Caddyfile" | cut -d' ' -f1)" "$orig"
+  # (d) Caddy not running, or its mount unverifiable (injected): every mutation is blocked
+  stack_reset || return 1
+  out=$(RELEASE_FAULTS=caddy_mount_unverifiable R maintenance on 2>&1); rc=$?
+  check "(d) an unverifiable mount blocks maintenance on" eq "$rc:$(api_health)" "1:200"
+  check "(d) ...and says why" contains "$out" "cannot be verified"
+  docker stop "$(cid_of caddy)" >/dev/null
+  out=$(R maintenance on 2>&1); rc=$?
+  check "(d) Caddy not running: maintenance on is refused" neq "$rc" 0
+  check "(d) ...the edge is not closed through a Caddy that cannot be verified" contains "$out" "cannot be closed safely"
+  docker start "$(cid_all caddy)" >/dev/null; sleep 3
+}
+
+s37() { # REVIEW 3: adopt and NOOP records say what was really checked; readiness first; the retained manifest must exist and match
+  stack_reset || return 1
+  local d="$SK/deployments" r0 rec; r0=$(rid r0); rec="$d/acceptance/$r0.json"
+  check "(a) adopt recorded the checks it actually ran" bash -c "grep -q '\"scope\":\"internal+edge\"' $rec && grep -q integrity $rec && grep -q caddy-routing $rec && grep -q backups $rec"
+  check "(a) ...the baseline for the money counters was saved at adoption" test -s "$d/baseline/$r0.env"
+  check "(a) ...the retained manifest exists and matches" eq "$(sha256sum "$d/releases/$r0/manifest.json" | cut -d' ' -f1)" "$(msha r0)"
+  # (b) adopt of a system that is not fully ready records nothing
+  python3 "$TOOLS/release_tool.py" state set --file "$d/state.json" phase=ABORTED accepted=false >/dev/null; rm -f "$rec"
+  psql_q -c "INSERT INTO payments (id,school_id,invoice_id,amount,status,paystack_reference,allocated_kobo) VALUES ('dup1','school-a','inv1',1000,'SUCCESS','ref-001',1000)" >/dev/null
+  local out rc; out=$(R adopt --manifest "$W/m/r0.json" 2>&1); rc=$?
+  check "(b) a duplicate Paystack reference: adopt is refused (exit 1)" eq "$rc" 1
+  check "(b) ...it passed the early identity checks and failed full readiness" contains "$out" "not fully ready"
+  check "(b) ...no acceptance record was written" test ! -e "$rec"
+  psql_q -c "DELETE FROM payments WHERE id = 'dup1'" >/dev/null
+  R adopt --manifest "$W/m/r0.json" >/dev/null 2>&1; check "(b) once ready, adopt succeeds" eq "$?" 0
+  check "(b) ...and the record lists the checks" bash -c "grep -q '\"scope\":\"internal+edge\"' $rec && grep -q workers $rec"
+  # (c) NOOP: nothing to deploy, but acceptance is only recorded after full readiness
+  local before; before=$(sha256sum "$rec" | cut -d' ' -f1)
+  psql_q -c "INSERT INTO payments (id,school_id,invoice_id,amount,status,paystack_reference,allocated_kobo) VALUES ('dup2','school-a','inv1',1000,'SUCCESS','ref-001',1000)" >/dev/null
+  R apply "$W/m/r0.json" >/dev/null 2>&1; rc=$?
+  check "(c) a NOOP over an unready system is refused (exit 1) and recorded nothing new" eq "$rc:$(sha256sum "$rec" | cut -d' ' -f1)" "1:$before"
+  check "(c) ...the state says readiness failed" eq "$(state phase):$(state error)" "ABORTED:readiness"
+  psql_q -c "DELETE FROM payments WHERE id = 'dup2'" >/dev/null
+  R apply "$W/m/r0.json" >/dev/null 2>&1; check "(c) once ready the NOOP completes with a valid record" eq "$?:$(R status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["acceptance"]["valid"])')" "0:True"
+  check "(c) ...which lists the checks it ran" bash -c "grep -q edge-routing $rec && grep -q integrity $rec"
+  # (d) the retained manifest must exist and match
+  rm -f "$d/releases/$r0/manifest.json"
+  check "(d) a missing retained manifest makes the record invalid" contains "$(R status)" "retained for this release is missing"
+  R apply "$W/m/app.json" >/dev/null 2>&1; check "(d) ...and blocks a new release (exit 3)" eq "$?" 3
+  R resume >/dev/null 2>&1; check "(d) resume re-runs acceptance and restores it" eq "$(state phase):$(R status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["acceptance"]["valid"])')" "COMPLETE:True"
+  # (e) a record that claims less than internal+edge
+  python3 - "$rec" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1])); r["scope"] = "internal"; json.dump(r, open(sys.argv[1], "w"))
+PY
+  check "(e) an internal-only record does not complete a release" contains "$(R status --json)" "not internal+edge"
+}
+
 run_scenarios() {
   scenario s01 "application-only release: scoped, maintenance-free, no protected restarts" s01
   scenario s02 "additive schema release: approval gate, no maintenance, checksum recorded" s02
@@ -910,5 +1054,8 @@ run_scenarios() {
   scenario s32 "FINDING 4 COMPLETE needs a durable record matching release id and manifest checksum: adopt, NOOP, resume, status, polling" s32
   scenario s33 "FINDING 5 unreadable Caddy admin configuration fails release acceptance closed; monitoring reports it as degraded" s33
   scenario s34 "FINDING 6 route accounting before maintenance: unclassified routes that reach School Kit are rejected" s34
+  scenario s35 "REVIEW 1 route accounting resolves services, aliases and addresses; unknown and dynamic upstreams fail closed; a decision never covers a writer" s35
+  scenario s36 "REVIEW 2 Caddy bind-mount source, device, inode and content verified in every state; an unverifiable mount blocks mutation" s36
+  scenario s37 "REVIEW 3 adopt and NOOP records reflect the checks performed; retained manifest must exist and match" s37
   scenario s23 "tool installer: verified, atomic, never under a running release" s23
 }

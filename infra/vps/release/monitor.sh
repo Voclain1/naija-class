@@ -48,6 +48,7 @@ esac
 # Monitoring only: an unreadable Caddy admin endpoint is reported as DEGRADED verification, separately from a failure
 # (release acceptance, by contrast, fails closed).
 ACCEPT_ADMIN_DEGRADED_OK=1 check_caddy_routing_live_only || CHECK_FAILED=1
+caddy_mount_ok || CHECK_FAILED=1
 check_images || CHECK_FAILED=1
 check_backups || CHECK_FAILED=1
 [ "$(sql -c "SELECT coalesce(last_failed_time > last_archived_time, false) FROM pg_stat_archiver")" = f ] && ok "the WAL archiver is not failing" || bad "the WAL archiver is failing"

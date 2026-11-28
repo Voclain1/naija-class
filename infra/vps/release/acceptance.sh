@@ -196,6 +196,7 @@ check_edge() { # mode
   local fail=0 h code
   if maintenance_active; then say "$1" bad "the edge is still in maintenance"; return 1; fi
   if caddy_exec caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then say "$1" ok "the live Caddy configuration validates"; else say "$1" bad "the live Caddy configuration does not validate"; fail=1; fi
+  if caddy_mount_ok; then say "$1" ok "Caddy's bind mounts are the host's files (source, device, inode, content)"; else say "$1" bad "Caddy's bind mounts could not be verified against the host's files"; fail=1; fi
   for h in API WEB PORTAL; do
     [ "$(grep -Fxc "{\$${h}_HOST} {" Caddyfile)" = 1 ] || { say "$1" bad "Caddyfile needs exactly one $h host block"; fail=1; }
   done
@@ -261,16 +262,22 @@ check_caddy_untouched() {
 check_route_accounting() {
   local t rc=0 rep; t=$(mktemp)
   caddy_adapt > "$t" 2>/dev/null || { rm -f "$t"; bad "route accounting: Caddy's configuration could not be adapted, so its routes cannot be accounted for"; return 1; }
-  rep=$(TOOL caddy-route-audit "$t" --env-file deploy.env --sites-dir sites --decisions "$D/caddy-route-decisions.conf") || rc=$?
-  rm -f "$t"
+  # Upstreams are resolved against what Docker actually runs (names, compose services, aliases, addresses, published ports).
+  local inv proj; inv=$(mktemp); proj=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$(cid_any postgres)" 2>/dev/null || true)
+  if [ -z "$proj" ] || ! { docker ps -aq | xargs -r docker inspect > "$inv" 2>/dev/null; } || [ ! -s "$inv" ]; then
+    rm -f "$t" "$inv"; bad "route accounting: Docker's containers could not be inspected, so upstreams cannot be resolved"; return 1
+  fi
+  rep=$(TOOL caddy-route-audit "$t" --env-file deploy.env --sites-dir sites --decisions "$D/caddy-route-decisions.conf" --containers "$inv" --project "$proj") || rc=$?
+  rm -f "$t" "$inv"
   if [ "$rc" = 0 ]; then
-    ok "route accounting: $(python3 -c 'import json,sys; d=json.load(sys.stdin); print("%d closed by maintenance, %d unrelated, %d operator-accepted" % (len(d["maintained"]), len(d["unrelated"]), len(d["accepted_live"])))' <<<"$rep")"
+    ok "route accounting: $(python3 -c 'import json,sys; d=json.load(sys.stdin); print("%d closed by maintenance, %d unrelated, %d operator-accepted (front ends), %d accepted external" % (len(d["maintained"]), len(d["unrelated"]), len(d["accepted_live"]), len(d["accepted_external"])))' <<<"$rep")"
     return 0
   fi
-  bad "route accounting: refusing to enter maintenance. $(python3 -c 'import json,sys; d=json.load(sys.stdin); print("unclassified (reach a School Kit upstream, not closed, not accepted): %s; site hosts missing from the adapted configuration: %s; unresolvable site addresses: %s" % (d["unclassified"], d["missing"], d["unresolved"]))' <<<"$rep" 2>/dev/null || echo "see the report")"
+  bad "route accounting: refusing to enter maintenance. $(python3 -c 'import json,sys; d=json.load(sys.stdin); print("unclassified: %s; decisions that cannot apply: %s; site hosts missing from the adapted configuration: %s; unresolvable site addresses: %s" % (d["unclassified"], d["invalid_decisions"], d["missing"], d["unresolved"]))' <<<"$rep" 2>/dev/null || echo "see the report")"
   return 1
 }
 
+ACCEPT_SCOPES_PASSED=""; ACCEPT_CHECKS_PASSED=""
 run_acceptance() { # manifest scope
   MANIFEST=$1; local scope=$2
   PHASE=$scope; CHECK_FAILED=0
@@ -289,6 +296,13 @@ run_acceptance() { # manifest scope
     retry_transient "edge routing" check_edge || CHECK_FAILED=1
     check_caddy_untouched || CHECK_FAILED=1
     check_caddy_routing || CHECK_FAILED=1
+  fi
+  if [ "$CHECK_FAILED" = 0 ]; then
+    case $scope in
+      internal) ACCEPT_SCOPES_PASSED="$ACCEPT_SCOPES_PASSED internal"; ACCEPT_CHECKS_PASSED="$ACCEPT_CHECKS_PASSED images protected migrations integrity backups gates health workers" ;;
+      edge) ACCEPT_SCOPES_PASSED="$ACCEPT_SCOPES_PASSED edge"; ACCEPT_CHECKS_PASSED="$ACCEPT_CHECKS_PASSED edge-routing caddy-mounts caddy-untouched caddy-routing" ;;
+      all) ACCEPT_SCOPES_PASSED="$ACCEPT_SCOPES_PASSED internal edge"; ACCEPT_CHECKS_PASSED="$ACCEPT_CHECKS_PASSED images protected migrations integrity backups gates health workers edge-routing caddy-mounts caddy-untouched caddy-routing" ;;
+    esac
   fi
   if [ "$CHECK_FAILED" = 0 ]; then ok "acceptance ($scope) passed${DEGRADED_VERIFICATION:+ (DEGRADED verification: $DEGRADED_VERIFICATION)}"; else bad "acceptance ($scope) FAILED"; fi
   return "$CHECK_FAILED"

@@ -585,12 +585,18 @@ class CaddyRecoveryIntent(unittest.TestCase):
 
 
 class AcceptanceRecord(unittest.TestCase):
-    """Finding 4: COMPLETE needs a durable record naming THIS release id and manifest checksum."""
-    RID, SHA = "20261127T120000Z-aaaaaaaaaaaa", "a" * 64
+    """Finding 4 and review 3: COMPLETE needs a durable record that names THIS release id and manifest checksum, says what was
+    really checked, and a retained manifest that exists and matches."""
+    RID = "20261127T120000Z-aaaaaaaaaaaa"
+    MANIFEST = b'{"release_id": "x"}\n'
 
     def setUp(self):
+        import hashlib
+        self.SHA = hashlib.sha256(self.MANIFEST).hexdigest()
         self.tmp = tempfile.TemporaryDirectory(); self.d = self.tmp.name
         os.makedirs(os.path.join(self.d, "acceptance")); os.makedirs(os.path.join(self.d, "releases", self.RID))
+        with open(os.path.join(self.d, "releases", self.RID, "manifest.json"), "wb") as fh:
+            fh.write(self.MANIFEST)
         self.write_state(); self.write_record()
 
     def tearDown(self):
@@ -602,7 +608,8 @@ class AcceptanceRecord(unittest.TestCase):
             json.dump(st, fh)
 
     def write_record(self, **over):
-        rec = {"release_id": self.RID, "manifest_sha256": self.SHA, "accepted_at": "2026-11-27T12:00:00Z"}; rec.update(over)
+        rec = {"release_id": self.RID, "manifest_sha256": self.SHA, "accepted_at": "2026-11-27T12:00:00Z", "scope": "internal+edge",
+               "checks": ["images", "migrations", "edge-routing"]}; rec.update(over)
         with open(os.path.join(self.d, "acceptance", f"{self.RID}.json"), "w") as fh:
             json.dump(rec, fh)
 
@@ -628,6 +635,22 @@ class AcceptanceRecord(unittest.TestCase):
         ok, why = t.acceptance_check(self.d)
         self.assertFalse(ok); self.assertIn("manifest kept", why)
 
+    def test_a_missing_retained_manifest_is_refused(self):
+        os.unlink(os.path.join(self.d, "releases", self.RID, "manifest.json"))
+        ok, why = t.acceptance_check(self.d)
+        self.assertFalse(ok); self.assertIn("missing", why)
+
+    def test_a_record_that_covers_less_than_internal_and_edge_is_refused(self):
+        for scope in ("internal", "edge", "none", None):
+            self.write_record(scope=scope)
+            ok, why = t.acceptance_check(self.d)
+            self.assertFalse(ok, scope); self.assertIn("not internal+edge", why)
+
+    def test_a_record_that_lists_no_checks_is_refused(self):
+        self.write_record(checks=[])
+        ok, why = t.acceptance_check(self.d)
+        self.assertFalse(ok); self.assertIn("no checks", why)
+
     def test_state_that_does_not_say_accepted_is_refused(self):
         self.write_state(accepted=False)
         self.assertFalse(t.acceptance_check(self.d)[0])
@@ -642,46 +665,113 @@ class AcceptanceRecord(unittest.TestCase):
         self.assertFalse(t.acceptance_check(self.d)[0])
 
 
+def container(name, service="", project="skq", aliases=(), ips=(), ports=(), hostnet=False):
+    labels = {"com.docker.compose.project": project, "com.docker.compose.service": service} if service else {}
+    return {"Name": "/" + name, "Config": {"Labels": labels, "Hostname": name[:12]},
+            "NetworkSettings": {"Networks": {"skq_default": {"Aliases": list(aliases), "IPAddress": (ips or ("",))[0]}},
+                                "Ports": {f"{p}/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(p)}] for p in ports}},
+            "HostConfig": {"NetworkMode": "host" if hostnet else "default"}}
+
+
+FLEET = [
+    container("skq-api-1", "api", aliases=["api", "api-alias"], ips=["172.20.0.5"], ports=[4000]),
+    container("skq-portal-1", "portal", aliases=["portal", "custom-portal"], ips=["172.20.0.6"], ports=[3002]),
+    container("skq-web-1", "web", aliases=["web"], ips=["172.20.0.7"], ports=[3001]),
+    container("skq-render-worker-1", "render-worker", aliases=["render-worker"], ips=["172.20.0.8"]),
+    container("skq-redis-1", "redis", aliases=["redis"], ips=["172.20.0.9"]),
+    container("skq-cbt-1", "cbt", aliases=["cbt"], ips=["172.20.0.11"], ports=[3003]),
+    container("skq-landing-1", "landing", aliases=["landing"], ips=["172.20.0.10"], ports=[3004]),
+    container("betgenius-app", "app", project="betgenius", aliases=["bg-app"], ips=["172.21.0.2"], ports=[9100]),
+]
+
+
 class RouteAccounting(unittest.TestCase):
-    """Finding 6: every route is accounted for before maintenance; an unclassified route that reaches School Kit is rejected."""
+    """Finding 6 and review 1: every route is accounted for before maintenance. Upstreams are RESOLVED (names, services,
+    aliases, addresses, published ports); unknown and dynamic ones fail closed; a decision never covers a writer."""
     def cfg(self, *routes):
         return {"apps": {"http": {"servers": {"srv0": {"routes": list(routes)}}}}}
 
     @staticmethod
-    def route(host, dial=None):
-        h = {"handler": "reverse_proxy", "upstreams": [{"dial": dial}]} if dial else {"handler": "static_response", "body": "x"}
+    def route(host, dial=None, dynamic=False):
+        h = {"handler": "reverse_proxy"}
+        if dial:
+            h["upstreams"] = [{"dial": dial}]
+        if dynamic:
+            h["dynamic_upstreams"] = {"source": "a", "name": "api", "port": "4000"}
+        if not dial and not dynamic:
+            h = {"handler": "static_response", "body": "x"}
         return {"match": [{"host": [host]}] if host else [], "handle": [{"handler": "subroute", "routes": [{"handle": [h]}]}]}
 
     MANAGED = {"api.sk.test", "app.sk.test", "portal.sk.test", "*.schools.sk.test"}
+    INV = t.docker_inventory(FLEET, "skq")
 
-    def audit(self, cfg, accepted=None, expected=(), unresolved=()):
-        return t.caddy_route_audit(cfg, set(self.MANAGED), accepted or {}, list(expected), list(unresolved))
+    def audit(self, cfg, decisions=None, expected=(), unresolved=()):
+        return t.caddy_route_audit(cfg, set(self.MANAGED), decisions or {}, list(expected), list(unresolved), self.INV)
 
     def test_managed_hosts_are_closed_by_the_rewrite(self):
         r = self.audit(self.cfg(self.route("api.sk.test", "api:4000"), self.route("*.schools.sk.test", "portal:3000")))
         self.assertTrue(r["ok"]); self.assertEqual(len(r["maintained"]), 2)
 
     def test_a_site_that_reaches_nothing_of_school_kit_is_unrelated(self):
-        r = self.audit(self.cfg(self.route("betgenius.test"), self.route("other.test", "betgenius-app:9000")))
-        self.assertTrue(r["ok"]); self.assertEqual(len(r["unrelated"]), 2)
+        r = self.audit(self.cfg(self.route("betgenius.test"), self.route("other.test", "bg-app:9000"), self.route("o2.test", "172.21.0.2:80")))
+        self.assertTrue(r["ok"]); self.assertEqual(len(r["unrelated"]), 3)
 
-    def test_a_custom_school_domain_proxying_to_the_portal_is_rejected_until_decided(self):
-        cfg = self.cfg(self.route("api.sk.test", "api:4000"), self.route("school.example.ng", "portal:3000"))
+    def test_a_compose_service_name_an_alias_and_a_container_name_all_resolve(self):
+        for dial in ("api:4000", "api-alias:4000", "skq-api-1:4000", "172.20.0.5:4000", "redis:6379", "render-worker:4001"):
+            r = self.audit(self.cfg(self.route("x.example", dial)))
+            self.assertFalse(r["ok"], dial); self.assertIn("a School Kit service that a window stops", r["unclassified"][0]["why"], dial)
+
+    def test_an_alias_of_a_front_end_is_a_front_end_not_unrelated(self):
+        cfg = self.cfg(self.route("school.example.ng", "custom-portal:3000"))
         r = self.audit(cfg)
-        self.assertFalse(r["ok"]); self.assertEqual(r["unclassified"][0]["hosts"], "school.example.ng")
-        self.assertTrue(self.audit(cfg, accepted={"school.example.ng": "decided"})["ok"])
+        self.assertFalse(r["ok"]); self.assertIn("front end", r["unclassified"][0]["why"])
+        self.assertTrue(self.audit(cfg, {"school.example.ng": [("accept-live", "decided")]})["ok"])
 
-    def test_loopback_upstreams_on_school_kit_ports_count_as_school_kit(self):
-        for dial in ("127.0.0.1:4000", "localhost:3002", "api:4000"):
-            self.assertFalse(self.audit(self.cfg(self.route("x.example", dial)))["ok"], dial)
-        self.assertTrue(self.audit(self.cfg(self.route("x.example", "127.0.0.1:9999")))["ok"])
+    def test_the_real_production_site_files_need_exactly_one_decision_each(self):
+        """infra/vps/deploy.sh and deploy-landing.sh write these; neither is closed by the rewrite, both reach front ends only."""
+        landing = self.cfg(self.route("schoolkit.ng", "landing:3000"), self.route("www.schoolkit.ng"))
+        cbt = self.cfg(self.route("cbt.schoolkit.ng", "cbt:3000"))
+        self.assertFalse(self.audit(landing)["ok"]); self.assertFalse(self.audit(cbt)["ok"])
+        self.assertTrue(self.audit(landing, {"schoolkit.ng": [("accept-live", "marketing site")]})["ok"])
+        self.assertTrue(self.audit(cbt, {"cbt.schoolkit.ng": [("accept-live", "exam app is offline-first")]})["ok"])
+
+    def test_loopback_resolves_through_published_ports(self):
+        self.assertFalse(self.audit(self.cfg(self.route("x.example", "127.0.0.1:4000")))["ok"])      # the API's published port
+        self.assertTrue(self.audit(self.cfg(self.route("x.example", "localhost:9100")))["ok"])       # another project's port
+        r = self.audit(self.cfg(self.route("x.example", "127.0.0.1:9999")))                          # nobody publishes it
+        self.assertFalse(r["ok"]); self.assertIn("nothing local answers", r["unclassified"][0]["upstreams"][0])
+
+    def test_a_decision_never_covers_a_writer(self):
+        cfg = self.cfg(self.route("school.example.ng", "api-alias:4000"))
+        for dec in ([("accept-live", "please")], [("accept-external", "api-alias:4000", "please")]):
+            r = self.audit(cfg, {"school.example.ng": dec})
+            self.assertFalse(r["ok"]); self.assertTrue(r["invalid_decisions"], dec)
+
+    def test_unknown_and_dynamic_upstreams_fail_closed(self):
+        for cfg in (self.cfg(self.route("x.example", "mystery.internal:80")), self.cfg(self.route("x.example", "{http.request.host}:80")),
+                    self.cfg(self.route("x.example", "unix//run/app.sock")), self.cfg(self.route("x.example", dynamic=True))):
+            self.assertFalse(self.audit(cfg)["ok"])
+
+    def test_dynamic_upstreams_cannot_be_decided(self):
+        r = self.audit(self.cfg(self.route("x.example", dynamic=True)), {"x.example": [("accept-live", "no"), ("accept-external", "x", "no")]})
+        self.assertFalse(r["ok"])
+
+    def test_an_external_upstream_needs_the_exact_decision_and_must_not_be_local(self):
+        cfg = self.cfg(self.route("x.example", "partner.example.com:443"))
+        self.assertFalse(self.audit(cfg)["ok"])
+        self.assertFalse(self.audit(cfg, {"x.example": [("accept-live", "wrong kind")]})["ok"])
+        self.assertFalse(self.audit(cfg, {"x.example": [("accept-external", "other.example.com:443", "wrong dial")]})["ok"])
+        r = self.audit(cfg, {"x.example": [("accept-external", "partner.example.com:443", "a partner's site")]})
+        self.assertTrue(r["ok"]); self.assertEqual(r["accepted_external"], ["x.example"])
+        local = self.cfg(self.route("y.example", "10.0.0.9:80"))        # a private address nothing in Docker answers to
+        self.assertFalse(self.audit(local, {"y.example": [("accept-external", "10.0.0.9:80", "x")]})["ok"])
 
     def test_a_route_with_no_host_that_reaches_school_kit_is_rejected(self):
         self.assertFalse(self.audit(self.cfg(self.route(None, "web:3000")))["ok"])
 
     def test_nested_upstreams_are_found(self):
         r = {"match": [{"host": ["deep.example"]}], "handle": [{"handler": "subroute", "routes": [{"handle": [{"handler": "subroute", "routes": [
-            {"handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": "cbt:3003"}]}]}]}]}]}]}
+            {"handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": "redis:6379"}]}]}]}]}]}]}
         self.assertFalse(self.audit(self.cfg(r))["ok"])
 
     def test_a_site_file_host_missing_from_the_adapted_config_is_reported(self):
@@ -690,6 +780,10 @@ class RouteAccounting(unittest.TestCase):
 
     def test_an_unresolvable_site_address_fails_closed(self):
         self.assertFalse(self.audit(self.cfg(), unresolved=["cbt.caddy: {$CBT_HOST}"])["ok"])
+
+    def test_a_container_on_the_host_network_is_unknown_not_assumed_safe(self):
+        inv = t.docker_inventory([container("weird", "api", hostnet=True)], "skq")
+        self.assertEqual(t.resolve_dial("127.0.0.1:4000", inv)[0], "unknown")
 
     def test_site_file_hosts_resolve_placeholders_and_ports(self):
         text = "{$CBT_HOST} {\n\treverse_proxy cbt:3000\n}\nhttp://custom.school.test:8080 {\n\trespond ok\n}\n(snippet) {\n}\nimport x\n"
@@ -706,15 +800,96 @@ class RouteAccounting(unittest.TestCase):
             with open(os.path.join(d, "sites", "school-addresses.caddy"), "w") as fh:
                 fh.write("*.schools.sk.test {\n\trespond ok\n}\n")
             with open(os.path.join(d, "sites", "zz-custom.caddy"), "w") as fh:
-                fh.write("school.example.ng {\n\treverse_proxy portal:3000\n}\n")
+                fh.write("school.example.ng {\n\treverse_proxy custom-portal:3000\n}\n")
             with open(os.path.join(d, "adapted.json"), "w") as fh:
-                json.dump(self.cfg(self.route("api.sk.test", "api:4000"), self.route("*.schools.sk.test"), self.route("school.example.ng", "portal:3000")), fh)
+                json.dump(self.cfg(self.route("api.sk.test", "api:4000"), self.route("*.schools.sk.test"), self.route("school.example.ng", "custom-portal:3000")), fh)
+            with open(os.path.join(d, "inv.json"), "w") as fh:
+                json.dump(FLEET, fh)
             args = ["caddy-route-audit", os.path.join(d, "adapted.json"), "--env-file", os.path.join(d, "deploy.env"), "--sites-dir", os.path.join(d, "sites"),
-                    "--decisions", os.path.join(d, "decisions.conf")]
+                    "--decisions", os.path.join(d, "decisions.conf"), "--containers", os.path.join(d, "inv.json"), "--project", "skq"]
             self.assertEqual(t.main(args), 3)
             with open(os.path.join(d, "decisions.conf"), "w") as fh:
                 fh.write("# operator decisions\nschool.example.ng accept-live parents reach the portal read-only during a window\n")
             self.assertEqual(t.main(args), 0)
+
+
+class CaddyMountVerification(unittest.TestCase):
+    """Review 2: the container must read exactly the host's files, in every state of them; anything unverifiable blocks."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.d = self.tmp.name
+        os.makedirs(os.path.join(self.d, "sites"))
+        self.cf = os.path.join(self.d, "Caddyfile")
+        with open(self.cf, "w") as fh:
+            fh.write("{$API_HOST} {\n}\n")
+        with open(os.path.join(self.d, "sites", "a.caddy"), "w") as fh:
+            fh.write("a.test {\n}\n")
+        self.cwd = os.getcwd(); os.chdir(self.d)
+
+    def tearDown(self):
+        os.chdir(self.cwd); self.tmp.cleanup()
+
+    def facts(self, **over):
+        import hashlib
+        st = os.stat("Caddyfile"); real = os.path.realpath("Caddyfile"); sites = os.path.realpath("sites")
+        sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()  # noqa: E731
+        f = {"mounts": [{"Type": "bind", "Source": real, "Destination": "/etc/caddy/Caddyfile"}, {"Type": "bind", "Source": sites, "Destination": "/etc/caddy/sites"}],
+             "host": {"caddyfile_path": real, "caddyfile": {"dev": str(st.st_dev), "ino": str(st.st_ino), "sha": sha("Caddyfile")}, "sites_dir": sites,
+                      "sites": {"a.caddy": sha("sites/a.caddy")}},
+             "container": {"caddyfile": {"dev": str(st.st_dev), "ino": str(st.st_ino), "sha": sha("Caddyfile")}, "sites": {"a.caddy": sha("sites/a.caddy")}},
+             "errors": []}
+        for k, v in over.items():
+            f[k] = v
+        return f
+
+    def test_a_consistent_mount_is_verified_in_every_content_state(self):
+        self.assertEqual(t.caddy_mount_verify(self.facts()), [])
+
+    def test_an_inaccessible_container_blocks(self):
+        self.assertTrue(t.caddy_mount_verify(self.facts(container=None)))
+        self.assertTrue(t.caddy_mount_verify(self.facts(container={"caddyfile": None, "sites": None})))
+
+    def test_a_missing_or_foreign_mount_source_blocks(self):
+        f = self.facts(); f["mounts"] = []
+        self.assertTrue(any("not a bind mount" in r for r in t.caddy_mount_verify(f)))
+        f = self.facts(); f["mounts"][0]["Source"] = "/somewhere/else/Caddyfile"
+        self.assertTrue(any("source" in r for r in t.caddy_mount_verify(f)))
+        f = self.facts(); f["mounts"][0]["Type"] = "volume"
+        self.assertTrue(t.caddy_mount_verify(f))
+
+    def test_a_directory_mount_of_the_right_source_is_accepted(self):
+        f = self.facts(); f["mounts"] = [{"Type": "bind", "Source": self.d, "Destination": "/etc/caddy"}]
+        self.assertEqual(t.caddy_mount_verify(f), [])
+
+    def test_a_different_inode_or_device_blocks_even_with_identical_content(self):
+        f = self.facts(); f["container"]["caddyfile"]["ino"] = "999999"
+        self.assertTrue(any("device:inode" in r for r in t.caddy_mount_verify(f)))
+        f = self.facts(); f["container"]["caddyfile"]["dev"] = "1"
+        self.assertTrue(any("device:inode" in r for r in t.caddy_mount_verify(f)))
+
+    def test_different_content_blocks(self):
+        f = self.facts(); f["container"]["caddyfile"]["sha"] = "0" * 64
+        self.assertTrue(any("content" in r for r in t.caddy_mount_verify(f)))
+
+    def test_site_files_are_compared_by_name_and_content(self):
+        f = self.facts(); f["container"]["sites"] = {}
+        self.assertTrue(any("not visible to Caddy" in r for r in t.caddy_mount_verify(f)))
+        f = self.facts(); f["container"]["sites"]["extra.caddy"] = "1" * 64
+        self.assertTrue(any("not on the host" in r for r in t.caddy_mount_verify(f)))
+        f = self.facts(); f["container"]["sites"]["a.caddy"] = "2" * 64
+        self.assertTrue(any("differs" in r for r in t.caddy_mount_verify(f)))
+        f = self.facts(); f["container"]["sites"] = None
+        self.assertTrue(any("could not be read" in r for r in t.caddy_mount_verify(f)))
+
+    def test_cli_facts_from_captured_text(self):
+        import hashlib
+        st = os.stat("Caddyfile"); sha = hashlib.sha256(open("Caddyfile", "rb").read()).hexdigest(); ssha = hashlib.sha256(open("sites/a.caddy", "rb").read()).hexdigest()
+        real, sites = os.path.realpath("Caddyfile"), os.path.realpath("sites")
+        json.dump([{"Type": "bind", "Source": real, "Destination": "/etc/caddy/Caddyfile"}, {"Type": "bind", "Source": sites, "Destination": "/etc/caddy/sites"}], open("m.json", "w"))
+        open("cstat", "w").write(f"{st.st_dev} {st.st_ino}\n"); open("csha", "w").write(f"{sha}  /etc/caddy/Caddyfile\n"); open("csites", "w").write(f"{ssha}  /etc/caddy/sites/a.caddy\n")
+        args = ["caddy-mount-verify", "--mounts", "m.json", "--cstat", "cstat", "--csha", "csha", "--csites", "csites"]
+        self.assertEqual(t.main(args), 0)
+        os.unlink("cstat")                                                 # exec failed: unverifiable
+        self.assertEqual(t.main(args), 3)
 
 
 if __name__ == "__main__":

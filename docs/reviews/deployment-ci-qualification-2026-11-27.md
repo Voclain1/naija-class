@@ -77,6 +77,13 @@ local registry):
 | s33 | FINDING 5: unreadable Caddy admin configuration fails release acceptance; the monitor reports it as degraded | PASS | 121s |
 | s34 | FINDING 6: route accounting before maintenance; unclassified routes that reach School Kit are rejected | PASS | 152s |
 
+| s35 | FINAL REVIEW 1: route accounting resolves services, aliases and addresses; unknown and dynamic upstreams fail closed; a decision never covers a writer | PASS | 49s |
+| s36 | FINAL REVIEW 2: Caddy bind-mount source, device, inode and content verified in every state; an unverifiable mount blocks mutation | PASS | 286s |
+| s37 | FINAL REVIEW 3: adopt and NOOP records reflect the checks performed; the retained manifest must exist and match | PASS | 88s |
+
+**37 of 37 scenarios passed; 509 individual checks passed, 0 failed** (final code, 2026-11-28; one full run plus a re-run of s29 whose
+first run failed only because its own scenario now restarts infrastructure before a later step, fixed by reordering it)
+**(earlier text, 34 scenarios, 449 checks, kept for the record:)**
 **34 of 34 scenarios passed; 449 individual checks passed, 0 failed** (the final code, 2026-11-28; the 28 earlier
 scenarios were preserved, with the changes in §4b). They ran as one full run plus targeted re-runs of s05, s06 and s20:
 the full run's only failures were three race conditions in the harness itself (§4b), each fixed in the scenario. The wall time of a scenario
@@ -140,6 +147,14 @@ finished one let go of its lock; s20 named the backup's dump and marker from two
 second; s06 failed only because s05's leftover process was still running. s28 step 3 now uses a real interrupted write
 (`kill_in_caddy_write` on a resumed release) instead of an outsider's torn file, which finding 3 correctly classifies as an
 unrelated edit. s05 must not be started under `nohup` (it ignores SIGHUP, which s05 sends); the harness is launched with `setsid`.
+
+## 4c. Final review findings (2026-11-28)
+
+| # | Finding | Fix | Failure injection |
+|---|---|---|---|
+| 1 | Route accounting judged upstreams by the spelling of their names; an exception could leave a path to a writer | Upstreams resolved against `docker inspect` of every container (names, compose services, aliases, addresses, published ports): writer / front end / other project / unknown / dynamic. Unknown and dynamic fail closed; a decision covers front ends only and never a writer; `accept-external` must name the exact upstream and never a local address; `landing` counted as a front end | s35: an alias of the portal on another network, the API by container name and by IP, render-worker, Redis, dynamic upstreams, an unknown host, an unpublished loopback port, another project's container; 17 new unit tests |
+| 2 | The Caddy mount was only judged in the partial-write branch | `caddy_mount_ok` before every mutation (apply, recover, restore, maintenance on) and in edge acceptance and the monitor: mount source, device, inode, Caddyfile content, every site file's content; a container that is not running or cannot be inspected blocks | s36: a replaced file in the original state and while a window is open (resume, rollback and maintenance off all blocked, host bytes untouched, recovery after the container is recreated), an injected unverifiable mount, Caddy stopped; 9 unit tests |
+| 3 | Adopt wrote an `internal+edge` record after two checks, NOOP after none | `full_readiness` (internal and edge acceptance, baselines and Caddy snapshots first) before either records anything; the record lists the checks that ran (`scope`, `checks`); the retained manifest must exist and match; a narrower record is invalid | s37: adopt and NOOP refused over a duplicate Paystack reference with no record written, completing once ready; missing retained manifest; internal-only record; 3 unit tests |
 
 ## 5. Measured behaviour
 
