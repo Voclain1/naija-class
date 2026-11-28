@@ -34,8 +34,8 @@ export class SchoolWebsitePublicService {
     const found = await resolveSchoolCode(rawCode);
     if (!found) throw new NotFoundError(NOT_FOUND);
     return withTenant(found.schoolId, async (db) => {
-      const school = await db.school.findUnique({ where: { id: found.schoolId }, select: { suspendedAt: true } });
-      if (!school || school.suspendedAt) throw new NotFoundError(NOT_FOUND);
+      const school = await db.school.findUnique({ where: { id: found.schoolId }, select: { suspendedAt: true, deletionStartedAt: true } });
+      if (!school || school.suspendedAt || school.deletionStartedAt) throw new NotFoundError(NOT_FOUND);
       return fn(db, found.schoolId);
     });
   }

@@ -33,10 +33,13 @@ export class SchoolPublicService {
     return withTenant(found.schoolId, async (db) => {
       const school = await db.school.findUnique({
         where: { id: found.schoolId },
-        select: { slug: true, name: true, motto: true, logoUrl: true, address: true, phone: true, email: true, suspendedAt: true },
+        select: { slug: true, name: true, motto: true, logoUrl: true, address: true, phone: true, email: true, suspendedAt: true, deletionStartedAt: true },
       });
       // A suspended school has no front door, like every other public surface.
-      if (!school || school.suspendedAt) throw new NotFoundError(NOT_FOUND);
+      // Neither does one whose deletion has started (2026-11-28, SEO Sprint 1):
+      // its pages were still being served — and listed in the sitemap index —
+      // until the row was gone.
+      if (!school || school.suspendedAt || school.deletionStartedAt) throw new NotFoundError(NOT_FOUND);
 
       const settings = await loadAdmissionSettings(db, found.schoolId);
       const admissionsOpen =

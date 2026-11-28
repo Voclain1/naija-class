@@ -24,6 +24,13 @@ export const metadata: Metadata = {
   // term no school owner searches for or understands.
   description:
     "Student records, fees, attendance and report cards for Nigerian private schools — in one place.",
+  // The staff app is a signed-in product, not a search surface: every page
+  // is noindex, and robots.ts disallows the whole host. Until 2026-11-28
+  // (SEO Sprint 1) the app host had neither — its /robots.txt redirected to
+  // a 404 and its pages carried no robots metadata at all, so sign-in and
+  // sign-up pages were left to be indexed on their own. The portal and CBT
+  // apps already set the same policy in their layouts.
+  robots: { index: false, follow: false },
   icons: {
     icon: [
       { url: withBasePath("/brand/schoolkit-favicon-32.png"), sizes: "32x32", type: "image/png" },
