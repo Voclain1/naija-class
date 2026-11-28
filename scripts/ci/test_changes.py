@@ -64,6 +64,20 @@ class Decide(unittest.TestCase):
         self.assertTrue(d("infra/vps/postgres/Dockerfile")["backup_image"])
         self.assertFalse(d("apps/api/src/a.ts")["backup_image"])
 
+    def test_everything_means_everything_whichever_file_asked(self):
+        """CI run 46181643080: an unrecognised file (.gitignore) plus CLAUDE.md left static and backup_image false while all was true,
+        and the aggregate (rightly) failed on the skip."""
+        for files in (["CLAUDE.md", ".gitignore"], [".gitignore", "CLAUDE.md"], [".gitignore"], ["docs/onboarding-guide.md", "apps/mobile/x.ts", ".gitignore"]):
+            r = d(*files)
+            self.assertTrue(r["all"], files)
+            for k in ("static", "api", "build", "e2e", "tooling", "backup_image"):
+                self.assertTrue(r[k], (files, k))
+            self.assertEqual(r["frontend"], {"web", "portal", "cbt"})
+
+    def test_a_docs_file_the_tests_read_never_clears_another_files_flags(self):
+        r = d("apps/web/src/a.tsx", "CLAUDE.md")
+        self.assertTrue(r["static"] and r["build"] and r["e2e"] and r["api"])
+
     def test_render(self):
         lines = c.render(d("apps/portal/src/x.tsx"))
         self.assertIn('frontend_apps=["portal"]', lines); self.assertIn("api=false", lines)
