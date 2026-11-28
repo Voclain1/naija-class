@@ -38,52 +38,103 @@ container, and `AUTO_ENABLED` does not exist and is not created.
 | R7 | Automatic deployment | would remove the human from a financial system | not enabled: `deployments/AUTO_ENABLED` does not exist and the `workflow_run` trigger is commented out; a schema release needs an approval bound to its manifest's hash either way | leave it off until several watched releases have gone well |
 | R8 | The coordinated cutover tool and this one must never overlap | both change maintenance state | this tool refuses while `release/state` is not `NONE`/`REOPENED` and holds one lock | §3 C1 |
 
-## 3. Read-only checks for the owner (run on the server; none writes)
+## 3. One read-only block for the owner (Termius, on the server)
 
-Run as the deploy user in `/opt/school-kit`. Every command only reads. Do not run `release.sh` yet: it is not installed.
+Paste it as ONE block. It is a single `{ ... }` group, so the shell reads all of it before running anything, and every
+`docker` call has its standard input closed: the pasted text cannot be swallowed (the 2026-11-27 incident). It writes
+nothing (no file, no `tee`), changes no container, prints no secret (it never prints `deploy.env`, `docker compose config`
+bodies or container environments; only the four gate names' values) and uses the overlays production really uses, in the order
+`ops-tools/lib.sh` `dco` uses: `docker-compose.yml`, `invoice-565.override.yml`,
+`releases/25e54017aa0d41870ab3988f1c55be3d00cab54e/candidate.yml`, `backup-ops.override.yml`, then `release.override.yml`
+if present. It reports which of them exist. It does not need the release tooling installed.
 
 ```bash
-# C1  Is the cutover tool idle? (must print nothing, NONE or REOPENED)
-cat release/state 2>/dev/null; docker compose ps --format '{{.Service}} {{.State}} {{.Image}}'
+{
+cd /opt/school-kit || exit 1
+echo "== School Kit release-readiness assessment, READ-ONLY, $(date -u +%FT%TZ)"
+F=(-f docker-compose.yml)
+for f in invoice-565.override.yml releases/25e54017aa0d41870ab3988f1c55be3d00cab54e/candidate.yml backup-ops.override.yml release.override.yml; do
+  if [ -r "$f" ]; then F+=(-f "$f"); echo "overlay present: $f"; else echo "overlay ABSENT:  $f"; fi
+done
+dco() { docker compose --env-file deploy.env "${F[@]}" "$@" </dev/null; }
+dx() { docker exec "$@" </dev/null; }
 
-# C2  Protected infrastructure and the scheduler (one cron, original ops stopped, backup.env present)
-docker compose ps -a --format '{{.Service}} {{.State}}' | sort
-docker top "$(docker compose ps -q ops-pinned)" -eo pid,args | awk 'NR>1{print $2}' | sort | uniq -c
-ls -l backup.env backup-ops.override.yml
+echo; echo "== C1 cutover tool idle? (nothing, NONE or REOPENED is idle)"
+head -n 3 release/state 2>&1 </dev/null
+echo "deployments dir: $(ls -d deployments 2>/dev/null || echo none)   AUTO_ENABLED: $(ls deployments/AUTO_ENABLED 2>/dev/null || echo absent)"
 
-# C3  Caddy: the mounts, and device:inode and content on both sides of them
-docker inspect -f '{{json .Mounts}}' "$(docker compose ps -q caddy)"
-stat -c '%d %i %n' Caddyfile; docker compose exec -T caddy stat -c '%d %i %n' /etc/caddy/Caddyfile </dev/null
-sha256sum Caddyfile sites/*.caddy; docker compose exec -T caddy sh -c 'sha256sum /etc/caddy/Caddyfile; find /etc/caddy/sites -maxdepth 1 -name "*.caddy" -exec sha256sum {} +' </dev/null
-# the two device:inode pairs must be identical; the sha256 lists must be identical
+echo; echo "== C2 compose with the production overlays: valid? services, images, state"
+dco config --quiet 2>&1 | head -n 5; echo "config rc=${PIPESTATUS[0]}"
+dco config --services 2>&1 | sort | tr '\n' ' '; echo
+dco ps -a --format '{{.Service}} {{.State}} {{.Status}}' 2>&1 | sort
+echo "-- running image per service (reference, image id, restarts)"
+for c in $(dco ps -q 2>/dev/null); do docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{.Image}} restarts={{.RestartCount}}' "$c" </dev/null; done | sort
+echo "-- every image the overlays name: present locally? (rollback needs them)"
+dco config --images 2>/dev/null | sort -u | while read -r i; do if docker image inspect "$i" >/dev/null 2>&1 </dev/null; then echo "local:   $i"; else echo "MISSING: $i"; fi; done
+echo "-- scheduler: cron processes in ops-pinned (must be 1); original ops state; backup.env present?"
+sc=$(dco ps -q ops-pinned 2>/dev/null)
+if [ -n "$sc" ]; then docker top "$sc" -eo pid,args </dev/null | awk 'NR>1{c=$2; sub(/.*\//,"",c); print c}' | sort | uniq -c; else echo "ops-pinned NOT running"; fi
+dco ps -a --format '{{.Service}} {{.State}}' 2>&1 | grep -E '^ops ' || echo "ops (original): not present"
+ls -l backup.env backup-ops.override.yml 2>&1 | cut -c1-120
 
-# C4  The edge: exactly one block each for API, web and portal; every other site and where it goes
-grep -Fxc '{$API_HOST} {' Caddyfile; grep -Fxc '{$WEB_HOST} {' Caddyfile; grep -Fxc '{$PORTAL_HOST} {' Caddyfile    # each must print 1
-ls -l sites/; grep -n -E '^[^[:space:]#(}].*\{$|reverse_proxy|import upstream|dynamic|respond|redir' Caddyfile sites/*.caddy
-docker compose exec -T caddy caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null | python3 -c '
+echo; echo "== C3 Caddy: mounts, device:inode, content on both sides"
+cc=$(dco ps -q caddy 2>/dev/null); echo "caddy container: ${cc:-NOT RUNNING}"
+if [ -n "$cc" ]; then
+  docker inspect -f '{{range .Mounts}}{{.Type}} {{.Source}} -> {{.Destination}} rw={{.RW}}{{"\n"}}{{end}}' "$cc" </dev/null
+  echo "host:      $(stat -c '%d %i' Caddyfile)  $(sha256sum Caddyfile | cut -c1-16)"
+  echo "container: $(dx "$cc" stat -c '%d %i' /etc/caddy/Caddyfile)  $(dx "$cc" sha256sum /etc/caddy/Caddyfile | cut -c1-16)"
+fi
+echo "-- site files, host then container (names and sha256 prefixes must match)"
+( cd sites 2>/dev/null && sha256sum ./*.caddy 2>/dev/null | awk '{print substr($1,1,16), $2}' | sort -k2 )
+if [ -n "$cc" ]; then dx "$cc" sh -c 'cd /etc/caddy/sites 2>/dev/null && sha256sum ./*.caddy' 2>/dev/null | awk '{print substr($1,1,16), $2}' | sort -k2; fi
+
+echo; echo "== C4 edge: host blocks, site files, every route and where it goes"
+for h in API WEB PORTAL; do printf '%s blocks: ' "$h"; grep -Fxc "{\$${h}_HOST} {" Caddyfile; done
+ls -l sites/ 2>&1 | cut -c1-120
+grep -n -E '^[^[:space:]#(}].*\{$|reverse_proxy|import upstream|dynamic|respond|redir' Caddyfile sites/*.caddy 2>/dev/null | cut -c1-160
+if [ -n "$cc" ]; then
+  dx "$cc" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | python3 -c '
 import json, re, sys
 c = json.load(sys.stdin)
 for srv in c["apps"]["http"]["servers"].values():
     for r in srv.get("routes", []):
         hosts = [h for m in r.get("match", []) for h in m.get("host", [])]
-        print(hosts or "(any host)", sorted(set(re.findall(r"\"dial\": \"([^\"]+)\"", json.dumps(r)))))'
-# every host that lists api/render-worker/redis/postgres/ops/... as an upstream must be fixed in the Caddyfile (no decision covers it);
-# every host that lists web/portal/cbt/landing needs one "HOST accept-live REASON" line unless it is the API/web/portal host or the school-address wildcard
+        dyn = "dynamic_upstreams" in json.dumps(r)
+        print(hosts or "(any host)", sorted(set(re.findall(r"\"dial\": \"([^\"]+)\"", json.dumps(r)))), "DYNAMIC" if dyn else "")'
+fi
+echo "-- what answers to which name (container, compose service, project, aliases, addresses, published ports)"
+docker ps -aq </dev/null | while read -r id; do docker inspect -f '{{.Name}} svc={{index .Config.Labels "com.docker.compose.service"}} proj={{index .Config.Labels "com.docker.compose.project"}}{{range $k,$v := .NetworkSettings.Networks}} {{$k}}:{{$v.Aliases}} {{$v.IPAddress}}{{end}} ports={{range $p,$b := .NetworkSettings.Ports}}{{$p}}={{range $b}}{{.HostPort}}{{end}} {{end}}' "$id" </dev/null; done | cut -c1-230
+echo "-- the decisions file, if any"; cat deployments/caddy-route-decisions.conf 2>/dev/null || echo "none"
 
-# C5  Database: migrations applied, none unfinished, WAL archiver healthy, runtime role unprivileged
-docker compose exec -T postgres psql -XqAt -U postgres -d school_kit -c "SELECT count(*), count(*) FILTER (WHERE finished_at IS NULL AND rolled_back_at IS NULL) FROM _prisma_migrations" </dev/null
-docker compose exec -T postgres psql -XqAt -U postgres -d school_kit -c "SELECT coalesce(last_failed_time > last_archived_time, false) FROM pg_stat_archiver" </dev/null
-docker compose exec -T postgres psql -XqAt -U postgres -d school_kit -c "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname='app_user'" </dev/null
+echo; echo "== C5 database and queues"
+pg=$(dco ps -q postgres 2>/dev/null)
+pq() { dx "$pg" psql -XqAt -U postgres -d school_kit -c "$1" 2>&1; }
+pq "SELECT 'postgres major', current_setting('server_version_num')::int/10000"
+pq "SELECT 'migrations total / unfinished', count(*), count(*) FILTER (WHERE finished_at IS NULL AND rolled_back_at IS NULL) FROM _prisma_migrations"
+pq "SELECT 'wal archiver failing', coalesce(last_failed_time > last_archived_time, false) FROM pg_stat_archiver"
+pq "SELECT 'app_user super / bypassrls', rolsuper, rolbypassrls FROM pg_roles WHERE rolname='app_user'"
+pq "SELECT 'webhooks unprocessed / stale>10m / dead / claimed now', count(*) FILTER (WHERE processed_at IS NULL AND dead_at IS NULL), count(*) FILTER (WHERE processed_at IS NULL AND dead_at IS NULL AND received_at < now()-interval '10 minutes'), count(*) FILTER (WHERE dead_at IS NOT NULL AND processed_at IS NULL), count(*) FILTER (WHERE processed_at IS NULL AND dead_at IS NULL AND claimed_until > now()) FROM paystack_webhook_inbox"
+pq "SELECT 'duplicate paystack refs', count(*) FROM (SELECT 1 FROM payments WHERE paystack_reference IS NOT NULL GROUP BY school_id, paystack_reference HAVING count(*)>1) d"
+pq "SELECT 'payments over-allocated', count(*) FROM payments WHERE allocated_kobo IS NOT NULL AND allocated_kobo > amount"
+rd=$(dco ps -q redis 2>/dev/null)
+n=0; for k in $(dx "$rd" redis-cli --scan --pattern 'bull:*:active' 2>/dev/null | tr -d '\r'); do n=$((n + $(dx "$rd" redis-cli llen "$k" 2>/dev/null | tr -d '\r'))); done
+echo "active queue jobs: $n"
 
-# C6  Gates, backups, disk, what runs
-for k in MESSAGING_PAID_ENABLED MESSAGING_LEGACY_SMS_ENABLED MESSAGING_LEGACY_SMS_MIGRATION_MODE MESSAGING_TERMII_REPORTS_ENABLED; do
-  printf '%s=%s\n' "$k" "$(docker exec "$(docker compose ps -q api)" printenv "$k" 2>/dev/null)"; done      # each must be off
-df -h /var/lib/docker /opt/school-kit | tail -n +2
-docker compose ps --format '{{.Service}} {{.Image}}'   # the digests to build the baseline manifest for
+echo; echo "== C6 runtime gates (must all be off), newest off-site dumps, disk"
+ap=$(dco ps -q api 2>/dev/null)
+for k in MESSAGING_PAID_ENABLED MESSAGING_LEGACY_SMS_ENABLED MESSAGING_LEGACY_SMS_MIGRATION_MODE MESSAGING_TERMII_REPORTS_ENABLED; do printf '%s=%s\n' "$k" "$(dx "$ap" printenv "$k" 2>/dev/null)"; done
+if [ -n "$sc" ]; then dx "$sc" sh -c '. /ops/env.sh; rclone lsf --files-only "backup:${BACKUP_BUCKET}/dumps/daily"' 2>/dev/null | sort | tail -n 4; fi
+df -h /var/lib/docker /opt/school-kit 2>&1 | cut -c1-100
+echo
+} 2>&1
 ```
 
-Do **not** paste the outputs of C4 or C6 anywhere public: hostnames of custom school domains are not secrets, but treat the
-whole output as internal.
+How to read it: C1 idle; C2 `config rc=0`, no `MISSING:` image, one `crond`, original `ops` not running; C3 the host and
+container `device inode sha` lines identical, and the site-file lists identical; C4 one block each for API, web and portal,
+and every route you do not recognise explained (a route to `api`, `render-worker`, `postgres`, `redis`, `ops*` outside the three
+managed hosts, or marked `DYNAMIC`, must be fixed in the Caddyfile; front-end routes such as `cbt` and `landing` each need one
+`accept-live` line); C5 `unfinished` 0, archiver `f`, `app_user` `f f`, no stale or dead webhooks, no duplicate references, 0
+active jobs; C6 every gate `off`, a dump from the last 26 hours, free disk.
 
 ## 4. Go / no-go
 

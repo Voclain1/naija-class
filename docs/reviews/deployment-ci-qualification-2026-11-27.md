@@ -156,6 +156,15 @@ unrelated edit. s05 must not be started under `nohup` (it ignores SIGHUP, which 
 | 2 | The Caddy mount was only judged in the partial-write branch | `caddy_mount_ok` before every mutation (apply, recover, restore, maintenance on) and in edge acceptance and the monitor: mount source, device, inode, Caddyfile content, every site file's content; a container that is not running or cannot be inspected blocks | s36: a replaced file in the original state and while a window is open (resume, rollback and maintenance off all blocked, host bytes untouched, recovery after the container is recreated), an injected unverifiable mount, Caddy stopped; 9 unit tests |
 | 3 | Adopt wrote an `internal+edge` record after two checks, NOOP after none | `full_readiness` (internal and edge acceptance, baselines and Caddy snapshots first) before either records anything; the record lists the checks that ran (`scope`, `checks`); the retained manifest must exist and match; a narrower record is invalid | s37: adopt and NOOP refused over a duplicate Paystack reference with no record written, completing once ready; missing retained manifest; internal-only record; 3 unit tests |
 
+## 4d. The cancelled hosted run (46181991888), and the shards
+
+The hosted run on `42d6048` was not cancelled by a failure or by a newer push: its `Run every scenario` step ran 75 min 08 s
+and the job's `timeout-minutes: 75` ended it, with 31 scenario logs uploaded and none failing. One serial run of 37 scenarios
+(about 62 minutes on a four-core machine) no longer fits the limit on a hosted runner. The workflow now runs the scenarios in
+three parallel shards (14, 14 and 9 scenarios, each 90 minutes, each with its own stack) and a final job `real-stack
+qualification` that needs all three. A step in the `unit` job fails if the matrix and `scenarios.sh` do not name every
+scenario exactly once. No scenario or assertion changed.
+
 ## 5. Measured behaviour
 
 Measured on the final run (a laptop-class sandbox with four cores; the real VPS and real images will

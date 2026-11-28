@@ -50,6 +50,13 @@ jobs:
         run: bash scripts/release/stdin-safety.test.sh
       - name: shellcheck
         run: shellcheck -S warning infra/vps/release/*.sh scripts/release/*.sh scripts/release-qualification/*.sh
+      - name: The qualification shards name every scenario exactly once
+        run: |
+          set -euo pipefail
+          want=$(grep -oE '^  scenario s[0-9]+' scripts/release-qualification/scenarios.sh | awk '{print $2}' | sort)
+          have=$(python3 -c 'import re,sys; t=open(".github/workflows/release-qualification.yml").read(); print("\n".join(sorted(x for m in re.findall(r"scenarios: \"([^\"]+)\"", t) for x in m.split())))')
+          [ "$want" = "$have" ] || { echo "::error::the matrix and scenarios.sh disagree"; diff <(echo "$want") <(echo "$have") || true; exit 1; }
+          echo "$(echo "$want" | wc -l) scenarios, each in exactly one shard"
       - name: Workflows parse
         run: |
           python3 - <<'PY'
@@ -58,17 +65,30 @@ jobs:
               yaml.safe_load(open(f))
           PY
 
+  # The scenarios run in three parallel shards (each builds its own fixtures and stack): one serial run of all 37 took
+  # longer than the 75 minutes the job was given (run 46181991888 was cancelled by that limit, not by a failure).
+  # The unit job checks that the shards together name every scenario in scenarios.sh.
   qualify:
-    name: real-stack qualification
+    name: real-stack qualification (${{ matrix.name }})
     needs: unit
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: shard 1
+            scenarios: "s01 s02 s03 s04 s05 s06 s07 s08 s09 s10 s11 s12 s13 s14"
+          - name: shard 2
+            scenarios: "s15 s16 s17 s18 s19 s20 s21 s22 s23 s24 s25 s26 s27 s28"
+          - name: shard 3
+            scenarios: "s29 s30 s31 s32 s33 s34 s35 s36 s37"
     steps:
       - uses: actions/checkout@v7
-      - name: Run every scenario
+      - name: Run this shard's scenarios
         env:
           QUAL_OUT: ${{ runner.temp }}/qualification-evidence
-        run: bash scripts/release-qualification/run.sh
+        run: bash scripts/release-qualification/run.sh ${{ matrix.scenarios }}
       - name: Summary
         if: always()
         run: |
@@ -76,6 +96,17 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: qualification-evidence
+          name: qualification-evidence-${{ strategy.job-index }}
           path: ${{ runner.temp }}/qualification-evidence
           retention-days: 30
+
+  # One required result for all shards.
+  qualification:
+    name: real-stack qualification
+    needs: qualify
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "shards: ${{ needs.qualify.result }}"
+          [ "${{ needs.qualify.result }}" = success ] || { echo "::error::a qualification shard did not succeed"; exit 1; }
