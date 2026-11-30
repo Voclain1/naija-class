@@ -17,7 +17,7 @@ const claimPath = (id: string) => `${root}/${encodeURIComponent(id)}`;
 
 export const getTransferSettings = (signal?: AbortSignal) => apiFetch<BankTransferSettingsDto>(settings, { signal });
 export const updateTransferSettings = (body: UpdateBankTransferSettingsInput) =>
-  apiFetch<BankTransferSettingsDto>(settings, { method: "PUT", body, notifyOnUnauthorized: false });
+  apiFetch<BankTransferSettingsDto>(settings, { method: "PUT", body });
 export const listTransferClaims = ({ status, page, limit, invoiceId, signal }: {
   status?: BankTransferClaimStatus; page: number; limit: number; invoiceId?: string; signal?: AbortSignal;
 }) => {
