@@ -25,7 +25,7 @@ keep=$(mktemp); all=$(mktemp); trap 'rm -f "$keep" "$all"' EXIT
 refs() { python3 -c 'import json,sys
 m=json.load(open(sys.argv[1])); print("\n".join(list(m["images"].values())+[m["migrate_image"]]))' "$1"; }
 # newest N releases by directory name (ids sort by build time), plus current and previous, plus the staged one if any
-{ ls -1 "$D/releases" 2>/dev/null | sort | tail -n "$KEEP_RELEASES"; cat "$D/current" "$D/previous" 2>/dev/null; } | sort -u | while read -r id; do
+{ ls -1 "$D/releases" 2>/dev/null | sort | tail -n "$KEEP_RELEASES"; cat "$D/current" || exit 1; if [ -e "$D/previous" ]; then cat "$D/previous" || exit 1; fi; } | sort -u | while read -r id; do
   [ -f "$D/releases/$id/manifest.json" ] && refs "$D/releases/$id/manifest.json"
 done > "$keep"
 rid=$(state_get release_id); [ -z "$rid" ] || { [ ! -f "$D/staging/$rid.json" ] || refs "$D/staging/$rid.json" >> "$keep"; }
