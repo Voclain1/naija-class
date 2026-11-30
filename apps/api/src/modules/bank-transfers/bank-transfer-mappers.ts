@@ -1,0 +1,73 @@
+import type {
+  BankTransferRejectReason,
+  ParentBankTransferClaimDto,
+} from "@school-kit/types";
+import { BANK_TRANSFER_LIMITS } from "@school-kit/types";
+
+export interface ClaimRow {
+  id: string;
+  checkoutId: string;
+  invoiceId: string;
+  installmentId: string | null;
+  studentId: string;
+  guardianId: string;
+  status: string;
+  claimedKobo: number;
+  payerName: string;
+  transferredAt: Date;
+  bankReference: string | null;
+  proofExt: string | null;
+  proofMime: string | null;
+  resubmissionOf: string | null;
+  decidedAt: Date | null;
+  decidedBy: string | null;
+  verifiedKobo: number | null;
+  appliedKobo: number | null;
+  bankTxnId: string | null;
+  bankCreditedAt: Date | null;
+  paymentId: string | null;
+  rejectReason: string | null;
+  rejectNote: string | null;
+  allowResubmission: boolean;
+  createdAt: Date;
+}
+
+export function canResubmitClaim(
+  claim: Pick<ClaimRow, "status" | "allowResubmission" | "decidedAt">,
+  chainLength: number,
+  alreadyResubmitted: boolean,
+  now: Date = new Date(),
+): boolean {
+  if (claim.status !== "REJECTED" || !claim.allowResubmission || !claim.decidedAt || alreadyResubmitted) return false;
+  if (chainLength > BANK_TRANSFER_LIMITS.maxResubmissions) return false;
+  const windowMs = BANK_TRANSFER_LIMITS.resubmissionWindowDays * 86_400_000;
+  return now.getTime() - claim.decidedAt.getTime() <= windowMs;
+}
+
+export function toParentClaimDto(
+  claim: ClaimRow,
+  receiptIssued: boolean,
+  canResubmit: boolean,
+): ParentBankTransferClaimDto {
+  return {
+    id: claim.id,
+    checkoutId: claim.checkoutId,
+    invoiceId: claim.invoiceId,
+    installmentId: claim.installmentId,
+    status: claim.status as ParentBankTransferClaimDto["status"],
+    claimedKobo: claim.claimedKobo,
+    payerName: claim.payerName,
+    transferredAt: claim.transferredAt.toISOString(),
+    bankReference: claim.bankReference,
+    hasProof: claim.proofExt !== null,
+    submittedAt: claim.createdAt.toISOString(),
+    confirmedKobo: claim.status === "APPROVED" ? claim.verifiedKobo : null,
+    appliedKobo: claim.status === "APPROVED" ? claim.appliedKobo : null,
+    receiptAvailable: claim.status === "APPROVED" && receiptIssued,
+    rejectReasonCode: claim.status === "REJECTED" ? (claim.rejectReason as BankTransferRejectReason | null) : null,
+    rejectNote: claim.status === "REJECTED" ? claim.rejectNote : null,
+    canResubmit,
+    resubmissionOf: claim.resubmissionOf,
+    decidedAt: claim.decidedAt ? claim.decidedAt.toISOString() : null,
+  };
+}

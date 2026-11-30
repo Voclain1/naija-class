@@ -60,7 +60,7 @@ UI can simply hide the option). Available on every subscription plan.
 ## 4. School settings (owner/admin)
 
 ### `GET /finance/bank-transfer/settings` → `BankTransferSettingsDto`
-Permission `payment.read`; role owner|admin|bursar may read, owner|admin may write.
+Read: permission `payment.read` and role owner|admin|bursar. Write (`PUT`): permission `school.update` (owner|admin only).
 
 ### `PUT /finance/bank-transfer/settings` → `BankTransferSettingsDto`
 Body: `UpdateBankTransferSettingsInput` — any of `enabled`, `bankName`,
@@ -69,9 +69,9 @@ Body: `UpdateBankTransferSettingsInput` — any of `enabled`, `bankName`,
 - This writes the **same school bank columns** the existing `PATCH /schools/me`
   writes (`bankName`, `bankAccountName`, `bankAccountNumber`) — one source of
   truth; the older `bankDetailsEnabled` display toggle is left alone.
-- Changing any destination field that already has a value, requires
+- Changing any destination field (including setting one for the first time) requires
   `currentPassword` (verified against the signed-in user) → else
-  **401 `REAUTHENTICATION_REQUIRED`**.
+  **403 `REAUTHENTICATION_REQUIRED`** (deliberately not 401: the web client's global handler sends 401s to the login page).
 - Every change is audited (`bank-transfer.settings.update`) with old → new.
 - Parents who already hold a checkout keep their **snapshot**; see §6 (stale).
 
@@ -91,20 +91,22 @@ POST /portal/bank-transfer/claims/:claimId/resubmit              (multipart)
         → 201 ParentBankTransferClaimDto
 ```
 
-**Checkout.** Returns the destination (bank name, account name, account number),
+**Checkout.** A checkout is only created for a payable invoice (not cancelled/refunded, something outstanding) — **claims, by contrast, are accepted whatever the invoice has since become**, because the parent may already have sent real money; the school decides at approval time. Returns the destination (bank name, account name, account number),
 a `referenceCode` to put in the transfer narration, `expectedKobo` (informational)
 and `expiresAt` (72 h). Calling it again for the same invoice/instalment while
-one is open returns the same checkout (idempotent). `installmentId` omitted =
+one is open returns the same checkout (idempotent) — unless the payable amount or the school's
+bank details have changed, or the checkout already led to an approved payment, in which case a
+fresh one (new `referenceCode`, new snapshot) is issued. `installmentId` omitted =
 whole invoice. A checkout never reserves or locks money.
 
 **Claim (multipart/form-data).** Header `Idempotency-Key: <1–100 chars, [A-Za-z0-9_-]>`
 **required** — generate one per form; a retry returns the original claim (201→200
-body identical), a different body under the same key → 409
+body identical, HTTP 200 instead of 201), a different body under the same key → 409
 `BANK_TRANSFER_DUPLICATE_SUBMISSION`. Text fields per
 `SubmitBankTransferClaimInput` (`amountKobo`, `payerName`, `transferredAt`,
 optional `bankReference`). Optional file part **`proof`**: PNG, JPEG or PDF,
 ≤ 5 MiB, type decided from the file's bytes (declared type and name ignored);
-else 422 `INVALID_PROOF_FILE` / 413 `PROOF_TOO_LARGE`. `transferredAt` must be
+else 400 `INVALID_PROOF_FILE` / 413 `FILE_TOO_LARGE`. (WebP, GIF, SVG, HTML and anything else are refused even if the browser calls them images.) `transferredAt` must be
 within the last 90 days and ≤ 10 min in the future. One PENDING claim per
 checkout at a time (409 `BANK_TRANSFER_CLAIM_ALREADY_PENDING`). An expired
 checkout → **410 `BANK_TRANSFER_CHECKOUT_EXPIRED`** (start a new one).
@@ -122,6 +124,8 @@ carries `rejectReasonCode`, `rejectNote`, `canResubmit`.
 rejection, ≤ 3 resubmissions per chain, `allowResubmission` not withdrawn). Same
 multipart fields and `Idempotency-Key`. Creates a **new** claim
 (`resubmissionOf` = the rejected one); the rejected one is immutable history.
+A resubmission rides the original checkout and ignores its expiry (the parent already
+transferred) but is checked against the school's current availability.
 
 Receipts: the existing parent receipt/payment surfaces show an approved claim's
 payment as `method: "BANK_TRANSFER"`; no new receipt endpoint for parents.
@@ -190,8 +194,8 @@ affect posting.
 ## 8. Error codes
 
 See `BANK_TRANSFER_ERROR_CODES`. HTTP: 400 validation, 401 re-auth, 404 unknown
-or not yours, 409 state conflicts, 410 expired checkout, 413/422 proof, 429
-rate-limited (parent POSTs: 20 checkouts/min, 10 claims/min per client).
+or not yours, 409 state conflicts, 410 expired checkout, 413/400 proof, 429
+rate-limited (parent POSTs: 20 checkouts/min, 10 claims/min per client; staff proof links 60/min; settings writes 10/min).
 
 ## 9. Fixtures (for building before the backend is up)
 

@@ -33,6 +33,7 @@ import { issueReceipt, loadReceiptLogo } from "./receipt.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { PaymentConfirmationService } from "./payment-confirmation.service.js";
 import { Sentry } from "../../observability/sentry";
+import { normalizeBankTransactionId } from "../bank-transfers/bank-transfer-destination.js";
 
 const RECEIPT_URL_TTL_SECONDS = 15 * 60; // 15 minutes
 
@@ -316,6 +317,22 @@ export class PaymentsService {
         });
         if (prior) return this.replay(prior as PaymentRow, dto);
       }
+      // Direct Bank Transfer: a bank transaction id the school has already
+      // confirmed through a parent's claim must not be posted a second time by
+      // hand. Only consults ids the claims flow has approved; nothing about
+      // existing manual recording changes.
+      if (dto.method === "BANK_TRANSFER" && dto.reference) {
+        const taken = await db.bankTransferClaim.findFirst({
+          where: { schoolId: authCtx.schoolId, status: "APPROVED", bankTxnNorm: normalizeBankTransactionId(dto.reference) },
+          select: { id: true },
+        });
+        if (taken) {
+          throw new ConflictError(
+            "DUPLICATE_BANK_TRANSACTION",
+            "This bank transaction has already been confirmed and posted from a parent's transfer claim.",
+          );
+        }
+      }
       // 1. Load invoice — RLS ensures school_id matches; double-check to be explicit.
       const invoice = await db.invoice.findUnique({
         where: { id: dto.invoiceId },
@@ -412,6 +429,132 @@ export class PaymentsService {
 
       return { ...toDto(payment as PaymentRow), replayed: false };
     });
+  }
+
+  // ─── Post a bank credit a finance officer has verified ─────────────────────
+
+  // Direct Bank Transfer's one money-moving step (issue #577). Runs INSIDE the
+  // caller's tenant transaction, so the claim's APPROVED state, this payment,
+  // the invoice update and the audit rows commit together or not at all.
+  //
+  // It is the manual-payment path with the two differences a verified bank
+  // credit needs, and nothing else:
+  //   * it never refuses real money. recordManual rejects an overpayment; here
+  //     the credit has already reached the school's account, so whatever the
+  //     invoice cannot take is kept as UNAPPLIED funds (allocatedKobo <
+  //     amount) in the reconciliation queue, exactly as a Paystack payment
+  //     that outruns its invoice is. The officer must say so explicitly
+  //     (confirmUnapplied) before any money is held unapplied.
+  //   * allocation is decided from the LOCKED invoice at this moment, so a
+  //     Paystack payment or a manual receipt that landed since the parent
+  //     transferred is already counted: the funds are never double-allocated.
+  //
+  // `idempotencyKey` rides the existing (school, key) unique index: a second
+  // posting for the same claim fails at INSERT and rolls the caller's
+  // transaction back whole.
+  async postVerifiedBankTransfer(
+    db: PrismaClient,
+    input: {
+      schoolId: string;
+      invoiceId: string;
+      installmentId: string | null;
+      amount: number;
+      reference: string;
+      paidAt: Date;
+      recordedBy: string;
+      idempotencyKey: string;
+      claimId: string;
+      confirmUnapplied: boolean;
+      ipAddress: string | null;
+    },
+  ): Promise<{ payment: PaymentRow; allocated: number; unapplied: number; invoiceStatus: InvoiceStatus; totalPaid: number }> {
+    await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${input.schoolId} AND id = ${input.invoiceId} FOR UPDATE`;
+    const invoice = await db.invoice.findUnique({
+      where: { id: input.invoiceId },
+      select: { id: true, schoolId: true, studentId: true, status: true, totalDue: true, totalPaid: true },
+    });
+    if (!invoice || invoice.schoolId !== input.schoolId) throw new NotFoundError("Invoice not found.");
+
+    const closed = invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
+    const invoiceBalance = Math.max(0, invoice.totalDue - invoice.totalPaid);
+    const targetBalance = input.installmentId
+      ? ((await installmentOutstanding(db, input.schoolId, input.invoiceId, input.installmentId, invoice.totalPaid)) ?? 0)
+      : invoiceBalance;
+    const allocated = closed ? 0 : Math.min(input.amount, targetBalance, invoiceBalance);
+    const unapplied = input.amount - allocated;
+    if (unapplied > 0 && !input.confirmUnapplied) {
+      throw new ConflictError(
+        "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED",
+        `${formatKoboForMessage(unapplied)} of this transfer cannot be applied to the invoice.`,
+        { verifiedKobo: input.amount, appliedKobo: allocated, unappliedKobo: unapplied, invoiceStatus: invoice.status },
+      );
+    }
+
+    const payment = await db.payment.create({
+      data: {
+        schoolId: input.schoolId,
+        invoiceId: input.invoiceId,
+        studentId: invoice.studentId,
+        amount: input.amount,
+        allocatedKobo: allocated,
+        installmentId: input.installmentId,
+        method: "BANK_TRANSFER",
+        status: "SUCCESS",
+        reference: input.reference,
+        recordedBy: input.recordedBy,
+        paidAt: input.paidAt,
+        idempotencyKey: input.idempotencyKey,
+      },
+    });
+
+    let totalPaid = invoice.totalPaid;
+    let invoiceStatus = invoice.status as InvoiceStatus;
+    if (allocated > 0) {
+      totalPaid = await invoiceAllocatedTotal(db, input.schoolId, input.invoiceId);
+      invoiceStatus = computeInvoiceStatus(totalPaid, invoice.totalDue);
+      await db.invoice.update({ where: { id: input.invoiceId }, data: { totalPaid, status: invoiceStatus } });
+      await this.paymentPlan.recomputeInstallmentsPaid(db, input.invoiceId, totalPaid);
+      await this.paymentLinkInvalidation?.markForArchive(db, input.schoolId, input.invoiceId, undefined, input.installmentId);
+    }
+
+    if (unapplied > 0) {
+      await recordPaystackException(
+        db,
+        input.schoolId,
+        input.invoiceId,
+        `BTX-${payment.id}`,
+        closed ? "CLOSED_INVOICE" : input.installmentId ? "INSTALLMENT_OVERPAYMENT" : "INVOICE_OVERPAYMENT",
+        input.amount,
+        input.amount,
+        "NGN",
+        unapplied,
+      );
+    }
+
+    await db.auditLog.create({
+      data: {
+        schoolId: input.schoolId,
+        userId: input.recordedBy,
+        action: AUDIT_RECORD,
+        entityType: "payment",
+        entityId: payment.id,
+        ipAddress: input.ipAddress,
+        metadata: {
+          source: "bank-transfer-claim",
+          claimId: input.claimId,
+          invoiceId: input.invoiceId,
+          amount: input.amount,
+          allocatedKobo: allocated,
+          unappliedKobo: unapplied,
+          installmentId: input.installmentId,
+          method: "BANK_TRANSFER",
+          newInvoiceStatus: invoiceStatus,
+          newTotalPaid: totalPaid,
+        },
+      },
+    });
+
+    return { payment: payment as PaymentRow, allocated, unapplied, invoiceStatus, totalPaid };
   }
 
   // ─── Initiate Paystack payment ─────────────────────────────────────────────
@@ -1124,7 +1267,7 @@ export class PaymentsService {
   }
 
   /** issueReceiptFor, for the payment paths: never throws — the payment already stands. */
-  private async tryIssueReceipt(
+  async tryIssueReceipt(
     schoolId: string,
     paymentId: string,
   ): Promise<{ receiptNumber: string; receiptUrl: string } | null> {

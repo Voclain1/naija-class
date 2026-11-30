@@ -43,21 +43,25 @@ export type BankTransferUnavailableReason = (typeof bankTransferUnavailableReaso
 /** Every error code this surface can return in `{ error: { code } }`. */
 export const BANK_TRANSFER_ERROR_CODES = [
   "BANK_TRANSFER_UNAVAILABLE", // 409 — details.reason is a BankTransferUnavailableReason
-  "BANK_TRANSFER_CHECKOUT_NOT_FOUND", // 404
   "BANK_TRANSFER_CHECKOUT_EXPIRED", // 410 — start a new checkout
-  "BANK_TRANSFER_CLAIM_NOT_FOUND", // 404
-  "BANK_TRANSFER_CLAIM_NOT_PENDING", // 409 — already decided
+  "BANK_TRANSFER_CLAIM_NOT_PENDING", // 409 — already decided (or approve with different figures than the first approval)
   "BANK_TRANSFER_CLAIM_ALREADY_PENDING", // 409 — one pending claim per checkout at a time
-  "BANK_TRANSFER_NOT_RESUBMITTABLE", // 409 — rejected without resubmission, or limit reached
-  "BANK_TRANSFER_DUPLICATE_SUBMISSION", // 409 — idempotency key reused with a different body
+  "BANK_TRANSFER_NOT_RESUBMITTABLE", // 409 — not rejected / refused / already resubmitted / limit or window passed
+  "BANK_TRANSFER_DUPLICATE_SUBMISSION", // 409 — Idempotency-Key reused with a different submission
   "BANK_TRANSFER_DESTINATION_CHANGED", // 409 — approval needs acknowledgeDestinationChange
-  "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED", // 409 — details: { verifiedKobo, appliedKobo, unappliedKobo }
+  "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED", // 409 — details: { verifiedKobo, appliedKobo, unappliedKobo, invoiceStatus }
   "DUPLICATE_BANK_TRANSACTION", // 409 — this bank transaction id already posted
-  "INVALID_PROOF_FILE", // 422 — not PNG/JPEG/PDF by content
-  "PROOF_TOO_LARGE", // 413 — over 5 MiB
-  "INVOICE_NOT_PAYABLE", // 409 — cancelled/refunded/already paid (existing code)
-  "INVOICE_ALREADY_PAID", // 409 (existing code)
-  "REAUTHENTICATION_REQUIRED", // 401 — bank detail change without a valid currentPassword
+  "IDEMPOTENCY_KEY_REQUIRED", // 400 — claim POST without a valid Idempotency-Key header
+  "INVALID_TRANSFER_DATE", // 400 — older than 90 days or in the future
+  "INVALID_CREDIT_TIME", // 400 — bankCreditedAt in the future
+  "INVALID_PROOF_FILE", // 400 — not PNG/JPEG/PDF by content, or empty
+  "INVALID_UPLOAD", // 400 — malformed multipart
+  "FILE_TOO_LARGE", // 413 — proof over 5 MiB
+  "INVOICE_NOT_PAYABLE", // 409 — checkout on a cancelled/refunded invoice (existing code)
+  "INVOICE_ALREADY_PAID", // 409 — checkout with nothing outstanding (existing code)
+  "RECEIPT_NOT_AVAILABLE", // 409 — receipt retry on funds that are all unapplied (existing code)
+  "REAUTHENTICATION_REQUIRED", // 403 — bank detail change without a valid currentPassword
+  // Plain 404 (code NOT_FOUND) for any unknown id, other school's id, or id of a student/claim the guardian is not linked to.
 ] as const;
 export type BankTransferErrorCode = (typeof BANK_TRANSFER_ERROR_CODES)[number];
 
@@ -88,7 +92,7 @@ const bankTxnIdSchema = z
   .trim()
   .min(4)
   .max(64)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._\-/]*$/, "Use letters, digits and . _ - / only");
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._\-/ ]*$/, "Use letters, digits, spaces and . _ - / only");
 
 /** What a parent is told to pay to. A snapshot: it never changes after the checkout is issued. */
 export interface BankTransferDestinationDto {

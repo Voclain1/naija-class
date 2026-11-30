@@ -1,0 +1,20 @@
+import { Module } from "@nestjs/common";
+
+import { FeatureSwitchesModule } from "../../common/features/feature-switches.module.js";
+import { NotificationDispatchModule } from "../notifications/notification-dispatch.module.js";
+import { PaymentsModule } from "../payments/payments.module.js";
+import { BankTransferParentService } from "./bank-transfer-parent.service.js";
+import { BankTransferSettingsService } from "./bank-transfer-settings.service.js";
+import { BankTransferStaffService } from "./bank-transfer-staff.service.js";
+import { BankTransfersPortalController } from "./bank-transfers-portal.controller.js";
+import { BankTransferSettingsController, BankTransfersController } from "./bank-transfers.controller.js";
+
+// Direct Bank Transfer (issue #577, docs/direct-bank-transfer-api.md).
+// StorageService is global. PaymentsModule supplies the one posting engine;
+// this module owns claims, checkouts and verification, never a second ledger.
+@Module({
+  imports: [FeatureSwitchesModule, PaymentsModule, NotificationDispatchModule],
+  controllers: [BankTransferSettingsController, BankTransfersController, BankTransfersPortalController],
+  providers: [BankTransferParentService, BankTransferSettingsService, BankTransferStaffService],
+})
+export class BankTransfersModule {}

@@ -1,0 +1,115 @@
+import { Body, Controller, Get, HttpCode, Ip, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import {
+  approveBankTransferClaimSchema,
+  listBankTransferClaimsSchema,
+  rejectBankTransferClaimSchema,
+  updateBankTransferSettingsSchema,
+  type ApproveBankTransferClaimInput,
+  type ApproveBankTransferClaimResultDto,
+  type BankTransferProofUrlDto,
+  type BankTransferSettingsDto,
+  type ListBankTransferClaimsInput,
+  type PaginatedStaffBankTransferClaimsDto,
+  type RejectBankTransferClaimInput,
+  type StaffBankTransferClaimDto,
+  type UpdateBankTransferSettingsInput,
+} from "@school-kit/types";
+
+import type { AuthContext } from "../../common/auth/auth-context.js";
+import { AuthGuard } from "../../common/auth/auth.guard.js";
+import { CurrentUser } from "../../common/auth/current-user.decorator.js";
+import { Permissions } from "../../common/auth/permissions.decorator.js";
+import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
+import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
+import { BankTransferSettingsService } from "./bank-transfer-settings.service.js";
+import { BankTransferStaffService } from "./bank-transfer-staff.service.js";
+
+// School settings for Direct Bank Transfer. Reading is finance staff
+// (owner / admin / bursar, checked in the service); writing is owner / admin
+// only — `school.update` is held by exactly those two — and re-asks for the
+// password when the destination account changes.
+@Controller("finance/bank-transfer/settings")
+@UseGuards(AuthGuard, PermissionsGuard)
+export class BankTransferSettingsController {
+  constructor(private readonly settings: BankTransferSettingsService) {}
+
+  @Get()
+  @Permissions("payment.read")
+  get(@CurrentUser() authCtx: AuthContext): Promise<BankTransferSettingsDto> {
+    return this.settings.get(authCtx);
+  }
+
+  @Put()
+  @Permissions("school.update")
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  update(
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(updateBankTransferSettingsSchema)) body: UpdateBankTransferSettingsInput,
+    @Ip() ip: string,
+  ): Promise<BankTransferSettingsDto> {
+    return this.settings.update(authCtx, body, { ipAddress: ip });
+  }
+}
+
+@Controller("finance/bank-transfers")
+@UseGuards(AuthGuard, PermissionsGuard)
+export class BankTransfersController {
+  constructor(private readonly staff: BankTransferStaffService) {}
+
+  @Get()
+  @Permissions("payment.read")
+  list(
+    @CurrentUser() authCtx: AuthContext,
+    @Query(new ZodValidationPipe(listBankTransferClaimsSchema)) query: ListBankTransferClaimsInput,
+  ): Promise<PaginatedStaffBankTransferClaimsDto> {
+    return this.staff.list(authCtx, query);
+  }
+
+  @Get(":id")
+  @Permissions("payment.read")
+  detail(@CurrentUser() authCtx: AuthContext, @Param("id") id: string): Promise<StaffBankTransferClaimDto> {
+    return this.staff.detail(authCtx, id);
+  }
+
+  @Get(":id/proof")
+  @Permissions("payment.read")
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  proof(@CurrentUser() authCtx: AuthContext, @Param("id") id: string, @Ip() ip: string): Promise<BankTransferProofUrlDto> {
+    return this.staff.proofUrl(authCtx, id, { ipAddress: ip });
+  }
+
+  @Post(":id/approve")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  approve(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(approveBankTransferClaimSchema)) body: ApproveBankTransferClaimInput,
+    @Ip() ip: string,
+  ): Promise<ApproveBankTransferClaimResultDto> {
+    return this.staff.approve(authCtx, id, body, { ipAddress: ip });
+  }
+
+  @Post(":id/reject")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  reject(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(rejectBankTransferClaimSchema)) body: RejectBankTransferClaimInput,
+    @Ip() ip: string,
+  ): Promise<StaffBankTransferClaimDto> {
+    return this.staff.reject(authCtx, id, body, { ipAddress: ip });
+  }
+
+  @Post(":id/receipt/retry")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  retryReceipt(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+  ): Promise<{ receiptIssued: boolean; receiptNumber: string | null }> {
+    return this.staff.retryReceipt(authCtx, id);
+  }
+}
