@@ -70,15 +70,39 @@ export async function signInSchoolScope(rawCode: string | undefined): Promise<(s
 }
 
 /**
- * Every school whose public page is up: active and not suspended. For the
- * search-engine sitemap index (docs/modules/school-website.md, "Search").
+ * Internal test and demo schools are real rows (created by QA, load checks
+ * and onboarding rehearsals), so their public pages work — but they are not
+ * schools anyone should find in search, and their thin placeholder content
+ * was being listed in the sitemap index (Sprint 1 SEO audit, 2026-11-28:
+ * `test-school`, `test-school-nigeria`, `schoolkit-test-school` and
+ * `db-check-1785792821` were all live in the index). The patterns name the
+ * prefixes the team itself uses for throwaway schools; a real school whose
+ * slug begins with one of them would need a rename to be listed, which is
+ * the safe direction to fail. See docs/technical-seo.md.
+ */
+const INTERNAL_TEST_SLUG_PREFIXES = ["test-", "demo-", "schoolkit-test-", "db-check-"];
+
+export function isInternalTestSchoolSlug(slug: string): boolean {
+  const s = slug.toLowerCase();
+  return s === "test" || s === "demo" || INTERNAL_TEST_SLUG_PREFIXES.some((p) => s.startsWith(p));
+}
+
+/**
+ * Every school whose public page is up and meant for search: active, not
+ * suspended, not being deleted, and not an internal test/demo school. For
+ * the search-engine sitemap index (docs/modules/school-website.md,
+ * "Search"; docs/technical-seo.md). The live-school filter matches the one
+ * the messaging paths use (`status: "ACTIVE", suspendedAt: null,
+ * deletionStartedAt: null`); before 2026-11-28 a school whose deletion had
+ * started stayed in the index until its row was gone.
  * `schools` has no RLS; this reads codes and dates only, never contacts.
  */
 export async function listPublicSchoolCodes(): Promise<{ slug: string; updatedAt: Date }[]> {
-  return basePrisma.school.findMany({
-    where: { status: "ACTIVE", suspendedAt: null },
+  const schools = await basePrisma.school.findMany({
+    where: { status: "ACTIVE", suspendedAt: null, deletionStartedAt: null },
     select: { slug: true, updatedAt: true },
     orderBy: { slug: "asc" },
     take: 50_000,
   });
+  return schools.filter((s) => !isInternalTestSchoolSlug(s.slug));
 }
