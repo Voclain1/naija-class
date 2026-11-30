@@ -231,8 +231,8 @@ s12() { # concurrent deployments
   RELEASE_FAULTS=pause_after_PREFLIGHT_OK R apply "$W/m/app2.json" --detach >/dev/null 2>&1 &
   wait
   wait_state PREFLIGHT_OK 120 || { say "FAIL neither concurrent candidate reached preflight"; return 1; }
-  local i
-  for i in $(seq 1 60); do
+  local attempt
+  for ((attempt=0; attempt<60; attempt++)); do
     if contains "$(run_log)" "another release is running"; then break; fi
     sleep 0.5
   done
