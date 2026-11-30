@@ -225,15 +225,41 @@ s11() { # failed migration
 }
 s12() { # concurrent deployments
   stack_reset || return 1
-  R apply "$W/m/app.json" --detach >/dev/null 2>&1 &
-  R apply "$W/m/app2.json" --detach >/dev/null 2>&1 &
-  wait; wait_run_done 120
-  local started; started=$(grep -c '"event": "started"' "$SK/deployments/history.jsonl")
+  # Hold the winner at a real pipeline phase until its competitor tries the lock.
+  # This still races two different candidates, without depending on runner speed.
+  RELEASE_FAULTS=pause_after_PREFLIGHT_OK R apply "$W/m/app.json" --detach >/dev/null 2>&1 &
+  RELEASE_FAULTS=pause_after_PREFLIGHT_OK R apply "$W/m/app2.json" --detach >/dev/null 2>&1 &
+  wait
+  wait_state PREFLIGHT_OK 120 || { say "FAIL neither concurrent candidate reached preflight"; return 1; }
+  local i
+  for i in $(seq 1 60); do
+    if contains "$(run_log)" "another release is running"; then break; fi
+    sleep 0.5
+  done
+  check "the lock refused the other with a clear message" contains "$(run_log)" "another release is running"
+  continue_run
+  wait_run_done 120 || { say "FAIL concurrent release did not finish"; return 1; }
+  # COMPLETE is persisted before the final acceptance check and process exit.
+  # Wait for the actual lock to be released (never remove or bypass it).
+  flock -w 60 "$SK/deployments/apply.lock" true || { say "FAIL completed release retained the lock"; return 1; }
+  local started winner candidate rc
+  started=$(grep -c '"event": "started"' "$SK/deployments/history.jsonl")
   check "exactly one of the two simultaneous releases started" eq "$started" 1
   check "the run finished cleanly, state COMPLETE" eq "$(state phase)" COMPLETE
-  check "the lock refused the other with a clear message" contains "$(run_log)" "another release is running"
-  R apply "$W/m/app.json" >/dev/null 2>&1; local rc=$?
+  check "the winner has durable acceptance" eq "$(state accepted)" true
+  winner=$(current)
+  case "$winner" in
+    "$(rid app)") candidate=app ;;
+    "$(rid app2)") candidate=app2 ;;
+    *) say "FAIL unexpected winning release: $winner"; return 1 ;;
+  esac
+  check "the state belongs to the winning release" eq "$(state release_id)" "$winner"
+  app_ids > "$W/ids"
+  R apply "$W/m/$candidate.json"; rc=$?
   check "applying a release that is already live is a no-op (exit 0)" eq "$rc" 0
+  check "the no-op plan is classified correctly" eq "$(python3 "$TOOLS/release_tool.py" jget "$SK/deployments/plan.json" class)" NOOP
+  check "the no-op did not recreate application containers" untouched "$W/ids"
+  check "the winning release stays accepted and current" eq "$(state phase):$(state accepted):$(current)" "COMPLETE:true:$winner"
 }
 s13() { # pending webhook deliveries
   stack_reset || return 1
