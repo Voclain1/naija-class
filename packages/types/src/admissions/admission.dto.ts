@@ -415,7 +415,7 @@ export interface AdmitApplicationResultDto {
 /** What the application page needs for its actions. */
 export interface AdmissionDecisionDto {
   assessment: { kind: AdmissionAssessmentKind; label: string; day: string; time: string; note: string | null } | null;
-  /** Hotfix: the recorded assessment result, school-only. */
+  /** The recorded assessment result, school-only. */
   assessmentResult: string | null;
   offerLetter: string | null;
   offeredAt: string | Date | null;

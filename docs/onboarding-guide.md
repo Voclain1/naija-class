@@ -343,6 +343,8 @@ Parents can see their children's fees, results, timetable and school messages on
 
 **Getting parents' consent.** Nigerian data protection law asks you to get each parent's consent before you keep their child's details, and separate consent before you record health information. Go to **Settings → Data protection** and use **Letter to parents**: it tells families that your school uses SchoolKit, what you keep and why, and has a slip for them to sign and return. Press **Copy** to paste it into an email or WhatsApp, **Print** to hand it out, or **Download** to keep a copy. Keep the signed slips with each child's file. Families who apply through your online admission form give consent on the form.
 
+**Working through applications.** In **Admissions**, open an application to review it, book an assessment, and offer a place. After the assessment, press **Record the result** and type the score or outcome (for example "72/100, recommended"); only your school sees it and the family is not emailed. Once you have offered a place, press **Print or save as PDF** under the offer letter to print it with your school's name, or save it as a PDF from the print window. Press **Export** above the list to get the applications on screen as CSV, Excel or PDF; each Excel or PDF copy is recorded in your school's activity log.
+
 **Giving a parent access to the parent portal**
 
 1. The parent must have an **email address** saved.

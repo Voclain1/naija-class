@@ -4999,7 +4999,7 @@ model AdmissionApplication {
   assessmentKind       String?             @map("assessment_kind")
   assessmentAt         DateTime?           @map("assessment_at")
   assessmentNote       String?             @map("assessment_note")
-  /// Hotfix: the school's recorded result of the assessment (e.g. "72/100, recommended").
+  /// The school's recorded result of the assessment (e.g. "72/100, recommended").
   assessmentResult     String?             @map("assessment_result")
   /// The offer letter the family saw, in full.
   offerLetter          String?             @map("offer_letter")

@@ -82,7 +82,7 @@ export class AdmissionDecisionsService {
     await this.mail.send(authCtx.schoolId, id, { kind: "ASSESSMENT", changed });
   }
 
-  /** Record the assessment result (hotfix). School-only: never emailed, never in the audit row. */
+  /** Record the assessment result. School-only: never emailed, never in the audit row. */
   async recordResult(authCtx: AuthContext, id: string, input: RecordAdmissionResultInput, req: RequestContext): Promise<void> {
     await assertUserActiveAndHasOneOf(authCtx, ADMISSION_ROLES);
     await withTenant(authCtx.schoolId, async (db) => {
