@@ -60,6 +60,7 @@ export * from './insights/index.js';
 export * from './portal-students/index.js';
 export * from './portal-finance/index.js';
 export * from './portal-payments/index.js';
+export * from './bank-transfer/index.js';
 export * from './student-portal/index.js';
 export * from './devices/index.js';
 export * from './dashboard/index.js';
