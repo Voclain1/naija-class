@@ -431,8 +431,15 @@ s20() { # acceptance: genuine failures are detected, and fast
 }
 s21() { # cleanup and monitor
   stack_reset || return 1
+  local dry rc
+  check "fresh adoption has no previous release" test ! -e "$SK/deployments/previous"
+  dry=$(rel bash "$TOOLS/cleanup.sh" 2>&1); rc=$?
+  check "cleanup immediately after first adoption exits successfully" eq "$rc" 0
+  check "first-adoption cleanup remains a dry run" contains "$dry" "dry run: nothing was deleted"
+  check "the adopted baseline images are protected" lacks "$dry" "WOULD REMOVE $(img r0 api)"
   R apply "$W/m/app.json" >/dev/null 2>&1; R apply "$W/m/app2.json" >/dev/null 2>&1
-  local dry; dry=$(rel bash "$TOOLS/cleanup.sh" 2>&1)
+  dry=$(rel bash "$TOOLS/cleanup.sh" 2>&1); rc=$?
+  check "cleanup after subsequent releases exits successfully" eq "$rc" 0
   check "cleanup is a dry run by default" contains "$dry" "dry run: nothing was deleted"
   check "the current release's images are never listed" lacks "$dry" "WOULD REMOVE $(img app2 api)"
   check "the previous release's images are never listed" lacks "$dry" "WOULD REMOVE $(img app api)"
