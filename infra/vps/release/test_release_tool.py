@@ -375,6 +375,21 @@ class CaddyEquivalence(unittest.TestCase):
 
 
 class JournalAndState(unittest.TestCase):
+    def test_state_cli_both_file_argument_orders(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "state.json")
+            cli = [sys.executable, os.path.join(HERE, "release_tool.py"), "state"]
+            subprocess.run(cli + ["set", "--file", path, "verified_scope=internal+edge",
+                                  "verified_checks=images,health"], check=True)
+            subprocess.run(cli + ["--file", path, "set", "phase=COMPLETE"], check=True)
+            self.assertEqual(jl(path)["verified_scope"], "internal+edge")
+            self.assertEqual(jl(path)["verified_checks"], "images,health")
+            self.assertEqual(jl(path)["phase"], "COMPLETE")
+            result = subprocess.run(cli + ["set", "--file", path, "--unknown"],
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(jl(path)["phase"], "COMPLETE")
+
     def test_state_is_atomic_and_merges(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "state.json")

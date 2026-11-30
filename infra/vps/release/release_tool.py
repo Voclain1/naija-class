@@ -1076,6 +1076,14 @@ def out(obj) -> None:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Python 3.12 argparse rejects fields after an option placed between the
+    # state action and its nargs='*' positional fields. Normalize the existing
+    # shell caller syntax before parsing; keep all normal validation intact.
+    if (len(argv) >= 4 and argv[0] == "state"
+            and argv[1] in ("get", "set", "init") and argv[2] == "--file"
+            and not argv[3].startswith("-")):
+        argv = [argv[0], argv[2], argv[3], argv[1], *argv[4:]]
     p = argparse.ArgumentParser(prog="release_tool.py")
     sub = p.add_subparsers(dest="cmd", required=True)
 
