@@ -260,6 +260,16 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     "searchable": true
   },
   {
+    "anchor": "reviewing-admission-applications",
+    "title": "Reviewing admission applications",
+    "level": 2,
+    "parents": [
+      "Part 2 — Everyday jobs"
+    ],
+    "text": "In Admissions, open an application to review it, book an assessment and offer a place. After the assessment, press Record the result and type the score or outcome, for example \"72/100, recommended\". It stays in the school's own records and nothing is emailed. Under an offer letter, press Print or save as PDF to print it with the school's name. Press Export above the list to download the applications on screen as CSV, Excel or PDF; each Excel or PDF download is recorded in the school's activity log.",
+    "searchable": true
+  },
+  {
     "anchor": "part-3--exams-results-and-report-cards",
     "title": "Part 3 — Exams, results and report cards",
     "level": 1,
