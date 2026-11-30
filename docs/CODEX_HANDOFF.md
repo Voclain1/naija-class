@@ -190,6 +190,14 @@ those; it doesn't replace them.
 
 ## Latest state (updated 2026-11-25)
 
+### Direct Bank Transfer frontend (2026-11-30)
+
+[#578](https://github.com/Voclain1/naija-class/issues/578) is stacked on
+[#577](https://github.com/Voclain1/naija-class/issues/577)'s v1 contract.
+See the [frontend audit and integration gates](modules/direct-bank-transfer-frontend.md).
+Tests use fictional school fixtures. Keep provider-hosted Paystack links and
+the existing guardian receipt surfaces in place.
+
 Batch 1 production evidence work continues on draft PR #563 without merge or
 deployment. The owner confirmed that SchoolKit has never activated an SMS
 provider; email and manual WhatsApp are the only existing notification paths.

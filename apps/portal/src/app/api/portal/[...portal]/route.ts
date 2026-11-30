@@ -25,13 +25,14 @@
 //                                 Reset deliberately does NOT establish a
 //                                 session (see the API service's own comment),
 //                                 so there is no token here to set.
-// POST  .../messages/images     — Phase 9 / CP8.2: the ONE multipart route.
+// POST  .../messages/images     — Phase 9 / CP8.2: a multipart route.
 //                                 The bytes and the browser's multipart
 //                                 Content-Type are passed through unchanged
 //                                 (one photo, compressed in the browser to
 //                                 stay under Vercel's 4.5 MB request cap).
-//                                 Every other route stays JSON text.
+//                                 Bank transfer uploads below are also multipart.
 
+import { BANK_TRANSFER_LIMITS } from "@school-kit/types";
 import { cookies, headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -42,6 +43,36 @@ const COOKIE_NAME = "sk_portal_session";
 const COOKIE_MAX_AGE = 2_592_000; // 30 days — matches GUARDIAN_SESSION_TTL_MS server-side
 const PRODUCTION_HOST = "portal.schoolkit.ng";
 const MULTIPART_PATH = "messages/images";
+const TRANSFER_UPLOAD = /^bank-transfer\/(?:checkouts\/[a-f0-9-]+\/claims|claims\/[a-f0-9-]+\/resubmit)$/i;
+const MAX_TRANSFER_BODY = BANK_TRANSFER_LIMITS.proofMaxBytes + 64 * 1024;
+
+async function boundedTransferBody(request: NextRequest): Promise<ArrayBuffer | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_TRANSFER_BODY) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes.buffer;
+}
 
 // Bug found 2026-07-17 during the guardian-invite manual test: a
 // misconfigured NEXT_PUBLIC_API_URL made this route's fetch() fail with
@@ -61,6 +92,7 @@ async function forward(
   host: string,
   forwardedFor: Record<string, string>,
   contentType = "application/json",
+  idempotencyKey?: string,
 ): Promise<NextResponse> {
   // Logout is the ONLY sub-path that clears rather than (possibly) sets.
   // Matched here rather than in a separate route handler so every cookie
@@ -73,8 +105,10 @@ async function forward(
   try {
     resp = await fetch(`${API_BASE}/portal/${subPath}`, {
       method,
+      cache: "no-store",
       headers: {
         "Content-Type": contentType,
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
         ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
         // The parent's own address, signed, so the API's per-address limits
         // key on them rather than on this server (lib/client-ip-signature.ts).
@@ -143,6 +177,8 @@ async function forward(
       ? new NextResponse(null, { status: resp.status })
       : NextResponse.json(bodyForClient, { status: resp.status });
 
+  if (subPath.includes("bank-transfer")) out.headers.set("Cache-Control", "private, no-store");
+
   if (maybeToken) {
     out.cookies.set(COOKIE_NAME, maybeToken, {
       httpOnly: true,
@@ -206,6 +242,13 @@ export async function POST(req: NextRequest, ctx: Context): Promise<NextResponse
   const host = headerList.get("host") ?? "";
   const forwardedFor = clientIpHeaders((name) => headerList.get(name));
   const incomingType = req.headers.get("content-type") ?? "";
+  if (TRANSFER_UPLOAD.test(subPath) && incomingType.startsWith("multipart/form-data")) {
+    const body = await boundedTransferBody(req);
+    if (body === null) {
+      return NextResponse.json({ error: { code: "PROOF_TOO_LARGE", message: "Proof must be 5 MiB or smaller." } }, { status: 413 });
+    }
+    return forward("POST", subPath, body, sessionToken, host, forwardedFor, incomingType, req.headers.get("idempotency-key") ?? undefined);
+  }
   if (subPath === MULTIPART_PATH && incomingType.startsWith("multipart/form-data")) {
     return forward("POST", subPath, await req.arrayBuffer(), sessionToken, host, forwardedFor, incomingType);
   }

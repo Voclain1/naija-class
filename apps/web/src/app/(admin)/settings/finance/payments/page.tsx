@@ -14,6 +14,7 @@ import {
   createPaystackSetupRequest,
   getPaystackSetupRequest,
 } from "@/lib/finance/paystack-setup-api";
+import { DirectBankTransferSettings } from "@/components/finance/direct-bank-transfer-settings";
 import { BankTransferSettings } from "@/components/finance/bank-transfer-settings";
 import { getSchoolMe, patchSchoolMe } from "@/lib/onboarding/schools-api";
 import { cn } from "@/lib/utils";
@@ -167,6 +168,7 @@ export default function PaymentsSettingsPage() {
           {/* Direct bank transfer — the account parents are SHOWN, distinct
               from the Paystack setup details below. See the component. */}
           <BankTransferSettings />
+          <DirectBankTransferSettings />
 
           {request?.status === "REJECTED" && request.notes && (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm">

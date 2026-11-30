@@ -5,4 +5,4 @@
 // extensionless and resolved by the bundler, not by Node.
 export * from "./page-primitives";
 
-export * from "./direct-bank-transfer.js";
+export * from "./direct-bank-transfer";
