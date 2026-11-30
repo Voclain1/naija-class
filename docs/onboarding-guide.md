@@ -343,7 +343,6 @@ Parents can see their children's fees, results, timetable and school messages on
 
 **Getting parents' consent.** Nigerian data protection law asks you to get each parent's consent before you keep their child's details, and separate consent before you record health information. Go to **Settings → Data protection** and use **Letter to parents**: it tells families that your school uses SchoolKit, what you keep and why, and has a slip for them to sign and return. Press **Copy** to paste it into an email or WhatsApp, **Print** to hand it out, or **Download** to keep a copy. Keep the signed slips with each child's file. Families who apply through your online admission form give consent on the form.
 
-**Working through applications.** In **Admissions**, open an application to review it, book an assessment, and offer a place. After the assessment, press **Record the result** and type the score or outcome (for example "72/100, recommended"); only your school sees it and the family is not emailed. Once you have offered a place, press **Print or save as PDF** under the offer letter to print it with your school's name, or save it as a PDF from the print window. Press **Export** above the list to get the applications on screen as CSV, Excel or PDF; each Excel or PDF copy is recorded in your school's activity log.
 
 **Giving a parent access to the parent portal**
 
@@ -516,6 +515,10 @@ To show an announcement on your school's public page too, tick **Show on the sch
 Go to **Event Calendar** in the menu and press **Add event** to add a PTA meeting, open day, mid‑term break and so on. Everyone at your school can see the calendar, including parents. Nigerian public holidays are already on it; you can hide any your school does not observe. Tick **Show on the school website** to show an event on your school's public page until it is over.
 
 ---
+
+## Reviewing admission applications
+
+In **Admissions**, open an application to review it, book an assessment and offer a place. After the assessment, press **Record the result** and type the score or outcome, for example "72/100, recommended". It stays in the school's own records and nothing is emailed. Under an offer letter, press **Print or save as PDF** to print it with the school's name. Press **Export** above the list to download the applications on screen as CSV, Excel or PDF; each Excel or PDF download is recorded in the school's activity log.
 
 # Part 3 — Exams, results and report cards
 
