@@ -13,7 +13,7 @@ import { hasPermission } from "@/lib/auth/has-permission";
 export function DirectBankTransferSettings() {
   const { roles, permissions } = useAuth();
   const mayRead = roles.some((r) => ["owner", "admin", "bursar"].includes(r.key)) && hasPermission(permissions, "payment.read");
-  const mayWrite = roles.some((r) => ["owner", "admin"].includes(r.key));
+  const mayWrite = roles.some((r) => ["owner", "admin"].includes(r.key)) && hasPermission(permissions, "school.update");
   const [settings, setSettings] = useState<BankTransferSettingsDto>();
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);

@@ -49,5 +49,6 @@ describe("guardian bank transfer proxy", () => {
     const result = await POST(new NextRequest(url, { method: "POST", body }), { params: Promise.resolve({ portal }) });
     expect(forward).not.toHaveBeenCalled();
     expect(result.status).toBe(413);
+    expect(await result.json()).toMatchObject({ error: { code: "FILE_TOO_LARGE" } });
   });
 });

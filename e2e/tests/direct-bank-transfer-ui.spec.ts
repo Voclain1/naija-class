@@ -203,7 +203,7 @@ async function staff(page: Page, permissions: string[], settingsPage = false) {
       if (route.request().method() !== "PUT") return route.fulfill({ json: settings });
       const body = route.request().postDataJSON() as Record<string, unknown>;
       decisions.push(body);
-      if (!body.currentPassword) return route.fulfill({ status: 401, json: {
+      if (!body.currentPassword) return route.fulfill({ status: 403, json: {
         error: { code: "REAUTHENTICATION_REQUIRED", message: "Current password is required." },
       } });
       return route.fulfill({ json: { ...settings, accountNumber: body.accountNumber, enabled: true, effective: true, unavailableReason: null } });

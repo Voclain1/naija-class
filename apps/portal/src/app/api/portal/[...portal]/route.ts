@@ -245,7 +245,7 @@ export async function POST(req: NextRequest, ctx: Context): Promise<NextResponse
   if (TRANSFER_UPLOAD.test(subPath) && incomingType.startsWith("multipart/form-data")) {
     const body = await boundedTransferBody(req);
     if (body === null) {
-      return NextResponse.json({ error: { code: "PROOF_TOO_LARGE", message: "Proof must be 5 MiB or smaller." } }, { status: 413 });
+      return NextResponse.json({ error: { code: "FILE_TOO_LARGE", message: "Proof must be 5 MiB or smaller." } }, { status: 413 });
     }
     return forward("POST", subPath, body, sessionToken, host, forwardedFor, incomingType, req.headers.get("idempotency-key") ?? undefined);
   }
