@@ -21,7 +21,7 @@ export type TransferStatus =
   | { kind: "approved"; amount: string; reference: string; submittedAt: string; remaining?: string; receipt?: ReactNode };
 
 export function transferAmountKobo(value: string): string | null {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  const match = /^(\d{1,16})(?:\.(\d{1,2}))?$/.exec(value.trim());
   if (!match) return null;
   const amount = BigInt(match[1]!) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
   return amount > 0n ? amount.toString() : null;
@@ -72,10 +72,13 @@ export type TransferCheckoutProps = {
   schoolName: string;
   invoiceReference: string;
   instalmentReference?: string;
-  outstanding: string;
+  outstanding?: string;
   payable: string;
   transferReference: string;
-  destination: TransferDestination;
+  destination?: TransferDestination;
+  validate?: (draft: TransferDraft) => string | null;
+  expires?: string;
+  notice?: string;
   proof?: { types: readonly string[]; maxBytes: number; description: string };
   amountLimitKobo?: string;
   stale?: string;
@@ -121,14 +124,20 @@ export function TransferCheckout(props: TransferCheckoutProps) {
       return;
     }
     if (proofError) return;
+    const draft = {
+      amountKobo, payerName, transferredAt: date.toISOString(),
+      bankReference: String(form.get("reference") ?? "").trim(), proof,
+    };
+    const validation = props.validate?.(draft);
+    if (validation) {
+      setError(validation);
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setError("");
     try {
-      const result = await props.onSubmit({
-        amountKobo, payerName, transferredAt: date.toISOString(),
-        bankReference: String(form.get("reference") ?? "").trim(), proof,
-      });
+      const result = await props.onSubmit(draft);
       setStatus(result);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not submit the transfer. Try again.");
@@ -144,16 +153,16 @@ export function TransferCheckout(props: TransferCheckoutProps) {
       <header>
         <p className="text-sm font-medium text-muted-foreground">{props.schoolName}</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Direct bank transfer</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Invoice {props.invoiceReference}{props.instalmentReference && ` · ${props.instalmentReference}`}</p>
+        <p className="mt-2 break-all text-sm text-muted-foreground">Invoice {props.invoiceReference}{props.instalmentReference && ` · ${props.instalmentReference}`}</p>
       </header>
       {props.stale ? <p role="alert" className="rounded-xl border bg-card p-5">{props.stale}</p>
         : status ? <TransferStatusCard status={status} />
-        : <div className="grid min-w-0 gap-5 md:grid-cols-2 md:items-start">
-          <section className="grid min-w-0 gap-5 rounded-2xl border bg-card p-5 shadow-sm sm:p-7" aria-label="Transfer instructions">
+        : <div className={props.destination ? "grid min-w-0 gap-5 md:grid-cols-2 md:items-start" : "grid min-w-0 gap-5"}>
+          {props.destination && <section className="grid min-w-0 gap-5 rounded-2xl border bg-card p-5 shadow-sm sm:p-7" aria-label="Transfer instructions">
             <div className="grid gap-1 rounded-xl bg-accent p-4">
               <span className="text-sm text-muted-foreground">Amount payable</span>
               <strong className="break-words text-3xl font-semibold tracking-tight">{props.payable}</strong>
-              <span className="text-sm text-muted-foreground">Invoice outstanding {props.outstanding}</span>
+              {props.outstanding !== undefined && <span className="text-sm text-muted-foreground">Invoice outstanding {props.outstanding}</span>}
             </div>
             <div>
               <h2 className="text-lg font-semibold">Send to the school’s bank account</h2>
@@ -166,7 +175,7 @@ export function TransferCheckout(props: TransferCheckoutProps) {
                 <dt className="text-muted-foreground">Account number</dt>
                 <dd className="flex flex-wrap items-center justify-between gap-2">
                   <span className="select-all text-lg font-semibold tabular-nums tracking-wide">{props.destination.accountNumber}</span>
-                  <button type="button" className={secondary} onClick={() => void copyValue(props.destination.accountNumber, "Account number")}>Copy account number</button>
+                  <button type="button" className={secondary} onClick={() => void copyValue(props.destination!.accountNumber, "Account number")}>Copy account number</button>
                 </dd>
               </div>
               <div>
@@ -178,7 +187,9 @@ export function TransferCheckout(props: TransferCheckoutProps) {
               </div>
             </dl>
             <p aria-live="polite" className="text-sm text-muted-foreground">{copy}</p>
-          </section>
+            {props.expires && <p className="text-sm text-muted-foreground">Checkout expires {props.expires}.</p>}
+            {props.notice && <p role="status" className="rounded-lg border bg-accent p-3 text-sm">{props.notice}</p>}
+          </section>}
           <form className="grid min-w-0 gap-4 rounded-2xl border bg-card p-5 shadow-sm sm:p-7" onSubmit={submit} aria-busy={busy}>
             <div>
               <h2 className="text-lg font-semibold">Tell the school about your transfer</h2>

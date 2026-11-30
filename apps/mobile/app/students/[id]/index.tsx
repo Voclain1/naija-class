@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Linking, ScrollView, StyleSheet, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatKobo, ONLINE_PAYMENT_NOTE, type PortalInvoiceDto } from "@school-kit/types";
 
 import { classLabel } from "../../../src/lib/family/class-label";
-import { getBankDetails, getStudent, listInvoices } from "../../../src/lib/api/portal";
+import { getBankDetails, getBankTransferAvailability, getStudent, listInvoices } from "../../../src/lib/api/portal";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { runCheckout } from "../../../src/lib/payments/checkout";
 import { describeOutcome, type CheckoutOutcome } from "../../../src/lib/payments/poll";
@@ -46,6 +46,27 @@ import {
 //
 // Receipts are deliberately NOT here: a receipt is issued by the school
 // (C1), and a parent asks the office for theirs.
+
+function GuardianTransferLink({ studentId, invoiceId }: { studentId: string; invoiceId: string }) {
+  const [error, setError] = useState(false);
+  const availability = useQuery({
+    queryKey: ["guardian", "bank-transfer-availability", studentId, invoiceId],
+    queryFn: () => getBankTransferAvailability(studentId, invoiceId),
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+  });
+  if (!availability.data?.available && !availability.data?.claims.length) return null;
+  return <>
+    <Button title="Bank transfer in Parent Portal" variant="secondary" onPress={() => {
+      setError(false);
+      const url = `https://portal.schoolkit.ng/students/${encodeURIComponent(studentId)}#bank-transfer-${encodeURIComponent(invoiceId)}`;
+      void Linking.openURL(url).catch(() => setError(true));
+    }} />
+    <Caption>Sign in to the Parent Portal to report a transfer or check its status.</Caption>
+    {error && <Notice tone="danger">Could not open the Parent Portal. Try again.</Notice>}
+  </>;
+}
 
 export default function StudentDetailScreen() {
   const router = useRouter();
@@ -260,6 +281,7 @@ export default function StudentDetailScreen() {
                   />
                 ) : null}
                 {payable ? <Caption>{ONLINE_PAYMENT_NOTE}</Caption> : null}
+                <GuardianTransferLink studentId={studentId} invoiceId={invoice.id} />
               </Card>
             );
           })

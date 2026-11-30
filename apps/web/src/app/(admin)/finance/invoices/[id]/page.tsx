@@ -1262,6 +1262,12 @@ export default function InvoiceDetailPage() {
           onApprove={() => window.location.reload()} />
       )}
 
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") && (
+        <Button asChild variant="outline">
+          <Link href={`/finance/bank-transfers?invoiceId=${encodeURIComponent(invoice.id)}`}>Review bank transfer submissions</Link>
+        </Button>
+      )}
+
       {canCancelInvoice(invoice.status, permissions) && (
         <CancelInvoiceDialog onCancelled={handleCancelled}>
           {(open, busy) => (

@@ -13,6 +13,7 @@ import type {
   GuardianLoginInput,
   GuardianLoginResponse,
   PaystackInitResponseDto,
+  ParentBankTransferAvailabilityDto,
   PortalInvoiceListResponse,
   PortalPaymentDto,
   PortalStudentDto,
@@ -96,6 +97,12 @@ export function listInvoices(
 ): Promise<PortalInvoiceListResponse> {
   return apiFetch<PortalInvoiceListResponse>(
     `/portal/students/${encodeURIComponent(studentId)}/invoices`,
+  );
+}
+
+export function getBankTransferAvailability(studentId: string, invoiceId: string): Promise<ParentBankTransferAvailabilityDto> {
+  return apiFetch<ParentBankTransferAvailabilityDto>(
+    `/portal/students/${encodeURIComponent(studentId)}/invoices/${encodeURIComponent(invoiceId)}/bank-transfer`,
   );
 }
 
