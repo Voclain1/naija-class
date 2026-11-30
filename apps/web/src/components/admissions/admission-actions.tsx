@@ -21,6 +21,7 @@ import { listAcademicYears, listTerms } from "@/lib/academic-years/academic-year
 import {
   admitApplication,
   bookAdmissionAssessment,
+  recordAdmissionResult,
   offerAdmission,
   recordAdmissionAcceptance,
   rejectAdmission,
@@ -39,7 +40,7 @@ import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 // family should hear about is emailed by the API. Admit, which creates the
 // student, shows only to those who hold admission.admit (owner, admin).
 
-type Panel = "assessment" | "offer" | "reject" | "accept" | "withdraw" | null;
+type Panel = "assessment" | "result" | "offer" | "reject" | "accept" | "withdraw" | null;
 
 const SELECT = "h-9 w-full rounded-md border bg-background px-3 text-sm";
 const TEXTAREA = "w-full rounded-md border bg-background px-3 py-2 text-sm";
@@ -80,12 +81,20 @@ export function AdmissionActions({ a, onChanged }: { a: AdmissionDetailDto; onCh
           {d.assessment.note ? ` · ${d.assessment.note}` : ""}
         </p>
       )}
+      {d.assessmentResult && (
+        <p>
+          <span className="font-medium">Result:</span> {d.assessmentResult}
+        </p>
+      )}
       {d.offerLetter && (
         <div className="space-y-1">
           <p className="font-medium">
             Offer letter{d.offeredAt ? `, sent ${formatSickbayDay(d.offeredAt)}` : ""}
           </p>
           <div className="whitespace-pre-wrap break-words rounded-md bg-muted/50 p-3">{d.offerLetter}</div>
+          <Button size="sm" variant="outline" onClick={() => printLetter(a.childName, a.reference, d.offerLetter ?? "")}>
+            Print or save as PDF
+          </Button>
         </div>
       )}
       {d.acceptedAt && (
@@ -120,6 +129,11 @@ export function AdmissionActions({ a, onChanged }: { a: AdmissionDetailDto; onCh
               {d.assessment ? "Change the assessment" : "Book an assessment"}
             </Button>
           )}
+          {open && (
+            <Button size="sm" variant="outline" onClick={() => setPanel("result")}>
+              {d.assessmentResult ? "Change the result" : "Record the result"}
+            </Button>
+          )}
           {deciding && <Button size="sm" onClick={() => setPanel("offer")}>Offer a place</Button>}
           {a.status === "OFFERED" && <Button size="sm" onClick={() => setPanel("accept")}>Record the family&apos;s acceptance</Button>}
           <Button size="sm" variant="outline" onClick={() => setPanel("reject")}>
@@ -132,6 +146,9 @@ export function AdmissionActions({ a, onChanged }: { a: AdmissionDetailDto; onCh
       )}
 
       {panel === "assessment" && <AssessmentForm a={a} busy={busy} onCancel={() => setPanel(null)} onSave={(input) => void run(() => bookAdmissionAssessment(a.id, input))} />}
+      {panel === "result" && (
+        <ResultForm current={d.assessmentResult ?? ""} busy={busy} onCancel={() => setPanel(null)} onSave={(r) => void run(() => recordAdmissionResult(a.id, r))} />
+      )}
       {panel === "offer" && (
         <OfferForm defaultLetter={d.defaultOfferLetter ?? ""} busy={busy} onCancel={() => setPanel(null)} onSave={(letter) => void run(() => offerAdmission(a.id, letter))} />
       )}
@@ -154,6 +171,47 @@ export function AdmissionActions({ a, onChanged }: { a: AdmissionDetailDto; onCh
       {a.status === "OFFER_ACCEPTED" && panel === null && (canAdmit ? <AdmitForm a={a} onDone={onChanged} /> : <p className="text-muted-foreground">An admin admits the child into a class.</p>)}
       {open && <p className="text-xs text-muted-foreground">The family is emailed when an assessment is booked or changed, when they are offered a place, when it is not successful, and when the application is withdrawn.</p>}
     </section>
+  );
+}
+
+/** Opens the letter in its own page so the browser's Print can save it as a PDF. */
+function printLetter(childName: string, reference: string, letter: string) {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const win = window.open("", "_blank");
+  if (!win) return;
+  win.document.write(
+    `<!doctype html><title>Admission letter, ${esc(reference)}</title><body style="font-family:Georgia,serif;max-width:680px;margin:48px auto;line-height:1.6;white-space:pre-wrap">${esc(letter)}</body>`,
+  );
+  win.document.close();
+  win.focus();
+  win.print();
+  void childName;
+}
+
+function ResultForm({ current, busy, onCancel, onSave }: { current: string; busy: boolean; onCancel: () => void; onSave: (result: string) => void }) {
+  const [result, setResult] = useState(current);
+  return (
+    <form
+      className="space-y-3 rounded-md bg-muted/50 p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(result.trim());
+      }}
+    >
+      <div className="space-y-1">
+        <Label htmlFor="adm-result">Assessment result</Label>
+        <Input id="adm-result" maxLength={200} value={result} onChange={(e) => setResult(e.target.value)} placeholder="For example: 72/100, recommended" required />
+        <p className="text-xs text-muted-foreground">Kept for the school only. The family is not emailed.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" type="submit" disabled={busy || !result.trim()}>
+          Save the result
+        </Button>
+        <Button size="sm" variant="outline" type="button" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 

@@ -22,6 +22,34 @@ import { ApiError } from "@/lib/api-client";
 
 const GENDER = { MALE: "Boy", FEMALE: "Girl", OTHER: "Other" } as const;
 
+// A cell starting with = + - @ would run as a formula in Excel, and applicants type these values.
+function csvCell(v: string | number): string {
+  let s = String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+async function exportAll(): Promise<void> {
+  const rows: string[] = [["Reference", "Status", "Child", "Gender", "Date of birth", "Class applied for", "Parent", "Phone", "Applied on", "Documents"].map(csvCell).join(",")];
+  for (const s of admissionStatusValues) {
+    const { items } = await listAdmissions(s);
+    for (const a of items) {
+      rows.push(
+        [a.reference, ADMISSION_STATUS_LABEL[s], a.childName, GENDER[a.gender], a.dateOfBirth, a.classLevel, a.guardianName, a.guardianPhone, formatSickbayDay(a.submittedAt), a.documents]
+          .map(csvCell)
+          .join(","),
+      );
+    }
+  }
+  // BOM so Excel reads names as UTF-8.
+  const url = URL.createObjectURL(new Blob(["\uFEFF" + rows.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "admission-applications.csv";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export function AdmissionsList({ basePath }: { basePath: string }) {
   const [status, setStatus] = useState<AdmissionStatus>("SUBMITTED");
   const [data, setData] = useState<AdmissionListDto | null>(null);
@@ -44,6 +72,13 @@ export function AdmissionsList({ basePath }: { basePath: string }) {
           </Button>
         ))}
       </div>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => void exportAll().catch((e: unknown) => setError(e instanceof ApiError ? e.message : "Could not export the applications."))}
+      >
+        Export to Excel (CSV)
+      </Button>
       {error && <InlineAlert>{error}</InlineAlert>}
       {!data ? (
         <p className="text-sm text-muted-foreground">Loading…</p>

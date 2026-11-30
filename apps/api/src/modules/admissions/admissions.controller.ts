@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Ip, Param, ParseUUIDPipe, Post, Put, Q
 import {
   admitApplicationSchema,
   bookAdmissionAssessmentSchema,
+  recordAdmissionResultSchema,
   listAdmissionsSchema,
   offerAdmissionSchema,
   recordAdmissionAcceptanceSchema,
@@ -12,6 +13,7 @@ import {
   type AdmitApplicationInput,
   type AdmitApplicationResultDto,
   type BookAdmissionAssessmentInput,
+  type RecordAdmissionResultInput,
   type OfferAdmissionInput,
   type RecordAdmissionAcceptanceInput,
   type RejectAdmissionInput,
@@ -122,6 +124,18 @@ export class AdmissionsController {
     @Ip() ip: string,
   ): Promise<void> {
     await this.decisions.bookAssessment(authCtx, id, dto, { ipAddress: ip });
+  }
+
+  @Put("applications/:id/result")
+  @HttpCode(204)
+  @Permissions("admission.manage")
+  async result(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(recordAdmissionResultSchema)) dto: RecordAdmissionResultInput,
+    @Ip() ip: string,
+  ): Promise<void> {
+    await this.decisions.recordResult(authCtx, id, dto, { ipAddress: ip });
   }
 
   @Post("applications/:id/offer")

@@ -367,6 +367,12 @@ export const bookAdmissionAssessmentSchema = z.object({
 });
 export type BookAdmissionAssessmentInput = z.infer<typeof bookAdmissionAssessmentSchema>;
 
+/** Record the result of the assessment (a score or a short outcome). School-only; never emailed. */
+export const recordAdmissionResultSchema = z.object({
+  result: z.string().trim().min(1, "Enter the result.").max(200),
+});
+export type RecordAdmissionResultInput = z.infer<typeof recordAdmissionResultSchema>;
+
 /** Offer a place, with the letter the family will see in full. */
 export const offerAdmissionSchema = z.object({
   letter: z.string().trim().min(1, "Write the offer letter.").max(5000),
@@ -409,6 +415,8 @@ export interface AdmitApplicationResultDto {
 /** What the application page needs for its actions. */
 export interface AdmissionDecisionDto {
   assessment: { kind: AdmissionAssessmentKind; label: string; day: string; time: string; note: string | null } | null;
+  /** Hotfix: the recorded assessment result, school-only. */
+  assessmentResult: string | null;
   offerLetter: string | null;
   offeredAt: string | Date | null;
   acceptedAt: string | Date | null;

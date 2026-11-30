@@ -38,6 +38,8 @@ const app = (applicationId: string, step: string) => `/admissions/applications/$
 export const reviewAdmission = (applicationId: string) => apiFetch<void>(app(applicationId, "review"), { method: "POST" });
 export const bookAdmissionAssessment = (applicationId: string, body: BookAdmissionAssessmentInput) =>
   apiFetch<void>(app(applicationId, "assessment"), { method: "PUT", body });
+export const recordAdmissionResult = (applicationId: string, result: string) =>
+  apiFetch<void>(app(applicationId, "result"), { method: "PUT", body: { result } });
 export const offerAdmission = (applicationId: string, letter: string) => apiFetch<void>(app(applicationId, "offer"), { method: "POST", body: { letter } });
 export const rejectAdmission = (applicationId: string, note?: string) =>
   apiFetch<void>(app(applicationId, "reject"), { method: "POST", body: note ? { note } : {} });
