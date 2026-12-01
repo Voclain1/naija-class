@@ -1,0 +1,38 @@
+name: Diagnose direct bank transfer browser regression
+on:
+  push:
+    branches: [ops/direct-bank-transfer-frontend-qualification]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: playwright-report-1
+          run-id: 46541734141
+          github-token: ${{ github.token }}
+          path: browser-report
+      - name: Extract isolated fixture failure diagnostics
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          from zipfile import ZipFile
+          for f in Path("browser-report").rglob("trace.zip"):
+              error = []
+              with ZipFile(f) as archive:
+                  for s in archive.namelist():
+                      if not s.endswith(".trace"):
+                          continue
+                      for line in archive.read(s).splitlines():
+                          item = json.loads(line)
+                          if item.get("type") == "error":
+                              error.append(str(item.get("message", ""))[:1600])
+                          if item.get("type") == "after" and item.get("error"):
+                              error.append(str(item["error"].get("message", ""))[:1600])
+              contents = (str(f.parent.name) + " " + " | ".join(dict.fromkeys(error)))[:2300]
+              print("::notice::" + contents.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))
+          PY
