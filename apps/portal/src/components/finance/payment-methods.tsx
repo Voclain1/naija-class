@@ -19,7 +19,7 @@ export function CheckoutBrand() {
 export function PaymentMethods({ school, amount, reference, children }: {
   school?: string; amount: string; reference?: string; children: ReactNode;
 }) {
-  return <section aria-label="Choose payment method" className="mx-auto grid w-full min-w-0 max-w-[960px] overflow-hidden rounded-2xl border border-slate-200 bg-white text-[#13262E] shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[1.12fr_0.88fr]">
+  return <section aria-label="Payment methods" className="mx-auto grid w-full min-w-0 max-w-[960px] overflow-hidden rounded-2xl border border-slate-200 bg-white text-[#13262E] shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[1.12fr_0.88fr]">
     <div className="order-2 grid content-start gap-6 p-5 sm:p-8 md:order-1 md:p-10">
       <div className="hidden md:block"><CheckoutBrand /></div>
       <header className="space-y-1.5">

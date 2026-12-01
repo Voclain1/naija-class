@@ -132,7 +132,7 @@ export function PublicPayment({ token }: { token: string }) {
   }
 
   function status(claim: PublicBankTransferClaimDto) {
-    return claimStatus(claim, () => { reset(); setCorrection(claim); }, <ReceiptDownload publicLink
+    return claimStatus(claim, () => { reset(); setCorrection(claim); }, <ReceiptDownload publicLink prominent
       path={`${endpoint}/claims/${encodeURIComponent(claim.id)}/receipt.pdf`} />);
   }
 
@@ -168,7 +168,7 @@ export function PublicPayment({ token }: { token: string }) {
 
   return <main className="mx-auto grid min-h-screen w-full max-w-[1024px] content-start gap-5 px-4 py-6 sm:px-8 sm:py-12">
     {!page && <div className="rounded-xl border border-slate-200 bg-white p-5"><CheckoutBrand /></div>}
-    {error && <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-700"><h2 className="mb-2 text-lg font-semibold text-[#13262E]">Payment link unavailable</h2>{error}</div>}
+    {error && <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-700"><h2 className="mb-2 text-lg font-semibold text-[#13262E]">{terminal.current ? "Payment link unavailable" : "Unable to complete request"}</h2>{error}</div>}
     {!page && !error && <p role="status">Loading payment details…</p>}
     {!page && error && !terminal.current && <button type="button" className={button} onClick={() => void load()}>Try again</button>}
     {page && (checkout || prior || correction ? <>
@@ -193,7 +193,7 @@ export function PublicPayment({ token }: { token: string }) {
         <p>{page.studentDisplayName}{page.termLabel && ` · ${page.termLabel}`}</p>
         <p className="text-sm text-muted-foreground">Link expires {new Date(page.expiresAt).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" })} WAT.</p>
       </header>
-      <section aria-label="Payment methods" className="grid gap-3">
+      <section aria-label="Payment options" className="grid gap-3">
         {page.invoiceState === "PAID" && <p>This invoice is fully paid.</p>}
         {page.invoiceState === "CLOSED" && <p>This invoice is closed.</p>}
         {page.invoiceState === "PAYABLE" && <>

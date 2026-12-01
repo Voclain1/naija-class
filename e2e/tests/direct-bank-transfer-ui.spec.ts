@@ -108,6 +108,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
     const surface = page.getByRole("region", { name: "Direct bank transfer checkout" });
     await expect(surface.getByText(school, { exact: true })).toBeVisible();
     await expect(surface.getByText("0001234567")).toBeVisible();
+    await expect(surface.getByText(invoice, { exact: false })).toHaveCount(0);
     await expect(surface.getByText("₦22,500.00")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await info.attach("checkout", { body: await surface.screenshot(), contentType: "image/png" });
@@ -138,7 +139,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
   });
 }
 
-test("changed destination is blocked and confirmed receipts use authoritative status", async ({ page }) => {
+test("changed destination is blocked and confirmed receipts use authoritative status", async ({ page }, info) => {
   const requests = await guardian(page, { changed: true, claims: [{
     ...pending, status: "APPROVED", appliedKobo: 1250050, confirmedKobo: 1250050, receiptAvailable: true,
   }, {
@@ -147,6 +148,8 @@ test("changed destination is blocked and confirmed receipts use authoritative st
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
   await expect(page.getByText(/school issued a receipt/)).toBeVisible();
   await expect(page.getByText("Check the reference.")).toBeVisible();
+  await info.attach("approved", { body: await page.getByRole("region", { name: "Payment confirmed" }).screenshot(), contentType: "image/png" });
+  await info.attach("rejected", { body: await page.getByRole("region", { name: "Transfer submission rejected" }).screenshot(), contentType: "image/png" });
   await page.getByRole("button", { name: "Correct and resubmit" }).click();
   await expect(page.getByLabel("Payer account name")).toBeVisible();
   await expect(page.getByText("0001234567")).toHaveCount(0);
@@ -395,6 +398,8 @@ for (const width of [390, 1280]) {
     await page.getByRole("button", { name: /Pay full balance/ }).click();
     const methods = page.getByRole("region", { name: "Payment methods" });
     await expect(methods.getByRole("heading", { name: "Choose how to pay" })).toBeVisible();
+    await expect(methods.getByRole("complementary", { name: "Payment summary" })).toBeVisible();
+    await expect(methods.getByText(invoice, { exact: false })).toHaveCount(0);
     await expect(methods.getByText("₦45,000.00")).toBeVisible();
     await expect(methods.getByRole("button", { name: "Pay with Paystack" })).toBeVisible();
     await expect(methods.getByRole("button", { name: "Direct bank transfer" })).toBeVisible();

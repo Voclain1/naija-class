@@ -648,7 +648,7 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
       {canPay && noMethod && <p className="text-sm text-muted-foreground">No payment method is available. Contact the school.</p>}
       {Boolean(invoice.receipts?.length) && <section aria-label="Receipts" className="grid gap-2 border-t pt-3">
         <h4 className="font-semibold">Receipts</h4>
-        {invoice.receipts?.map((receipt) => <div key={receipt.paymentId} className="text-sm">
+        {invoice.receipts?.map((receipt) => <div key={receipt.paymentId} id={`receipt-${receipt.paymentId}`} className="scroll-mt-4 rounded-lg border border-slate-200 p-3 text-sm">
           <p>{receipt.method.replaceAll("_", " ")} · {formatNaira(receipt.appliedKobo)}{receipt.receiptAvailable && receipt.receiptNumber && ` · ${receipt.receiptNumber}`}</p>
           {receipt.receiptAvailable ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(receipt.paymentId)}/receipt.pdf`} />
             : receipt.receiptStatus === "PENDING" ? <p>Receipt being prepared</p>

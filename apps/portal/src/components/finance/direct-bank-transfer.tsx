@@ -37,11 +37,11 @@ export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" 
     submittedAt: dateTime(claim.submittedAt),
   };
   if (claim.status === "APPROVED") {
-    return { ...shared, kind: "approved", receipt: <p className="text-sm text-muted-foreground">
-      {claim.appliedKobo !== null && <>Applied to invoice: {money(claim.appliedKobo)}. </>}
-      {claim.receiptAvailable ? receipt ?? "The school issued a receipt. Download it from invoice payment history."
-        : "The payment is recorded. The receipt is not available yet."}
-    </p> };
+    return { ...shared, kind: "approved", receipt: <div className="grid gap-3 text-sm text-slate-600">
+      {claim.appliedKobo !== null && <p>Applied to invoice: {money(claim.appliedKobo)}.</p>}
+      {claim.receiptAvailable ? receipt ?? <p>The school issued a receipt. Download it from invoice payment history.</p>
+        : <p>The payment is recorded. The receipt is not available yet.</p>}
+    </div> };
   }
   if (claim.status === "REJECTED") return {
     ...shared, kind: "rejected", reason: claim.rejectNote || (claim.rejectReasonCode ? rejectReason[claim.rejectReasonCode] : rejectReason.OTHER),
@@ -258,8 +258,12 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
       status={claimStatus(
         claim,
         superseded.has(claim.id) ? undefined : () => void correct(claim),
-        !invoice.receipts && claim.installmentId === null && claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
-          ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(claim.paymentId)}/receipt.pdf`} />
+        claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
+          ? invoice.receipts?.some((receipt) => receipt.paymentId === claim.paymentId && receipt.receiptAvailable)
+            ? <a className="rounded-lg bg-[#0E5C43] px-4 py-3 text-sm font-semibold text-white hover:bg-[#094A35]" href={`#receipt-${claim.paymentId}`}>View receipt in payment history</a>
+            : !invoice.receipts && claim.installmentId === null
+              ? <ReceiptDownload prominent path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(claim.paymentId)}/receipt.pdf`} />
+              : undefined
           : undefined,
       )} />)}
   </section>;
