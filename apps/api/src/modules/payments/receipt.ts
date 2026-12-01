@@ -1,3 +1,4 @@
+import { ReceiptFailure } from "./receipt-state.js";
 import { Logger } from "@nestjs/common";
 
 import type { PrismaClient } from "@school-kit/db";
@@ -531,22 +532,32 @@ export async function issueReceipt(
   const receiptNumber =
     args.receiptNumber ?? (await allocateReceiptNumber(db, args.schoolId, lagosYear(paidRow.paidAt ?? paidRow.createdAt)));
 
-  const html = buildBrandedReceiptHtml(
-    await buildReceiptData(db, {
-      schoolId: args.schoolId,
-      paymentId: args.paymentId,
-      totalPaidAfter: args.totalPaidAfter,
-      receiptNumber,
-      logoDataUri: args.logoDataUri,
-    }),
-  );
+  let html: string;
+  try {
+    html = buildBrandedReceiptHtml(
+      await buildReceiptData(db, {
+        schoolId: args.schoolId,
+        paymentId: args.paymentId,
+        totalPaidAfter: args.totalPaidAfter,
+        receiptNumber,
+        logoDataUri: args.logoDataUri,
+      }),
+    );
+  } catch (err) {
+    throw new ReceiptFailure("DATA", err);
+  }
 
-  const receiptUrl = await storage.put(
-    args.schoolId,
-    { kind: "payment-receipt", paymentId: args.paymentId },
-    Buffer.from(html, "utf8"),
-    "text/html",
-    "inline",
-  );
+  let receiptUrl: string;
+  try {
+    receiptUrl = await storage.put(
+      args.schoolId,
+      { kind: "payment-receipt", paymentId: args.paymentId },
+      Buffer.from(html, "utf8"),
+      "text/html",
+      "inline",
+    );
+  } catch (err) {
+    throw new ReceiptFailure("STORAGE", err);
+  }
   return { receiptNumber, receiptUrl };
 }

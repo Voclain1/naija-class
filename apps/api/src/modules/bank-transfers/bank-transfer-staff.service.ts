@@ -5,8 +5,14 @@ import {
   ConflictError,
   NotFoundError,
   ValidationError,
-  type ApproveBankTransferClaimInput,
   type ApproveBankTransferClaimResultDto,
+  type ApproveBankTransferClaimV12Input,
+  type BankTransferDecisionEvidenceDto,
+  type BankTransferPendingCountsDto,
+  type BankTransferPendingSummaryDto,
+  type BankTransferDuplicateRecordDto,
+  type BankTransferDuplicateReviewInput,
+  type BankTransferDuplicateReviewResultDto,
   type BankTransferProofUrlDto,
   type BankTransferRejectReason,
   type ListBankTransferClaimsInput,
@@ -23,17 +29,47 @@ import { installmentOutstanding } from "../payments/installment-progress.js";
 import { PaymentsService } from "../payments/payments.service.js";
 import { ProofScanService } from "./proof-scan.service.js";
 import {
+  classifyIdentifier,
   completeDestination,
   destinationFingerprint,
   normalizeBankTransactionId,
+  type IdentifierKind,
 } from "./bank-transfer-destination.js";
 import type { ClaimRow } from "./bank-transfer-mappers.js";
+import { pendingClaimsSummary, pendingCountsByInvoice } from "./pending-claims.js";
 
 const AUDIT_APPROVE = "bank-transfer.claim.approve";
 const AUDIT_REJECT = "bank-transfer.claim.reject";
 const AUDIT_PROOF_VIEW = "bank-transfer.proof.view";
 const PROOF_URL_TTL_SECONDS = 5 * 60;
 const MAX_CREDIT_FUTURE_MS = 10 * 60_000;
+// "Near in time" for the evidence-based duplicate review.
+const DUPLICATE_WINDOW_MS = 24 * 3_600_000;
+
+interface ResolvedIdentifier {
+  raw: string | null;
+  norm: string | null;
+  kind: IdentifierKind;
+  source: "STATEMENT" | "PARENT_REFERENCE" | null;
+}
+
+/** What identifies the credit: the statement id the officer typed, the parent's own reference, or nothing. */
+function resolveIdentifier(
+  input: { bankTransactionId?: string | undefined; useParentReference?: boolean | undefined },
+  parentReference: string | null,
+): ResolvedIdentifier {
+  const raw = input.bankTransactionId?.trim() || (input.useParentReference ? parentReference?.trim() || null : null);
+  if (!raw) return { raw: null, norm: null, kind: "NONE", source: null };
+  const { kind, norm } = classifyIdentifier(raw);
+  return { raw, norm, kind, source: input.bankTransactionId?.trim() ? "STATEMENT" : "PARENT_REFERENCE" };
+}
+
+/** A coarse, non-sensitive description of a unique violation for the log (never values). */
+function constraintClass(error: unknown): string {
+  const meta = (error as { meta?: { target?: unknown; driverAdapterError?: { cause?: { constraint?: string } } } }).meta;
+  const raw = meta?.driverAdapterError?.cause?.constraint ?? (Array.isArray(meta?.target) ? meta.target.join(",") : typeof meta?.target === "string" ? meta.target : "unknown");
+  return String(raw).replace(/[^A-Za-z0-9_,.-]/g, "").slice(0, 80);
+}
 
 interface RequestContext {
   ipAddress: string | null;
@@ -82,6 +118,18 @@ export class BankTransferStaffService {
       ]);
       return { data: await this.hydrate(db, authCtx.schoolId, rows as ClaimRow[]), total, page: query.page, limit: query.limit };
     });
+  }
+
+  async summary(authCtx: AuthContext): Promise<BankTransferPendingSummaryDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    return withTenant(authCtx.schoolId, (db) => pendingClaimsSummary(db as PrismaClient, authCtx.schoolId));
+  }
+
+  async pendingCounts(authCtx: AuthContext, invoiceIds: string[]): Promise<BankTransferPendingCountsDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    return withTenant(authCtx.schoolId, async (db) => ({
+      counts: await pendingCountsByInvoice(db as PrismaClient, authCtx.schoolId, invoiceIds),
+    }));
   }
 
   async detail(authCtx: AuthContext, claimId: string): Promise<StaffBankTransferClaimDto> {
@@ -198,15 +246,24 @@ export class BankTransferStaffService {
   }
 
   // ─── Approve ──────────────────────────────────────────────────────────────
+  //
+  // v1.2 (issue #581). The officer confirms a credit the school's bank statement
+  // shows. A bank transaction id is OPTIONAL; what changes is the EVIDENCE the
+  // approval needs (docs/direct-bank-transfer-api.md §14):
+  //   BANK_REFERENCE (specific id)  → unique per school; a repeat is a hard conflict that returns
+  //                                    the existing record and posts nothing.
+  //   WEAK_REFERENCE / NONE         → statement verification + an evidence review of same-amount
+  //                                    credits nearby; the officer confirms it is a separate credit.
+  // Two approvals that could be the same credit are serialised by an advisory lock, so the second
+  // one always sees the first.
 
   async approve(
     authCtx: AuthContext,
     claimId: string,
-    input: ApproveBankTransferClaimInput,
+    input: ApproveBankTransferClaimV12Input,
     reqCtx: RequestContext,
   ): Promise<ApproveBankTransferClaimResultDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
-    const norm = normalizeBankTransactionId(input.bankTransactionId);
     const creditedAt = new Date(input.bankCreditedAt);
     if (creditedAt.getTime() > Date.now() + MAX_CREDIT_FUTURE_MS) {
       throw new ValidationError("INVALID_CREDIT_TIME", "The bank credit time cannot be in the future.");
@@ -214,143 +271,17 @@ export class BankTransferStaffService {
 
     let outcome: { paymentId: string; replayed: boolean; applied: number; unapplied: number; invoiceStatus: string };
     try {
-      outcome = await withTenant(authCtx.schoolId, async (db) => {
-        // Lock order is always claim → invoice, so concurrent approvals of two
-        // claims on one invoice serialise on the invoice without deadlocking.
-        await db.$queryRaw`SELECT id FROM bank_transfer_claims WHERE school_id = ${authCtx.schoolId} AND id = ${claimId} FOR UPDATE`;
-        const claim = await db.bankTransferClaim.findUnique({ where: { id: claimId } });
-        if (!claim || claim.schoolId !== authCtx.schoolId) throw new NotFoundError("Claim not found.");
-
-        if (claim.status === "APPROVED") {
-          // Idempotent replay: the SAME confirmation returns the original result.
-          const same =
-            claim.verifiedKobo === input.verifiedAmountKobo &&
-            claim.bankTxnNorm === norm &&
-            claim.bankCreditedAt?.getTime() === creditedAt.getTime();
-          if (!same || !claim.paymentId) {
-            throw new ConflictError("BANK_TRANSFER_CLAIM_NOT_PENDING", "This claim has already been decided.");
-          }
-          const payment = await db.invoice.findUniqueOrThrow({ where: { id: claim.invoiceId }, select: { status: true } });
-          return {
-            paymentId: claim.paymentId,
-            replayed: true,
-            applied: claim.appliedKobo ?? 0,
-            unapplied: (claim.verifiedKobo ?? 0) - (claim.appliedKobo ?? 0),
-            invoiceStatus: payment.status,
-          };
-        }
-        if (claim.status !== "PENDING") {
-          throw new ConflictError("BANK_TRANSFER_CLAIM_NOT_PENDING", "This claim has already been decided.");
-        }
-
-        // Where was the parent told to pay, versus where the school says now?
-        const [checkout, school] = await Promise.all([
-          db.bankTransferCheckout.findUniqueOrThrow({ where: { id: claim.checkoutId } }),
-          db.school.findUniqueOrThrow({
-            where: { id: authCtx.schoolId },
-            select: { bankName: true, bankAccountName: true, bankAccountNumber: true },
-          }),
-        ]);
-        const current = completeDestination(school);
-        const destinationChanged = !current || destinationFingerprint(current) !== checkout.destinationFingerprint || checkout.supersededAt !== null;
-        if (destinationChanged && !input.acknowledgeDestinationChange) {
-          throw new ConflictError(
-            "BANK_TRANSFER_DESTINATION_CHANGED",
-            "The school's bank details changed after this parent was shown them. Confirm the credit reached the account on the statement, then approve with the change acknowledged.",
-          );
-        }
-
-        // The same bank transaction can post once per school — across invoices
-        // and against manual BANK_TRANSFER payments recorded by hand.
-        const dupClaim = await db.bankTransferClaim.findFirst({
-          where: { schoolId: authCtx.schoolId, status: "APPROVED", bankTxnNorm: norm },
-          select: { id: true },
-        });
-        const dupManual = await db.$queryRaw<{ id: string }[]>`
-          SELECT id FROM payments
-          WHERE school_id = ${authCtx.schoolId} AND method = 'BANK_TRANSFER' AND status = 'SUCCESS'
-            AND reference IS NOT NULL AND upper(regexp_replace(reference, '[[:space:]]+', '', 'g')) = ${norm}
-          LIMIT 1`;
-        if (dupClaim || dupManual.length > 0) {
-          throw new ConflictError("DUPLICATE_BANK_TRANSACTION", "This bank transaction has already been posted.");
-        }
-
-        const posted = await this.payments.postVerifiedBankTransfer(db as PrismaClient, {
-          schoolId: authCtx.schoolId,
-          invoiceId: claim.invoiceId,
-          installmentId: claim.installmentId,
-          amount: input.verifiedAmountKobo,
-          reference: input.bankTransactionId.trim(),
-          paidAt: creditedAt,
-          recordedBy: authCtx.userId,
-          idempotencyKey: `btc:${claim.id}`,
-          claimId: claim.id,
-          confirmUnapplied: input.confirmUnapplied,
-          ipAddress: reqCtx.ipAddress,
-        });
-
-        await db.bankTransferClaim.update({
-          where: { id: claim.id },
-          data: {
-            status: "APPROVED",
-            decidedAt: new Date(),
-            decidedBy: authCtx.userId,
-            verifiedKobo: input.verifiedAmountKobo,
-            appliedKobo: posted.allocated,
-            bankTxnId: input.bankTransactionId.trim(),
-            bankTxnNorm: norm,
-            bankCreditedAt: creditedAt,
-            paymentId: posted.payment.id,
-            decisionNote: input.note ?? null,
-          },
-        });
-        await db.auditLog.create({
-          data: {
-            schoolId: authCtx.schoolId,
-            userId: authCtx.userId,
-            action: AUDIT_APPROVE,
-            entityType: "bank_transfer_claim",
-            entityId: claim.id,
-            ipAddress: reqCtx.ipAddress,
-            metadata: {
-              paymentId: posted.payment.id,
-              invoiceId: claim.invoiceId,
-              installmentId: claim.installmentId,
-              claimedKobo: claim.claimedKobo,
-              verifiedKobo: input.verifiedAmountKobo,
-              appliedKobo: posted.allocated,
-              unappliedKobo: posted.unapplied,
-              // An officer changing the figure the parent gave is a decision
-              // worth finding later without diffing two numbers.
-              amountCorrected: claim.claimedKobo !== input.verifiedAmountKobo,
-              destinationChanged,
-              destinationChangeAcknowledged: destinationChanged && input.acknowledgeDestinationChange,
-              confirmedUnapplied: posted.unapplied > 0,
-              bankTransactionId: norm,
-            },
-          },
-        });
-        return {
-          paymentId: posted.payment.id,
-          replayed: false,
-          applied: posted.allocated,
-          unapplied: posted.unapplied,
-          invoiceStatus: posted.invoiceStatus,
-        };
-      });
+      outcome = await withTenant(authCtx.schoolId, (db) => this.approveInTransaction(db as PrismaClient, authCtx, claimId, input, creditedAt, reqCtx));
     } catch (e) {
-      // The partial unique index on (school, normalised bank transaction id) is
-      // the backstop for two approvals racing past the lookup above.
-      if (isUniqueViolation(e)) {
-        throw new ConflictError("DUPLICATE_BANK_TRANSACTION", "This bank transaction has already been posted.");
-      }
-      throw e;
+      if (!isUniqueViolation(e)) throw e;
+      // A unique index fired. Say WHICH kind of conflict it really was, from the data, never from the error code alone.
+      throw await this.classifyUniqueViolation(authCtx.schoolId, claimId, input, e);
     }
 
-    // After the commit, and never able to undo it: the receipt and the
-    // family's notification. A failure here leaves the posting intact and the
-    // receipt retryable (POST …/receipt/retry), exactly like a manual payment.
-    const receipt = outcome.applied > 0 ? await this.payments.tryIssueReceipt(authCtx.schoolId, outcome.paymentId) : null;
+    // After the commit, and never able to undo it: the receipt and the family's
+    // notification. A failure here leaves the posting intact; the receipt is
+    // retried automatically (receipt-retry.service.ts) and by hand.
+    if (outcome.applied > 0) await this.payments.tryIssueReceipt(authCtx.schoolId, outcome.paymentId);
     if (!outcome.replayed && outcome.applied > 0) {
       try {
         await this.events?.paymentRecorded({ schoolId: authCtx.schoolId, paymentId: outcome.paymentId });
@@ -366,10 +297,356 @@ export class BankTransferStaffService {
       appliedKobo: outcome.applied,
       unappliedKobo: outcome.unapplied,
       invoiceStatus: outcome.invoiceStatus,
-      receiptIssued: claim.decision?.receiptIssued ?? receipt !== null,
-      receiptNumber: claim.decision?.receiptNumber ?? receipt?.receiptNumber ?? null,
+      receiptIssued: claim.decision?.receiptIssued ?? false,
+      receiptNumber: claim.decision?.receiptNumber ?? null,
       replayed: outcome.replayed,
     };
+  }
+
+  private async approveInTransaction(
+    db: PrismaClient,
+    authCtx: AuthContext,
+    claimId: string,
+    input: ApproveBankTransferClaimV12Input,
+    creditedAt: Date,
+    reqCtx: RequestContext,
+  ): Promise<{ paymentId: string; replayed: boolean; applied: number; unapplied: number; invoiceStatus: string }> {
+    // Lock order is always claim → (advisory credit locks) → invoice, so concurrent
+    // approvals serialise without deadlocking.
+    await db.$queryRaw`SELECT id FROM bank_transfer_claims WHERE school_id = ${authCtx.schoolId} AND id = ${claimId} FOR UPDATE`;
+    const claim = await db.bankTransferClaim.findUnique({ where: { id: claimId } });
+    if (!claim || claim.schoolId !== authCtx.schoolId) throw new NotFoundError("Claim not found.");
+
+    const identifier = resolveIdentifier(input, claim.bankReference);
+
+    if (claim.status === "APPROVED") {
+      // Idempotent replay: the SAME confirmation (same figures, same identifier) returns the original result.
+      const storedId = claim.bankTxnId ? normalizeBankTransactionId(claim.bankTxnId) : null;
+      const sameId = (identifier.raw ? normalizeBankTransactionId(identifier.raw) : null) === storedId;
+      const same =
+        claim.verifiedKobo === input.verifiedAmountKobo && claim.bankCreditedAt?.getTime() === creditedAt.getTime() && sameId;
+      if (!same || !claim.paymentId) {
+        // Already posted: say where, never post again.
+        throw new ConflictError("BANK_TRANSFER_CLAIM_NOT_PENDING", "This claim has already been decided.", {
+          existing: await this.describeClaimRecord(db, authCtx.schoolId, claim.id),
+        });
+      }
+      const inv = await db.invoice.findUniqueOrThrow({ where: { id: claim.invoiceId }, select: { status: true } });
+      return {
+        paymentId: claim.paymentId,
+        replayed: true,
+        applied: claim.appliedKobo ?? 0,
+        unapplied: (claim.verifiedKobo ?? 0) - (claim.appliedKobo ?? 0),
+        invoiceStatus: inv.status,
+      };
+    }
+    if (claim.status !== "PENDING") {
+      throw new ConflictError("BANK_TRANSFER_CLAIM_NOT_PENDING", "This claim has already been decided.");
+    }
+    if (input.useParentReference && !claim.bankReference) {
+      throw new ValidationError("BANK_TRANSFER_PARENT_REFERENCE_MISSING", "The parent did not give a reference to use.");
+    }
+    // Without an identifier the officer read off the statement, they must say they checked the statement.
+    if (identifier.source !== "STATEMENT" && !input.statementVerified) {
+      throw new ConflictError(
+        "BANK_TRANSFER_STATEMENT_VERIFICATION_REQUIRED",
+        "Open the school's bank statement, find this credit, and confirm you checked it.",
+      );
+    }
+
+    // Where was the parent told to pay, versus where the school says now?
+    const [checkout, school] = await Promise.all([
+      db.bankTransferCheckout.findUniqueOrThrow({ where: { id: claim.checkoutId } }),
+      db.school.findUniqueOrThrow({
+        where: { id: authCtx.schoolId },
+        select: { bankName: true, bankAccountName: true, bankAccountNumber: true },
+      }),
+    ]);
+    const current = completeDestination(school);
+    const destinationChanged = !current || destinationFingerprint(current) !== checkout.destinationFingerprint || checkout.supersededAt !== null;
+    if (destinationChanged && !input.acknowledgeDestinationChange) {
+      throw new ConflictError(
+        "BANK_TRANSFER_DESTINATION_CHANGED",
+        "The school's bank details changed after this parent was shown them. Confirm the credit reached the account on the statement, then approve with the change acknowledged.",
+      );
+    }
+
+    // Serialise approvals that could be the same credit, across claims and invoices.
+    await this.lockCredit(db, authCtx.schoolId, input.verifiedAmountKobo, creditedAt, identifier.norm);
+
+    const review = await this.reviewDuplicates(db, authCtx.schoolId, claim, input.verifiedAmountKobo, creditedAt, identifier);
+    if (review.hardConflict) {
+      throw new ConflictError("DUPLICATE_BANK_TRANSACTION", "This bank transaction has already been posted.", { existing: review.hardConflict });
+    }
+    if (review.candidates.length > 0 && !input.confirmNoDuplicate) {
+      throw new ConflictError(
+        "BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED",
+        "Other credits of the same amount were recorded around this time. Check the statement and confirm this is a separate credit.",
+        { candidates: review.candidates },
+      );
+    }
+
+    const posted = await this.payments.postVerifiedBankTransfer(db, {
+      schoolId: authCtx.schoolId,
+      invoiceId: claim.invoiceId,
+      installmentId: claim.installmentId,
+      amount: input.verifiedAmountKobo,
+      reference: identifier.raw,
+      paidAt: creditedAt,
+      recordedBy: authCtx.userId,
+      idempotencyKey: `btc:${claim.id}`,
+      claimId: claim.id,
+      confirmUnapplied: input.confirmUnapplied,
+      ipAddress: reqCtx.ipAddress,
+    });
+
+    const statementVerified = identifier.source === "STATEMENT" || input.statementVerified;
+    await db.bankTransferClaim.update({
+      where: { id: claim.id },
+      data: {
+        status: "APPROVED",
+        decidedAt: new Date(),
+        decidedBy: authCtx.userId,
+        verifiedKobo: input.verifiedAmountKobo,
+        appliedKobo: posted.allocated,
+        bankTxnId: identifier.raw,
+        // The unique index's value exists ONLY for a specific bank reference.
+        bankTxnNorm: identifier.kind === "BANK_REFERENCE" ? identifier.norm : null,
+        identifierKind: identifier.kind,
+        identifierSource: identifier.source,
+        statementVerified,
+        duplicateReview: {
+          candidateIds: review.candidates.map((c) => c.claimId ?? c.paymentId),
+          count: review.candidates.length,
+          confirmed: review.candidates.length > 0 && input.confirmNoDuplicate,
+        },
+        bankCreditedAt: creditedAt,
+        paymentId: posted.payment.id,
+        decisionNote: input.note ?? null,
+      },
+    });
+    await db.auditLog.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        userId: authCtx.userId,
+        action: AUDIT_APPROVE,
+        entityType: "bank_transfer_claim",
+        entityId: claim.id,
+        ipAddress: reqCtx.ipAddress,
+        metadata: {
+          paymentId: posted.payment.id,
+          invoiceId: claim.invoiceId,
+          installmentId: claim.installmentId,
+          claimedKobo: claim.claimedKobo,
+          verifiedKobo: input.verifiedAmountKobo,
+          appliedKobo: posted.allocated,
+          unappliedKobo: posted.unapplied,
+          // An officer changing the figure the parent gave is a decision
+          // worth finding later without diffing two numbers.
+          amountCorrected: claim.claimedKobo !== input.verifiedAmountKobo,
+          destinationChanged,
+          destinationChangeAcknowledged: destinationChanged && input.acknowledgeDestinationChange,
+          confirmedUnapplied: posted.unapplied > 0,
+          // v1.2 evidence: how the credit was identified and what was confirmed.
+          identifierKind: identifier.kind,
+          identifierSource: identifier.source,
+          statementVerified,
+          duplicateCandidatesShown: review.candidates.length,
+          duplicateReviewConfirmed: review.candidates.length > 0 && input.confirmNoDuplicate,
+          bankTransactionId: identifier.kind === "BANK_REFERENCE" ? identifier.norm : null,
+        },
+      },
+    });
+    return { paymentId: posted.payment.id, replayed: false, applied: posted.allocated, unapplied: posted.unapplied, invoiceStatus: posted.invoiceStatus };
+  }
+
+  /** Read-only preview of what approval would conclude, so the UI can show candidates before the click. */
+  async duplicateReview(
+    authCtx: AuthContext,
+    claimId: string,
+    input: BankTransferDuplicateReviewInput,
+  ): Promise<BankTransferDuplicateReviewResultDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const claim = await db.bankTransferClaim.findUnique({ where: { id: claimId } });
+      if (!claim || claim.schoolId !== authCtx.schoolId) throw new NotFoundError("Claim not found.");
+      if (input.useParentReference && !claim.bankReference) {
+        throw new ValidationError("BANK_TRANSFER_PARENT_REFERENCE_MISSING", "The parent did not give a reference to use.");
+      }
+      const identifier = resolveIdentifier({ bankTransactionId: input.bankTransactionId, useParentReference: input.useParentReference }, claim.bankReference);
+      const review = await this.reviewDuplicates(db as PrismaClient, authCtx.schoolId, claim, input.verifiedAmountKobo, new Date(input.bankCreditedAt), identifier);
+      return {
+        identifierKind: identifier.kind,
+        identifierSource: identifier.source,
+        hardConflict: review.hardConflict,
+        candidates: review.candidates,
+        requiresStatementVerification: identifier.source !== "STATEMENT",
+        requiresConfirmNoDuplicate: review.candidates.length > 0,
+      };
+    });
+  }
+
+  /** pg advisory transaction locks: one per credit shape, one per specific identifier. */
+  private async lockCredit(db: PrismaClient, schoolId: string, amount: number, creditedAt: Date, norm: string | null): Promise<void> {
+    const minute = Math.floor(creditedAt.getTime() / 60_000);
+    const keys = [`${schoolId}:credit:${amount}:${minute}`, ...(norm ? [`${schoolId}:bank:${norm}`] : [])].sort();
+    for (const key of keys) await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  }
+
+  /**
+   * The duplicate review. A hard conflict exists only for a SPECIFIC identifier already on an APPROVED
+   * claim or a confirmed manual BANK_TRANSFER payment. Otherwise it returns candidates: other credits in this
+   * school with the same amount within 24 h, or the same amount and payer on an approved claim.
+   */
+  private async reviewDuplicates(
+    db: PrismaClient,
+    schoolId: string,
+    claim: { id: string; payerName: string },
+    amount: number,
+    creditedAt: Date,
+    identifier: ResolvedIdentifier,
+  ): Promise<{ hardConflict: BankTransferDuplicateRecordDto | null; candidates: BankTransferDuplicateRecordDto[] }> {
+    if (identifier.kind === "BANK_REFERENCE" && identifier.norm) {
+      const byClaim = await db.bankTransferClaim.findFirst({
+        where: { schoolId, status: "APPROVED", bankTxnNorm: identifier.norm, NOT: { id: claim.id } },
+        select: { id: true },
+      });
+      if (byClaim) return { hardConflict: await this.describeClaimRecord(db, schoolId, byClaim.id, ["IDENTIFIER"]), candidates: [] };
+      const manual = await db.$queryRaw<{ id: string }[]>`
+        SELECT id FROM payments
+         WHERE school_id = ${schoolId} AND method = 'BANK_TRANSFER' AND status = 'SUCCESS'
+           AND reference IS NOT NULL AND upper(regexp_replace(reference, '[[:space:]]+', '', 'g')) = ${identifier.norm}
+         LIMIT 1`;
+      if (manual[0]) return { hardConflict: await this.describePaymentRecord(db, schoolId, manual[0].id, ["IDENTIFIER"]), candidates: [] };
+      return { hardConflict: null, candidates: [] };
+    }
+
+    const from = new Date(creditedAt.getTime() - DUPLICATE_WINDOW_MS);
+    const to = new Date(creditedAt.getTime() + DUPLICATE_WINDOW_MS);
+    const claims = await db.bankTransferClaim.findMany({
+      where: {
+        schoolId,
+        status: "APPROVED",
+        verifiedKobo: amount,
+        NOT: { id: claim.id },
+        OR: [{ bankCreditedAt: { gte: from, lte: to } }, { payerName: { equals: claim.payerName, mode: "insensitive" } }],
+      },
+      select: { id: true, paymentId: true, bankCreditedAt: true, payerName: true },
+      orderBy: { bankCreditedAt: "desc" },
+      take: 10,
+    });
+    const out: BankTransferDuplicateRecordDto[] = [];
+    const seenPayments = new Set<string>();
+    for (const c of claims) {
+      const near = !!c.bankCreditedAt && c.bankCreditedAt >= from && c.bankCreditedAt <= to;
+      const samePayer = c.payerName.trim().toLowerCase() === claim.payerName.trim().toLowerCase();
+      const matchedOn: BankTransferDuplicateRecordDto["matchedOn"] = [...(near ? (["AMOUNT_AND_TIME"] as const) : []), ...(samePayer ? (["PAYER_AND_AMOUNT"] as const) : [])];
+      if (c.paymentId) seenPayments.add(c.paymentId);
+      out.push(await this.describeClaimRecord(db, schoolId, c.id, matchedOn));
+    }
+    const payments = await db.payment.findMany({
+      where: {
+        schoolId,
+        method: "BANK_TRANSFER",
+        status: "SUCCESS",
+        amount,
+        OR: [{ paidAt: { gte: from, lte: to } }, { paidAt: null, createdAt: { gte: from, lte: to } }],
+      },
+      select: { id: true },
+      take: 10,
+    });
+    for (const p of payments) {
+      if (seenPayments.has(p.id) || out.length >= 10) continue;
+      out.push(await this.describePaymentRecord(db, schoolId, p.id, ["AMOUNT_AND_TIME"]));
+    }
+    return { hardConflict: null, candidates: out.slice(0, 10) };
+  }
+
+  private async describeClaimRecord(
+    db: PrismaClient,
+    schoolId: string,
+    claimId: string,
+    matchedOn: BankTransferDuplicateRecordDto["matchedOn"] = ["IDENTIFIER"],
+  ): Promise<BankTransferDuplicateRecordDto> {
+    const c = await db.bankTransferClaim.findUniqueOrThrow({ where: { id: claimId } });
+    const ctx = await this.studentContext(db, schoolId, c.studentId);
+    const payment = c.paymentId
+      ? await db.payment.findUnique({ where: { id: c.paymentId }, select: { receiptNumber: true } })
+      : null;
+    return {
+      kind: "CLAIM",
+      claimId: c.id,
+      paymentId: c.paymentId,
+      invoiceId: c.invoiceId,
+      ...ctx,
+      amountKobo: c.verifiedKobo ?? c.claimedKobo,
+      creditedAt: c.bankCreditedAt ? c.bankCreditedAt.toISOString() : null,
+      method: "BANK_TRANSFER",
+      receiptNumber: payment?.receiptNumber ?? null,
+      matchedOn,
+    };
+  }
+
+  private async describePaymentRecord(
+    db: PrismaClient,
+    schoolId: string,
+    paymentId: string,
+    matchedOn: BankTransferDuplicateRecordDto["matchedOn"],
+  ): Promise<BankTransferDuplicateRecordDto> {
+    const p = await db.payment.findUniqueOrThrow({
+      where: { id: paymentId },
+      select: { id: true, invoiceId: true, studentId: true, amount: true, method: true, paidAt: true, createdAt: true, receiptNumber: true },
+    });
+    const claim = await db.bankTransferClaim.findFirst({ where: { paymentId: p.id }, select: { id: true } });
+    return {
+      kind: claim ? "CLAIM" : "PAYMENT",
+      claimId: claim?.id ?? null,
+      paymentId: p.id,
+      invoiceId: p.invoiceId,
+      ...(await this.studentContext(db, schoolId, p.studentId)),
+      amountKobo: p.amount,
+      creditedAt: (p.paidAt ?? p.createdAt).toISOString(),
+      method: p.method,
+      receiptNumber: p.receiptNumber,
+      matchedOn,
+    };
+  }
+
+  private async studentContext(db: PrismaClient, schoolId: string, studentId: string) {
+    const s = await db.student.findFirst({ where: { id: studentId, schoolId }, select: { firstName: true, lastName: true, admissionNumber: true } });
+    return { studentName: s ? `${s.firstName} ${s.lastName}` : "", admissionNumber: s?.admissionNumber ?? "" };
+  }
+
+  /**
+   * A unique index fired inside approval. Decide from the DATA what really happened, in a fresh transaction:
+   *  - this claim is now APPROVED with these figures → a concurrent identical approval won: not an error;
+   *  - a specific identifier is already on another approved claim → the genuine duplicate, with its record;
+   *  - anything else → an unrelated conflict: nothing posted, refresh and retry. The constraint class is logged.
+   */
+  private async classifyUniqueViolation(schoolId: string, claimId: string, input: ApproveBankTransferClaimV12Input, error: unknown): Promise<Error> {
+    this.logger.warn(`Unique violation during bank transfer approval (school ${schoolId}, claim ${claimId}): ${constraintClass(error)}`);
+    try {
+      return await withTenant(schoolId, async (db) => {
+        const claim = await db.bankTransferClaim.findUnique({ where: { id: claimId } });
+        if (claim?.status === "APPROVED") {
+          return new ConflictError("BANK_TRANSFER_CLAIM_NOT_PENDING", "This claim was approved a moment ago. Refresh to see it.", {
+            existing: await this.describeClaimRecord(db as PrismaClient, schoolId, claim.id, ["IDENTIFIER"]),
+          });
+        }
+        const identifier = resolveIdentifier(input, claim?.bankReference ?? null);
+        if (identifier.kind === "BANK_REFERENCE" && identifier.norm) {
+          const other = await db.bankTransferClaim.findFirst({ where: { schoolId, status: "APPROVED", bankTxnNorm: identifier.norm }, select: { id: true } });
+          if (other) {
+            return new ConflictError("DUPLICATE_BANK_TRANSACTION", "This bank transaction has already been posted.", {
+              existing: await this.describeClaimRecord(db as PrismaClient, schoolId, other.id, ["IDENTIFIER"]),
+            });
+          }
+        }
+        return new ConflictError("BANK_TRANSFER_APPROVAL_CONFLICT", "Nothing was posted because another change conflicted with this one. Refresh the claim and try again.");
+      });
+    } catch {
+      return new ConflictError("BANK_TRANSFER_APPROVAL_CONFLICT", "Nothing was posted because another change conflicted with this one. Refresh the claim and try again.");
+    }
   }
 
   // ─── Reject ───────────────────────────────────────────────────────────────
@@ -555,10 +832,22 @@ export class BankTransferStaffService {
               receiptIssued: !!payment?.receiptNumber && !!payment?.receiptUrl,
               rejectReasonCode: row.status === "REJECTED" ? (row.rejectReason as BankTransferRejectReason | null) : null,
               rejectNote: row.status === "REJECTED" ? row.rejectNote : null,
+              evidence: row.status === "APPROVED" ? evidenceOf(row) : null,
             }
           : null,
       });
     }
     return out;
   }
+}
+
+function evidenceOf(row: ClaimRow): BankTransferDecisionEvidenceDto {
+  const review = (row.duplicateReview ?? {}) as { count?: number; confirmed?: boolean };
+  return {
+    identifierKind: (row.identifierKind ?? "NONE") as BankTransferDecisionEvidenceDto["identifierKind"],
+    identifierSource: row.identifierSource as BankTransferDecisionEvidenceDto["identifierSource"],
+    statementVerified: row.statementVerified,
+    duplicateCandidatesReviewed: review.count ?? 0,
+    duplicateReviewConfirmed: review.confirmed === true,
+  };
 }

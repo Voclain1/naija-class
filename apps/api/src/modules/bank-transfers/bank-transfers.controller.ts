@@ -2,13 +2,21 @@ import { Body, Controller, Get, HttpCode, Ip, Param, Post, Put, Query, Res, UseG
 import { Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
 import {
-  approveBankTransferClaimSchema,
+  approveBankTransferClaimV12Schema,
+  bankTransferDuplicateReviewSchema,
   createPublicPaymentLinkSchema,
   listBankTransferClaimsSchema,
+  parsePendingCountInvoiceIds,
+  pendingCountsQuerySchema,
+  ValidationError,
   rejectBankTransferClaimSchema,
   updateBankTransferSettingsSchema,
-  type ApproveBankTransferClaimInput,
+  type ApproveBankTransferClaimV12Input,
+  type BankTransferDuplicateReviewInput,
+  type BankTransferDuplicateReviewResultDto,
   type ApproveBankTransferClaimResultDto,
+  type BankTransferPendingCountsDto,
+  type BankTransferPendingSummaryDto,
   type BankTransferProofUrlDto,
   type CreatePublicPaymentLinkInput,
   type PublicPaymentLinkCreatedDto,
@@ -72,6 +80,24 @@ export class BankTransfersController {
     return this.staff.list(authCtx, query);
   }
 
+  // v1.2 (§16): declared before ":id" so "summary" is not read as an id.
+  @Get("summary")
+  @Permissions("payment.read")
+  summary(@CurrentUser() authCtx: AuthContext): Promise<BankTransferPendingSummaryDto> {
+    return this.staff.summary(authCtx);
+  }
+
+  @Get("pending-counts")
+  @Permissions("payment.read")
+  pendingCounts(
+    @CurrentUser() authCtx: AuthContext,
+    @Query(new ZodValidationPipe(pendingCountsQuerySchema)) query: { invoiceIds: string },
+  ): Promise<BankTransferPendingCountsDto> {
+    const ids = parsePendingCountInvoiceIds(query.invoiceIds);
+    if (!ids) throw new ValidationError("invoiceIds must be 1 to 100 comma-separated invoice ids.");
+    return this.staff.pendingCounts(authCtx, ids);
+  }
+
   @Get(":id")
   @Permissions("payment.read")
   detail(@CurrentUser() authCtx: AuthContext, @Param("id") id: string): Promise<StaffBankTransferClaimDto> {
@@ -119,13 +145,26 @@ export class BankTransfersController {
     return this.staff.rescanProof(authCtx, id, { ipAddress: ip });
   }
 
+  // Read-only preview of what approval would conclude (hard conflict, candidates, what is required).
+  @Post(":id/duplicate-review")
+  @HttpCode(200)
+  @Permissions("payment.read")
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  duplicateReview(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(bankTransferDuplicateReviewSchema)) body: BankTransferDuplicateReviewInput,
+  ): Promise<BankTransferDuplicateReviewResultDto> {
+    return this.staff.duplicateReview(authCtx, id, body);
+  }
+
   @Post(":id/approve")
   @HttpCode(200)
   @Permissions("payment.record")
   approve(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
-    @Body(new ZodValidationPipe(approveBankTransferClaimSchema)) body: ApproveBankTransferClaimInput,
+    @Body(new ZodValidationPipe(approveBankTransferClaimV12Schema)) body: ApproveBankTransferClaimV12Input,
     @Ip() ip: string,
   ): Promise<ApproveBankTransferClaimResultDto> {
     return this.staff.approve(authCtx, id, body, { ipAddress: ip });

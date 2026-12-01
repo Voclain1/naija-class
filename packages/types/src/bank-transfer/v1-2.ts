@@ -177,12 +177,15 @@ export interface BankTransferPendingSummaryDto {
   truncated: boolean;
 }
 
-export const pendingCountsQuerySchema = z.object({
-  invoiceIds: z
-    .string()
-    .transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean))
-    .pipe(z.array(idSchema).min(1).max(100)),
-});
+/** `invoiceIds` is a comma-separated list of 1–100 invoice uuids; the API rejects anything else with 400. */
+export const pendingCountsQuerySchema = z.object({ invoiceIds: z.string().min(36).max(4000) });
+
+/** Splits and validates the list; throws nothing, returns null when it is not 1–100 uuids. */
+export function parsePendingCountInvoiceIds(raw: string): string[] | null {
+  const ids = raw.split(",").map((x) => x.trim()).filter(Boolean);
+  if (ids.length < 1 || ids.length > 100) return null;
+  return ids.every((id) => idSchema.safeParse(id).success) ? [...new Set(ids)] : null;
+}
 /** GET /finance/bank-transfers/pending-counts?invoiceIds=a,b,c (≤ 100) → counts by invoice id (0 when none). */
 export interface BankTransferPendingCountsDto {
   counts: Record<string, number>;

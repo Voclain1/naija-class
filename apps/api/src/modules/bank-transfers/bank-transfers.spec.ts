@@ -239,7 +239,7 @@ describe("Direct Bank Transfer (integration)", () => {
   let txn = 0;
   const approveBody = (verified: number, extra: Record<string, unknown> = {}) => ({
     verifiedAmountKobo: verified,
-    bankTransactionId: `NIP${runId}${(txn += 1)}`.toUpperCase(),
+    bankTransactionId: `NIP2026${runId}${(txn += 1)}`.toUpperCase(), // a SPECIFIC reference (v1.2: ≥ 8 chars, ≥ 4 digits)
     bankCreditedAt: new Date(Date.now() - 1_800_000).toISOString(),
     ...extra,
   });
@@ -568,25 +568,25 @@ describe("Direct Bank Transfer (integration)", () => {
     const ca = await pendingClaim(fx, a.invoiceId, 50_000_00);
     const cb = await pendingClaim(fx, b.invoiceId, 50_000_00, undefined, "ABC-123");
 
-    const body = approveBody(50_000_00, { bankTransactionId: `nip ${runId} dup 1` });
+    const body = approveBody(50_000_00, { bankTransactionId: `nip 2026 ${runId} dup 1` });
     expect((await approve(fx.owner, ca.claimId, body)).status).toBe(200);
     // same id (different case/spacing) on ANOTHER invoice
-    const dup = await approve(fx.owner, cb.claimId, { ...body, bankTransactionId: `NIP${runId}DUP1` });
+    const dup = await approve(fx.owner, cb.claimId, { ...body, bankTransactionId: `NIP2026${runId}DUP1` });
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
     expect(await inv(fx, b.invoiceId)).toEqual({ status: "ISSUED", totalPaid: 0 });
 
     // manual payment path refuses an id the claims flow already posted…
-    const manual = await request(app.getHttpServer()).post("/api/v1/payments/manual").set(auth(fx.owner)).send({ invoiceId: b.invoiceId, amount: 50_000_00, method: "BANK_TRANSFER", reference: `NIP${runId}DUP1`, paidAt: new Date().toISOString() });
+    const manual = await request(app.getHttpServer()).post("/api/v1/payments/manual").set(auth(fx.owner)).send({ invoiceId: b.invoiceId, amount: 50_000_00, method: "BANK_TRANSFER", reference: `NIP2026${runId}DUP1`, paidAt: new Date().toISOString() });
     expect(manual.status).toBe(409);
     expect(manual.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
 
     // …and approval refuses an id a manual payment already used.
-    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: b.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: `MANUAL-77`, paidAt: new Date().toISOString() }, reqCtx);
-    const viaManual = await approve(fx.owner, cb.claimId, approveBody(40_000_00, { bankTransactionId: "manual-77" }));
+    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: b.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: `MANUAL-7712345`, paidAt: new Date().toISOString() }, reqCtx);
+    const viaManual = await approve(fx.owner, cb.claimId, approveBody(40_000_00, { bankTransactionId: "manual-7712345" }));
     expect(viaManual.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
     // the parent-typed reference of a pending claim is flagged for the reviewer
-    await withTenant(fx.schoolId, (db) => db.bankTransferClaim.update({ where: { id: cb.claimId }, data: { bankReference: "MANUAL-77" } }));
+    await withTenant(fx.schoolId, (db) => db.bankTransferClaim.update({ where: { id: cb.claimId }, data: { bankReference: "MANUAL-7712345" } }));
     const flagged = await request(app.getHttpServer()).get(S(`/${cb.claimId}`)).set(auth(fx.owner));
     expect(flagged.body.possibleDuplicate).toBe(true);
   });
@@ -596,13 +596,13 @@ describe("Direct Bank Transfer (integration)", () => {
     const a = await makeInvoice(fx, 50_000_00);
     const b = await makeInvoice(fx, 50_000_00);
     // Recorded by hand the way a bursar types it: lower case, with spaces and an "s".
-    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: a.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: "first bank  sess 99 ab", paidAt: new Date().toISOString() }, reqCtx);
-    const { claimId } = await pendingClaim(fx, b.invoiceId, 40_000_00, undefined, "FIRSTBANK-SESS-99");
-    const r = await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS99AB" }));
+    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: a.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: "first bank  sess 9931 ab", paidAt: new Date().toISOString() }, reqCtx);
+    const { claimId } = await pendingClaim(fx, b.invoiceId, 40_000_00, undefined, "FIRSTBANK-SESS-9931");
+    const r = await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS9931AB" }));
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
     // and a genuinely different id with the same letters is not a duplicate
-    expect((await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS99AC" }))).status).toBe(200);
+    expect((await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS9931AC" }))).status).toBe(200);
   });
 
   it("duplicate submission: same key + body replays the same claim; reused key with another body conflicts; a second pending claim is refused", async () => {

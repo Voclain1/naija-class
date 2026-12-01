@@ -32,6 +32,10 @@ export interface ClaimRow {
   rejectReason: string | null;
   rejectNote: string | null;
   allowResubmission: boolean;
+  identifierKind: string | null;
+  identifierSource: string | null;
+  statementVerified: boolean;
+  duplicateReview: unknown;
   createdAt: Date;
 }
 

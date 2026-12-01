@@ -30,6 +30,7 @@ import { PaymentPlanService } from "./payment-plan.service.js";
 import { installmentOutstanding } from "./installment-progress.js";
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
 import { issueReceipt, loadReceiptLogo } from "./receipt.js";
+import { classifyReceiptError, deriveReceiptState } from "./receipt-state.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { PaymentConfirmationService } from "./payment-confirmation.service.js";
 import { Sentry } from "../../observability/sentry";
@@ -166,6 +167,8 @@ type PaymentRow = {
   reference: string | null;
   receiptNumber: string | null;
   receiptUrl: string | null;
+  receiptAttempts?: number;
+  receiptLastErrorClass?: string | null;
   recordedBy: string | null;
   paidAt: Date | null;
   idempotencyKey: string | null;
@@ -205,8 +208,8 @@ function toDto(row: PaymentRow): PaymentDto {
     status: row.status as PaymentStatus,
     paystackReference: row.paystackReference,
     reference: row.reference,
-    receiptNumber: row.receiptNumber,
     receiptUrl: row.receiptUrl,
+    ...deriveReceiptState(row), // receiptNumber + receiptStatus + attempts + coarse error class
     recordedBy: row.recordedBy,
     paidAt: row.paidAt,
     createdAt: row.createdAt,
@@ -459,7 +462,8 @@ export class PaymentsService {
       invoiceId: string;
       installmentId: string | null;
       amount: number;
-      reference: string;
+      /** The bank's identifier when there is one; null when the credit has none. Never invented. */
+      reference: string | null;
       paidAt: Date;
       recordedBy: string;
       idempotencyKey: string;
@@ -1243,7 +1247,7 @@ export class PaymentsService {
         });
         await db.payment.update({
           where: { id: paymentId },
-          data: { receiptNumber: issued.receiptNumber, receiptUrl: issued.receiptUrl },
+          data: { receiptNumber: issued.receiptNumber, receiptUrl: issued.receiptUrl, receiptLastErrorClass: null },
         });
         if (opts.audit) {
           await db.auditLog.create({
@@ -1266,7 +1270,11 @@ export class PaymentsService {
     );
   }
 
-  /** issueReceiptFor, for the payment paths: never throws — the payment already stands. */
+  /**
+   * issueReceiptFor, for the payment paths: never throws — the payment already stands.
+   * A genuine failure is recorded ON the payment (attempt count, coarse class), so the retry job
+   * and every status surface can see it; an expected "no receipt for this payment" is not a failure.
+   */
   async tryIssueReceipt(
     schoolId: string,
     paymentId: string,
@@ -1274,11 +1282,40 @@ export class PaymentsService {
     try {
       return await this.issueReceiptFor(schoolId, paymentId);
     } catch (err) {
+      if ((err instanceof ConflictError && err.code === "RECEIPT_NOT_AVAILABLE") || err instanceof NotFoundError) {
+        return null; // pending/failed/reversed or fully-unapplied: there is no receipt to issue, and that is correct
+      }
+      const errorClass = classifyReceiptError(err);
       this.logger.error(
-        `Receipt could not be issued for payment ${paymentId} (school ${schoolId}); the payment stands and the receipt can be re-issued. ${String(err)}`,
+        `Receipt could not be issued for payment ${paymentId} (school ${schoolId}, ${errorClass}); the payment stands and the receipt is retried automatically. ${String(err)}`,
       );
+      await this.recordReceiptFailure(schoolId, paymentId, errorClass);
       return null;
     }
+  }
+
+  private async recordReceiptFailure(schoolId: string, paymentId: string, errorClass: string): Promise<void> {
+    try {
+      await withTenant(schoolId, (db) =>
+        db.$executeRaw`UPDATE payments SET receipt_attempts = receipt_attempts + 1, receipt_last_attempt_at = now(),
+          receipt_last_error_class = ${errorClass}
+          WHERE id = ${paymentId} AND school_id = ${schoolId} AND receipt_number IS NULL`,
+      );
+    } catch (err) {
+      this.logger.warn(`Could not record the receipt failure for payment ${paymentId}: ${String(err)}`);
+    }
+  }
+
+  /** Staff retry (idempotent; one number per payment, ever). Returns where the receipt stands now. */
+  async retryReceipt(authCtx: AuthContext, id: string) {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    const exists = await withTenant(authCtx.schoolId, (db) =>
+      db.payment.findUnique({ where: { id }, select: { schoolId: true } }),
+    );
+    if (!exists || exists.schoolId !== authCtx.schoolId) throw new NotFoundError("Payment not found.");
+    await this.tryIssueReceipt(authCtx.schoolId, id);
+    const row = await withTenant(authCtx.schoolId, (db) => db.payment.findUniqueOrThrow({ where: { id } }));
+    return { paymentId: id, ...deriveReceiptState(row) };
   }
 
   // ─── Private: apply Paystack success ──────────────────────────────────────

@@ -217,6 +217,10 @@ export const baseConfig = [
       // all schools. It uses basePrisma to fetch the school list, then calls withTenant
       // per school for the actual invoice updates. No tenant data is accessed via basePrisma.
       "**/modules/finance/finance.service.ts",
+      // receipt-retry.service.ts — the receipt safety net (issue #581). Same category: a
+      // system cron that iterates every school. basePrisma reads ONLY the `schools` id list;
+      // every payment read and every receipt write runs through withTenant per school.
+      "**/modules/payments/receipt-retry.service.ts",
       // activation.service.ts — setup reminders (docs/modules/activation.md).
       // Same category: a daily system cron that iterates every school.
       // basePrisma reads ONLY `schools` (the list, and the "stop these

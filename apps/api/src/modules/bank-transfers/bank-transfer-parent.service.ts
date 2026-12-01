@@ -14,6 +14,8 @@ import {
   type ParentBankTransferCheckoutDto,
   type ParentBankTransferClaimDto,
   type ParentBankTransferTargetDto,
+  type PortalPaymentOptionDto,
+  type PortalPaymentOptionsDto,
   type SubmitBankTransferClaimInput,
   type SupersededBankTransferCheckoutDto,
   type BankTransferUnavailableReason,
@@ -142,6 +144,71 @@ export class BankTransferParentService {
           : null,
         claims,
       };
+    });
+  }
+
+  // ─── Payment options (v1.2) ───────────────────────────────────────────────
+
+  /**
+   * Every invoice of this child with money still owing — current term AND arrears of earlier terms and
+   * sessions — with the instalment targets and the methods THE SERVER allows. Independent of any public link.
+   */
+  async paymentOptionsFor(scope: PayerScope, studentId: string): Promise<PortalPaymentOptionsDto> {
+    return withTenant(scope.schoolId, async (db) => {
+      await scope.authorizeInvoice(db, studentId, "");
+      const school = await db.school.findUniqueOrThrow({
+        where: { id: scope.schoolId },
+        select: { ...SCHOOL_TRANSFER_SELECT, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
+      });
+      const availability = evaluateAvailability(this.features, school);
+      const paystackOn = school.paystackPaymentsEnabled && !!school.paystackSubaccountCode;
+      const currentTerm = await db.term.findFirst({ where: { isCurrent: true }, select: { id: true } });
+      const invoices = (
+        await db.invoice.findMany({
+          where: { schoolId: scope.schoolId, studentId, status: { notIn: ["DRAFT", "CANCELLED", "REFUNDED", "PAID"] } },
+          select: { id: true, termId: true, status: true, totalDue: true, totalPaid: true, dueDate: true, sequence: true },
+          orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
+        })
+      ).filter((i) => i.totalDue > i.totalPaid);
+      const terms = invoices.length
+        ? await db.term.findMany({
+            where: { id: { in: [...new Set(invoices.map((i) => i.termId))] } },
+            select: { id: true, name: true, academicYear: { select: { label: true } } },
+          })
+        : [];
+      const termById = new Map(terms.map((t) => [t.id, t]));
+      const pending = invoices.length
+        ? await db.bankTransferClaim.groupBy({
+            by: ["invoiceId"],
+            where: { schoolId: scope.schoolId, status: "PENDING", invoiceId: { in: invoices.map((i) => i.id) } },
+            _count: { _all: true },
+          })
+        : [];
+      const pendingBy = new Map(pending.map((p) => [p.invoiceId, p._count._all]));
+      const out: PortalPaymentOptionDto[] = [];
+      for (const inv of invoices) {
+        const targets = (await this.targets(db, scope, inv)).filter((t) => t.payableKobo > 0);
+        if (targets.length === 0) continue;
+        const term = termById.get(inv.termId);
+        out.push({
+          invoiceId: inv.id,
+          termName: term?.name ?? "",
+          academicYearLabel: term?.academicYear.label ?? "",
+          isCurrentTerm: currentTerm?.id === inv.termId,
+          supplementary: inv.sequence > 0,
+          status: inv.status,
+          totalDueKobo: inv.totalDue,
+          balanceKobo: inv.totalDue - inv.totalPaid,
+          dueDate: inv.dueDate ? inv.dueDate.toISOString().slice(0, 10) : null,
+          targets,
+          methods: {
+            paystack: { available: paystackOn, unavailableReason: paystackOn ? null : "PAYSTACK_NOT_ENABLED" },
+            bankTransfer: { available: availability.reason === null, unavailableReason: availability.reason },
+          },
+          pendingBankTransferClaims: pendingBy.get(inv.id) ?? 0,
+        });
+      }
+      return { studentId, invoices: out };
     });
   }
 

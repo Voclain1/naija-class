@@ -8,9 +8,11 @@ import {
   type PortalInvoiceDto,
   type PortalInvoiceListResponse,
   type PortalInvoiceTermRefDto,
+  type PortalReceiptEntryDto,
 } from "@school-kit/types";
 
 import { allocateSchedule } from "../payments/installment-progress.js";
+import { deriveReceiptState } from "../payments/receipt-state.js";
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context";
 
 // Invoice.termId is a plain FK, no Prisma relation (see schema.prisma's own
@@ -116,10 +118,61 @@ export class PortalInvoicesService {
     studentId: string,
   ): Promise<PortalInvoiceListResponse> {
     return withTenant(guardianCtx.schoolId, (db) =>
-      withGuardian(guardianCtx.guardianId, studentId, db, (db2) =>
-        this.listForStudentInTenant(db2, studentId),
+      withGuardian(guardianCtx.guardianId, studentId, db, async (db2) =>
+        // Receipt metadata and pending-claim counts are for GUARDIANS (and the native app that signs in as one):
+        // the receipt PDF endpoint is guardian-authorised, so the student portal's list does not carry them.
+        this.withReceipts(db2, guardianCtx.schoolId, await this.listForStudentInTenant(db2, studentId)),
       ),
     );
+  }
+
+  // v1.2 (docs/direct-bank-transfer-api.md §15): every confirmed payment on each invoice with where its receipt
+  // stands, so whole-invoice payments (not only instalments) and the app can show and download receipts.
+  private async withReceipts(
+    db: PrismaClient,
+    schoolId: string,
+    list: PortalInvoiceListResponse,
+  ): Promise<PortalInvoiceListResponse> {
+    const invoiceIds = list.data.map((i) => i.id);
+    if (invoiceIds.length === 0) return list;
+    const [payments, pending] = await Promise.all([
+      db.payment.findMany({
+        where: { schoolId, invoiceId: { in: invoiceIds }, status: { in: ["SUCCESS", "REVERSED"] } },
+        orderBy: [{ paidAt: "desc" }, { id: "desc" }],
+        select: {
+          id: true, invoiceId: true, method: true, amount: true, allocatedKobo: true, status: true, paidAt: true,
+          receiptNumber: true, receiptUrl: true, receiptAttempts: true, receiptLastErrorClass: true,
+        },
+      }),
+      db.bankTransferClaim.groupBy({
+        by: ["invoiceId"],
+        where: { schoolId, status: "PENDING", invoiceId: { in: invoiceIds } },
+        _count: { _all: true },
+      }),
+    ]);
+    const pendingBy = new Map(pending.map((p) => [p.invoiceId, p._count._all]));
+    return {
+      data: list.data.map((inv) => ({
+        ...inv,
+        pendingBankTransferClaims: pendingBy.get(inv.id) ?? 0,
+        receipts: payments
+          .filter((p) => p.invoiceId === inv.id)
+          .map((p): PortalReceiptEntryDto => {
+            const state = deriveReceiptState(p);
+            const applied = p.allocatedKobo ?? p.amount;
+            return {
+              ...state,
+              paymentId: p.id,
+              method: p.method,
+              amountKobo: p.amount,
+              appliedKobo: applied,
+              unappliedKobo: p.amount - applied,
+              paidAt: p.paidAt ? p.paidAt.toISOString() : null,
+              receiptAvailable: state.receiptStatus === "ISSUED",
+            };
+          }),
+      })),
+    };
   }
 
   // The query itself, with NO authorization of its own — the caller has
