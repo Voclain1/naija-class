@@ -17,6 +17,7 @@ import { PaymentsController } from "./payments.controller.js";
 import { PaymentsService } from "./payments.service.js";
 import { PortalReceiptsController } from "./portal-receipts.controller.js";
 import { ReceiptPdfService } from "./receipt-pdf.service.js";
+import { ReceiptRetryService } from "./receipt-retry.service.js";
 import { RefundsController } from "./refunds.controller.js";
 import { RefundsService } from "./refunds.service.js";
 
@@ -31,7 +32,7 @@ import { RefundsService } from "./refunds.service.js";
 @Module({
   imports: [PaystackModule, MessagingWalletModule, PaidMessagingModule, PayrollModule, InvoicesModule, NotificationDispatchModule, EmailModule],
   controllers: [PaymentsController, PaystackController, PaymentPlansController, RefundsController, PortalReceiptsController],
-  providers: [InstallmentRequestsService, ReceiptPdfService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService],
-  exports: [InstallmentRequestsService, ReceiptPdfService, PaymentsService, PaymentPlanService, RefundsService, PaystackWebhookInboxService],
+  providers: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService],
+  exports: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaystackWebhookInboxService],
 })
 export class PaymentsModule {}

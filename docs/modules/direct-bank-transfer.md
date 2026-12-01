@@ -114,3 +114,32 @@ rolled-back transaction).
 7. The e2e suite has no Playwright journey for bank transfer (UI is Codex's); API behaviour is covered by
    real-database HTTP tests.
 8. Local verification used PostgreSQL 16; CI runs 18 (see the PR for the CI run on the final commit).
+
+
+## v1.2 (issue #581, PR #583)
+
+- **Why**: the production pilot reported "This bank transaction has already been posted" approving a claim on an older invoice. v1.1 required
+  a typed id and treated every unique violation and every repeat of any text as a duplicate. v1.2 separates evidence from proof (§14 of the
+  contract), classifies conflicts from data, and makes the id optional with explicit statement verification and an evidence review.
+- **Design**: identifier kinds; hard conflict only for a specific identifier; evidence review (same amount ±24 h, same payer ±72 h) needing
+  `confirmNoDuplicate`; pg advisory transaction locks per credit shape and per identifier so racing claims serialise; claim-scoped
+  idempotency (`btc:<claimId>`) and replay returning the existing record; the audit row records kind, source, verification and review.
+- **Receipts**: attempt columns on `payments`, one status derivation (`receipt-state.ts`) used by every surface, a durable retry job,
+  staff retry, guardian `receipts[]`. Unapplied-only payments are `UNAPPLIED` (acknowledged to staff, no receipt number).
+- **Finance reads**: pending summary/counts (also on dashboards), student finance search (indexed prefix), guardian payment options.
+- **Limitations (new)**: no identifier ⇒ no uniqueness proof (see runbook); the duplicate window is a heuristic (24 h / 72 h); search is prefix
+  not substring (no trigram extension assumed); arrears are earlier-start-date terms only; receipt auto-retry covers the last 14 days;
+  acknowledgement for unapplied funds is staff-facing only (no parent-facing receipt-like document); the root cause of the production
+  conflict remains unconfirmed until the claim id is examined.
+
+### Financial-integrity review (PR #583)
+
+- **Lock coverage.** The first cut keyed the advisory lock on the credit's minute, but the review window is 24 h (72 h for the same payer): two
+  approvals typed at 10:00 and 10:07 took different locks and could both pass. Now every approval of an amount takes one per-school, per-amount
+  lock (plus the identifier lock for a specific id), so anything that could see another as a candidate serialises.
+- **Mixed references.** A credit approved with no id is still a candidate for a later approval with a specific id (and the reverse); only a
+  *different specific id* rules a credit out. Tests race both orders and fail against the previous behaviour.
+- **A hole found by test**: the replacement CHECK let an approved claim with neither a kind nor an identifier through (a NULL branch passes a CHECK).
+  Guarded and covered by a database-level test of every shape v1.1 may write.
+- **Migrations**: restructured into six files after measuring (see the runbook): no write stalls beyond ~0.2 s at 1.2 M payments, `lock_timeout`
+  fail-fast, indexes `CONCURRENTLY`, no backfill.

@@ -21,7 +21,10 @@ import { StorageModule } from "../../common/storage/storage.module.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
+import { ReceiptRetryService } from "../payments/receipt-retry.service.js";
+import { DashboardModule } from "../dashboard/dashboard.module.js";
 import { FinanceModule } from "../finance/finance.module.js";
+import { PortalFinanceModule } from "../portal-finance/portal-finance.module.js";
 import { SchoolsModule } from "../schools/schools.module.js";
 import { BankTransfersModule } from "./bank-transfers.module.js";
 import { ProofScanService, staticScan } from "./proof-scan.service.js";
@@ -64,6 +67,7 @@ describe("Direct Bank Transfer (integration)", () => {
   let storage: StorageService;
   let payments: PaymentsService;
   let scanner: ProofScanService;
+  let retry: ReceiptRetryService;
   const schools = new Set<string>();
 
   // ── fixtures ────────────────────────────────────────────────────────────
@@ -239,7 +243,7 @@ describe("Direct Bank Transfer (integration)", () => {
   let txn = 0;
   const approveBody = (verified: number, extra: Record<string, unknown> = {}) => ({
     verifiedAmountKobo: verified,
-    bankTransactionId: `NIP${runId}${(txn += 1)}`.toUpperCase(),
+    bankTransactionId: `NIP2026${runId}${(txn += 1)}`.toUpperCase(), // a SPECIFIC reference (v1.2: ≥ 8 chars, ≥ 4 digits)
     bankCreditedAt: new Date(Date.now() - 1_800_000).toISOString(),
     ...extra,
   });
@@ -255,7 +259,7 @@ describe("Direct Bank Transfer (integration)", () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [ConfigModule.forRoot({ isGlobal: true }), MockRedisAuthModule, StorageModule, BankTransfersModule, SchoolsModule, FinanceModule],
+      imports: [ConfigModule.forRoot({ isGlobal: true }), MockRedisAuthModule, StorageModule, BankTransfersModule, SchoolsModule, FinanceModule, PortalFinanceModule, DashboardModule],
       providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
     })
       .overrideProvider(PaystackService)
@@ -267,6 +271,7 @@ describe("Direct Bank Transfer (integration)", () => {
     storage = app.get(StorageService);
     payments = app.get(PaymentsService);
     scanner = app.get(ProofScanService);
+    retry = app.get(ReceiptRetryService, { strict: false });
   });
 
   afterAll(async () => {
@@ -568,25 +573,25 @@ describe("Direct Bank Transfer (integration)", () => {
     const ca = await pendingClaim(fx, a.invoiceId, 50_000_00);
     const cb = await pendingClaim(fx, b.invoiceId, 50_000_00, undefined, "ABC-123");
 
-    const body = approveBody(50_000_00, { bankTransactionId: `nip ${runId} dup 1` });
+    const body = approveBody(50_000_00, { bankTransactionId: `nip 2026 ${runId} dup 1` });
     expect((await approve(fx.owner, ca.claimId, body)).status).toBe(200);
     // same id (different case/spacing) on ANOTHER invoice
-    const dup = await approve(fx.owner, cb.claimId, { ...body, bankTransactionId: `NIP${runId}DUP1` });
+    const dup = await approve(fx.owner, cb.claimId, { ...body, bankTransactionId: `NIP2026${runId}DUP1` });
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
     expect(await inv(fx, b.invoiceId)).toEqual({ status: "ISSUED", totalPaid: 0 });
 
     // manual payment path refuses an id the claims flow already posted…
-    const manual = await request(app.getHttpServer()).post("/api/v1/payments/manual").set(auth(fx.owner)).send({ invoiceId: b.invoiceId, amount: 50_000_00, method: "BANK_TRANSFER", reference: `NIP${runId}DUP1`, paidAt: new Date().toISOString() });
+    const manual = await request(app.getHttpServer()).post("/api/v1/payments/manual").set(auth(fx.owner)).send({ invoiceId: b.invoiceId, amount: 50_000_00, method: "BANK_TRANSFER", reference: `NIP2026${runId}DUP1`, paidAt: new Date().toISOString() });
     expect(manual.status).toBe(409);
     expect(manual.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
 
     // …and approval refuses an id a manual payment already used.
-    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: b.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: `MANUAL-77`, paidAt: new Date().toISOString() }, reqCtx);
-    const viaManual = await approve(fx.owner, cb.claimId, approveBody(40_000_00, { bankTransactionId: "manual-77" }));
+    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: b.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: `MANUAL-7712345`, paidAt: new Date().toISOString() }, reqCtx);
+    const viaManual = await approve(fx.owner, cb.claimId, approveBody(40_000_00, { bankTransactionId: "manual-7712345" }));
     expect(viaManual.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
     // the parent-typed reference of a pending claim is flagged for the reviewer
-    await withTenant(fx.schoolId, (db) => db.bankTransferClaim.update({ where: { id: cb.claimId }, data: { bankReference: "MANUAL-77" } }));
+    await withTenant(fx.schoolId, (db) => db.bankTransferClaim.update({ where: { id: cb.claimId }, data: { bankReference: "MANUAL-7712345" } }));
     const flagged = await request(app.getHttpServer()).get(S(`/${cb.claimId}`)).set(auth(fx.owner));
     expect(flagged.body.possibleDuplicate).toBe(true);
   });
@@ -596,13 +601,13 @@ describe("Direct Bank Transfer (integration)", () => {
     const a = await makeInvoice(fx, 50_000_00);
     const b = await makeInvoice(fx, 50_000_00);
     // Recorded by hand the way a bursar types it: lower case, with spaces and an "s".
-    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: a.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: "first bank  sess 99 ab", paidAt: new Date().toISOString() }, reqCtx);
-    const { claimId } = await pendingClaim(fx, b.invoiceId, 40_000_00, undefined, "FIRSTBANK-SESS-99");
-    const r = await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS99AB" }));
+    await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: a.invoiceId, amount: 10_000_00, method: "BANK_TRANSFER", reference: "first bank  sess 9931 ab", paidAt: new Date().toISOString() }, reqCtx);
+    const { claimId } = await pendingClaim(fx, b.invoiceId, 40_000_00, undefined, "FIRSTBANK-SESS-9931");
+    const r = await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS9931AB" }));
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
     // and a genuinely different id with the same letters is not a duplicate
-    expect((await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS99AC" }))).status).toBe(200);
+    expect((await approve(fx.owner, claimId, approveBody(40_000_00, { bankTransactionId: "FIRSTBANKSESS9931AC" }))).status).toBe(200);
   });
 
   it("duplicate submission: same key + body replays the same claim; reused key with another body conflicts; a second pending claim is refused", async () => {
@@ -1761,6 +1766,745 @@ describe("Direct Bank Transfer (integration)", () => {
     expect((await request(app.getHttpServer()).get(P(`/bank-transfer/claims/${pc.claimId}`)).set(auth(fx.parent))).body.paymentId).toBe(ok.body.paymentId);
     const sub = await pubSubmit(pc.token, "", { amountKobo: 1_000 }, {}, `/bank-transfer/claims/${pc.claimId}/resubmit`);
     expect(Object.keys(sub.body)).not.toContain("paymentId");
+  });
+
+  // ═══ v1.2 (issue #581): optional transaction id, duplicate review, receipts, finance reads ═════════════
+
+  const credited = (minutesAgo = 30) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  /** An approve body with NO bank identifier. */
+  const noIdBody = (verified: number, extra: Record<string, unknown> = {}) => ({
+    verifiedAmountKobo: verified,
+    bankCreditedAt: credited(),
+    statementVerified: true,
+    ...extra,
+  });
+  const claimRow = (fx: Fx, id: string) => withTenant(fx.schoolId, (db) => db.bankTransferClaim.findUniqueOrThrow({ where: { id } }));
+  const paymentCount = (fx: Fx) => withTenant(fx.schoolId, (db) => db.payment.count({ where: { schoolId: fx.schoolId, method: "BANK_TRANSFER" } }));
+
+  it("v1.2: a claim can be approved with NO bank transaction id, but only with an explicit statement check; the claim's own id is never the identifier", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 80_000_00);
+    const { claimId } = await pendingClaim(fx, invoiceId, 80_000_00);
+
+    const refused = await approve(fx.bursar, claimId, { verifiedAmountKobo: 80_000_00, bankCreditedAt: credited() });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe("BANK_TRANSFER_STATEMENT_VERIFICATION_REQUIRED");
+    expect(await paymentCount(fx)).toBe(0);
+    expect((await claimRow(fx, claimId)).status).toBe("PENDING");
+
+    const ok = await approve(fx.bursar, claimId, noIdBody(80_000_00));
+    expect(ok.status, jsonOf(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ invoiceStatus: "PAID", receiptIssued: true });
+    expect(ok.body.claim.decision.evidence).toEqual({
+      identifierKind: "NONE", identifierSource: null, statementVerified: true, duplicateCandidatesReviewed: 0, duplicateReviewConfirmed: false,
+    });
+    const row = await claimRow(fx, claimId);
+    expect([row.bankTxnId, row.bankTxnNorm, row.identifierKind]).toEqual([null, null, "NONE"]);
+    const pay = await withTenant(fx.schoolId, (db) => db.payment.findFirstOrThrow({ where: { invoiceId } }));
+    expect(pay.reference).toBeNull(); // nothing invented
+    expect(pay.paystackReference).toBeNull();
+    expect(pay.idempotencyKey).toBe(`btc:${claimId}`); // claim-scoped and stable — an idempotency key, not a bank identifier
+    const audit = await withTenant(fx.schoolId, (db) => db.auditLog.findFirstOrThrow({ where: { schoolId: fx.schoolId, action: "bank-transfer.claim.approve" } }));
+    expect(audit.metadata).toMatchObject({ identifierKind: "NONE", statementVerified: true, bankTransactionId: null });
+  });
+
+  it("v1.2: a statement id typed by the officer needs no extra confirmation; a generic one is kept as a note, never a unique key", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const { claimId } = await pendingClaim(fx, invoiceId, 50_000_00);
+    const ok = await approve(fx.owner, claimId, { verifiedAmountKobo: 50_000_00, bankCreditedAt: credited(), bankTransactionId: "Transfer" });
+    expect(ok.status, jsonOf(ok.body)).toBe(200);
+    const row = await claimRow(fx, claimId);
+    expect(row).toMatchObject({ bankTxnId: "Transfer", bankTxnNorm: null, identifierKind: "WEAK_REFERENCE", identifierSource: "STATEMENT", statementVerified: true });
+  });
+
+  it("v1.2: two GENUINE credits of the same amount are both postable — the second needs the officer to confirm it is separate; different amounts never ask", async () => {
+    const fx = await setupSchool();
+    const a = await makeInvoice(fx, 60_000_00);
+    const b = await makeInvoice(fx, 60_000_00);
+    const c = await makeInvoice(fx, 70_000_00);
+    const ca = await pendingClaim(fx, a.invoiceId, 60_000_00);
+    const cb = await pendingClaim(fx, b.invoiceId, 60_000_00);
+    const cc = await pendingClaim(fx, c.invoiceId, 70_000_00);
+
+    expect((await approve(fx.owner, ca.claimId, noIdBody(60_000_00))).status).toBe(200);
+
+    // preview shows the first credit as a candidate and what is required
+    const preview = await request(app.getHttpServer()).post(S(`/${cb.claimId}/duplicate-review`)).set(auth(fx.bursar)).send({ verifiedAmountKobo: 60_000_00, bankCreditedAt: credited(20) });
+    expect(preview.status).toBe(200);
+    expect(preview.body).toMatchObject({ identifierKind: "NONE", hardConflict: null, requiresStatementVerification: true, requiresConfirmNoDuplicate: true });
+    expect(preview.body.candidates).toHaveLength(1);
+    expect(preview.body.candidates[0]).toMatchObject({ kind: "CLAIM", claimId: ca.claimId, amountKobo: 60_000_00, studentName: "Ada Obi", matchedOn: expect.arrayContaining(["AMOUNT_AND_TIME"]) });
+    expect((await claimRow(fx, cb.claimId)).status).toBe("PENDING"); // read-only
+
+    const asked = await approve(fx.owner, cb.claimId, noIdBody(60_000_00, { bankCreditedAt: credited(20) }));
+    expect(asked.status).toBe(409);
+    expect(asked.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+    expect(asked.body.error.details.candidates[0].claimId).toBe(ca.claimId);
+    expect(await paymentCount(fx)).toBe(1);
+
+    const confirmed = await approve(fx.owner, cb.claimId, noIdBody(60_000_00, { bankCreditedAt: credited(20), confirmNoDuplicate: true }));
+    expect(confirmed.status, jsonOf(confirmed.body)).toBe(200);
+    expect(confirmed.body.claim.decision.evidence).toMatchObject({ duplicateCandidatesReviewed: 1, duplicateReviewConfirmed: true });
+    expect(await paymentCount(fx)).toBe(2);
+    expect((await inv(fx, a.invoiceId)).status).toBe("PAID");
+    expect((await inv(fx, b.invoiceId)).status).toBe("PAID");
+
+    // a different amount is not a candidate, and a credit a week apart is not either
+    expect((await approve(fx.owner, cc.claimId, noIdBody(70_000_00))).status).toBe(200);
+    const d = await makeInvoice(fx, 60_000_00);
+    const cd = await pendingClaim(fx, d.invoiceId, 60_000_00);
+    const weekLater = await approve(fx.owner, cd.claimId, noIdBody(60_000_00, { bankCreditedAt: new Date(Date.now() - 8 * 86_400_000).toISOString() }));
+    expect(weekLater.status, jsonOf(weekLater.body)).toBe(200);
+  });
+
+  it("v1.2: a SPECIFIC identifier is still a hard conflict that returns the existing record and posts nothing — across invoices, terms, and manual payments", async () => {
+    const fx = await setupSchool();
+    const old = await makeInvoice(fx, 40_000_00); // an older term's invoice
+    const recent = await makeInvoice(fx, 40_000_00);
+    const c1 = await pendingClaim(fx, recent.invoiceId, 40_000_00);
+    const c2 = await pendingClaim(fx, old.invoiceId, 40_000_00);
+    const specific = { bankTransactionId: `NIP2026${runId}A1B2C3`, bankCreditedAt: credited() };
+    const first = await approve(fx.owner, c1.claimId, { verifiedAmountKobo: 40_000_00, ...specific });
+    expect(first.status).toBe(200);
+
+    const dup = await approve(fx.bursar, c2.claimId, { verifiedAmountKobo: 40_000_00, ...specific, bankTransactionId: ` nip2026${runId.toLowerCase()} a1b2c3 ` });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
+    expect(dup.body.error.details.existing).toMatchObject({
+      kind: "CLAIM", claimId: c1.claimId, paymentId: first.body.paymentId, invoiceId: recent.invoiceId,
+      studentName: "Ada Obi", amountKobo: 40_000_00, matchedOn: ["IDENTIFIER"], receiptNumber: first.body.receiptNumber,
+    });
+    expect((await claimRow(fx, c2.claimId)).status).toBe("PENDING");
+    expect((await inv(fx, old.invoiceId)).totalPaid).toBe(0);
+    expect(await paymentCount(fx)).toBe(1); // nothing posted, nothing deleted
+
+    // the same specific id recorded by hand earlier blocks too, and says so
+    const fx2 = await setupSchool();
+    const i2 = await makeInvoice(fx2, 30_000_00);
+    const i3 = await makeInvoice(fx2, 30_000_00);
+    await payments.recordManual({ sessionId: "s", userId: fx2.ownerId, schoolId: fx2.schoolId }, { invoiceId: i2.invoiceId, amount: 30_000_00, method: "BANK_TRANSFER", reference: "NIP 2026 5550 1234", paidAt: new Date().toISOString() }, reqCtx);
+    const c3 = await pendingClaim(fx2, i3.invoiceId, 30_000_00);
+    const viaManual = await approve(fx2.owner, c3.claimId, { verifiedAmountKobo: 30_000_00, bankCreditedAt: credited(), bankTransactionId: "nip2026555012 34" });
+    expect(viaManual.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
+    expect(viaManual.body.error.details.existing).toMatchObject({ kind: "PAYMENT", invoiceId: i2.invoiceId, method: "BANK_TRANSFER", claimId: null });
+  });
+
+  it("v1.2 (production scenario): older invoices, prior manual entries with generic references and reused text no longer block a genuine credit", async () => {
+    const fx = await setupSchool();
+    const current = await makeInvoice(fx, 90_000_00);
+    const arrears = await makeInvoice(fx, 55_000_00, { installments: [30_000_00, 25_000_00] }); // an older term, with a plan
+    // a bursar's earlier manual entries, with the kind of reference people actually type
+    for (const [i, ref] of ["TRANSFER", "bank transfer", "FIRSTBANK"].entries()) {
+      await payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId: current.invoiceId, amount: 1_000_00 + i, method: "BANK_TRANSFER", reference: ref, paidAt: new Date().toISOString() }, reqCtx);
+    }
+    // the same generic text on an earlier APPROVED claim
+    const prior = await makeInvoice(fx, 10_000_00);
+    const pc = await pendingClaim(fx, prior.invoiceId, 10_000_00);
+    expect((await approve(fx.owner, pc.claimId, { verifiedAmountKobo: 10_000_00, bankCreditedAt: credited(300), bankTransactionId: "TRANSFER" })).status).toBe(200);
+
+    // now the arrears invoice: whole-invoice and instalment claims, partial, with the SAME generic text
+    const whole = await pendingClaim(fx, arrears.invoiceId, 20_000_00);
+    const r1 = await approve(fx.bursar, whole.claimId, { verifiedAmountKobo: 20_000_00, bankCreditedAt: credited(), bankTransactionId: "TRANSFER" });
+    expect(r1.status, jsonOf(r1.body)).toBe(200);
+    expect(r1.body).toMatchObject({ invoiceStatus: "PARTIALLY_PAID", unappliedKobo: 0 });
+    const inst = await pendingClaim(fx, arrears.invoiceId, 25_000_00, arrears.installmentIds[1]);
+    const r2 = await approve(fx.bursar, inst.claimId, { verifiedAmountKobo: 25_000_00, bankCreditedAt: credited(), bankTransactionId: "bank transfer" });
+    expect(r2.status, jsonOf(r2.body)).toBe(200);
+    expect((await inv(fx, arrears.invoiceId)).totalPaid).toBe(45_000_00);
+    const flags = await withTenant(fx.schoolId, (db) => db.paymentPlanInstallment.findMany({ where: { id: { in: arrears.installmentIds } }, orderBy: { dueDate: "asc" }, select: { paid: true } }));
+    expect(flags).toHaveLength(2);
+    // and no genuine unique constraint was tripped
+    expect((await claimRow(fx, whole.claimId)).identifierKind).toBe("WEAK_REFERENCE");
+  });
+
+  it("v1.2: the parent's reference can be used as the identifier, but only after the officer checks the statement", async () => {
+    const fx = await setupSchool();
+    const a = await makeInvoice(fx, 20_000_00);
+    const b = await makeInvoice(fx, 20_000_00);
+    const c = await makeInvoice(fx, 20_000_00);
+    const withRef = await pendingClaim(fx, a.invoiceId, 20_000_00, undefined, `NIP20261201${runId}`);
+    const weakRef = await pendingClaim(fx, b.invoiceId, 20_000_00, undefined, "school fees");
+    const noRef = await pendingClaim(fx, c.invoiceId, 20_000_00);
+
+    expect((await approve(fx.owner, withRef.claimId, { verifiedAmountKobo: 20_000_00, bankCreditedAt: credited(), useParentReference: true })).body.error.code).toBe("BANK_TRANSFER_STATEMENT_VERIFICATION_REQUIRED");
+    expect((await approve(fx.owner, noRef.claimId, { verifiedAmountKobo: 20_000_00, bankCreditedAt: credited(), useParentReference: true, statementVerified: true })).body.error.code).toBe("BANK_TRANSFER_PARENT_REFERENCE_MISSING");
+    expect((await approve(fx.owner, withRef.claimId, { verifiedAmountKobo: 20_000_00, bankCreditedAt: credited(), bankTransactionId: "ABCDEFGH1234", useParentReference: true, statementVerified: true })).status).toBe(400);
+
+    const ok = await approve(fx.owner, withRef.claimId, { verifiedAmountKobo: 20_000_00, bankCreditedAt: credited(), useParentReference: true, statementVerified: true });
+    expect(ok.status, jsonOf(ok.body)).toBe(200);
+    expect(ok.body.claim.decision.evidence).toMatchObject({ identifierKind: "BANK_REFERENCE", identifierSource: "PARENT_REFERENCE", statementVerified: true });
+    expect((await claimRow(fx, withRef.claimId)).bankTxnNorm).toBe(`NIP20261201${runId}`.toUpperCase());
+
+    const weak = await approve(fx.owner, weakRef.claimId, { verifiedAmountKobo: 20_000_00, confirmNoDuplicate: true, bankCreditedAt: credited(), useParentReference: true, statementVerified: true });
+    expect(weak.status).toBe(200);
+    expect(weak.body.claim.decision.evidence.identifierKind).toBe("WEAK_REFERENCE");
+  });
+
+  it("v1.2: same-claim replay is idempotent; a different replay returns the existing record; racing approvals post once", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const { claimId } = await pendingClaim(fx, invoiceId, 50_000_00);
+    const body = noIdBody(50_000_00, { bankCreditedAt: credited(15) });
+    const rs = await Promise.all([approve(fx.owner, claimId, body), approve(fx.bursar, claimId, body), approve(fx.owner, claimId, body)]);
+    expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(rs.filter((r) => !r.body.replayed)).toHaveLength(1);
+    expect(new Set(rs.map((r) => r.body.paymentId)).size).toBe(1);
+    expect(await paymentCount(fx)).toBe(1);
+
+    const again = await approve(fx.owner, claimId, body);
+    expect([again.status, again.body.replayed]).toEqual([200, true]);
+    const different = await approve(fx.owner, claimId, noIdBody(49_000_00, { bankCreditedAt: credited(15) }));
+    expect(different.status).toBe(409);
+    expect(different.body.error.code).toBe("BANK_TRANSFER_CLAIM_NOT_PENDING");
+    expect(different.body.error.details.existing).toMatchObject({ claimId, paymentId: rs[0]!.body.paymentId, invoiceId });
+    // an id typed after the fact is a different request, not a replay
+    expect((await approve(fx.owner, claimId, { ...body, bankTransactionId: `NIP2026${runId}ZZ99` })).body.error.code).toBe("BANK_TRANSFER_CLAIM_NOT_PENDING");
+  });
+
+  it("v1.2: two DIFFERENT claims racing for what may be the same credit are serialised — the second always sees the first", async () => {
+    const fx = await setupSchool();
+    const a = await makeInvoice(fx, 45_000_00);
+    const b = await makeInvoice(fx, 45_000_00);
+    const ca = await pendingClaim(fx, a.invoiceId, 45_000_00);
+    const cb = await pendingClaim(fx, b.invoiceId, 45_000_00);
+    const at = credited(10);
+    const rs = await Promise.all([approve(fx.owner, ca.claimId, noIdBody(45_000_00, { bankCreditedAt: at })), approve(fx.bursar, cb.claimId, noIdBody(45_000_00, { bankCreditedAt: at }))]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(rs.find((r) => r.status === 409)!.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+    expect(await paymentCount(fx)).toBe(1);
+  });
+
+  it("v1.2: an UNRELATED unique violation is not reported as a duplicate bank transaction; nothing is posted", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const { claimId } = await pendingClaim(fx, invoiceId, 50_000_00);
+    // A stale payment row already holds this claim's idempotency key (a different unique index than the bank id's).
+    await withTenant(fx.schoolId, (db) =>
+      db.payment.create({ data: { schoolId: fx.schoolId, invoiceId, studentId: fx.studentId, amount: 1_00, method: "CASH", status: "FAILED", idempotencyKey: `btc:${claimId}` } }),
+    );
+    const r = await approve(fx.owner, claimId, { verifiedAmountKobo: 50_000_00, bankCreditedAt: credited(), bankTransactionId: `NIP2026${runId}UNREL1` });
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("BANK_TRANSFER_APPROVAL_CONFLICT");
+    expect(r.body.error.code).not.toBe("DUPLICATE_BANK_TRANSACTION");
+    expect((await claimRow(fx, claimId)).status).toBe("PENDING");
+    expect(await inv(fx, invoiceId)).toEqual({ status: "ISSUED", totalPaid: 0 });
+  });
+
+  it("v1.2: duplicate review is school-scoped, role-gated and read-only", async () => {
+    const a = await setupSchool();
+    const b = await setupSchool();
+    const ia = await makeInvoice(a, 33_000_00);
+    const ib = await makeInvoice(b, 33_000_00);
+    const ca = await pendingClaim(a, ia.invoiceId, 33_000_00);
+    const cb = await pendingClaim(b, ib.invoiceId, 33_000_00);
+    expect((await approve(a.owner, ca.claimId, noIdBody(33_000_00))).status).toBe(200);
+    // school B sees nothing of school A's identical credit
+    const pb = await request(app.getHttpServer()).post(S(`/${cb.claimId}/duplicate-review`)).set(auth(b.owner)).send({ verifiedAmountKobo: 33_000_00, bankCreditedAt: credited() });
+    expect(pb.body.candidates).toEqual([]);
+    expect((await approve(b.owner, cb.claimId, noIdBody(33_000_00))).status).toBe(200); // no cross-tenant block
+    const body = { verifiedAmountKobo: 33_000_00, bankCreditedAt: credited() };
+    const review = (token: string, id: string) => request(app.getHttpServer()).post(S(`/${id}/duplicate-review`)).set(auth(token)).send(body);
+    expect((await review(a.teacher, ca.claimId)).status).toBe(403);
+    expect((await review(b.owner, ca.claimId)).status).toBe(404);
+    expect((await request(app.getHttpServer()).post(S(`/${ca.claimId}/duplicate-review`)).send(body)).status).toBe(401);
+    expect((await request(app.getHttpServer()).post(S(`/${ca.claimId}/duplicate-review`)).set(auth(a.owner)).send({ ...body, extra: 1 })).status).toBe(400);
+  });
+
+  // ── v1.2 receipts: automatic, retried, visible ──────────────────────────────
+
+  const later = () => new Date(Date.now() + 3 * 3_600_000); // past the grace period and any backoff
+  const payRow = (fx: Fx, id: string) => withTenant(fx.schoolId, (db) => db.payment.findUniqueOrThrow({ where: { id } }));
+  const cashPay = (fx: Fx, invoiceId: string, amount: number) =>
+    payments.recordManual({ sessionId: "s", userId: fx.ownerId, schoolId: fx.schoolId }, { invoiceId, amount, method: "CASH", paidAt: new Date().toISOString() }, reqCtx);
+  const listPayment = async (fx: Fx, id: string, token = fx.owner) =>
+    (await request(app.getHttpServer()).get(`/api/v1/payments/${id}`).set(auth(token))).body;
+  async function paystackSuccess(fx: Fx, invoiceId: string, amount: number): Promise<string> {
+    const psk = await withTenant(fx.schoolId, (db) =>
+      db.payment.create({ data: { schoolId: fx.schoolId, invoiceId, studentId: fx.studentId, amount, method: "PAYSTACK", status: "PENDING" }, select: { id: true } }),
+    );
+    const reference = `PSK-${fx.schoolId}-${psk.id}`;
+    await withTenant(fx.schoolId, (db) => db.payment.update({ where: { id: psk.id }, data: { paystackReference: reference } }));
+    paystackStub.verifyTransaction.mockResolvedValue({ status: "success", reference, amount, currency: "NGN", paid_at: new Date().toISOString() });
+    await payments.verifyAndApply(fx.schoolId, reference);
+    return psk.id;
+  }
+
+  it("v1.2 receipts: a storage outage never rolls money back — the payment is PENDING with an attempt on record, and the retry job issues exactly one receipt, for manual, Paystack and bank-transfer payments alike", async () => {
+    const fx = await setupSchool();
+    const ids: string[] = [];
+    const i3 = await makeInvoice(fx, 32_000_00);
+    const c3 = await pendingClaim(fx, i3.invoiceId, 32_000_00); // the proof upload happens before the outage
+    const outage = vi.spyOn(storage, "put").mockRejectedValue(new Error("storage is down"));
+    try {
+      const i1 = await makeInvoice(fx, 30_000_00);
+      ids.push((await cashPay(fx, i1.invoiceId, 30_000_00)).id); // manual
+      const i2 = await makeInvoice(fx, 31_000_00);
+      ids.push(await paystackSuccess(fx, i2.invoiceId, 31_000_00)); // Paystack
+      const ok = await approve(fx.owner, c3.claimId, noIdBody(32_000_00)); // direct transfer
+      expect(ok.status, jsonOf(ok.body)).toBe(200);
+      expect(ok.body).toMatchObject({ invoiceStatus: "PAID", receiptIssued: false, receiptNumber: null });
+      ids.push(ok.body.paymentId);
+    } finally {
+      outage.mockRestore();
+    }
+
+    for (const id of ids) {
+      const row = await payRow(fx, id);
+      expect(row).toMatchObject({ status: "SUCCESS", receiptNumber: null, receiptUrl: null, receiptAttempts: 1, receiptLastErrorClass: "STORAGE" });
+      const dto = await listPayment(fx, id);
+      expect(dto).toMatchObject({ receiptStatus: "PENDING", receiptAttempts: 1, receiptLastErrorClass: "STORAGE", receiptNumber: null });
+      expect(jsonOf(dto)).not.toContain("storage is down"); // a class, never the raw error
+    }
+    for (const invoice of await withTenant(fx.schoolId, (db) => db.invoice.findMany({ where: { schoolId: fx.schoolId }, select: { status: true } }))) {
+      expect(invoice.status).toBe("PAID"); // the money stands
+    }
+
+    // the retry job, once storage is back; two runs racing issue one number each
+    const [r1, r2] = await Promise.all([retry.runOnce(later(), [fx.schoolId]), retry.runOnce(later(), [fx.schoolId])]);
+    expect(r1.issued + r2.issued).toBeGreaterThanOrEqual(3);
+    const numbers: string[] = [];
+    for (const id of ids) {
+      const row = await payRow(fx, id);
+      expect(row.receiptNumber).toMatch(/^RCP\//);
+      expect(row.receiptUrl).toBeTruthy();
+      expect(row.receiptLastErrorClass).toBeNull();
+      numbers.push(row.receiptNumber!);
+      expect(await listPayment(fx, id)).toMatchObject({ receiptStatus: "ISSUED", receiptNumber: row.receiptNumber });
+    }
+    expect(new Set(numbers).size).toBe(3); // no duplicate numbers
+    expect(await retry.runOnce(later(), [fx.schoolId])).toEqual({ issued: 0, attempted: 0 }); // nothing left to do
+  });
+
+  it("v1.2 receipts: the job finds a payment whose process stopped between commit and issue (no attempt on record), but waits out the grace period and the backoff", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 20_000_00);
+    // a confirmed payment with no receipt and no attempt — as if the process died after the commit
+    const lost = await withTenant(fx.schoolId, (db) =>
+      db.payment.create({ data: { schoolId: fx.schoolId, invoiceId, studentId: fx.studentId, amount: 20_000_00, allocatedKobo: 20_000_00, method: "CASH", status: "SUCCESS", paidAt: new Date() }, select: { id: true } }),
+    );
+    expect(await retry.runOnce(new Date(), [fx.schoolId])).toEqual({ issued: 0, attempted: 0 }); // inside the 45 s grace
+    const first = await retry.runOnce(later(), [fx.schoolId]);
+    expect(first.issued).toBe(1);
+    expect((await payRow(fx, lost.id)).receiptNumber).toMatch(/^RCP\//);
+
+    // backoff: one failure, then not due again until the delay passes
+    const i2 = await makeInvoice(fx, 21_000_00);
+    const p2 = await withTenant(fx.schoolId, (db) =>
+      db.payment.create({ data: { schoolId: fx.schoolId, invoiceId: i2.invoiceId, studentId: fx.studentId, amount: 21_000_00, allocatedKobo: 21_000_00, method: "CASH", status: "SUCCESS", paidAt: new Date() }, select: { id: true } }),
+    );
+    const down = vi.spyOn(storage, "put").mockRejectedValue(new Error("down"));
+    expect(await retry.runOnce(later(), [fx.schoolId])).toEqual({ issued: 0, attempted: 1 });
+    expect((await payRow(fx, p2.id)).receiptAttempts).toBe(1);
+    down.mockRestore();
+    expect(await retry.runOnce(new Date(Date.now() + 3 * 3_600_000), [fx.schoolId])).toEqual({ issued: 1, attempted: 1 });
+  });
+
+  it("v1.2 receipts: no false receipts — pending, rejected-claim, reversed and fully-unapplied payments are not issued, and say why", async () => {
+    const fx = await setupSchool();
+    const a = await makeInvoice(fx, 40_000_00);
+    const pending = await withTenant(fx.schoolId, (db) =>
+      db.payment.create({ data: { schoolId: fx.schoolId, invoiceId: a.invoiceId, studentId: fx.studentId, amount: 40_000_00, method: "PAYSTACK", status: "PENDING" }, select: { id: true } }),
+    );
+    const rejected = await pendingClaim(fx, a.invoiceId, 40_000_00);
+    await reject(fx.owner, rejected.claimId, { reasonCode: "NOT_RECEIVED" });
+
+    const b = await makeInvoice(fx, 50_000_00);
+    const cb = await pendingClaim(fx, b.invoiceId, 50_000_00);
+    await withTenant(fx.schoolId, (db) => db.invoice.update({ where: { id: b.invoiceId }, data: { status: "CANCELLED" } }));
+    const held = await approve(fx.owner, cb.claimId, noIdBody(50_000_00, { confirmUnapplied: true }));
+
+    const c = await makeInvoice(fx, 25_000_00);
+    const cash = await cashPay(fx, c.invoiceId, 25_000_00);
+    await request(app.getHttpServer()).post("/api/v1/refunds").set(auth(fx.owner)).send({ paymentId: cash.id, amount: 25_000_00, reason: "returned" });
+
+    expect(await retry.runOnce(later(), [fx.schoolId])).toEqual({ issued: 0, attempted: 0 });
+    expect((await listPayment(fx, pending.id)).receiptStatus).toBe("NOT_APPLICABLE");
+    expect(await listPayment(fx, held.body.paymentId)).toMatchObject({ receiptStatus: "UNAPPLIED", receiptNumber: null, receiptAttempts: 0 });
+    expect(await listPayment(fx, cash.id)).toMatchObject({ receiptStatus: "VOID" });
+    expect(await withTenant(fx.schoolId, (db) => db.payment.count({ where: { schoolId: fx.schoolId, receiptNumber: { not: null }, status: "PENDING" } }))).toBe(0);
+    // a partly applied payment still gets a receipt that shows applied and held
+    const d = await makeInvoice(fx, 10_000_00);
+    const cd = await pendingClaim(fx, d.invoiceId, 14_000_00);
+    const partly = await approve(fx.owner, cd.claimId, noIdBody(14_000_00, { confirmUnapplied: true, bankCreditedAt: credited(5000) }));
+    expect(partly.body).toMatchObject({ appliedKobo: 10_000_00, unappliedKobo: 4_000_00, receiptIssued: true });
+  });
+
+  it("v1.2 receipts: FAILED after the automatic attempts, a staff retry issues it once (idempotent), other roles and schools cannot; old payments are left to staff", async () => {
+    const fx = await setupSchool();
+    const other = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 30_000_00);
+    const p = await withTenant(fx.schoolId, (db) =>
+      db.payment.create({ data: { schoolId: fx.schoolId, invoiceId, studentId: fx.studentId, amount: 30_000_00, allocatedKobo: 30_000_00, method: "POS", status: "SUCCESS", paidAt: new Date(), receiptAttempts: 8, receiptLastErrorClass: "STORAGE" }, select: { id: true } }),
+    );
+    expect(await retry.runOnce(later(), [fx.schoolId])).toEqual({ issued: 0, attempted: 0 }); // exhausted: left to staff
+    expect(await listPayment(fx, p.id)).toMatchObject({ receiptStatus: "FAILED", receiptAttempts: 8 });
+
+    const retryCall = (token: string, id = p.id) => request(app.getHttpServer()).post(`/api/v1/payments/${id}/receipt/retry`).set(auth(token));
+    expect((await retryCall(fx.teacher)).status).toBe(403);
+    expect((await retryCall(other.owner)).status).toBe(404);
+    expect((await request(app.getHttpServer()).post(`/api/v1/payments/${p.id}/receipt/retry`)).status).toBe(401);
+    const ok = await retryCall(fx.bursar);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ paymentId: p.id, receiptStatus: "ISSUED", receiptLastErrorClass: null });
+    const again = await retryCall(fx.owner);
+    expect(again.body.receiptNumber).toBe(ok.body.receiptNumber); // never a second number
+
+    // a payment older than the window is not touched by the job, but staff can retry it
+    const j = await makeInvoice(fx, 12_000_00);
+    const old = await withTenant(fx.schoolId, (db) =>
+      db.payment.create({ data: { schoolId: fx.schoolId, invoiceId: j.invoiceId, studentId: fx.studentId, amount: 12_000_00, allocatedKobo: 12_000_00, method: "CASH", status: "SUCCESS", paidAt: new Date(), createdAt: new Date(Date.now() - 20 * 86_400_000) }, select: { id: true } }),
+    );
+    expect(await retry.runOnce(later(), [fx.schoolId])).toEqual({ issued: 0, attempted: 0 });
+    expect((await retryCall(fx.owner, old.id)).body.receiptStatus).toBe("ISSUED");
+  });
+
+  it("v1.2 receipts: the guardian's invoice list shows every confirmed payment's receipt status — whole-invoice included — and only that guardian can download it", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    const cash = await cashPay(fx, invoiceId, 30_000_00); // whole-invoice, not an instalment
+    const claim = await pendingClaim(fx, invoiceId, 70_000_00);
+    const outage = vi.spyOn(storage, "put").mockRejectedValue(new Error("down"));
+    const ok = await approve(fx.owner, claim.claimId, noIdBody(70_000_00));
+    outage.mockRestore();
+    const list = () => request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices`)).set(auth(fx.parent));
+    let inv0 = (await list()).body.data[0];
+    expect(inv0.pendingBankTransferClaims).toBe(0);
+    const byId = (id: string) => inv0.receipts.find((r: { paymentId: string }) => r.paymentId === id);
+    expect(byId(cash.id)).toMatchObject({ receiptStatus: "ISSUED", receiptAvailable: true, method: "CASH", amountKobo: 30_000_00, appliedKobo: 30_000_00, unappliedKobo: 0 });
+    expect(byId(ok.body.paymentId)).toMatchObject({ receiptStatus: "PENDING", receiptAvailable: false, receiptNumber: null, method: "BANK_TRANSFER" });
+
+    await retry.runOnce(later(), [fx.schoolId]);
+    inv0 = (await list()).body.data[0];
+    expect(byId(ok.body.paymentId)).toMatchObject({ receiptStatus: "ISSUED", receiptAvailable: true });
+    for (const id of [cash.id, ok.body.paymentId]) {
+      expect((await pdfOf(`/api/v1/portal/students/${fx.studentId}/payments/${id}/receipt.pdf`, fx.parent)).status).toBe(200);
+      expect((await pdfOf(`/api/v1/portal/students/${fx.studentId}/payments/${id}/receipt.pdf`, fx.otherParent)).status).toBe(404);
+    }
+    // another family never sees these entries
+    expect((await request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices`)).set(auth(fx.otherParent))).status).toBe(403);
+  });
+
+  // ── v1.2 finance reads ──────────────────────────────────────────────────────
+
+  it("v1.2: pending-claim summary and counts are finance-only, school-scoped and carry actionable invoice ids", async () => {
+    const a = await setupSchool();
+    const b = await setupSchool();
+    const i1 = await makeInvoice(a, 20_000_00);
+    const i2 = await makeInvoice(a, 21_000_00);
+    const i3 = await makeInvoice(a, 22_000_00);
+    const c1 = await pendingClaim(a, i1.invoiceId, 20_000_00);
+    await new Promise((r) => setTimeout(r, 15));
+    await pendingClaim(a, i2.invoiceId, 21_000_00);
+    await pendingClaim(b, (await makeInvoice(b, 5_000_00)).invoiceId, 5_000_00);
+
+    const sum = await request(app.getHttpServer()).get(S("/summary")).set(auth(a.bursar));
+    expect(sum.status).toBe(200);
+    expect(sum.body.pendingCount).toBe(2);
+    expect(sum.body.invoices.map((i: { invoiceId: string }) => i.invoiceId)).toEqual([i1.invoiceId, i2.invoiceId]); // oldest first
+    expect(sum.body.invoices[0]).toMatchObject({ studentId: a.studentId, studentName: "Ada Obi", pendingCount: 1 });
+    expect(sum.body.truncated).toBe(false);
+    expect(jsonOf(sum.body)).not.toContain(b.studentId);
+    expect((await request(app.getHttpServer()).get(S("/summary")).set(auth(b.owner))).body.pendingCount).toBe(1);
+
+    const ids = [i1.invoiceId, i3.invoiceId, randomUUID()].join(",");
+    const counts = await request(app.getHttpServer()).get(S(`/pending-counts?invoiceIds=${ids}`)).set(auth(a.owner));
+    expect(counts.body.counts).toMatchObject({ [i1.invoiceId]: 1, [i3.invoiceId]: 0 });
+    // another school's counts for this school's invoice ids are zero, never leaked
+    expect(Object.values((await request(app.getHttpServer()).get(S(`/pending-counts?invoiceIds=${i1.invoiceId}`)).set(auth(b.owner))).body.counts)).toEqual([0]);
+    for (const bad of ["", "nope", Array.from({ length: 101 }, () => randomUUID()).join(",")]) {
+      expect((await request(app.getHttpServer()).get(S(`/pending-counts?invoiceIds=${bad}`)).set(auth(a.owner))).status).toBe(400);
+    }
+    expect((await request(app.getHttpServer()).get(S("/summary")).set(auth(a.teacher))).status).toBe(403);
+    expect((await request(app.getHttpServer()).get(S("/summary"))).status).toBe(401);
+    expect((await request(app.getHttpServer()).get(S("/summary")).set(auth(a.parent))).status).toBe(401);
+
+    // decided claims leave the count; and the finance overview carries it only for finance viewers
+    await reject(a.owner, c1.claimId, { reasonCode: "NOT_RECEIVED" });
+    expect((await request(app.getHttpServer()).get(S("/summary")).set(auth(a.owner))).body.pendingCount).toBe(1);
+    const term = await withTenant(a.schoolId, (db) => db.invoice.findUniqueOrThrow({ where: { id: i1.invoiceId }, select: { termId: true } }));
+    const fin = await request(app.getHttpServer()).get(`/api/v1/finance/dashboard?termId=${term.termId}`).set(auth(a.bursar));
+    expect(fin.status, jsonOf(fin.body)).toBe(200);
+    expect(fin.body.pendingBankTransfers).toMatchObject({ pendingCount: 1, href: "/finance/bank-transfers" });
+    // canonical totals unchanged by the new field
+    expect(fin.body).toMatchObject({ totalInvoiced: 20_000_00, totalCollected: 0, outstandingBalance: 20_000_00 });
+  });
+
+  it("v1.2: student finance search — prefix match on names and admission number, students without invoices, current vs arrears, no cleared or cancelled history", async () => {
+    const fx = await setupSchool();
+    const other = await setupSchool();
+    await withTenant(fx.schoolId, (db) => db.term.update({ where: { id: fx.termId }, data: { isCurrent: true } }));
+    const search = (q: string, extra = "", token = fx.bursar) =>
+      request(app.getHttpServer()).get(`/api/v1/finance/student-balances?q=${encodeURIComponent(q)}${extra}`).set(auth(token));
+    const mk = (first: string, last: string, adm: string) =>
+      withTenant(fx.schoolId, (db) =>
+        db.student.create({ data: { schoolId: fx.schoolId, admissionNumber: adm, firstName: first, lastName: last, dateOfBirth: new Date("2014-01-01"), gender: "MALE" }, select: { id: true } }),
+      );
+    await mk("Zainab", "Bello", `ZB-${runId}1`);
+    const paid = await mk("Zainab", "Paidup", `ZP-${runId}2`);
+    const partial = await mk("Zainab", "Partial", `ZR-${runId}3`);
+    const clearedOld = await mk("Zainab", "Cleared", `ZC-${runId}4`);
+    const owesOld = await mk("Zainab", "Arrears", `ZA-${runId}5`);
+    const cancelledOnly = await mk("Zainab", "Cancelled", `ZX-${runId}6`);
+    const year2020 = await withTenant(fx.schoolId, (db) => db.academicYear.create({ data: { schoolId: fx.schoolId, label: `SY2020-${runId}`, startDate: new Date("2020-09-01"), endDate: new Date("2021-07-31") }, select: { id: true } }));
+    const term2020 = await withTenant(fx.schoolId, (db) => db.term.create({ data: { schoolId: fx.schoolId, academicYearId: year2020.id, sequence: 1, name: "Old Term", startDate: new Date("2020-09-01"), endDate: new Date("2020-12-15") }, select: { id: true } }));
+    const inv = (studentId: string, termId: string, yearId: string, status: "ISSUED" | "PARTIALLY_PAID" | "PAID" | "CANCELLED", due: number, paidAmt: number) =>
+      withTenant(fx.schoolId, (db) =>
+        db.invoice.create({ data: { schoolId: fx.schoolId, studentId, termId, academicYearId: yearId, status, items: [], totalAmount: due, totalDiscount: 0, totalDue: due, totalPaid: paidAmt, issuedAt: new Date() }, select: { id: true } }),
+      );
+    await inv(paid.id, fx.termId, fx.yearId, "PAID", 10_000_00, 10_000_00);
+    await inv(partial.id, fx.termId, fx.yearId, "PARTIALLY_PAID", 10_000_00, 4_000_00);
+    await inv(clearedOld.id, term2020.id, year2020.id, "PAID", 8_000_00, 8_000_00);
+    await inv(owesOld.id, term2020.id, year2020.id, "PARTIALLY_PAID", 9_000_00, 2_000_00);
+    await inv(owesOld.id, fx.termId, fx.yearId, "ISSUED", 5_000_00, 0);
+    await inv(cancelledOnly.id, fx.termId, fx.yearId, "CANCELLED", 7_000_00, 0);
+    await inv(cancelledOnly.id, term2020.id, year2020.id, "CANCELLED", 7_000_00, 0);
+    const pend = await pendingClaim(fx, (await inv(fx.studentId, fx.termId, fx.yearId, "ISSUED", 6_000_00, 0)).id, 6_000_00).catch(() => null);
+    expect(pend === null || typeof pend.claimId === "string").toBe(true);
+
+    const r = await search("zainab");
+    expect(r.status, jsonOf(r.body)).toBe(200);
+    expect(r.body.currentTerm).toMatchObject({ id: fx.termId, name: "First Term" });
+    const by = (last: string) => r.body.data.find((s: { name: string }) => s.name.endsWith(last));
+    expect(r.body.total).toBe(6);
+    expect(by("Bello")).toMatchObject({ currentTermState: "NO_INVOICE", currentInvoices: [], arrears: [], outstandingKobo: 0, hasOpenInvoices: false });
+    expect(by("Paidup")).toMatchObject({ currentTermState: "PAID", outstandingKobo: 0, hasOpenInvoices: false });
+    expect(by("Paidup").currentInvoices[0]).toMatchObject({ status: "PAID", balanceKobo: 0 });
+    expect(by("Partial")).toMatchObject({ currentTermState: "PARTIAL", outstandingKobo: 6_000_00, hasOpenInvoices: true });
+    expect(by("Cleared")).toMatchObject({ currentTermState: "NO_INVOICE", arrears: [], hasOpenInvoices: false }); // historical cleared: not listed
+    expect(by("Arrears")).toMatchObject({ currentTermState: "UNPAID", outstandingKobo: 12_000_00 });
+    expect(by("Arrears").arrears).toHaveLength(1);
+    expect(by("Arrears").arrears[0]).toMatchObject({ termName: "Old Term", balanceKobo: 7_000_00, status: "PARTIALLY_PAID" });
+    expect(by("Cancelled")).toMatchObject({ currentTermState: "NO_INVOICE", currentInvoices: [], arrears: [], outstandingKobo: 0 });
+    expect(jsonOf(r.body)).not.toContain("CANCELLED");
+
+    // match the START of a name or the admission number, any case, multi-token; wildcards are not wildcards
+    expect((await search("ZAINAB ARR")).body.data.map((s: { name: string }) => s.name)).toEqual(["Zainab Arrears"]);
+    expect((await search(`za-${runId.toLowerCase()}5`)).body.data).toHaveLength(1);
+    expect((await search("ainab")).body.total).toBe(0); // prefix, not substring
+    expect((await search("%")).body.total).toBe(0);
+    expect((await search("_")).body.total).toBe(0);
+    expect((await search("zainab' OR 1=1 --")).body.total).toBe(0);
+    // bounded and paginated
+    expect((await search("zainab", "&limit=51")).status).toBe(400);
+    expect((await search("zainab", "&limit=0")).status).toBe(400);
+    const page1 = await search("zainab", "&limit=4&page=1");
+    const page2 = await search("zainab", "&limit=4&page=2");
+    expect([page1.body.data.length, page2.body.data.length, page1.body.total]).toEqual([4, 2, 6]);
+    expect(new Set([...page1.body.data, ...page2.body.data].map((s: { studentId: string }) => s.studentId)).size).toBe(6);
+    // empty q lists alphabetically (bounded)
+    expect((await search("", "&limit=3")).body.data).toHaveLength(3);
+    // tenancy and roles
+    expect((await request(app.getHttpServer()).get("/api/v1/finance/student-balances?q=zainab").set(auth(other.owner))).body.total).toBe(0);
+    expect((await search("zainab", "", fx.teacher)).status).toBe(403);
+    expect((await search("zainab", "", fx.parent)).status).toBe(401);
+    // the other school's matching student is not visible here either
+    await withTenant(other.schoolId, (db) => db.student.create({ data: { schoolId: other.schoolId, admissionNumber: `ZO-${runId}`, firstName: "Zainab", lastName: "Elsewhere", dateOfBirth: new Date("2014-01-01"), gender: "FEMALE" } }));
+    expect((await search("zainab")).body.total).toBe(6);
+  });
+
+  it("v1.2: with no current term the search says so and still shows arrears; a school's current term is authoritative", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 15_000_00);
+    const r = await request(app.getHttpServer()).get("/api/v1/finance/student-balances?q=ada").set(auth(fx.owner));
+    expect(r.body.currentTerm).toBeNull();
+    expect(r.body.data[0]).toMatchObject({ currentTermState: "NO_CURRENT_TERM", currentInvoices: [], outstandingKobo: 15_000_00, hasOpenInvoices: true });
+    expect(r.body.data[0].arrears[0].invoiceId).toBe(invoiceId);
+  });
+
+  // ── v1.2 guardian payment options ───────────────────────────────────────────
+
+  it("v1.2: payment options list every invoice with money owing — current and arrears, instalments — with the methods the SERVER allows, for the linked guardian only", async () => {
+    const fx = await setupSchool();
+    const other = await setupSchool();
+    await withTenant(fx.schoolId, (db) => db.term.update({ where: { id: fx.termId }, data: { isCurrent: true } }));
+    const current = await makeInvoice(fx, 100_000_00);
+    const arrears = await makeInvoice(fx, 60_000_00, { installments: [35_000_00, 25_000_00] }); // an older term
+    const paidUp = await makeInvoice(fx, 5_000_00);
+    await withTenant(fx.schoolId, (db) => db.invoice.update({ where: { id: paidUp.invoiceId }, data: { status: "PAID", totalPaid: 5_000_00 } }));
+    const cancelled = await makeInvoice(fx, 9_000_00);
+    await withTenant(fx.schoolId, (db) => db.invoice.update({ where: { id: cancelled.invoiceId }, data: { status: "CANCELLED" } }));
+    await cashPay(fx, arrears.invoiceId, 10_000_00);
+
+    const url = `/api/v1/portal/students/${fx.studentId}/payment-options`;
+    const r = await request(app.getHttpServer()).get(url).set(auth(fx.parent));
+    expect(r.status, jsonOf(r.body)).toBe(200);
+    const ids = r.body.invoices.map((i: { invoiceId: string }) => i.invoiceId).sort();
+    expect(ids).toEqual([current.invoiceId, arrears.invoiceId].sort()); // paid and cancelled are not offered
+    const cur = r.body.invoices.find((i: { invoiceId: string }) => i.invoiceId === current.invoiceId);
+    const old = r.body.invoices.find((i: { invoiceId: string }) => i.invoiceId === arrears.invoiceId);
+    expect(cur).toMatchObject({ isCurrentTerm: true, balanceKobo: 100_000_00, methods: { paystack: { available: false, unavailableReason: "PAYSTACK_NOT_ENABLED" }, bankTransfer: { available: true, unavailableReason: null } } });
+    expect(old).toMatchObject({ isCurrentTerm: false, balanceKobo: 50_000_00, status: "PARTIALLY_PAID" });
+    expect(old.targets.map((t: { payableKobo: number }) => t.payableKobo)).toEqual([50_000_00, 25_000_00, 25_000_00]);
+    expect(jsonOf(r.body)).not.toContain("0123456789"); // options never carry bank details
+
+    // the server decides: switch each method and watch the answer move
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_test", featureSwitches: {} } });
+    const r2 = await request(app.getHttpServer()).get(url).set(auth(fx.parent));
+    expect(r2.body.invoices[0].methods).toEqual({ paystack: { available: true, unavailableReason: null }, bankTransfer: { available: false, unavailableReason: "FEATURE_OFF" } });
+    // …and the bank-transfer entry point agrees for the OLD invoice once re-enabled
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { featureSwitches: { "direct-bank-transfer": true } } });
+    expect((await checkout(fx, arrears.invoiceId, arrears.installmentIds[0])).status).toBe(201);
+
+    expect((await request(app.getHttpServer()).get(url).set(auth(fx.otherParent))).status).toBe(404);
+    expect((await request(app.getHttpServer()).get(url).set(auth(other.parent))).status).toBe(404);
+    expect((await request(app.getHttpServer()).get(url)).status).toBe(401);
+  });
+
+  it("v1.2: the main dashboard's finance block carries the pending bank-transfer count for finance viewers only", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 20_000_00);
+    await withTenant(fx.schoolId, (db) => db.term.update({ where: { id: fx.termId }, data: { isCurrent: true } }));
+    const claim = await pendingClaim(fx, invoiceId, 20_000_00);
+    const termId = (await withTenant(fx.schoolId, (db) => db.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { termId: true } }))).termId;
+    const dash = (token: string) => request(app.getHttpServer()).get(`/api/v1/dashboard?termId=${termId}`).set(auth(token));
+    const asOwner = await dash(fx.owner);
+    expect(asOwner.status, jsonOf(asOwner.body)).toBe(200);
+    expect(asOwner.body.bankTransfers).toMatchObject({ pendingCount: 1, href: "/finance/bank-transfers" });
+    expect(asOwner.body.needsYouToday.map((a: { type: string }) => a.type)).not.toContain("pending_bank_transfers"); // a separate field, not a new alert type
+    expect(typeof asOwner.body.bankTransfers.oldestPendingAt).toBe("string");
+    // a viewer without a finance role gets null (or is refused outright)
+    const asTeacher = await dash(fx.teacher);
+    expect(asTeacher.status === 403 || asTeacher.body.bankTransfers === null).toBe(true);
+    await reject(fx.owner, claim.claimId, { reasonCode: "NOT_RECEIVED" });
+    expect((await dash(fx.owner)).body.bankTransfers.pendingCount).toBe(0);
+  });
+
+  // ── v1.2 financial-integrity review (PR #583): lock coverage and mixed references ───────────────────────
+
+  /** `n` invoices of one amount and a pending claim on each. */
+  async function claimsOf(fx: Fx, amount: number, n: number) {
+    const out: { invoiceId: string; claimId: string }[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const inv0 = await makeInvoice(fx, amount);
+      out.push({ invoiceId: inv0.invoiceId, claimId: (await pendingClaim(fx, inv0.invoiceId, amount)).claimId });
+    }
+    return out;
+  }
+  const specificId = (tag: string) => `NIP2026${runId}${tag}${(txn += 1)}`.toUpperCase();
+
+  it("v1.2 lock: approvals of the same amount serialise even when the officers typed DIFFERENT credit times (minutes and hours apart)", async () => {
+    // Repeated, because a missing lock shows up as a race, not every time.
+    for (const gapMinutes of [7, 61, 20 * 60]) {
+      const fx = await setupSchool();
+      const [a, b] = await claimsOf(fx, 44_000_00, 2);
+      const rs = await Promise.all([
+        approve(fx.owner, a!.claimId, noIdBody(44_000_00, { bankCreditedAt: credited(40) })),
+        approve(fx.bursar, b!.claimId, noIdBody(44_000_00, { bankCreditedAt: credited(40 + gapMinutes) })),
+      ]);
+      expect(rs.map((r) => r.status).sort(), `gap ${gapMinutes} min`).toEqual([200, 409]);
+      expect(rs.find((r) => r.status === 409)!.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+      expect(await paymentCount(fx)).toBe(1);
+      // the loser can still be approved once the officer confirms it is a separate credit
+      const loser = rs[0]!.status === 409 ? a! : b!;
+      const gap = rs[0]!.status === 409 ? 40 : 40 + gapMinutes;
+      expect((await approve(fx.owner, loser.claimId, noIdBody(44_000_00, { bankCreditedAt: credited(gap), confirmNoDuplicate: true }))).status).toBe(200);
+      expect(await paymentCount(fx)).toBe(2);
+    }
+  });
+
+  it("v1.2 lock: a larger crowd of same-amount approvals admits them one at a time; each later one sees every earlier one", async () => {
+    const fx = await setupSchool();
+    const claims = await claimsOf(fx, 36_000_00, 4);
+    const rs = await Promise.all(
+      claims.map((c, i) => approve(fx.owner, c.claimId, noIdBody(36_000_00, { bankCreditedAt: credited(10 + i * 90) }))),
+    );
+    expect(rs.filter((r) => r.status === 200)).toHaveLength(1); // exactly one gets through unconfirmed
+    expect(rs.filter((r) => r.status === 409).every((r) => r.body.error.code === "BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED")).toBe(true);
+    expect(await paymentCount(fx)).toBe(1);
+  });
+
+  it("v1.2 mixed references: a credit approved WITHOUT an id is a candidate for a later approval WITH a specific id (and the reverse)", async () => {
+    const fx = await setupSchool();
+    const [none1, id1, none2] = await claimsOf(fx, 52_000_00, 3);
+
+    // earlier: no id. later: a specific id, same amount, near in time → must be reviewed
+    expect((await approve(fx.owner, none1!.claimId, noIdBody(52_000_00, { bankCreditedAt: credited(300) }))).status).toBe(200);
+    const withId = { verifiedAmountKobo: 52_000_00, bankCreditedAt: credited(290), bankTransactionId: specificId("MX") };
+    const preview = await request(app.getHttpServer()).post(S(`/${id1!.claimId}/duplicate-review`)).set(auth(fx.bursar)).send(withId);
+    expect(preview.body).toMatchObject({ identifierKind: "BANK_REFERENCE", hardConflict: null, requiresConfirmNoDuplicate: true, requiresStatementVerification: false });
+    expect(preview.body.candidates.map((c: { claimId: string }) => c.claimId)).toEqual([none1!.claimId]);
+    const asked = await approve(fx.owner, id1!.claimId, withId);
+    expect(asked.status).toBe(409);
+    expect(asked.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+    expect(await paymentCount(fx)).toBe(1);
+    const ok = await approve(fx.owner, id1!.claimId, { ...withId, confirmNoDuplicate: true });
+    expect(ok.status, jsonOf(ok.body)).toBe(200);
+    expect(ok.body.claim.decision.evidence).toMatchObject({ identifierKind: "BANK_REFERENCE", duplicateCandidatesReviewed: 1, duplicateReviewConfirmed: true });
+
+    // reverse order: a specific id first, an id-less approval after → the id-carrying credit is a candidate
+    const late = await approve(fx.owner, none2!.claimId, noIdBody(52_000_00, { bankCreditedAt: credited(288) }));
+    expect(late.status).toBe(409);
+    expect(late.body.error.details.candidates.length).toBeGreaterThanOrEqual(2); // the id-less one and the id-carrying one
+    expect((await approve(fx.owner, none2!.claimId, noIdBody(52_000_00, { bankCreditedAt: credited(288), confirmNoDuplicate: true }))).status).toBe(200);
+    expect(await paymentCount(fx)).toBe(3);
+
+    // a DIFFERENT specific id is provably a different credit: with no id-less credit around, no review is needed, however close
+    const [p, q] = await claimsOf(fx, 53_000_00, 2);
+    expect((await approve(fx.owner, p!.claimId, { verifiedAmountKobo: 53_000_00, bankCreditedAt: credited(60), bankTransactionId: specificId("PA") })).status).toBe(200);
+    expect((await approve(fx.owner, q!.claimId, { verifiedAmountKobo: 53_000_00, bankCreditedAt: credited(59), bankTransactionId: specificId("PB") })).status).toBe(200);
+  });
+
+  it("v1.2 mixed references: an id-less approval and an id-carrying approval of the same amount RACING cannot both pass unreviewed", async () => {
+    for (let i = 0; i < 3; i += 1) {
+      const fx = await setupSchool();
+      const [a, b] = await claimsOf(fx, 47_000_00, 2);
+      const rs = await Promise.all([
+        approve(fx.owner, a!.claimId, noIdBody(47_000_00, { bankCreditedAt: credited(100) })),
+        approve(fx.bursar, b!.claimId, { verifiedAmountKobo: 47_000_00, bankCreditedAt: credited(93), bankTransactionId: specificId("RC") }),
+      ]);
+      expect(rs.map((r) => r.status).sort(), `round ${i}`).toEqual([200, 409]);
+      expect(rs.find((r) => r.status === 409)!.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+      expect(await paymentCount(fx)).toBe(1);
+    }
+  });
+
+  it("v1.2: two GENUINE separate credits of the same amount remain approvable — concurrently, with distinct ids or with an explicit confirmation", async () => {
+    const fx = await setupSchool();
+    const [a, b, c, d] = await claimsOf(fx, 39_000_00, 4);
+    // two specific, DIFFERENT ids racing: both succeed with nothing to confirm
+    const ids = await Promise.all([
+      approve(fx.owner, a!.claimId, { verifiedAmountKobo: 39_000_00, bankCreditedAt: credited(30), bankTransactionId: specificId("G1") }),
+      approve(fx.bursar, b!.claimId, { verifiedAmountKobo: 39_000_00, bankCreditedAt: credited(29), bankTransactionId: specificId("G2") }),
+    ]);
+    expect(ids.map((r) => r.status)).toEqual([200, 200]);
+    // two id-less credits racing, each confirming it is separate: both succeed, each audited as confirmed
+    const confirmed = await Promise.all([
+      approve(fx.owner, c!.claimId, noIdBody(39_000_00, { bankCreditedAt: credited(28), confirmNoDuplicate: true })),
+      approve(fx.bursar, d!.claimId, noIdBody(39_000_00, { bankCreditedAt: credited(27), confirmNoDuplicate: true })),
+    ]);
+    expect(confirmed.map((r) => r.status), jsonOf(confirmed.map((r) => r.body.error))).toEqual([200, 200]);
+    expect(await paymentCount(fx)).toBe(4);
+    // different amounts never contend
+    const e = await claimsOf(fx, 11_000_00, 1);
+    const f = await claimsOf(fx, 12_000_00, 1);
+    const apart = await Promise.all([
+      approve(fx.owner, e[0]!.claimId, noIdBody(11_000_00)),
+      approve(fx.bursar, f[0]!.claimId, noIdBody(12_000_00)),
+    ]);
+    expect(apart.map((r) => r.status)).toEqual([200, 200]);
+  });
+
+  it("v1.2 old-release compatibility: the claims CHECK accepts exactly what v1.1 wrote and still rejects incoherent rows", async () => {
+    const fx = await setupSchool();
+    const [c] = await claimsOf(fx, 15_000_00, 1);
+    const ok = await approve(fx.owner, c!.claimId, { verifiedAmountKobo: 15_000_00, bankCreditedAt: credited(), bankTransactionId: specificId("CK") });
+    expect(ok.status).toBe(200);
+    const shape = (kind: string | null, norm: string | null) =>
+      withTenant(fx.schoolId, (db) =>
+        db.$executeRaw`UPDATE bank_transfer_claims SET identifier_kind = ${kind}, bank_txn_norm = ${norm} WHERE id = ${c!.claimId}`,
+      );
+    await expect(shape(null, `V11${runId}CLAIM1`)).resolves.toBeDefined(); // exactly what v1.1 wrote: no kind, a norm
+    await expect(shape("WEAK_REFERENCE", null)).resolves.toBeDefined();
+    await expect(shape("NONE", null)).resolves.toBeDefined();
+    await expect(shape("BANK_REFERENCE", `V11${runId}CLAIM2`)).resolves.toBeDefined();
+    for (const [kind, norm] of [[null, null], ["NONE", "X1234567"], ["WEAK_REFERENCE", "X1234567"], ["BANK_REFERENCE", null]] as const) {
+      await expect(shape(kind, norm), `${kind}/${norm}`).rejects.toThrow();
+    }
+    // a claim written the v1.1 way is READ as a specific, officer-typed identifier
+    await shape(null, `V11${runId}CLAIM3`);
+    const dto = (await request(app.getHttpServer()).get(S(`/${c!.claimId}`)).set(auth(fx.owner))).body;
+    expect(dto.decision.evidence).toMatchObject({ identifierKind: "BANK_REFERENCE", identifierSource: "STATEMENT", statementVerified: true });
   });
 
 });

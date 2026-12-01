@@ -1,4 +1,4 @@
-# SchoolKit Direct Bank Transfer — API contract v1.1.1
+# SchoolKit Direct Bank Transfer — API contract v1.2.0
 
 Issue #577. Backend: Claude Code. Frontend: Codex. **This document and
 `packages/types/src/bank-transfer/index.ts` are the contract**; the types file
@@ -329,3 +329,146 @@ streams the file: fixed `Content-Type`, `Content-Disposition: attachment`, `nosn
 Kora and any other provider; bank APIs/webhooks/auto-matching; SMS; refunds of
 bank-transfer payments use the existing refund flow (manual reversal; a refund of a
 payment that held unapplied funds closes its reconciliation row as `RESOLVED_BY_REFUND`). See the PR for implementation limitations.
+
+
+---
+
+# v1.2.0 (issue #581) — approval evidence, receipt reliability, finance dashboards
+
+Published BEFORE implementation so the frontend can integrate; the machine-readable source is
+`packages/types/src/bank-transfer/v1-2.ts` (+ small additive fields noted below). Everything in v1.1.x
+still holds unless a section here says otherwise. Paystack is unchanged.
+
+## 14. Approving without a typed bank transaction id (behaviour change)
+
+**Background.** v1.1 required the officer to type a bank transaction id and treated *any* repeat of it, and
+any manual BANK_TRANSFER payment with the same reference text, as a hard duplicate. A generic or reused
+reference then blocked a legitimate credit with "This bank transaction has already been posted"
+(production pilot, older invoice). v1.2 separates **evidence** from **proof**.
+
+`POST /finance/bank-transfers/:id/approve` body = `ApproveBankTransferClaimV12Input`
+(v1.1 bodies remain valid):
+
+| Field | Meaning |
+|---|---|
+| `verifiedAmountKobo`, `bankCreditedAt` | required, from the statement |
+| `bankTransactionId?` | optional. What the officer read off the statement |
+| `useParentReference?` | use the claim's own `bankReference` as the identifier (400 `BANK_TRANSFER_PARENT_REFERENCE_MISSING` if none). Needs `statementVerified` |
+| `statementVerified?` | "I opened the school's bank statement and found this credit". **Required (409 `BANK_TRANSFER_STATEMENT_VERIFICATION_REQUIRED`) whenever no statement identifier is typed** |
+| `confirmNoDuplicate?` | "I reviewed the possible duplicates; this is a separate credit" |
+| `confirmUnapplied?`, `acknowledgeDestinationChange?`, `note?` | unchanged |
+
+**Identifier kinds** (stored, audited, returned in `decision.evidence`):
+
+- `BANK_REFERENCE` — specific (≥ 8 characters, ≥ 4 digits after removing spaces: a bank session / NIP id). Unique per
+  school. A repeat of one that an APPROVED claim — or a manual BANK_TRANSFER payment — already carries is a
+  **hard conflict**: 409 `DUPLICATE_BANK_TRANSACTION`, `details.existing` = the record (claim/payment, invoice, student,
+  amount, time, receipt number). **Nothing is posted and nothing is deleted.** If the *same claim* is
+  already approved with the same figures, approval replays (200, `replayed: true`).
+- `WEAK_REFERENCE` — typed but too generic ("TRANSFER", "school fees"). Stored as a note, **not** unique, never a hard
+  conflict; judged by evidence like `NONE`.
+- `NONE` — no identifier. A claim's own id is never presented as proof of uniqueness.
+
+**Evidence-based duplicate review** (WEAK/NONE only). The server looks, inside the approval transaction and under a
+per-school lock, for other credits in **this school** that could be the same money: approved claims, or confirmed
+manual/other BANK_TRANSFER payments, with the **same amount** and a credit time within 24 hours, or an approved claim
+with the same amount **and** payer name. If any exist → **409 `BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED`**,
+`details.candidates` (≤ 10). The officer checks the statement and resends with `confirmNoDuplicate: true`. Two genuine
+same-amount credits are therefore always postable, deliberately, with a recorded human decision.
+
+**Mixed references and locking (v1.2, financial-integrity review).** Who counts as a candidate depends on what the approval can prove:
+with no or a generic identifier, *every* same-amount credit nearby is a candidate; with a **specific** identifier, only credits that carry
+**no** specific identifier of their own are (an earlier credit approved without an id could be this very money; one with a *different*
+specific id provably is not). So approving with an id after an id-less approval of the same money is caught, and so is the reverse order.
+Every approval of a given **amount** in a school takes one lock, whatever credit time the officer typed, so two approvals that could see
+each other as candidates always serialise (a lock keyed on the credit's minute would let "10:00" and "10:07" slip past each other). Approvals
+of different amounts never contend. Two genuine same-amount credits stay approvable: with different specific ids, or with
+`confirmNoDuplicate`.
+
+**Preview without posting:** `POST /finance/bank-transfers/:id/duplicate-review`
+(`BankTransferDuplicateReviewInput` → `BankTransferDuplicateReviewResultDto`; read-only, owner/admin/bursar; this
+school only). Show it before the officer presses Approve.
+
+**Unrelated database conflicts** are no longer reported as duplicates: they answer 409 `BANK_TRANSFER_APPROVAL_CONFLICT`
+(nothing posted; refresh and retry) and the constraint class is logged for operations.
+
+**Inherent limits when no identifier exists** (shown to officers; also in the runbook): without a bank identifier
+SchoolKit cannot prove a credit is unique. The protection is the officer's statement check, the evidence review and
+the audit trail (`bank-transfer.claim.approve` records identifier kind, `statementVerified`, how many candidates were
+shown and whether they were confirmed).
+
+## 15. Receipts: automatic, retried, visible (all payment methods)
+
+- Every confirmed payment (Paystack, manual cash/POS/transfer, direct transfer; partial or instalment) gets a
+  receipt automatically after commit, idempotently (one number per payment, ever).
+- A storage or rendering failure **never rolls money back**. The payment stands; `receiptStatus` is `PENDING` and a
+  background job retries with backoff for payments from the last 14 days; when attempts are exhausted it becomes
+  `FAILED` and shows to staff with a retry action. Older payments can still be retried by hand.
+- `PaymentDto` (staff) gains `receiptStatus`, `receiptAttempts`, `receiptLastErrorClass` (STORAGE|DATA|OTHER, never raw text).
+- `POST /payments/:id/receipt/retry` → `RetryPaymentReceiptResultDto` (payment.record; owner/admin/bursar; idempotent).
+- Guardian: `PortalInvoiceDto.receipts[]` (`PortalReceiptEntryDto`: status, number, amounts, `receiptAvailable`) and
+  `pendingBankTransferClaims`; download with the existing
+  `GET /portal/students/:studentId/payments/:paymentId/receipt.pdf`. The same API serves the native app.
+- No false receipts: pending, failed, rejected and reversed payments have none (`NOT_APPLICABLE`/`VOID`); money
+  received but entirely unapplied is `UNAPPLIED` (acknowledged to staff in reconciliation, no receipt number); a partly
+  applied payment's receipt shows applied and held amounts.
+
+## 16. Pending claims on finance surfaces
+
+- `GET /finance/bank-transfers/summary` → `BankTransferPendingSummaryDto` (owner/admin/bursar, this school): total,
+  oldest, and up to 50 invoices (oldest first) with `invoiceId`/`studentId` so the UI can link straight to them.
+- `GET /finance/bank-transfers/pending-counts?invoiceIds=a,b,c` (≤ 100) → counts by invoice id, for the invoice list.
+- `AdminDashboardDto.bankTransfers` and `FinanceDashboardDto.pendingBankTransfers`: `{pendingCount, oldestPendingAt, href}`,
+  `null` for viewers who are not finance staff. (Not a new `DashboardAlertType`, so existing exhaustive maps keep
+  compiling; show it under "Needs you today" when `pendingCount > 0`.)
+
+## 17. Student finance search and guardian payment options
+
+`GET /finance/student-balances?q=&page=&limit=` (≤ 50; owner/admin/bursar; `invoice.read`) →
+`StudentFinanceSearchResultDto`. `q` matches the **start** of a first/middle/last name or the admission number, case
+-insensitively ("ada ob" → Ada Obi); empty `q` lists alphabetically. Active students only, **including those with no
+invoice**. Per student: `currentTermState` (`NO_CURRENT_TERM | NO_INVOICE | UNPAID | PARTIAL | PAID`), current-term
+invoices (paid ones included, cancelled/refunded excluded), and **arrears = only invoices of earlier terms/sessions
+that still owe money** (cleared history and cancelled invoices are never listed). The current term is the one the
+school marked current. Balances are the canonical `totalDue − totalPaid`; arrears stay payable.
+
+`GET /portal/students/:studentId/payment-options` → `PortalPaymentOptionsDto` (guardian bearer): every invoice with
+money owing — current term and arrears — with its instalment targets and **which methods the server allows**
+(`methods.paystack`, `methods.bankTransfer`), independent of any public link.
+
+**Audit of guardian payable entry points** (all support arrears and instalments; all re-prove guardian↔student):
+
+| Entry point | Old/arrears invoices | Instalments | Receipts |
+|---|---|---|---|
+| `GET /portal/students/:id/invoices` | all | `installments[]` | `receipts[]` (v1.2) |
+| `GET /portal/students/:id/payment-options` (v1.2) | outstanding only | targets | — |
+| `POST /portal/students/:id/invoices/:invoiceId/pay` (Paystack) | any non-cancelled with a balance | `installmentId` | after confirmation |
+| `GET/POST /portal/students/:id/invoices/:invoiceId/bank-transfer…` | any non-cancelled | `installmentId` | after approval |
+| staff-issued public link `/public/pay/:token` | the link's invoice | locked instalment | per claim |
+| `GET /portal/students/:id/payments/:paymentId/receipt.pdf` | any confirmed, applied payment | — | — |
+
+## 18. Migrations and deployment (v1.2)
+
+**Six migration files, all in this PR, in this order** (each its own transaction, so each lock is as short as possible, and so
+the index builds can be `CREATE INDEX CONCURRENTLY`, which PostgreSQL only allows as a single statement outside a transaction block):
+
+| # | File | What | Release-tool class |
+|---|---|---|---|
+| 1 | `20270130120000_bank_transfer_v12` | claims: 4 columns, replaces the "approved claim is complete" CHECK, one index | **breaking** (rule: `ADD CONSTRAINT`; see below) |
+| 2 | `20270130120100_payments_receipt_attempts` | payments: 3 columns (constant default, no rewrite, no CHECK) | additive |
+| 3 | `20270130120200_payments_receipt_retry_index` | `CREATE INDEX CONCURRENTLY` (receipt work list) | additive |
+| 4–6 | `20270130120300…120500_students_*_search_index` | 3 × `CREATE INDEX CONCURRENTLY` (name / admission-number prefix) | additive |
+
+(An earlier revision of this section said "two migrations". The earlier v1.1 migrations `20270127…`–`20270129…` are already on `main`.)
+
+- **No data is changed.** There is no backfill: an approved claim written by v1.1 has no `identifier_kind` and a `bank_txn_norm`, which the new
+  CHECK accepts and the API reads as "specific identifier typed from the statement".
+- **Why part 1 is classed `breaking`** (`infra/vps/release/release_tool.py scan-sql`): it contains `ADD CONSTRAINT`, which the tool treats as
+  "an older release's writes may be refused". Here it cannot be: the new CHECK **accepts every row v1.1 writes** (tested in
+  `bank-transfers.spec.ts`, "old-release compatibility"), and the new columns are nullable or have constant defaults. Consequence for the
+  release process: it needs the owner's schema-release approval and, per the tool's rules, an automatic rollback is refused afterwards, but
+  rolling the *application* back to v1.1 is safe. (The tool also reports "ADD COLUMN … NOT NULL without DEFAULT" for part 1: a false positive
+  from `IS NOT NULL` inside the CHECK text; the only NOT NULL column, `statement_verified`, has `DEFAULT false`.)
+- **No SECURITY DEFINER function.** Safe to deploy before the frontend: v1.1 approve bodies keep working.
+- **Measured** on a PostgreSQL copy with 1.2 M payments, 400 k students, 400 k invoices, 30 k claims and four concurrent writers (payment
+  insert + student update, ~80 tx/s): see the runbook, "Migration execution at scale".

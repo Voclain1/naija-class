@@ -65,3 +65,20 @@ export function submissionHash(parts: {
     )
     .digest("hex");
 }
+
+export type IdentifierKind = "BANK_REFERENCE" | "WEAK_REFERENCE" | "NONE";
+
+/**
+ * Can this text prove a credit is unique? Only a SPECIFIC bank reference can:
+ * at least 8 characters of which at least 4 are digits (a NIP / session id).
+ * "TRANSFER", "school fees" or "FIRSTBANK" repeat across unrelated credits, so
+ * they are kept as a note but are neither unique nor a duplicate signal.
+ * (docs/direct-bank-transfer-api.md §14)
+ */
+export function classifyIdentifier(raw: string | null | undefined): { kind: IdentifierKind; norm: string | null } {
+  const text = raw?.trim();
+  if (!text) return { kind: "NONE", norm: null };
+  const norm = normalizeBankTransactionId(text);
+  const digits = (norm.match(/\d/g) ?? []).length;
+  return norm.length >= 8 && digits >= 4 ? { kind: "BANK_REFERENCE", norm } : { kind: "WEAK_REFERENCE", norm: null };
+}

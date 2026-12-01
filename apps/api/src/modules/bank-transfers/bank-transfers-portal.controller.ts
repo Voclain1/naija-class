@@ -24,6 +24,7 @@ import {
   type ParentBankTransferAvailabilityDto,
   type ParentBankTransferCheckoutDto,
   type ParentBankTransferClaimDto,
+  type PortalPaymentOptionsDto,
   type SubmitBankTransferClaimInput,
 } from "@school-kit/types";
 
@@ -62,6 +63,12 @@ export class BankTransfersPortalController {
       supersededCheckout: page.supersededCheckout,
       claims: page.claims,
     };
+  }
+
+  // v1.2 (§17): every payable invoice (current term and arrears) with the methods the server allows.
+  @Get("students/:studentId/payment-options")
+  paymentOptions(@CurrentGuardian() ctx: GuardianAuthContext, @Param("studentId") studentId: string): Promise<PortalPaymentOptionsDto> {
+    return this.service.paymentOptionsFor(this.service.guardianScope(ctx.schoolId, ctx.guardianId), studentId);
   }
 
   @Post("students/:studentId/invoices/:invoiceId/bank-transfer/checkouts")

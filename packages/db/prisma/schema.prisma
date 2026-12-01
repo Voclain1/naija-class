@@ -2800,6 +2800,10 @@ model Payment {
   // of recording the cash twice. Nullable — web callers and every existing row
   // carry none, and Postgres unique indexes allow any number of NULLs.
   idempotencyKey    String?       @map("idempotency_key")
+  // v1.2 receipt reliability (docs/direct-bank-transfer-api.md §15)
+  receiptAttempts        Int       @default(0) @map("receipt_attempts")
+  receiptLastAttemptAt   DateTime? @map("receipt_last_attempt_at")
+  receiptLastErrorClass  String?   @map("receipt_last_error_class") // STORAGE | DATA | OTHER
   createdAt         DateTime      @default(now()) @map("created_at")
   updatedAt         DateTime      @updatedAt @map("updated_at")
 
@@ -6335,6 +6339,10 @@ model BankTransferClaim {
   paymentId        String?   @unique @map("payment_id")
   rejectReason     String?   @map("reject_reason")
   rejectNote       String?   @map("reject_note")
+  identifierKind   String?   @map("identifier_kind") // BANK_REFERENCE | WEAK_REFERENCE | NONE (set on approval)
+  identifierSource String?   @map("identifier_source") // STATEMENT | PARENT_REFERENCE
+  statementVerified Boolean  @default(false) @map("statement_verified")
+  duplicateReview  Json?     @map("duplicate_review")
   allowResubmission Boolean  @default(true) @map("allow_resubmission")
   decisionNote     String?   @map("decision_note")
   createdAt        DateTime  @default(now()) @map("created_at")

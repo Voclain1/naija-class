@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
+import { isFinanceViewer, pendingClaimsHeadline } from "../bank-transfers/pending-claims.js";
 import { Cron } from "@nestjs/schedule";
 
 import { basePrisma, withTenant } from "@school-kit/db";
@@ -273,6 +274,15 @@ export class FinanceService implements OnModuleInit {
       const totalExpenses = expenseAgg._sum.amount ?? 0;
       const netPosition = totalCollected - totalExpenses;
 
+      // v1.2: bank-transfer claims waiting for finance (whole school; not part of the canonical term totals).
+      const viewerRoles = await db.userRole.findMany({
+        where: { userId: authCtx.userId },
+        select: { role: { select: { key: true } } },
+      });
+      const pendingBankTransfers = isFinanceViewer(viewerRoles.map((r) => r.role.key))
+        ? await pendingClaimsHeadline(db, authCtx.schoolId)
+        : null;
+
       return {
         termId: term.id,
         termName: term.name,
@@ -283,6 +293,7 @@ export class FinanceService implements OnModuleInit {
         debtorCount,
         totalExpenses,
         netPosition,
+        pendingBankTransfers,
       };
     });
   }
