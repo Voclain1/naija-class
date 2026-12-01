@@ -9,13 +9,13 @@ jobs:
   diagnose:
     strategy:
       matrix:
-        shard: [2, 4]
+        shard: [2]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: playwright-report-${{ matrix.shard }}
-          run-id: 46561703012
+          run-id: 46603669957
           github-token: ${{ github.token }}
           path: browser-report
       - name: Extract isolated fixture failure diagnostics
