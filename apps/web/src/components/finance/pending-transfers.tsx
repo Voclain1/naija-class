@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import type { BankTransferPendingSummaryDto } from "@school-kit/types";
+import { apiFetch } from "@/lib/api-client";
 import { getPendingTransferCounts } from "@/lib/finance/bank-transfers-api";
 
 export function usePendingTransferCounts(ids: string[]) {
@@ -20,6 +22,26 @@ export function usePendingTransferCounts(ids: string[]) {
     return () => { controller.abort(); window.removeEventListener("focus", load); };
   }, [key]);
   return data?.key === key ? data.counts : undefined;
+}
+
+export function useSchoolPendingTransfers(schoolId?: string) {
+  const [summary, setSummary] = useState<{ schoolId: string; count: number }>();
+  useEffect(() => {
+    if (!schoolId) return;
+    let current: AbortController | undefined;
+    const load = () => {
+      current?.abort();
+      const controller = new AbortController();
+      current = controller;
+      void apiFetch<BankTransferPendingSummaryDto>("/finance/bank-transfers/summary", { signal: controller.signal })
+        .then((data) => { if (!controller.signal.aborted) setSummary({ schoolId, count: data.pendingCount }); })
+        .catch(() => undefined);
+    };
+    load();
+    window.addEventListener("focus", load);
+    return () => { current?.abort(); window.removeEventListener("focus", load); };
+  }, [schoolId]);
+  return summary && summary.schoolId === schoolId ? summary.count : undefined;
 }
 
 export function PendingTransfers({ count, invoiceId }: { count?: number; invoiceId?: string }) {

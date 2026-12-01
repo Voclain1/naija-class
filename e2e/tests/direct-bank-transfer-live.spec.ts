@@ -225,7 +225,7 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
     await expect(parent.getByText(/A bank transfer is awaiting school confirmation/)).toBeVisible();
     await admin.page.goto("/staff/finance/invoices/" + invoice.id);
     await expect(admin.page.getByRole("link", { name: /bank transfer awaiting verification/ })).toBeVisible();
-    await admin.page.goto("/staff/dashboard");
+    await admin.page.goto("/staff/dashboard?termId=" + invoice.termId);
     await expect(admin.page.getByRole("link", { name: /bank transfer awaiting verification/ })).toBeVisible();
     await admin.page.goto("/staff/finance/dashboard");
     await expect(admin.page.getByRole("link", { name: /bank transfer awaiting verification/ }).first()).toBeVisible();

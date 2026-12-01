@@ -14,7 +14,7 @@ import { SchoolProfileCard } from "@/components/admin/school-profile-card";
 import { CollectionByLevel } from "@/components/finance/collection-by-level";
 import { BrandLoadingInline } from "@/components/brand-loading-screen";
 import { Badge } from "@/components/ui/badge";
-import { PendingTransfers } from "@/components/finance/pending-transfers";
+import { PendingTransfers, useSchoolPendingTransfers } from "@/components/finance/pending-transfers";
 import { AlertList } from "@/components/shared/alert-list";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { LogoReminder } from "@/components/dashboard/logo-reminder";
@@ -27,6 +27,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { getAdminDashboard } from "@/lib/dashboard/dashboard-api";
 import { dashboardErrorMessage } from "@/lib/dashboard/dashboard-error-copy";
 import { formatKobo } from "@/lib/finance/format";
+import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
 
 const ALERT_LABELS: Record<DashboardAlertType, string> = {
@@ -55,7 +56,9 @@ function greeting(): string {
 }
 
 export default function DashboardPage() {
-  const { user, school } = useAuth();
+  const { user, school, roles, permissions } = useAuth();
+  const canReadTransfers = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read");
+  const pendingSummary = useSchoolPendingTransfers(canReadTransfers ? school?.id : undefined);
   // Started here, at mount, so it runs alongside the term lookup and the
   // dashboard request instead of after them, and shared by the checklist and
   // the progress chip (one request, not one each). A brand-new school's
@@ -169,7 +172,8 @@ export default function DashboardPage() {
       ? null
       : dashboard.enrolled.count - dashboard.enrolled.previousTermCount;
 
-  const actionItemCount = dashboard.needsYouToday.reduce((total, a) => total + a.count, dashboard.bankTransfers?.pendingCount ?? 0);
+  const pendingTransferCount = pendingSummary ?? dashboard.bankTransfers?.pendingCount ?? 0;
+  const actionItemCount = dashboard.needsYouToday.reduce((total, a) => total + a.count, pendingTransferCount);
 
   return (
     <div className="flex flex-col gap-8">
@@ -333,8 +337,8 @@ export default function DashboardPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <PendingTransfers count={dashboard.bankTransfers?.pendingCount} />
-            {(!dashboard.bankTransfers?.pendingCount || dashboard.needsYouToday.some((item) => item.count > 0)) && <AlertList
+            <PendingTransfers count={pendingTransferCount} />
+            {(!pendingTransferCount || dashboard.needsYouToday.some((item) => item.count > 0)) && <AlertList
               items={dashboard.needsYouToday.map((alert) => ({
                 key: alert.type,
                 label: ALERT_LABELS[alert.type],

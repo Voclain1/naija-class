@@ -17,6 +17,7 @@ import {
 import { EmptyState, PageHeader, TransferField, transferAmountKobo } from "@school-kit/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { saveResponseAsFile } from "@/lib/file-download";
 import { ApiError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth/use-auth";
 import { hasPermission } from "@/lib/auth/has-permission";
@@ -220,6 +221,13 @@ function Review({ claim, canWrite, reload, onChange }: {
         {receipt && <button type="button" className="p-2 font-semibold text-primary underline" onClick={() => void perform(async () => {
           await navigator.clipboard.writeText(httpsLink((await getPaymentReceiptUrl(decision.paymentId!)).url) ?? receipt);
         })}>Copy receipt link</button>}
+        {receipt && <button type="button" className="p-2 font-semibold text-primary underline" onClick={() => void perform(async () => {
+          const url = httpsLink((await getPaymentReceiptUrl(decision.paymentId!)).url);
+          if (!url) throw new Error("Could not open the receipt.");
+          const response = await fetch(url, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+          if (!response.ok) throw new Error("Could not download the receipt. Open it to print or save a copy.");
+          await saveResponseAsFile(response, "schoolkit-receipt.html");
+        })}>Download receipt</button>}
         {receipt && <a className="p-2 font-semibold text-primary underline" href={receipt} target="_blank" rel="noopener noreferrer">Open receipt</a>}
       </div>}
       {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && !decision.receiptIssued && receiptStatus !== "ISSUED" && (decision.appliedKobo ?? 0) > 0 && <p>{receiptStatus === "FAILED" ? "Payment recorded. Receipt could not be issued. Retry receipt." : "Payment recorded. Receipt is being prepared."}</p>}
