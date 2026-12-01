@@ -50,7 +50,7 @@ export const GUIDE_PARAPHRASE_CASES: readonly ParaphraseCase[] = [
   { question: "send bills to parents", accept: ["billing-parents-for-school-fees"] },
   { question: "generate invoices for every class", accept: ["billing-parents-for-school-fees"] },
   { question: "record a cash payment", accept: ["when-a-parent-pays-at-the-school"] },
-  { question: "a parent paid by bank transfer", accept: ["when-a-parent-pays-at-the-school", "letting-parents-pay-online"] },
+  { question: "a parent paid by bank transfer", accept: ["when-a-parent-pays-at-the-school", "letting-parents-pay-online", "letting-parents-pay-by-bank-transfer"] },
   { question: "list of debtors who are owing", accept: ["following-up-unpaid-fees"] },
   { question: "remind parents who have not paid", accept: ["following-up-unpaid-fees"] },
   { question: "can parents pay with their atm card", accept: ["letting-parents-pay-online", PROBLEMS] },

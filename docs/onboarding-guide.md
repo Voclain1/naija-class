@@ -510,7 +510,7 @@ Some parents would rather pay straight from their banking app. **Bank transfer w
 2. Check your **bank**, **name on the account** and **account number** (10 digits).
 3. Switch on bank transfer for parents.
 
-Changing the bank account asks for **your password again**, because a changed number sends every parent's money somewhere new. Anything a parent was already shown is then marked out of date, and a parent who had already paid the old account is asked to say so. Each change is written to the audit trail with the old and new details.
+Changing the bank account asks you to **confirm it is really you**, because a changed number sends every parent's money somewhere new. Anything a parent was already shown is then marked out of date, and a parent who had already paid the old account is asked to say so. Each change is written to the audit trail with the old and new details.
 
 **Confirming a transfer.** Open the **bank transfers** list in Finance. Each waiting transfer shows who claims to have paid, how much, the date, and any proof they attached. Open your bank statement and find the credit, then:
 
@@ -525,9 +525,9 @@ Good to know:
 - Proof files are checked when they are uploaded, and are only ever downloaded, never opened inside SchoolKit. If a file cannot be checked it is held, and you can still decide from your bank statement.
 - Parents who can pay by transfer see it as one more way to pay; parents are **never** shown another family's details.
 
-**Sending a payment link without a login.** On any unpaid invoice you can create a private bank-transfer payment link to send to a parent. The parent opens it with **no sign-in**, sees what is owed (only their child's first name and the school's name), picks how to pay, gets your bank details, and can follow the progress and download the receipt once you confirm. Links expire (14 days unless you choose otherwise, 60 at most) and you can revoke one at any time. A link only ever works for that one invoice or instalment.
+**Sending a private payment link.** On any unpaid invoice you can create a private bank-transfer payment link to send to a parent. The parent just opens it, with no account needed, and sees what is owed (only their child's first name and the school's name), picks how to pay, gets your bank details, and can follow the progress and download the receipt once you confirm. Links expire (14 days unless you choose otherwise, 60 at most) and you can revoke one at any time. A link only ever works for that one invoice or instalment.
 
-**Receipts.** A parent can download a PDF receipt for any confirmed payment from the parent portal, and from the private link for transfers they sent through it.
+**Receipts.** A parent can download a PDF receipt for any confirmed payment from the parents' area, and from the private link for transfers they sent through it.
 
 ## Sending a message to parents or staff
 
