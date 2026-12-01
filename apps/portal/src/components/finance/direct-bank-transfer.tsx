@@ -14,9 +14,8 @@ import {
   type SchoolContactResponse,
 } from "@school-kit/types";
 import { TransferCheckout, TransferStatusCard, type TransferDraft, type TransferStatus } from "@school-kit/ui";
-import { PaymentMethods, PaymentMethodCard } from "./payment-methods";
+import { CheckoutBrand, PaymentMethods, PaymentMethodCard } from "./payment-methods";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
-import { BrandHeading } from "@/components/brand-mark";
 import { portalJson } from "@/lib/portal-api";
 
 const button = "min-h-11 rounded-lg border bg-card px-3 py-2 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
@@ -200,8 +199,8 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
     onPaystack(selection?.installmentId ?? undefined);
   }
 
-  if (selection && !checkout && !previous && !resubmitting) return <div ref={gateway} tabIndex={-1} className="grid gap-2">
-    <PaymentMethods school={schoolName} amount={money(selection.amount)} reference={`Invoice ${invoice.id} · ${selection.label}`}>
+  if (selection && !checkout && !previous && !resubmitting) return <div ref={gateway} tabIndex={-1} className="grid gap-3" data-payment-checkout>
+    <PaymentMethods school={schoolName} amount={money(selection.amount)} reference={`${invoice.term.name} · ${selection.label}`}>
       {option?.methods.paystack.available && <PaymentMethodCard method="paystack" onClick={choosePaystack} />}
       {option?.methods.bankTransfer.available
         && <PaymentMethodCard method="transfer" disabled={busy} onClick={() => void start(selection.installmentId)} />}
@@ -225,14 +224,14 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
       ? "The school’s bank details changed. Do not send a transfer to the previous account."
       : checkout && Date.parse(checkout.expiresAt) <= Date.now() ? "This checkout expired. Close it and start a new checkout." : undefined;
     const wholePayable = data.targets.find((target) => target.installmentId === null)?.payableKobo;
-    return <section ref={gateway} tabIndex={-1} aria-label="Direct bank transfer checkout">
+    return <section ref={gateway} tabIndex={-1} aria-label="Direct bank transfer checkout" data-payment-checkout className="grid gap-3">
       <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); setPrevious(undefined); onCloseSelection(); void refresh(); }}>
         Back to invoice
       </button>
       {checkout?.superseded && data.supersededCheckout && <button type="button" className={button}
         onClick={() => void reportPrevious(data.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
-      <TransferCheckout key={checkout?.id ?? resubmitting?.id ?? previous?.id} previousReference={previous?.referenceCode} brand={<BrandHeading tagline="Payments" />}
-        schoolName={schoolName} invoiceReference={invoice.id}
+      <TransferCheckout key={checkout?.id ?? resubmitting?.id ?? previous?.id} previousReference={previous?.referenceCode} brand={<CheckoutBrand />}
+        schoolName={schoolName} invoiceReference={invoice.term.name}
         instalmentReference={data.targets.find((target) => target.installmentId && target.installmentId === (checkout?.installmentId ?? resubmitting?.installmentId))?.label}
         outstanding={wholePayable !== undefined ? money(wholePayable) : undefined}
         payable={money(checkout?.currentPayableKobo ?? 0)} transferReference={checkout?.referenceCode ?? ""}

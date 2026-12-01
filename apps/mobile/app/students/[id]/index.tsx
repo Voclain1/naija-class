@@ -307,10 +307,10 @@ export default function StudentDetailScreen() {
                     void invoicesQuery.refetch().then((result) => {
                       if (result.isSuccess) setTransferNotice((current) => current === invoice.id ? undefined : current);
                     });
-                  }} /> : <Card>
-                    <Label>SchoolKit · Secure checkout</Label>
-                    <Heading>{formatKobo(selection.amount)}</Heading>
-                    <Body>{invoice.term.name}</Body>
+                  }} /> : <Card style={{ borderRadius: 18, gap: 16 }}>
+                    <Caption>SchoolKit · Secure checkout</Caption>
+                    <View style={{ backgroundColor: "#F3F6F4", borderRadius: 12, padding: 16, gap: 6 }}><Caption>Payment summary</Caption><Heading>{formatKobo(selection.amount)}</Heading><Body muted>{invoice.term.name}</Body></View>
+                    <Heading>Choose how to pay</Heading>
                     {option?.methods.paystack.available && <Button title="Pay with Paystack" onPress={() => {
                       pay.mutate({ invoiceId: invoice.id, installmentId: selection.installmentId ?? undefined });
                       setSelection(undefined);

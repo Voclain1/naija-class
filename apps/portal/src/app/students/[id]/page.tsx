@@ -258,7 +258,7 @@ export default function StudentDetailPage() {
   }, [params.id, router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
       <SchoolBanner />
       {/* Sign out is reachable from EVERY authenticated surface, not just
           the home page — a guardian who lands here from an emailed link

@@ -27,7 +27,7 @@ export function GuardianBankTransfer({ checkout, onDone }: {
     return () => { if (uri) void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined); };
   }, [proof]);
   const destination = checkout.destination;
-  const style = { borderWidth: 1, borderColor: "#3FB68B", borderRadius: 10, padding: 12, color: "#0E5C43", backgroundColor: "white" } as const;
+  const style = { borderWidth: 1, borderColor: "#D9E0DC", borderRadius: 10, padding: 12, color: "#13262E", backgroundColor: "white" } as const;
 
   async function attach() {
     try {
@@ -86,15 +86,21 @@ export function GuardianBankTransfer({ checkout, onDone }: {
   }
 
   if (!destination || checkout.superseded) return <Notice tone="danger">Bank details changed. Start a new checkout or contact your school if you already sent money.</Notice>;
-  return <Card>
-    <Heading>{formatKobo(checkout.currentPayableKobo)}</Heading>
-    <Body>Send to {destination.bankName} · {destination.accountName}</Body>
-    <Body>{destination.accountNumber}</Body>
+  return <Card style={{ gap: 16, borderRadius: 18 }}>
+    <Caption>SchoolKit · Secure checkout</Caption>
+    <View style={{ backgroundColor: "#F3F6F4", borderRadius: 12, padding: 16, gap: 6 }}>
+      <Caption>Amount payable</Caption><Heading>{formatKobo(checkout.currentPayableKobo)}</Heading>
+    </View>
+    <Heading>Bank details</Heading>
+    <Body>{destination.bankName}</Body><Caption>{destination.accountName}</Caption>
+    <Heading>{destination.accountNumber}</Heading>
     <Button title={copied ? "Copied" : "Copy account number"} variant="secondary"
       onPress={() => void Clipboard.setStringAsync(destination.accountNumber).then(() => setCopied(true)).catch(() => setError("Could not copy the account number."))} />
-    <Body>Transfer reference {checkout.referenceCode}</Body>
+    <View style={{ gap: 4 }}><Caption>Transfer reference</Caption><Body>{checkout.referenceCode}</Body><Button title="Copy reference" variant="secondary" onPress={() => void Clipboard.setStringAsync(checkout.referenceCode).catch(() => setError("Could not copy the reference."))} /></View>
     <Caption>After sending the transfer, report it below. Your school checks the credit before recording payment.</Caption>
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: "#D9E0DC", paddingTop: 16 }}>
+      <Heading>Confirm your transfer</Heading>
+      <Caption>Enter the details of the payment you sent.</Caption>
       <TextInput style={style} accessibilityLabel="Amount transferred" placeholder="Amount transferred (₦)" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
       <TextInput style={style} accessibilityLabel="Payer account name" placeholder="Payer account name" maxLength={120} value={payer} onChangeText={setPayer} />
       <Caption>Transfer date and time in WAT (YYYY-MM-DD HH:mm)</Caption>
