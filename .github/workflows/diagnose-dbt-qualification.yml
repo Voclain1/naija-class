@@ -7,12 +7,15 @@ permissions:
   contents: read
 jobs:
   diagnose:
+    strategy:
+      matrix:
+        shard: [2, 4]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: playwright-report-1
-          run-id: 46541734141
+          name: playwright-report-${{ matrix.shard }}
+          run-id: 46561703012
           github-token: ${{ github.token }}
           path: browser-report
       - name: Extract isolated fixture failure diagnostics
@@ -37,18 +40,3 @@ jobs:
               print("::notice::" + contents.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))
           PY
 
-      - name: Confirm transfer suite in hosted test logs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api repos/${{ github.repository }}/actions/runs/46541734141/jobs --paginate --jq '.jobs[] | select(.name|test("e2e shard|api tests .shard")) | .id' > jobs.txt
-          echo "" > matches.txt
-          while read -r job; do
-            if gh api "repos/${{ github.repository }}/actions/jobs/$job/logs" > hosted.log 2>/dev/null; then
-              sed -r 's/\x1B\[[0-9;]*[mK]//g' hosted.log | grep -E 'guardian transfer claim posts one partial invoice allocation|src/modules/bank-transfers/[^[:space:]]+\.spec\.ts' >> matches.txt || :
-            fi
-          done < jobs.txt
-          while IFS= read -r line; do
-            if [ -n "$line" ]; then echo "::notice::$line"; fi
-          done < matches.txt
