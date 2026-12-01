@@ -13,7 +13,7 @@ import { bankAccountNumberSchema } from "../finance/bank-details.js";
 //  - Nothing here proves a payment. A PENDING claim never changes an invoice.
 //  - Every amount shown to a parent is whatever the API returned; never compute.
 
-export const BANK_TRANSFER_CONTRACT_VERSION = "1.0.0";
+export const BANK_TRANSFER_CONTRACT_VERSION = "1.1.0";
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -31,6 +31,10 @@ export const bankTransferRejectReasonValues = [
   "OTHER",
 ] as const;
 export type BankTransferRejectReason = (typeof bankTransferRejectReasonValues)[number];
+
+/** CLEAN = scanned and openable. QUARANTINED = stored but held (scanner unavailable); not openable until re-scanned. */
+export const bankTransferProofStatusValues = ["CLEAN", "QUARANTINED"] as const;
+export type BankTransferProofStatus = (typeof bankTransferProofStatusValues)[number];
 
 /** Why the feature is not usable for a school right now (also on parent availability). */
 export const bankTransferUnavailableReasonValues = [
@@ -54,13 +58,16 @@ export const BANK_TRANSFER_ERROR_CODES = [
   "IDEMPOTENCY_KEY_REQUIRED", // 400 — claim POST without a valid Idempotency-Key header
   "INVALID_TRANSFER_DATE", // 400 — older than 90 days or in the future
   "INVALID_CREDIT_TIME", // 400 — bankCreditedAt in the future
-  "INVALID_PROOF_FILE", // 400 — not PNG/JPEG/PDF by content, or empty
+  "INVALID_PROOF_FILE", // 400 — not PNG/JPEG/PDF by content, empty, malformed, or blocked by the scan (details.reason)
   "INVALID_UPLOAD", // 400 — malformed multipart
   "FILE_TOO_LARGE", // 413 — proof over 5 MiB
   "INVOICE_NOT_PAYABLE", // 409 — checkout on a cancelled/refunded invoice (existing code)
   "INVOICE_ALREADY_PAID", // 409 — checkout with nothing outstanding (existing code)
   "RECEIPT_NOT_AVAILABLE", // 409 — receipt retry on funds that are all unapplied (existing code)
-  "REAUTHENTICATION_REQUIRED", // 403 — bank detail change without a valid currentPassword
+  "REAUTHENTICATION_REQUIRED", // 403 — bank detail change (settings PUT or PATCH /schools/me) without a valid currentPassword
+  "PAYMENT_LINK_EXPIRED", // 410 — public link past its expiry or revoked (an unknown token is a plain 404)
+  "PROOF_QUARANTINED", // 409 — the proof is held pending a scan and cannot be opened yet
+  "PUBLIC_LINK_LIMIT", // 429 — too many claims through one public link in 24 hours
   // Plain 404 (code NOT_FOUND) for any unknown id, other school's id, or id of a student/claim the guardian is not linked to.
 ] as const;
 export type BankTransferErrorCode = (typeof BANK_TRANSFER_ERROR_CODES)[number];
@@ -75,6 +82,9 @@ export const BANK_TRANSFER_LIMITS = {
   checkoutValidityHours: 72,
   resubmissionWindowDays: 30,
   maxResubmissions: 3,
+  publicLinkDefaultDays: 14,
+  publicLinkMaxDays: 60,
+  publicLinkClaimsPer24h: 10,
   payerNameMax: 120,
   noteMax: 300,
   transferredAtMaxAgeDays: 90,
@@ -157,8 +167,10 @@ export interface ParentBankTransferAvailabilityDto {
   unavailableReason: BankTransferUnavailableReason | null;
   invoiceId: string;
   targets: ParentBankTransferTargetDto[];
-  /** The checkout this parent already has open for the invoice, if any. */
+  /** The checkout this parent already has open for the invoice, if any (never a superseded one). */
   openCheckout: ParentBankTransferCheckoutDto | null;
+  /** An unexpired, unclaimed checkout the school's bank change replaced, if any. */
+  supersededCheckout: SupersededBankTransferCheckoutDto | null;
   claims: ParentBankTransferClaimDto[];
 }
 
@@ -168,15 +180,31 @@ export interface ParentBankTransferCheckoutDto {
   installmentId: string | null;
   /** Amount payable against the target when the checkout was issued, kobo. Informational. */
   expectedKobo: number;
-  destination: BankTransferDestinationDto;
+  /**
+   * Where to pay. NULL when the checkout is superseded (see `superseded`): the
+   * school changed its bank account after this was issued, so the old account
+   * is never shown again.
+   */
+  destination: BankTransferDestinationDto | null;
   /** Put this in the transfer narration so the school can match it. */
   referenceCode: string;
   expiresAt: string;
-  /** True once the school changed its bank details after this checkout was issued. */
+  /** True once the school changed its bank details after this checkout was issued. Same value as `superseded`. */
   destinationChangedSinceIssued: boolean;
+  /** A superseded checkout cannot be paid to. A parent who ALREADY paid it can still submit a claim (paidToPreviousAccount). */
+  superseded: boolean;
   /** True when the invoice's payable amount for this target is now different from expectedKobo. */
   amountChangedSinceIssued: boolean;
   currentPayableKobo: number;
+}
+
+/** A checkout the school's bank change replaced: enough to claim against it, no account details. */
+export interface SupersededBankTransferCheckoutDto {
+  id: string;
+  installmentId: string | null;
+  referenceCode: string;
+  expectedKobo: number;
+  expiresAt: string;
 }
 
 export interface ParentBankTransferClaimDto {
@@ -190,6 +218,9 @@ export interface ParentBankTransferClaimDto {
   transferredAt: string;
   bankReference: string | null;
   hasProof: boolean;
+  proofStatus: BankTransferProofStatus | null;
+  /** The parent said they paid the PREVIOUS account of a superseded checkout. */
+  paidToPreviousAccount: boolean;
   submittedAt: string;
   /** Set when status = APPROVED: what the school confirmed and applied. */
   confirmedKobo: number | null;
@@ -226,6 +257,15 @@ export const submitBankTransferClaimSchema = z
       .regex(/^[A-Za-z0-9][A-Za-z0-9._\-/ ]*$/)
       .optional()
       .or(z.literal("").transform(() => undefined)),
+    /**
+     * Required "true" when the checkout is superseded (the school changed its
+     * account after issuing it) and the parent already paid the old account;
+     * otherwise a superseded checkout answers 409 BANK_TRANSFER_DESTINATION_CHANGED.
+     */
+    paidToPreviousAccount: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((v) => v === "true"),
   })
   .strict();
 export type SubmitBankTransferClaimInput = z.infer<typeof submitBankTransferClaimSchema>;
@@ -250,6 +290,10 @@ export interface StaffBankTransferClaimDto {
   bankReference: string | null;
   hasProof: boolean;
   proofMime: string | null;
+  proofStatus: BankTransferProofStatus | null;
+  /** Came through a public payment link rather than a signed-in parent. */
+  viaPublicLink: boolean;
+  paidToPreviousAccount: boolean;
   destination: BankTransferDestinationDto;
   /** The school's bank details differ from the snapshot the parent was shown. */
   destinationChanged: boolean;
@@ -270,6 +314,8 @@ export interface StaffBankTransferClaimDto {
     bankTransactionId: string | null;
     bankCreditedAt: string | null;
     paymentId: string | null;
+    /** SUCCESS normally; REVERSED once the payment was refunded (the claim stays APPROVED as history). */
+    paymentStatus: string | null;
     receiptNumber: string | null;
     receiptIssued: boolean;
     rejectReasonCode: BankTransferRejectReason | null;
@@ -340,4 +386,72 @@ export interface BankTransferProofUrlDto {
   url: string;
   mime: string;
   expiresAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Public payment links (v1.1) — NO guardian sign-in
+//
+// A staff member issues a link for an invoice (or one instalment). Anyone who
+// holds the URL can see what is payable, pick a method, get the school's bank
+// details, submit a claim (+ optional proof), watch its status and download the
+// receipt of an approved claim THEY submitted through that link. The token is
+// shown once, stored only as a hash, expires (default 14 days, max 60) and can
+// be revoked. Nothing here discloses the invoice id, student id, contacts or any
+// other family's data.
+// ---------------------------------------------------------------------------
+
+export type PublicPaymentLinkStatus = "ACTIVE" | "EXPIRED" | "REVOKED";
+
+/** Staff: POST /finance/invoices/:invoiceId/public-links */
+export const createPublicPaymentLinkSchema = z
+  .object({
+    installmentId: idSchema.optional(),
+    validityDays: z.number().int().min(1).max(BANK_TRANSFER_LIMITS.publicLinkMaxDays).default(BANK_TRANSFER_LIMITS.publicLinkDefaultDays),
+  })
+  .strict();
+export type CreatePublicPaymentLinkInput = z.infer<typeof createPublicPaymentLinkSchema>;
+
+export interface PublicPaymentLinkCreatedDto {
+  id: string;
+  /** The full link to send. Returned ONLY here; it cannot be shown again. */
+  url: string;
+  token: string;
+  installmentId: string | null;
+  expiresAt: string;
+}
+
+export interface PublicPaymentLinkDto {
+  id: string;
+  installmentId: string | null;
+  status: PublicPaymentLinkStatus;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+export type PublicBankTransferCheckoutDto = Omit<ParentBankTransferCheckoutDto, "invoiceId">;
+export type PublicBankTransferClaimDto = Omit<ParentBankTransferClaimDto, "invoiceId" | "checkoutId"> & {
+  checkoutId: string;
+};
+
+export type PublicInvoiceState = "PAYABLE" | "PAID" | "CLOSED";
+
+export interface PublicPaymentPageDto {
+  schoolName: string;
+  /** First name and last initial only, e.g. "Ada O." */
+  studentDisplayName: string;
+  termLabel: string | null;
+  invoiceState: PublicInvoiceState;
+  expiresAt: string;
+  /** For an instalment link, only that instalment. */
+  targets: ParentBankTransferTargetDto[];
+  methods: {
+    bankTransfer: { available: boolean; unavailableReason: BankTransferUnavailableReason | null };
+    /** A Paystack payment link a school ALREADY issued for this invoice/instalment and that is still live. Never created here. */
+    paystack: { available: boolean; url: string | null };
+  };
+  openCheckout: PublicBankTransferCheckoutDto | null;
+  supersededCheckout: SupersededBankTransferCheckoutDto | null;
+  claims: PublicBankTransferClaimDto[];
 }

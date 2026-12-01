@@ -1,4 +1,4 @@
-# SchoolKit Direct Bank Transfer — API contract v1.0.0
+# SchoolKit Direct Bank Transfer — API contract v1.1.0
 
 Issue #577. Backend: Claude Code. Frontend: Codex. **This document and
 `packages/types/src/bank-transfer/index.ts` are the contract**; the types file
@@ -10,6 +10,18 @@ Status of this contract: **published before implementation** so the frontend
 can build against it; the backend lands on the same branch
 (`feat/direct-bank-transfer-backend`). Integration qualification must run
 against the real backend, not fixtures.
+
+## 0. What changed in v1.1 (read this first, frontend)
+
+| # | Change | Breaking for the frontend? |
+|---|---|---|
+| 1 | **Public payment links** (no sign-in): staff issue them, anyone with the URL can pay-by-transfer and track the claim. §11 | New surface |
+| 2 | **`PATCH /schools/me` now requires `currentPassword`** when `bankName`, `bankAccountName` or `bankAccountNumber` would change (403 `REAUTHENTICATION_REQUIRED`). The old school-settings bank form must send it. §4 | **YES — existing settings form** |
+| 3 | A school's bank change **supersedes** open checkouts: `ParentBankTransferCheckoutDto.destination` can be `null`, new `superseded`; availability gains `supersededCheckout`; claiming against one needs `paidToPreviousAccount=true`. §6 | Type change (nullable `destination`) |
+| 4 | **Receipt PDF downloads**: guardian `GET /portal/students/:studentId/payments/:paymentId/receipt.pdf`, public `GET /public/pay/:token/claims/:claimId/receipt.pdf`. §12 | New |
+| 5 | Proofs are **scanned**: claim/staff DTOs gain `proofStatus`; `GET /finance/bank-transfers/:id/proof/download` streams the file safely; `POST …/proof/rescan`. §13 | New fields |
+| 6 | Staff DTO gains `viaPublicLink`, `paidToPreviousAccount`, `decision.paymentStatus`. | Additive |
+| 7 | e2e: `e2e/tests/assistant-activation.spec.ts` count of the generic "Pilot features" list is 3 (the platform switch `direct-bank-transfer` is a row there). Already on the branch since `5bc3300`. | Test pin |
 
 ## 1. What it is (and is not)
 
@@ -73,7 +85,17 @@ Body: `UpdateBankTransferSettingsInput` — any of `enabled`, `bankName`,
   `currentPassword` (verified against the signed-in user) → else
   **403 `REAUTHENTICATION_REQUIRED`** (deliberately not 401: the web client's global handler sends 401s to the login page).
 - Every change is audited (`bank-transfer.settings.update`) with old → new.
-- Parents who already hold a checkout keep their **snapshot**; see §6 (stale).
+- **The same rule now applies to `PATCH /schools/me`** (the older settings form):
+  sending `bankName` / `bankAccountName` / `bankAccountNumber` values that differ from
+  the stored ones requires `currentPassword` in the same body (it is stripped before
+  the update and never audited or stored); without it → **403
+  `REAUTHENTICATION_REQUIRED`** and nothing is written. Re-sending identical values,
+  or changing only `bankDetailsEnabled` and other fields, needs no password. These
+  two endpoints are the only writers of the bank columns (a source-scanning test
+  fails if another appears).
+- A destination change **supersedes** every open (unexpired) checkout: they are
+  marked, an audit row records how many, and they never show the old account again
+  (§5, "Superseded checkouts"). Public links and claims already submitted are unaffected.
 
 ## 5. Parent flow (guardian bearer)
 
@@ -130,6 +152,19 @@ transferred) but is checked against the school's current availability.
 Receipts: the existing parent receipt/payment surfaces show an approved claim's
 payment as `method: "BANK_TRANSFER"`; no new receipt endpoint for parents.
 
+### Superseded checkouts (v1.1)
+
+When the school changes its destination, open checkouts become **superseded**:
+`superseded: true`, `destination: null`, and they drop out of `openCheckout`
+(a new checkout is issued on next request, with the new account and a new
+`referenceCode`). A parent who had *already* transferred to the old account is
+offered the old checkout in `supersededCheckout` (id, reference, amount, no account
+details) and may submit a claim against it **only with the form field
+`paidToPreviousAccount=true`**; without it → 409
+`BANK_TRANSFER_DESTINATION_CHANGED`. Such a claim is flagged to the reviewer
+(`paidToPreviousAccount`, `destinationChanged`) and approval still needs the
+explicit acknowledgement. A→B→A never revives a superseded checkout.
+
 ## 6. Staff verification (owner/admin/bursar)
 
 ```
@@ -142,7 +177,8 @@ POST /finance/bank-transfers/:id/reject     → StaffBankTransferClaimDto   (pay
 POST /finance/bank-transfers/:id/receipt/retry → { receiptIssued, receiptNumber } (payment.record)
 ```
 
-`proof` returns a short-lived (5 min) signed URL (`mime` says how to render it).
+(v1.1: prefer `GET /finance/bank-transfers/:id/proof/download`, §13, which streams
+the file with safe headers.) `proof` returns a short-lived (5 min) signed URL (`mime` says how to render it).
 There is **no public file URL**; files live in private storage and every proof
 view is audited.
 
@@ -217,10 +253,75 @@ rate-limited (parent POSTs: 20 checkouts/min, 10 claims/min per client; staff pr
   "details": { "verifiedKobo": 15000000, "appliedKobo": 13000000, "unappliedKobo": 2000000 } } }
 ```
 
+## 11. Public payment links (no guardian sign-in)
+
+Staff (owner/admin/bursar; permission `payment.record`):
+
+```
+POST /finance/invoices/:invoiceId/public-links   body CreatePublicPaymentLinkInput {installmentId?, validityDays?=14 (1–60)}
+        → 201 PublicPaymentLinkCreatedDto   (the ONLY time token/url are returned)
+GET  /finance/invoices/:invoiceId/public-links   → PublicPaymentLinkDto[]
+POST /finance/public-links/:linkId/revoke        → PublicPaymentLinkDto
+```
+Allowed only for a payable invoice; one instalment may be targeted. The `url` is
+built with the school's parent-site address: `<parents>/pay/<token>` — **the
+frontend owns the page at `/pay/[token]`** and calls the public API below.
+
+Public API (`/api/v1/public/pay/:token/…`; no `Authorization`; CORS as the portal):
+
+```
+GET  /public/pay/:token                                           → PublicPaymentPageDto
+POST /public/pay/:token/bank-transfer/checkout   {installmentId?} → 201 PublicBankTransferCheckoutDto
+POST /public/pay/:token/bank-transfer/checkouts/:checkoutId/claims   (multipart, Idempotency-Key) → 201|200 PublicBankTransferClaimDto
+GET  /public/pay/:token/bank-transfer/claims/:claimId             → PublicBankTransferClaimDto
+POST /public/pay/:token/bank-transfer/claims/:claimId/resubmit    (multipart, Idempotency-Key) → 201 PublicBankTransferClaimDto
+GET  /public/pay/:token/claims/:claimId/receipt.pdf               → application/pdf (§12)
+```
+- **Token**: `<schoolId>.<43 random chars>`. Unknown/malformed → plain **404**; expired or
+  revoked → **410 `PAYMENT_LINK_EXPIRED`**. Tokens are stored as SHA-256 only.
+- **Method selection** is `methods`: `bankTransfer` (available per the three gates of §3)
+  and `paystack` (`available` + `url` only when a Paystack payment link was **already**
+  issued by the school and is still live; the public API never creates Paystack links).
+- The page shows the school name, the student as "Ada O.", the term, the state
+  (`PAYABLE|PAID|CLOSED`), payable amounts per target, and — once a checkout is made —
+  the bank details. It never returns invoice/student/guardian ids or contacts.
+- Behaviour of checkout/claims/status/resubmit is **identical** to §5 (same idempotency,
+  proof rules, expiry, one pending claim per checkout, superseded handling), scoped to
+  the link: a claim is visible only through the link that created it, and a link for one
+  instalment can only target that instalment.
+- Limits: 30 page reads/min and 20 checkouts/min per client; 10 claim posts/min per client;
+  at most 10 claims per link per 24 h (429 `PUBLIC_LINK_LIMIT`); receipts 20/min.
+
+## 12. Receipt PDFs
+
+- Guardian: `GET /portal/students/:studentId/payments/:paymentId/receipt.pdf` — guardian
+  bearer; must be linked to the student and the payment must belong to that student, be
+  `SUCCESS`, applied (> 0) and have an issued receipt. Any payment method.
+- Public: `GET /public/pay/:token/claims/:claimId/receipt.pdf` — only for an **APPROVED
+  claim submitted through that link** whose payment is still `SUCCESS`.
+- Response: `200 application/pdf`, `Content-Disposition: attachment; filename="receipt-<number>.pdf"`,
+  `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. Cross-student, cross-school,
+  other-link, pending/rejected, reversed or unapplied-only → 404 (or 409 `RECEIPT_NOT_AVAILABLE`
+  when the receipt has not been issued yet — retry later / staff retry).
+- The PDF is a plain generated document (school, receipt number, student, amounts, balance);
+  the branded HTML receipt in storage is unchanged.
+
+## 13. Proof scanning and quarantine
+
+Every proof passes a built-in scan (PNG/JPEG structure, PDF structure + active-content
+markers: JavaScript, Launch, OpenAction, embedded files, forms, rich media) and, when the
+platform configures `CLAMAV_HOST`, ClamAV. Result:
+- flagged → upload refused (400 `INVALID_PROOF_FILE`, `details.reason: "SCAN"`), nothing stored, security audit row;
+- scanner error while ClamAV is configured → claim accepted, proof **QUARANTINED** (not openable;
+  409 `PROOF_QUARANTINED`); staff `POST /finance/bank-transfers/:id/proof/rescan` clears (CLEAN) or deletes it;
+- otherwise `proofStatus: "CLEAN"`.
+
+`GET /finance/bank-transfers/:id/proof/download` (payment.read, owner/admin/bursar, audited)
+streams the file: fixed `Content-Type`, `Content-Disposition: attachment`, `nosniff`,
+`Content-Security-Policy: sandbox`, `no-store`.
+
 ## 10. Out of scope / known limits
 
 Kora and any other provider; bank APIs/webhooks/auto-matching; SMS; refunds of
-bank-transfer payments use the existing refund flow (manual reversal); an
-unauthenticated public checkout page (the existing payment links are
-Paystack-hosted and carry no school-signed token — this feature rides the
-authenticated parent portal). See the PR for implementation limitations.
+bank-transfer payments use the existing refund flow (manual reversal; a refund of a
+payment that held unapplied funds closes its reconciliation row as `RESOLVED_BY_REFUND`). See the PR for implementation limitations.
