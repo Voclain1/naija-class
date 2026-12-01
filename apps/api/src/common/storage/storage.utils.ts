@@ -108,6 +108,15 @@ export function pathFor(schoolId: string, key: StorageObjectKey): string {
       }
       return `schools/${schoolId}/admissions/${key.documentId}.${key.ext}`;
     }
+    case "bank-transfer-proof": {
+      if (!UUID_RE.test(key.claimId)) {
+        throw new Error(`storage: claimId is not a UUID: ${redact(key.claimId)}`);
+      }
+      if (!["jpg", "png", "pdf"].includes(key.ext)) {
+        throw new Error(`storage: unsupported bank-transfer-proof extension: ${redact(key.ext)}`);
+      }
+      return `schools/${schoolId}/bank-transfer-proofs/${key.claimId}.${key.ext}`;
+    }
     case "message-image": {
       if (!UUID_RE.test(key.imageId)) {
         throw new Error(`storage: imageId is not a UUID: ${redact(key.imageId)}`);

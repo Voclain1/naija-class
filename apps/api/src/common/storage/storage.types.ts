@@ -86,6 +86,10 @@ export type StorageObjectKey =
   // Phase 9 / CP7 — a document sent with an admission application. Private;
   // read only by owner, admin and Admissions officers through a short link.
   | { kind: "admission-document"; documentId: string; ext: PrivateFileExt }
+  // Direct Bank Transfer — a parent's proof of transfer (PNG, JPEG or PDF only;
+  // the sniffer refuses WebP here). Private; read only through a five-minute
+  // signed link issued after the reviewer's role is checked, and audited.
+  | { kind: "bank-transfer-proof"; claimId: string; ext: "jpg" | "png" | "pdf" }
   // Phase 9 / CP8.2 — an image on a private message. Private, typed by its
   // bytes (images only); read through a five-minute link by those who can
   // see the conversation, deleted with it.

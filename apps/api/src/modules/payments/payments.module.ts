@@ -15,6 +15,8 @@ import { PaystackWebhookInboxService } from "./paystack-webhook-inbox.service.js
 import { PaystackController } from "./paystack.controller.js";
 import { PaymentsController } from "./payments.controller.js";
 import { PaymentsService } from "./payments.service.js";
+import { PortalReceiptsController } from "./portal-receipts.controller.js";
+import { ReceiptPdfService } from "./receipt-pdf.service.js";
 import { RefundsController } from "./refunds.controller.js";
 import { RefundsService } from "./refunds.service.js";
 
@@ -28,8 +30,8 @@ import { RefundsService } from "./refunds.service.js";
 
 @Module({
   imports: [PaystackModule, MessagingWalletModule, PaidMessagingModule, PayrollModule, InvoicesModule, NotificationDispatchModule, EmailModule],
-  controllers: [PaymentsController, PaystackController, PaymentPlansController, RefundsController],
-  providers: [InstallmentRequestsService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService],
-  exports: [InstallmentRequestsService, PaymentsService, PaymentPlanService, RefundsService, PaystackWebhookInboxService],
+  controllers: [PaymentsController, PaystackController, PaymentPlansController, RefundsController, PortalReceiptsController],
+  providers: [InstallmentRequestsService, ReceiptPdfService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService],
+  exports: [InstallmentRequestsService, ReceiptPdfService, PaymentsService, PaymentPlanService, RefundsService, PaystackWebhookInboxService],
 })
 export class PaymentsModule {}

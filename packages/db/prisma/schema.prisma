@@ -288,6 +288,10 @@ model School {
   //                          Always read through parseFeatureSwitches, never
   //                          trusted as typed.
   featureSwitches              Json            @default("{}") @map("feature_switches")
+  // Direct Bank Transfer (docs/direct-bank-transfer-api.md): the school's own
+  // opt-in. Default off. Also needs the platform switch `direct-bank-transfer`
+  // and a complete bank_name / bank_account_name / bank_account_number.
+  directBankTransferEnabled    Boolean         @default(false) @map("direct_bank_transfer_enabled")
 
   //   admissionNumber*       admission numbers assigned by SchoolKit
   //                          (2026-10-12, docs/modules/admission-numbers.md).
@@ -6263,4 +6267,106 @@ model InstallmentRequest {
 
   @@index([schoolId, invoiceId])
   @@map("installment_requests")
+}
+
+// ---------- Direct Bank Transfer (issue #577) ----------
+//
+// NOT a ledger. A claim is a parent's statement that they transferred money;
+// nothing here changes an invoice. Approval posts through the ordinary payment
+// engine (a `payments` row, method BANK_TRANSFER) and links it here.
+
+// What a parent was told to pay to, frozen when the checkout was issued.
+model BankTransferCheckout {
+  id                     String   @id @default(uuid())
+  schoolId               String   @map("school_id")
+  invoiceId              String   @map("invoice_id")
+  installmentId          String?  @map("installment_id") // no FK: plans are replaced, never edited
+  studentId              String   @map("student_id")
+  guardianId             String?  @map("guardian_id")
+  publicLinkId           String?  @map("public_link_id")
+  supersededAt           DateTime? @map("superseded_at")
+  expectedKobo           Int      @map("expected_kobo")
+  referenceCode          String   @map("reference_code")
+  bankName               String   @map("bank_name")
+  accountName            String   @map("account_name")
+  accountNumber          String   @map("account_number")
+  destinationFingerprint String   @map("destination_fingerprint")
+  expiresAt              DateTime @map("expires_at")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  claims BankTransferClaim[]
+  publicLink PublicPaymentLink? @relation(fields: [publicLinkId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, referenceCode])
+  @@index([schoolId, invoiceId, guardianId])
+  @@map("bank_transfer_checkouts")
+}
+
+model BankTransferClaim {
+  id               String    @id @default(uuid())
+  schoolId         String    @map("school_id")
+  checkoutId       String    @map("checkout_id")
+  invoiceId        String    @map("invoice_id")
+  installmentId    String?   @map("installment_id")
+  studentId        String    @map("student_id")
+  guardianId       String?   @map("guardian_id")
+  publicLinkId     String?   @map("public_link_id")
+  submitterRef     String    @map("submitter_ref") // "g:<guardianId>" or "l:<publicLinkId>"
+  proofStatus      String?   @map("proof_status") // CLEAN | QUARANTINED
+  paidToPreviousAccount Boolean @default(false) @map("paid_to_previous_account")
+  status           String // PENDING | APPROVED | REJECTED (CHECK in the migration)
+  claimedKobo      Int       @map("claimed_kobo")
+  payerName        String    @map("payer_name")
+  transferredAt    DateTime  @map("transferred_at")
+  bankReference    String?   @map("bank_reference")
+  proofExt         String?   @map("proof_ext")
+  proofMime        String?   @map("proof_mime")
+  proofBytes       Int?      @map("proof_bytes")
+  submissionKey    String    @map("submission_key")
+  submissionHash   String    @map("submission_hash")
+  resubmissionOf   String?   @map("resubmission_of")
+  decidedAt        DateTime? @map("decided_at")
+  decidedBy        String?   @map("decided_by")
+  verifiedKobo     Int?      @map("verified_kobo")
+  appliedKobo      Int?      @map("applied_kobo")
+  bankTxnId        String?   @map("bank_txn_id")
+  bankTxnNorm      String?   @map("bank_txn_norm")
+  bankCreditedAt   DateTime? @map("bank_credited_at")
+  paymentId        String?   @unique @map("payment_id")
+  rejectReason     String?   @map("reject_reason")
+  rejectNote       String?   @map("reject_note")
+  allowResubmission Boolean  @default(true) @map("allow_resubmission")
+  decisionNote     String?   @map("decision_note")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  checkout BankTransferCheckout @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  publicLink PublicPaymentLink? @relation(fields: [publicLinkId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, submitterRef, submissionKey])
+  @@index([schoolId, status, createdAt])
+  @@index([schoolId, invoiceId])
+  @@map("bank_transfer_claims")
+}
+
+// A tokenised, sign-in-free payment page for one invoice (or one instalment).
+// The token is "<schoolId>.<random>"; only its SHA-256 is stored.
+model PublicPaymentLink {
+  id            String    @id @default(uuid())
+  schoolId      String    @map("school_id")
+  invoiceId     String    @map("invoice_id")
+  installmentId String?   @map("installment_id")
+  studentId     String    @map("student_id")
+  tokenHash     String    @unique @map("token_hash")
+  createdBy     String    @map("created_by")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  lastUsedAt    DateTime? @map("last_used_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  checkouts BankTransferCheckout[]
+  claims    BankTransferClaim[]
+
+  @@index([schoolId, invoiceId])
+  @@map("public_payment_links")
 }

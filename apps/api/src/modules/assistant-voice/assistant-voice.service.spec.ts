@@ -149,7 +149,14 @@ function build(port: AnthropicPort, provider: VoiceProviderPort | null, override
   const config: VoiceConfig = { ...readVoiceConfig({}), provider: "openai", apiKey: "sk-test", ...overrides };
   const ledger = new VoiceLedger(config);
   const clock = { offset: 0 };
-  ledger.now = () => Date.now() + clock.offset;
+  // Pinned to noon on the 15th of the current UTC month. The ledger counts
+  // seconds per calendar month, and these tests move the clock by minutes: with
+  // the real clock, a run that started within a few minutes of a month end
+  // crossed into the next month mid-test and the budget arithmetic changed
+  // (CI, 2026-11-30 23:59 UTC: "expected 400 to be 260"). Mid-month cannot
+  // cross a boundary however long a test runs.
+  const base = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 15, 12);
+  ledger.now = () => base + clock.offset;
   const voice = new AssistantVoiceService(config, ledger, features, workspace, orchestrator, provider);
   return { voice, billing, features, clock, ledger };
 }

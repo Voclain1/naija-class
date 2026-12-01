@@ -1164,6 +1164,7 @@ SCHOOL_ADDRESSES_LIVE
 VOICE_PROVIDER
 VOICE_OPENAI_API_KEY
 AI_RELEASE_ENFORCEMENT
+CLAMAV_HOST
 ```
 
 Never commit. Never log. Test keys and live keys are different env files.
@@ -1319,6 +1320,14 @@ the API only. Empty `VOICE_PROVIDER` means no provider: voice reports
 `PROVIDER_NOT_CONFIGURED` and never fakes audio. The key never reaches a
 browser. Every limit is clamped in `voice.config.ts`. Setting a key does not
 switch anything on: the approval and the per-school switch still apply.
+
+`CLAMAV_HOST` / `CLAMAV_PORT` — optional ClamAV daemon for Direct Bank Transfer proof
+uploads (2026-12-01, `docs/runbooks/direct-bank-transfer.md`). Empty means the
+built-in structural scan only; set but unreachable means proofs are held, never waved
+through. Direct Bank Transfer's only writers of the school's bank destination are
+`SchoolsService.patchMe` and `BankTransferSettingsService`, both via
+`bank-transfers/bank-destination-change.ts` (password re-check, checkout supersession);
+`bank-destination-writers.spec.ts` fails if a third appears.
 
 `AI_RELEASE_ENFORCEMENT` — `on` forces the SchoolKit Assistant's release and
 school-terms gates outside production (`docs/modules/assistant-ai-governance.md`).

@@ -40,6 +40,7 @@ Every button name in **bold** in this guide is exactly what you will see on your
 - [When a parent pays at the school](#when-a-parent-pays-at-the-school)
 - [Following up unpaid fees](#following-up-unpaid-fees)
 - [Letting parents pay online](#letting-parents-pay-online)
+- [Letting parents pay by bank transfer](#letting-parents-pay-by-bank-transfer)
 - [Sending a message to parents or staff](#sending-a-message-to-parents-or-staff)
 - [The school calendar](#the-school-calendar)
 
@@ -496,6 +497,37 @@ We set it up and tell you when it is done. **There is nothing to copy or paste**
 - When a parent pays online, the invoice updates by itself. You do not need to record it.
 - **What the parent receives:** an email from **your school's name** ("<your school> via SchoolKit") saying how much was received for which child, the payment reference, and what is left to pay. It says **your school will issue the receipt**, so send it as you do for cash. Parents with the SchoolKit app also get a "payment recorded" notification.
 - **Why parents may see "SchoolKit":** online payments for every school go through SchoolKit's Paystack account and are passed straight on to yours. So the parent's bank statement, and Paystack's payment page, may name SchoolKit. The line under every **Pay** button tells parents this before they pay.
+
+## Letting parents pay by bank transfer
+
+Some parents would rather pay straight from their banking app. **Bank transfer with your confirmation is optional and switched off until we turn it on for your school.** It works beside cash, POS and online payment; nothing about them changes.
+
+**How it works.** The parent transfers to your school's own bank account and tells SchoolKit they have done it (the amount, who paid, when, and, if they like, a screenshot or PDF of the transfer). **Nothing is recorded as paid yet.** Someone on your finance team then checks your bank statement and **confirms the money really arrived**. Only then does SchoolKit record the payment, update the invoice and issue the receipt. A screenshot is never treated as proof by itself.
+
+**Setting it up.** Once we have turned it on for you:
+
+1. Open your school's **payment settings** (the same place as your bank details).
+2. Check your **bank**, **name on the account** and **account number** (10 digits).
+3. Switch on bank transfer for parents.
+
+Changing the bank account asks you to **confirm it is really you**, because a changed number sends every parent's money somewhere new. Anything a parent was already shown is then marked out of date, and a parent who had already paid the old account is asked to say so. Each change is written to the audit trail with the old and new details.
+
+**Confirming a transfer.** Open the **bank transfers** list in Finance. Each waiting transfer shows who claims to have paid, how much, the date, and any proof they attached. Open your bank statement and find the credit, then:
+
+- **Confirm:** type the amount that **actually reached the account**, the **bank's own transaction number** from the statement, and when it was credited. The amount can differ from what the parent said; yours is the one recorded.
+- **Reject:** choose a reason (for example *not received* or *wrong amount*). The parent is told and can send it again with corrections unless you say they cannot.
+
+Good to know:
+
+- The same bank transaction number can only ever be confirmed once, on any invoice.
+- If more money arrived than the invoice needs (or the invoice changed since the parent paid), SchoolKit asks you to confirm before it records it. The extra is kept as **unapplied funds** on the invoice's reconciliation list so it is never lost; if you send it back, a refund closes the entry.
+- If the receipt or the notification fails, the payment still stands. Use the retry option on that transfer.
+- Proof files are checked when they are uploaded, and are only ever downloaded, never opened inside SchoolKit. If a file cannot be checked it is held, and you can still decide from your bank statement.
+- Parents who can pay by transfer see it as one more way to pay; parents are **never** shown another family's details.
+
+**Sending a private payment link.** On any unpaid invoice you can create a private bank-transfer payment link to send to a parent. The parent just opens it, with no account needed, and sees what is owed (only their child's first name and the school's name), picks how to pay, gets your bank details, and can follow the progress and download the receipt once you confirm. Links expire (14 days unless you choose otherwise, 60 at most) and you can revoke one at any time. A link only ever works for that one invoice or instalment.
+
+**Receipts.** A parent can download a PDF receipt for any confirmed payment from the parents' area, and from the private link for transfers they sent through it.
 
 ## Sending a message to parents or staff
 

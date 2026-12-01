@@ -56,6 +56,10 @@ test("guardian sees the school's transfer details beside an unpaid invoice, and 
         bankAccountName: "Bright Future Academy",
         bankAccountNumber: ACCOUNT_NUMBER,
         bankDetailsEnabled: enabled,
+        // Changing where parents pay needs the password again (2026-12-01,
+        // docs/direct-bank-transfer-api.md §4). Repeat calls with the same
+        // account do not, but the first one here is a change.
+        currentPassword: admin.password,
       },
     });
     expect(res.ok(), await res.text()).toBe(true);

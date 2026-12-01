@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import { Injectable } from "@nestjs/common";
 
-import { Prisma, basePrisma, withTenant } from "@school-kit/db";
+import { Prisma, basePrisma, withTenant, type PrismaClient } from "@school-kit/db";
 import {
   ConflictError,
   ForbiddenError,
@@ -35,6 +35,7 @@ import { LOGO_URL_TTL_SECONDS, parseLogoExt } from "../../common/storage/school-
 import { StorageService } from "../../common/storage/storage.service";
 import { AcademicCalendarService } from "../academic-calendar/academic-calendar.service.js";
 import { publicSiteUrls } from "../../common/school-site-url.js";
+import { assertReauthenticated, destinationDiffers, supersedeOpenCheckouts } from "../bank-transfers/bank-destination-change.js";
 
 const INVITATION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -105,6 +106,41 @@ export class SchoolsService {
     reqCtx: RequestContext,
   ): Promise<SchoolMeDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+
+    // Where parents are told to pay is the one setting a hijacked session could
+    // use to redirect money. A CHANGE needs the password again (403
+    // REAUTHENTICATION_REQUIRED); identical values and every other field do not.
+    // `currentPassword` is read here and never reaches `data` or the audit row.
+    const destinationFieldsSent =
+      input.bankName !== undefined || input.bankAccountName !== undefined || input.bankAccountNumber !== undefined;
+    let destinationChanged = false;
+    if (destinationFieldsSent) {
+      const current = await withTenant(authCtx.schoolId, (db) =>
+        db.school.findUniqueOrThrow({
+          where: { id: authCtx.schoolId },
+          select: { bankName: true, bankAccountName: true, bankAccountNumber: true },
+        }),
+      );
+      destinationChanged = destinationDiffers(current, {
+        bankName: input.bankName !== undefined ? input.bankName : current.bankName,
+        bankAccountName: input.bankAccountName !== undefined ? input.bankAccountName : current.bankAccountName,
+        bankAccountNumber: input.bankAccountNumber !== undefined ? input.bankAccountNumber : current.bankAccountNumber,
+      });
+      if (destinationChanged) await assertReauthenticated(authCtx, input.currentPassword);
+    }
+
+    // A changed destination supersedes every checkout parents already hold,
+    // in the same transaction as the write (bank-destination-change.ts).
+    const afterUpdate = destinationChanged
+      ? async (db: PrismaClient) => {
+          await supersedeOpenCheckouts(db, {
+            schoolId: authCtx.schoolId,
+            userId: authCtx.userId,
+            ipAddress: reqCtx.ipAddress,
+            via: "patch-schools-me",
+          });
+        }
+      : undefined;
 
     // Build the update payload field-by-field. `motto` and `address` are
     // nullable on the model; the Zod schema strips them when absent but if
@@ -223,14 +259,14 @@ export class SchoolsService {
 
       const school = await this.updateSchoolWithAudit(authCtx, data, "school.update", reqCtx, {
         changed: Object.keys(data),
-      });
+      }, afterUpdate);
       return { ...school, paystackSubaccountBusinessName: verifiedBusinessName };
     }
 
     return this.updateSchoolWithAudit(authCtx, data, "school.update", reqCtx, {
       changed: Object.keys(data),
       ...(await this.bankDetailsAuditMetadata(authCtx, data)),
-    });
+    }, afterUpdate);
   }
 
   // The standard school.update audit records field NAMES only
@@ -621,6 +657,7 @@ export class SchoolsService {
     action: string,
     reqCtx: RequestContext,
     metadata: Prisma.InputJsonValue,
+    afterUpdate?: (db: PrismaClient) => Promise<void>,
   ): Promise<SchoolMeDto> {
     return withTenant(authCtx.schoolId, async (db) => {
       if (data.reportCardDesign !== undefined && JSON.stringify(data.reportCardDesign) !== JSON.stringify(DEFAULT_REPORT_CARD_DESIGN)) {
@@ -646,6 +683,7 @@ export class SchoolsService {
           metadata,
         },
       });
+      if (afterUpdate) await afterUpdate(db);
 
       return toSchoolMeDto(updated);
     });

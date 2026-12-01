@@ -75,6 +75,7 @@ import { PlatformAdminModule } from "./modules/platform-admin/platform-admin.mod
 import { PortalAuthModule } from "./modules/portal-auth/portal-auth.module";
 import { PortalFinanceModule } from "./modules/portal-finance/portal-finance.module";
 import { PortalPaymentsModule } from "./modules/portal-payments/portal-payments.module";
+import { BankTransfersModule } from "./modules/bank-transfers/bank-transfers.module";
 import { PortalStudentsModule } from "./modules/portal-students/portal-students.module";
 import { StudentPortalModule } from "./modules/student-portal/student-portal.module";
 import { DevicesModule } from "./modules/devices/devices.module";
@@ -235,6 +236,7 @@ const isProd = process.env.NODE_ENV === "production";
     DevicesModule,
     PortalFinanceModule,
     PortalPaymentsModule,
+    BankTransfersModule,
     PlatformAdminModule,
     ...(isProd ? [] : [DebugModule]),
   ],
