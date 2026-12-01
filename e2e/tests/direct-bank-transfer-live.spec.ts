@@ -86,7 +86,6 @@ test("guardian and public payers submit, receive verified allocations and downlo
     await signInGuardian(parent, guardian);
     await parent.goto(PORTAL_BASE_URL + "/students/" + guardian.studentId);
     await parent.getByRole("button", { name: "Pay ₦15,000.00" }).first().click({ timeout: 15000 });
-    await parent.getByRole("region", { name: "Payment methods" }).getByRole("button", { name: "Direct bank transfer" }).click({ timeout: 15000 });
     const checkout = parent.getByRole("region", { name: "Direct bank transfer checkout" });
     await expect(checkout.getByText("0001234567")).toBeVisible();
     const yesterday = new Date(Date.now() - 86_400_000);
@@ -219,7 +218,6 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
       await expect(parent.getByRole("button", { name: "Download receipt PDF" })).toHaveCount(0);
     }
     await parent.getByRole("button", { name: /Pay full balance/ }).click({ timeout: 15000 });
-    await parent.getByRole("region", { name: "Payment methods" }).getByRole("button", { name: "Direct bank transfer" }).click({ timeout: 15000 });
     await fillClaim();
     const pending = await withTenant(admin.schoolId, (db) => db.bankTransferClaim.findFirstOrThrow({
       where: { invoiceId: invoice.id },

@@ -136,7 +136,9 @@ export default function StudentDetailScreen() {
     if (!target?.payableKobo) return;
     setPayError(null);
     setCheckout(undefined);
-    setSelection({ invoice, installmentId, amount: target.payableKobo ?? amount });
+    const next = { invoice, installmentId, amount: target.payableKobo ?? amount };
+    setSelection(next);
+    if (option?.methods.bankTransfer.available && !option.methods.paystack.available) transferCheckout.mutate(next);
   }
 
   if (status !== "authenticated") return <Redirect href="/login" />;

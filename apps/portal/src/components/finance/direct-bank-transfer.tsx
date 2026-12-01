@@ -99,7 +99,7 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
     return () => { window.clearInterval(timer); controller.abort(); };
   }, [checkout, refresh]);
 
-  async function start(installmentId: string | null) {
+  const start = useCallback(async (installmentId: string | null) => {
     if (starting.current) return;
     starting.current = true;
     setBusy(true);
@@ -125,7 +125,13 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
       starting.current = false;
       setBusy(false);
     }
-  }
+  }, [path, refresh]);
+
+  useEffect(() => {
+    if (selection && option?.methods.bankTransfer.available && !option.methods.paystack.available) {
+      void start(selection.installmentId);
+    }
+  }, [selection, option, start]);
 
   async function correct(claim: ParentBankTransferClaimDto) {
     const school = await portalJson<SchoolContactResponse>("/school");
