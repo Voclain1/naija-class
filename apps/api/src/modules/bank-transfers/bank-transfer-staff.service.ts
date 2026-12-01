@@ -374,7 +374,7 @@ export class BankTransferStaffService {
     }
 
     // Serialise approvals that could be the same credit, across claims and invoices.
-    await this.lockCredit(db, authCtx.schoolId, input.verifiedAmountKobo, creditedAt, identifier.norm);
+    await this.lockCredit(db, authCtx.schoolId, input.verifiedAmountKobo, identifier.norm);
 
     const review = await this.reviewDuplicates(db, authCtx.schoolId, claim, input.verifiedAmountKobo, creditedAt, identifier);
     if (review.hardConflict) {
@@ -488,17 +488,30 @@ export class BankTransferStaffService {
     });
   }
 
-  /** pg advisory transaction locks: one per credit shape, one per specific identifier. */
-  private async lockCredit(db: PrismaClient, schoolId: string, amount: number, creditedAt: Date, norm: string | null): Promise<void> {
-    const minute = Math.floor(creditedAt.getTime() / 60_000);
-    const keys = [`${schoolId}:credit:${amount}:${minute}`, ...(norm ? [`${schoolId}:bank:${norm}`] : [])].sort();
+  /**
+   * pg advisory transaction locks. EVERY approval of a given amount in a school takes the same lock, whatever
+   * credit time the officer typed. The duplicate review looks for candidates with the same amount inside a
+   * 24 h / 72 h window, so two approvals that could see each other as candidates always share this lock —
+   * a lock keyed on the credit's minute (v1.2's first cut) let "10:00" and "10:07" slip past each other.
+   * Approvals of different amounts do not contend. A specific identifier also takes its own lock (a repeat of
+   * it, even at another amount, must serialise). Keys are sorted so lock order is the same for everyone.
+   */
+  private async lockCredit(db: PrismaClient, schoolId: string, amount: number, norm: string | null): Promise<void> {
+    const keys = [`${schoolId}:credit-amount:${amount}`, ...(norm ? [`${schoolId}:bank:${norm}`] : [])].sort();
     for (const key of keys) await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
   }
 
   /**
-   * The duplicate review. A hard conflict exists only for a SPECIFIC identifier already on an APPROVED
-   * claim or a confirmed manual BANK_TRANSFER payment. Otherwise it returns candidates: other credits in this
-   * school with the same amount within 24 h, or the same amount and payer on an approved claim.
+   * The duplicate review (docs/direct-bank-transfer-api.md §14).
+   *
+   * HARD conflict: a SPECIFIC identifier already on an APPROVED claim or a confirmed manual BANK_TRANSFER payment.
+   *
+   * CANDIDATES (need `confirmNoDuplicate`): other credits in this school with the same amount within 24 h, or the same
+   * payer and amount within 72 h. Who counts as a candidate depends on what THIS approval can prove:
+   *   - no / generic identifier → every such credit, whatever it carries;
+   *   - a specific identifier   → only credits that carry NO specific identifier of their own. A credit approved earlier
+   *     without a bank id could be this very credit; one with a DIFFERENT specific id provably is not.
+   * (So approving with an id after an id-less approval of the same money is caught, in either order.)
    */
   private async reviewDuplicates(
     db: PrismaClient,
@@ -508,7 +521,8 @@ export class BankTransferStaffService {
     creditedAt: Date,
     identifier: ResolvedIdentifier,
   ): Promise<{ hardConflict: BankTransferDuplicateRecordDto | null; candidates: BankTransferDuplicateRecordDto[] }> {
-    if (identifier.kind === "BANK_REFERENCE" && identifier.norm) {
+    const specific = identifier.kind === "BANK_REFERENCE" && !!identifier.norm;
+    if (specific) {
       const byClaim = await db.bankTransferClaim.findFirst({
         where: { schoolId, status: "APPROVED", bankTxnNorm: identifier.norm, NOT: { id: claim.id } },
         select: { id: true },
@@ -520,51 +534,48 @@ export class BankTransferStaffService {
            AND reference IS NOT NULL AND upper(regexp_replace(reference, '[[:space:]]+', '', 'g')) = ${identifier.norm}
          LIMIT 1`;
       if (manual[0]) return { hardConflict: await this.describePaymentRecord(db, schoolId, manual[0].id, ["IDENTIFIER"]), candidates: [] };
-      return { hardConflict: null, candidates: [] };
     }
 
     const from = new Date(creditedAt.getTime() - DUPLICATE_WINDOW_MS);
     const to = new Date(creditedAt.getTime() + DUPLICATE_WINDOW_MS);
+    const payerFrom = new Date(creditedAt.getTime() - SAME_PAYER_WINDOW_MS);
+    const payerTo = new Date(creditedAt.getTime() + SAME_PAYER_WINDOW_MS);
     const claims = await db.bankTransferClaim.findMany({
       where: {
         schoolId,
         status: "APPROVED",
         verifiedKobo: amount,
         NOT: { id: claim.id },
+        // With a specific id of our own, an earlier credit that carries a specific id (necessarily another one) is ruled out.
+        ...(specific ? { bankTxnNorm: null } : {}),
         OR: [
           { bankCreditedAt: { gte: from, lte: to } },
-          {
-            payerName: { equals: claim.payerName, mode: "insensitive" },
-            bankCreditedAt: { gte: new Date(creditedAt.getTime() - SAME_PAYER_WINDOW_MS), lte: new Date(creditedAt.getTime() + SAME_PAYER_WINDOW_MS) },
-          },
+          { payerName: { equals: claim.payerName, mode: "insensitive" }, bankCreditedAt: { gte: payerFrom, lte: payerTo } },
         ],
       },
-      select: { id: true, paymentId: true, bankCreditedAt: true, payerName: true },
+      select: { id: true, bankCreditedAt: true, payerName: true },
       orderBy: { bankCreditedAt: "desc" },
       take: 10,
     });
     const out: BankTransferDuplicateRecordDto[] = [];
-    const seenPayments = new Set<string>();
     for (const c of claims) {
       const near = !!c.bankCreditedAt && c.bankCreditedAt >= from && c.bankCreditedAt <= to;
       const samePayer = c.payerName.trim().toLowerCase() === claim.payerName.trim().toLowerCase();
       const matchedOn: BankTransferDuplicateRecordDto["matchedOn"] = [...(near ? (["AMOUNT_AND_TIME"] as const) : []), ...(samePayer ? (["PAYER_AND_AMOUNT"] as const) : [])];
-      if (c.paymentId) seenPayments.add(c.paymentId);
       out.push(await this.describeClaimRecord(db, schoolId, c.id, matchedOn));
     }
-    const payments = await db.payment.findMany({
-      where: {
-        schoolId,
-        method: "BANK_TRANSFER",
-        status: "SUCCESS",
-        amount,
-        OR: [{ paidAt: { gte: from, lte: to } }, { paidAt: null, createdAt: { gte: from, lte: to } }],
-      },
-      select: { id: true },
-      take: 10,
-    });
+    // Confirmed BANK_TRANSFER payments that did not come from a claim (recorded by hand).
+    const payments = await db.$queryRaw<{ id: string; reference: string | null }[]>`
+      SELECT p.id, p.reference FROM payments p
+       WHERE p.school_id = ${schoolId} AND p.method = 'BANK_TRANSFER' AND p.status = 'SUCCESS' AND p.amount = ${amount}
+         AND COALESCE(p.paid_at, p.created_at) BETWEEN ${from} AND ${to}
+         AND NOT EXISTS (SELECT 1 FROM bank_transfer_claims c WHERE c.school_id = ${schoolId} AND c.payment_id = p.id)
+       ORDER BY COALESCE(p.paid_at, p.created_at) DESC
+       LIMIT 10`;
     for (const p of payments) {
-      if (seenPayments.has(p.id) || out.length >= 10) continue;
+      if (out.length >= 10) break;
+      // A manual payment with its own specific reference is a different credit from ours (same id would be the hard conflict above).
+      if (specific && classifyIdentifier(p.reference).kind === "BANK_REFERENCE") continue;
       out.push(await this.describePaymentRecord(db, schoolId, p.id, ["AMOUNT_AND_TIME"]));
     }
     return { hardConflict: null, candidates: out.slice(0, 10) };
@@ -852,9 +863,10 @@ export class BankTransferStaffService {
 function evidenceOf(row: ClaimRow): BankTransferDecisionEvidenceDto {
   const review = (row.duplicateReview ?? {}) as { count?: number; confirmed?: boolean };
   return {
-    identifierKind: (row.identifierKind ?? "NONE") as BankTransferDecisionEvidenceDto["identifierKind"],
-    identifierSource: row.identifierSource as BankTransferDecisionEvidenceDto["identifierSource"],
-    statementVerified: row.statementVerified,
+    // A claim approved by v1.1 has no kind but always a specific, officer-typed identifier.
+    identifierKind: (row.identifierKind ?? (row.bankTxnNorm ? "BANK_REFERENCE" : "NONE")) as BankTransferDecisionEvidenceDto["identifierKind"],
+    identifierSource: (row.identifierSource ?? (row.bankTxnNorm ? "STATEMENT" : null)) as BankTransferDecisionEvidenceDto["identifierSource"],
+    statementVerified: row.statementVerified || (row.identifierKind === null && !!row.bankTxnNorm),
     duplicateCandidatesReviewed: review.count ?? 0,
     duplicateReviewConfirmed: review.confirmed === true,
   };

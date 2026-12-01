@@ -2370,4 +2370,141 @@ describe("Direct Bank Transfer (integration)", () => {
     expect((await dash(fx.owner)).body.bankTransfers.pendingCount).toBe(0);
   });
 
+  // ── v1.2 financial-integrity review (PR #583): lock coverage and mixed references ───────────────────────
+
+  /** `n` invoices of one amount and a pending claim on each. */
+  async function claimsOf(fx: Fx, amount: number, n: number) {
+    const out: { invoiceId: string; claimId: string }[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const inv0 = await makeInvoice(fx, amount);
+      out.push({ invoiceId: inv0.invoiceId, claimId: (await pendingClaim(fx, inv0.invoiceId, amount)).claimId });
+    }
+    return out;
+  }
+  const specificId = (tag: string) => `NIP2026${runId}${tag}${(txn += 1)}`.toUpperCase();
+
+  it("v1.2 lock: approvals of the same amount serialise even when the officers typed DIFFERENT credit times (minutes and hours apart)", async () => {
+    // Repeated, because a missing lock shows up as a race, not every time.
+    for (const gapMinutes of [7, 61, 20 * 60]) {
+      const fx = await setupSchool();
+      const [a, b] = await claimsOf(fx, 44_000_00, 2);
+      const rs = await Promise.all([
+        approve(fx.owner, a!.claimId, noIdBody(44_000_00, { bankCreditedAt: credited(40) })),
+        approve(fx.bursar, b!.claimId, noIdBody(44_000_00, { bankCreditedAt: credited(40 + gapMinutes) })),
+      ]);
+      expect(rs.map((r) => r.status).sort(), `gap ${gapMinutes} min`).toEqual([200, 409]);
+      expect(rs.find((r) => r.status === 409)!.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+      expect(await paymentCount(fx)).toBe(1);
+      // the loser can still be approved once the officer confirms it is a separate credit
+      const loser = rs[0]!.status === 409 ? a! : b!;
+      const gap = rs[0]!.status === 409 ? 40 : 40 + gapMinutes;
+      expect((await approve(fx.owner, loser.claimId, noIdBody(44_000_00, { bankCreditedAt: credited(gap), confirmNoDuplicate: true }))).status).toBe(200);
+      expect(await paymentCount(fx)).toBe(2);
+    }
+  });
+
+  it("v1.2 lock: a larger crowd of same-amount approvals admits them one at a time; each later one sees every earlier one", async () => {
+    const fx = await setupSchool();
+    const claims = await claimsOf(fx, 36_000_00, 4);
+    const rs = await Promise.all(
+      claims.map((c, i) => approve(fx.owner, c.claimId, noIdBody(36_000_00, { bankCreditedAt: credited(10 + i * 90) }))),
+    );
+    expect(rs.filter((r) => r.status === 200)).toHaveLength(1); // exactly one gets through unconfirmed
+    expect(rs.filter((r) => r.status === 409).every((r) => r.body.error.code === "BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED")).toBe(true);
+    expect(await paymentCount(fx)).toBe(1);
+  });
+
+  it("v1.2 mixed references: a credit approved WITHOUT an id is a candidate for a later approval WITH a specific id (and the reverse)", async () => {
+    const fx = await setupSchool();
+    const [none1, id1, none2] = await claimsOf(fx, 52_000_00, 3);
+
+    // earlier: no id. later: a specific id, same amount, near in time → must be reviewed
+    expect((await approve(fx.owner, none1!.claimId, noIdBody(52_000_00, { bankCreditedAt: credited(300) }))).status).toBe(200);
+    const withId = { verifiedAmountKobo: 52_000_00, bankCreditedAt: credited(290), bankTransactionId: specificId("MX") };
+    const preview = await request(app.getHttpServer()).post(S(`/${id1!.claimId}/duplicate-review`)).set(auth(fx.bursar)).send(withId);
+    expect(preview.body).toMatchObject({ identifierKind: "BANK_REFERENCE", hardConflict: null, requiresConfirmNoDuplicate: true, requiresStatementVerification: false });
+    expect(preview.body.candidates.map((c: { claimId: string }) => c.claimId)).toEqual([none1!.claimId]);
+    const asked = await approve(fx.owner, id1!.claimId, withId);
+    expect(asked.status).toBe(409);
+    expect(asked.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+    expect(await paymentCount(fx)).toBe(1);
+    const ok = await approve(fx.owner, id1!.claimId, { ...withId, confirmNoDuplicate: true });
+    expect(ok.status, jsonOf(ok.body)).toBe(200);
+    expect(ok.body.claim.decision.evidence).toMatchObject({ identifierKind: "BANK_REFERENCE", duplicateCandidatesReviewed: 1, duplicateReviewConfirmed: true });
+
+    // reverse order: a specific id first, an id-less approval after → the id-carrying credit is a candidate
+    const late = await approve(fx.owner, none2!.claimId, noIdBody(52_000_00, { bankCreditedAt: credited(288) }));
+    expect(late.status).toBe(409);
+    expect(late.body.error.details.candidates.length).toBeGreaterThanOrEqual(2); // the id-less one and the id-carrying one
+    expect((await approve(fx.owner, none2!.claimId, noIdBody(52_000_00, { bankCreditedAt: credited(288), confirmNoDuplicate: true }))).status).toBe(200);
+    expect(await paymentCount(fx)).toBe(3);
+
+    // a DIFFERENT specific id is provably a different credit: with no id-less credit around, no review is needed, however close
+    const [p, q] = await claimsOf(fx, 53_000_00, 2);
+    expect((await approve(fx.owner, p!.claimId, { verifiedAmountKobo: 53_000_00, bankCreditedAt: credited(60), bankTransactionId: specificId("PA") })).status).toBe(200);
+    expect((await approve(fx.owner, q!.claimId, { verifiedAmountKobo: 53_000_00, bankCreditedAt: credited(59), bankTransactionId: specificId("PB") })).status).toBe(200);
+  });
+
+  it("v1.2 mixed references: an id-less approval and an id-carrying approval of the same amount RACING cannot both pass unreviewed", async () => {
+    for (let i = 0; i < 3; i += 1) {
+      const fx = await setupSchool();
+      const [a, b] = await claimsOf(fx, 47_000_00, 2);
+      const rs = await Promise.all([
+        approve(fx.owner, a!.claimId, noIdBody(47_000_00, { bankCreditedAt: credited(100) })),
+        approve(fx.bursar, b!.claimId, { verifiedAmountKobo: 47_000_00, bankCreditedAt: credited(93), bankTransactionId: specificId("RC") }),
+      ]);
+      expect(rs.map((r) => r.status).sort(), `round ${i}`).toEqual([200, 409]);
+      expect(rs.find((r) => r.status === 409)!.body.error.code).toBe("BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED");
+      expect(await paymentCount(fx)).toBe(1);
+    }
+  });
+
+  it("v1.2: two GENUINE separate credits of the same amount remain approvable — concurrently, with distinct ids or with an explicit confirmation", async () => {
+    const fx = await setupSchool();
+    const [a, b, c, d] = await claimsOf(fx, 39_000_00, 4);
+    // two specific, DIFFERENT ids racing: both succeed with nothing to confirm
+    const ids = await Promise.all([
+      approve(fx.owner, a!.claimId, { verifiedAmountKobo: 39_000_00, bankCreditedAt: credited(30), bankTransactionId: specificId("G1") }),
+      approve(fx.bursar, b!.claimId, { verifiedAmountKobo: 39_000_00, bankCreditedAt: credited(29), bankTransactionId: specificId("G2") }),
+    ]);
+    expect(ids.map((r) => r.status)).toEqual([200, 200]);
+    // two id-less credits racing, each confirming it is separate: both succeed, each audited as confirmed
+    const confirmed = await Promise.all([
+      approve(fx.owner, c!.claimId, noIdBody(39_000_00, { bankCreditedAt: credited(28), confirmNoDuplicate: true })),
+      approve(fx.bursar, d!.claimId, noIdBody(39_000_00, { bankCreditedAt: credited(27), confirmNoDuplicate: true })),
+    ]);
+    expect(confirmed.map((r) => r.status), jsonOf(confirmed.map((r) => r.body.error))).toEqual([200, 200]);
+    expect(await paymentCount(fx)).toBe(4);
+    // different amounts never contend
+    const e = await claimsOf(fx, 11_000_00, 1);
+    const f = await claimsOf(fx, 12_000_00, 1);
+    const apart = await Promise.all([
+      approve(fx.owner, e[0]!.claimId, noIdBody(11_000_00)),
+      approve(fx.bursar, f[0]!.claimId, noIdBody(12_000_00)),
+    ]);
+    expect(apart.map((r) => r.status)).toEqual([200, 200]);
+  });
+
+  it("v1.2 old-release compatibility: the claims CHECK accepts exactly what v1.1 wrote and still rejects incoherent rows", async () => {
+    const fx = await setupSchool();
+    const [c] = await claimsOf(fx, 15_000_00, 1);
+    const ok = await approve(fx.owner, c!.claimId, { verifiedAmountKobo: 15_000_00, bankCreditedAt: credited(), bankTransactionId: specificId("CK") });
+    expect(ok.status).toBe(200);
+    const shape = (kind: string | null, norm: string | null) =>
+      withTenant(fx.schoolId, (db) =>
+        db.$executeRaw`UPDATE bank_transfer_claims SET identifier_kind = ${kind}, bank_txn_norm = ${norm} WHERE id = ${c!.claimId}`,
+      );
+    await expect(shape(null, `V11${runId}CLAIM1`)).resolves.toBeDefined(); // exactly what v1.1 wrote: no kind, a norm
+    await expect(shape("WEAK_REFERENCE", null)).resolves.toBeDefined();
+    await expect(shape("NONE", null)).resolves.toBeDefined();
+    await expect(shape("BANK_REFERENCE", `V11${runId}CLAIM2`)).resolves.toBeDefined();
+    for (const [kind, norm] of [[null, null], ["NONE", "X1234567"], ["WEAK_REFERENCE", "X1234567"], ["BANK_REFERENCE", null]] as const) {
+      await expect(shape(kind, norm), `${kind}/${norm}`).rejects.toThrow();
+    }
+    // a claim written the v1.1 way is READ as a specific, officer-typed identifier
+    await shape(null, `V11${runId}CLAIM3`);
+    const dto = (await request(app.getHttpServer()).get(S(`/${c!.claimId}`)).set(auth(fx.owner))).body;
+    expect(dto.decision.evidence).toMatchObject({ identifierKind: "BANK_REFERENCE", identifierSource: "STATEMENT", statementVerified: true });
+  });
+
 });

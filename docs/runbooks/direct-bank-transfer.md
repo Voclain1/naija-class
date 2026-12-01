@@ -53,11 +53,15 @@ SELECT c.id FROM bank_transfer_claims c JOIN payments p ON p.id=c.payment_id
  WHERE c.status='APPROVED' AND (p.method<>'BANK_TRANSFER' OR p.amount<>c.verified_kobo OR coalesce(p.allocated_kobo,p.amount)<>c.applied_kobo);
 ```
 
-## Migrations (additive; no production data updated)
+## Migrations
 
-1. `20270127120000_direct_bank_transfer`: school opt-in column (default false), checkouts, claims.
-2. `20270128120000_bank_transfer_public_checkout`: public links, anonymous submitters, supersession, proof scan state.
-3. `20270129120000_exception_resolved_by_refund`: widens a CHECK to allow `RESOLVED_BY_REFUND`.
+v1.0–v1.1 (already on `main`; release-tool class in brackets, from `release_tool.py scan-sql`):
+1. `20270127120000_direct_bank_transfer`: school opt-in column (default false), checkouts, claims. [additive]
+2. `20270128120000_bank_transfer_public_checkout`: public links, anonymous submitters, supersession, proof scan state; it also backfills
+   `submitter_ref` on claims that existed. [breaking]
+3. `20270129120000_exception_resolved_by_refund`: widens a CHECK to allow `RESOLVED_BY_REFUND`. [breaking, by the tool's `ADD CONSTRAINT` rule]
+
+v1.2 adds six more files; see "Deployment (v1.2) — migrations" below.
 Rollback notes are in each file's header. Take a restore point before migrating a database that holds real
 payments, as for any release (`docs/runbooks/automated-release.md`).
 
@@ -118,9 +122,49 @@ SELECT school_id, id, method, receipt_attempts, receipt_last_error_class, create
 ```
 - A storage outage never changes money: invoices stay paid; payments show `PENDING` until storage recovers.
 
-### Deployment (v1.2)
-Migration `20270130120000_bank_transfer_v12` is additive. Its only data statement is a backfill that fills the new evidence columns of
-claims that are **already approved** (kind `BANK_REFERENCE`, source `STATEMENT`, verified) — no amount, status, payment or index entry
-changes. It relaxes one CHECK (an identifier is optional) and adds indexes (receipt work list, same-amount credit review, student
-search). No SECURITY DEFINER function. Safe to deploy before the frontend: v1.1 approve bodies still work (a typed id of a specific
-shape behaves as before). Take a restore point first, as for any release with a migration.
+### Deployment (v1.2) — migrations
+
+Six migration files (list and release-tool classes in `docs/direct-bank-transfer-api.md` §18). **No data statement**: nothing is
+backfilled, no amount, status, payment or index entry of an existing row changes. Part 1 is classed `breaking` by the release tool only
+because it replaces a CHECK constraint; the replacement accepts everything v1.1 writes, so rolling the application back to v1.1 is safe. It
+needs the owner's schema-release approval like any `breaking` migration. Safe to deploy before the frontend. Take a restore point first.
+
+**Preflight (read-only) — run before migrating a database that has real traffic**
+```sql
+-- 1. any transaction open for more than 10 s on the big tables? An ALTER would queue behind it and so would every payment write.
+SELECT pid, now() - xact_start AS open_for, state, left(query, 80) FROM pg_stat_activity
+ WHERE xact_start IS NOT NULL AND now() - xact_start > interval '10 seconds' AND pid <> pg_backend_pid();
+-- 2. sizes (for your own expectations)
+SELECT relname, n_live_tup FROM pg_stat_user_tables WHERE relname IN ('payments','students','bank_transfer_claims');
+```
+Parts 1 and 2 set `lock_timeout = '3s'`: if a long transaction is in the way, the migration **fails after 3 s having changed nothing**, and
+payment writes were stalled for at most those 3 s; re-run it once the transaction ends. Parts 3–6 build indexes `CONCURRENTLY` and do not
+block writers.
+
+**Postflight (read-only)**
+```sql
+-- every new index must be VALID (an interrupted CONCURRENTLY build leaves an INVALID one; IF NOT EXISTS would then skip it on a re-run)
+SELECT indexrelid::regclass AS idx, indisvalid FROM pg_index
+ WHERE indexrelid::regclass::text IN ('payments_receipt_retry_idx','bank_transfer_claims_credit_review_idx',
+   'students_school_lower_first_name_idx','students_school_lower_last_name_idx','students_school_lower_admission_number_idx');
+-- if one is INVALID:  DROP INDEX CONCURRENTLY <name>;  then re-run that migration file's statement.
+SELECT count(*) FROM pg_proc WHERE prosecdef;   -- unchanged by this release
+```
+
+### Migration execution at scale (measured)
+
+Method: a scratch PostgreSQL 16 database (all 218 migrations applied) loaded with **1,200,000 payments** (24,000 without a receipt), **400,000
+students, 400,000 invoices, 200 schools and 30,000 approved claims**, then four concurrent writers (pgbench, ~80 tx/s, each a payment insert plus
+a student update) while the migration ran. Production runs PostgreSQL 18; these operations behave the same.
+
+| | Migration as first written (one transaction) | Restructured (this PR) |
+|---|---|---|
+| Total wall time | 2.3 s | 2.0 s |
+| Writer p99 / **max** stall | 1,186 ms / **1,450 ms** | 58 ms / **217 ms** |
+| Longest exclusive lock | ~1.3 s on `payments` (a `CHECK` on the new column made PostgreSQL scan 1.2 M rows) | **2 ms** on `payments`; ~100 ms on `bank_transfer_claims` (30 k rows) |
+| Index builds | 4 plain builds holding a write-blocking lock, together ~1 s | 4 `CONCURRENTLY` builds, 0.3–0.65 s each, writers unaffected |
+
+Worst case, a long transaction already open on `payments` (a 12 s transaction in the test): the `ALTER` gave up after the 3 s `lock_timeout`
+(0 columns added), writers stalled at most ~2.95 s (without the timeout they would queue for the whole 12 s).
+`bank_transfer_claims` holds one row per parent transfer; 30 k rows is far beyond a realistic pilot, so its ~100 ms is an upper bound.
+Not measured: PostgreSQL 18 itself locally (CI runs the whole migration chain on 18 on every commit), cold-cache I/O on production hardware, replication lag.

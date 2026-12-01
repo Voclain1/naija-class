@@ -376,6 +376,15 @@ with the same amount **and** payer name. If any exist → **409 `BANK_TRANSFER_D
 `details.candidates` (≤ 10). The officer checks the statement and resends with `confirmNoDuplicate: true`. Two genuine
 same-amount credits are therefore always postable, deliberately, with a recorded human decision.
 
+**Mixed references and locking (v1.2, financial-integrity review).** Who counts as a candidate depends on what the approval can prove:
+with no or a generic identifier, *every* same-amount credit nearby is a candidate; with a **specific** identifier, only credits that carry
+**no** specific identifier of their own are (an earlier credit approved without an id could be this very money; one with a *different*
+specific id provably is not). So approving with an id after an id-less approval of the same money is caught, and so is the reverse order.
+Every approval of a given **amount** in a school takes one lock, whatever credit time the officer typed, so two approvals that could see
+each other as candidates always serialise (a lock keyed on the credit's minute would let "10:00" and "10:07" slip past each other). Approvals
+of different amounts never contend. Two genuine same-amount credits stay approvable: with different specific ids, or with
+`confirmNoDuplicate`.
+
 **Preview without posting:** `POST /finance/bank-transfers/:id/duplicate-review`
 (`BankTransferDuplicateReviewInput` → `BankTransferDuplicateReviewResultDto`; read-only, owner/admin/bursar; this
 school only). Show it before the officer presses Approve.
@@ -440,8 +449,26 @@ money owing — current term and arrears — with its instalment targets and **w
 
 ## 18. Migrations and deployment (v1.2)
 
-Two additive migrations: `20270130120000_bank_transfer_v12` (claim evidence columns; relaxes the approved-claim CHECK
-so an identifier is optional; receipt-attempt columns on `payments`; a partial index for the retry job; student-name
-search indexes). It backfills evidence on the pilot's already-approved claims (`BANK_REFERENCE`/`STATEMENT`/verified)
-and changes no payment, invoice or claim status. No SECURITY DEFINER function. Safe to deploy before the frontend:
-v1.1 approve bodies keep working. See the runbook for the pre/post checks.
+**Six migration files, all in this PR, in this order** (each its own transaction, so each lock is as short as possible, and so
+the index builds can be `CREATE INDEX CONCURRENTLY`, which PostgreSQL only allows as a single statement outside a transaction block):
+
+| # | File | What | Release-tool class |
+|---|---|---|---|
+| 1 | `20270130120000_bank_transfer_v12` | claims: 4 columns, replaces the "approved claim is complete" CHECK, one index | **breaking** (rule: `ADD CONSTRAINT`; see below) |
+| 2 | `20270130120100_payments_receipt_attempts` | payments: 3 columns (constant default, no rewrite, no CHECK) | additive |
+| 3 | `20270130120200_payments_receipt_retry_index` | `CREATE INDEX CONCURRENTLY` (receipt work list) | additive |
+| 4–6 | `20270130120300…120500_students_*_search_index` | 3 × `CREATE INDEX CONCURRENTLY` (name / admission-number prefix) | additive |
+
+(An earlier revision of this section said "two migrations". The earlier v1.1 migrations `20270127…`–`20270129…` are already on `main`.)
+
+- **No data is changed.** There is no backfill: an approved claim written by v1.1 has no `identifier_kind` and a `bank_txn_norm`, which the new
+  CHECK accepts and the API reads as "specific identifier typed from the statement".
+- **Why part 1 is classed `breaking`** (`infra/vps/release/release_tool.py scan-sql`): it contains `ADD CONSTRAINT`, which the tool treats as
+  "an older release's writes may be refused". Here it cannot be: the new CHECK **accepts every row v1.1 writes** (tested in
+  `bank-transfers.spec.ts`, "old-release compatibility"), and the new columns are nullable or have constant defaults. Consequence for the
+  release process: it needs the owner's schema-release approval and, per the tool's rules, an automatic rollback is refused afterwards, but
+  rolling the *application* back to v1.1 is safe. (The tool also reports "ADD COLUMN … NOT NULL without DEFAULT" for part 1: a false positive
+  from `IS NOT NULL` inside the CHECK text; the only NOT NULL column, `statement_verified`, has `DEFAULT false`.)
+- **No SECURITY DEFINER function.** Safe to deploy before the frontend: v1.1 approve bodies keep working.
+- **Measured** on a PostgreSQL copy with 1.2 M payments, 400 k students, 400 k invoices, 30 k claims and four concurrent writers (payment
+  insert + student update, ~80 tx/s): see the runbook, "Migration execution at scale".

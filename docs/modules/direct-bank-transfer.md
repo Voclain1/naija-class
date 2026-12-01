@@ -131,3 +131,15 @@ rolled-back transaction).
   not substring (no trigram extension assumed); arrears are earlier-start-date terms only; receipt auto-retry covers the last 14 days;
   acknowledgement for unapplied funds is staff-facing only (no parent-facing receipt-like document); the root cause of the production
   conflict remains unconfirmed until the claim id is examined.
+
+### Financial-integrity review (PR #583)
+
+- **Lock coverage.** The first cut keyed the advisory lock on the credit's minute, but the review window is 24 h (72 h for the same payer): two
+  approvals typed at 10:00 and 10:07 took different locks and could both pass. Now every approval of an amount takes one per-school, per-amount
+  lock (plus the identifier lock for a specific id), so anything that could see another as a candidate serialises.
+- **Mixed references.** A credit approved with no id is still a candidate for a later approval with a specific id (and the reverse); only a
+  *different specific id* rules a credit out. Tests race both orders and fail against the previous behaviour.
+- **A hole found by test**: the replacement CHECK let an approved claim with neither a kind nor an identifier through (a NULL branch passes a CHECK).
+  Guarded and covered by a database-level test of every shape v1.1 may write.
+- **Migrations**: restructured into six files after measuring (see the runbook): no write stalls beyond ~0.2 s at 1.2 M payments, `lock_timeout`
+  fail-fast, indexes `CONCURRENTLY`, no backfill.
