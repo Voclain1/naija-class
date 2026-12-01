@@ -32,7 +32,7 @@
 //                                 stay under Vercel's 4.5 MB request cap).
 //                                 Bank transfer uploads below are also multipart.
 
-import { boundedTransferBody } from "@/lib/bounded-transfer-body";
+import { boundedTransferBody } from "../../../../lib/bounded-transfer-body";
 import { cookies, headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 

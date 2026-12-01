@@ -159,7 +159,15 @@ test("guardian and public payers submit, receive verified allocations and downlo
     await partRow.getByRole("button", { name: "Confirm revoke" }).click();
     await expect(partRow).toContainText("revoked");
     await anonymous.reload();
-    await expect(anonymous.getByRole("alert")).toContainText("expired or been revoked");
+    await expect(anonymous.getByRole("alert").filter({ hasText: "This payment link has expired or been revoked" })).toBeVisible();
+
+    await withTenant(admin.schoolId, async (db) => {
+      await db.publicPaymentLink.updateMany({ where: { invoiceId: invoice.id, installmentId: null }, data: { expiresAt: new Date(Date.now() - 60_000) } });
+    });
+    await anonymous.goto(wholeUrl);
+    await expect(anonymous.getByRole("alert").filter({ hasText: "This payment link has expired or been revoked" })).toBeVisible();
+    await admin.page.reload();
+    await expect(links.getByRole("listitem").filter({ hasText: "Whole invoice" })).toContainText("expired");
   } finally {
     await publicContext.close();
     await parentContext.close();

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { boundedTransferBody } from "@/lib/bounded-transfer-body";
+import { boundedTransferBody } from "../../../../../lib/bounded-transfer-body";
 import { clientIpHeaders } from "@/lib/client-ip-signature";
 
 const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";

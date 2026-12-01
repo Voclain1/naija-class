@@ -2,7 +2,7 @@
 
 [Frontend scope #578](https://github.com/Voclain1/naija-class/issues/578) and
 [backend coordination #577](https://github.com/Voclain1/naija-class/issues/577).
-The frontend is stacked on the published v1 contract at `911c391`. DTOs and
+The frontend is stacked on the published v1.1 contract in backend PR #580. DTOs and
 schemas come from `@school-kit/types`.
 
 ## Existing flow audit
@@ -33,27 +33,36 @@ schemas come from `@school-kit/types`.
   decision response. Mobile guardians can open the signed-in portal flow.
 - Finance users see a server-paginated queue, pending count and status filters.
   Text search is scoped to the current page because v1 has no search query.
-  Invoice detail links to the server-filtered queue. Proof links are
-  authorized, audited and short-lived. Posting and rejection require the
+  Invoice detail links to the server-filtered queue. Clean proofs use the authenticated, audited attachment endpoint. Quarantined
+  files are held until a staff rescan succeeds. Posting and rejection require the
   server role and permissions. Approval requires independent verification
   and handles server-provided destination and unapplied-funds confirmations.
 - The school settings card is separate from Paystack. Only owner/admin can
-  save, and a current password is sent only on the bank transfer settings
-  request. The status indicator comes from the server’s effective flag.
+  save. Both the opt-in settings and the existing bank details form enforce
+  password reauthentication for destination changes. The status indicator comes from the server’s effective flag.
 
-## Integration gates
+## Public checkout and receipts
 
-V1 explicitly excludes unauthenticated checkout. The existing public invoice
-links are Paystack-hosted and carry no SchoolKit-signed checkout token. A
-public transfer surface needs a reviewed backend capability before the
-frontend can expose it. Existing public Paystack links remain unchanged.
+- Finance staff generate an expiring link for the whole invoice or a chosen
+  instalment. The URL is available once to copy, email or share manually.
+  Finance staff can review the link status and revoke it. Existing Paystack
+  links and callbacks remain available separately.
+- Public checkout uses an allowlisted same-origin proxy for the token scope.
+  It preserves multipart and idempotency, carries no session credentials,
+  never caches responses and suppresses the token URL as a referrer.
+- Retired bank details are hidden. A payer who already sent a transfer can
+  report it using the superseded reference and an explicit acknowledgement.
+- Approved public claims can download real PDFs through the token that
+  created them. Signed-in guardians can download PDFs from instalment payment
+  history, where the portal returns the authorized payment ID.
+- Known v1.1 gap: a whole-invoice guardian claim exposes receipt availability
+  but the API returns neither its payment ID nor an invoice-level payment
+  history. The UI can report availability but a guardian download from that
+  claim needs an additive backend contract field or authorized history.
 
-V1 exposes a guardian receipt-availability boolean and no guardian PDF URL.
-The UI shows authoritative availability and leaves existing receipt-number
-display in invoice history intact. Direct guardian PDF access requires a
-guardian-authorized backend contract. Staff PDF access uses the existing
-payment receipt endpoint.
-
-Browser fixtures use fictional Virgo Fidelis Montessori School data only.
-Passing these tests verifies browser behavior against the published contract,
-while contract integration still needs a runnable backend from #577.
+Qualification uses only fictional Virgo Fidelis Montessori School records.
+The hosted browser test exercises real PostgreSQL allocations and PDF byte
+downloads. If remote receipt storage is unavailable, it seeds an issued
+receipt number in the fictional data before downloading the actual generated
+PDF. The backend HTTP integration suite independently exercises issuance with
+isolated storage.

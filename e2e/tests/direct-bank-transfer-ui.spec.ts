@@ -231,7 +231,7 @@ async function staff(page: Page, permissions: string[], settingsPage = false, qu
       return route.fulfill({ json: { proofStatus: "CLEAN", removed: false } });
     }
     if (path.endsWith("/proof/download")) return route.fulfill({
-      contentType: "application/pdf", body: "%PDF-fixture", headers: { "Content-Disposition": 'attachment; filename="proof.pdf"' },
+      contentType: "application/pdf", body: "%PDF-fixture", headers: { "Content-Disposition": 'attachment; filename="proof.pdf"', "Access-Control-Expose-Headers": "Content-Disposition" },
     });
     if (path.endsWith("/receipt")) return route.fulfill({ json: { url: "https://example.test/fictional-receipt.pdf", expiresAt: now() } });
     if (path.endsWith("/reject")) {
@@ -373,7 +373,7 @@ test("existing bank details form sends reauthentication for destination edits", 
       bankDetailsEnabled: false,
     } });
   });
-  await page.getByLabel("Account number", { exact: true }).fill("0009876543");
+  await page.getByRole("form", { name: "Bank transfer details" }).getByLabel("Account number").fill("0009876543");
   await page.getByLabel("Current password to change the bank account").fill("fictional-password");
   await page.getByRole("button", { name: "Save bank details" }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();

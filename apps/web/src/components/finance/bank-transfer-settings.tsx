@@ -110,7 +110,7 @@ export function BankTransferSettings() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-md border bg-card p-4">
+    <form aria-label="Bank transfer details" onSubmit={onSubmit} className="flex flex-col gap-4 rounded-md border bg-card p-4">
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-medium">Bank transfer details</h2>
         <p className="text-xs text-muted-foreground">
