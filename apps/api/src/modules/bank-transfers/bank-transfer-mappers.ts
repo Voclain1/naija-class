@@ -69,6 +69,9 @@ export function toParentClaimDto(
     confirmedKobo: claim.status === "APPROVED" ? claim.verifiedKobo : null,
     appliedKobo: claim.status === "APPROVED" ? claim.appliedKobo : null,
     receiptAvailable: claim.status === "APPROVED" && receiptIssued,
+    // Only an APPROVED claim has a payment to hand out; the guardian receipt
+    // endpoint re-checks guardian, student and payment on every download.
+    paymentId: claim.status === "APPROVED" ? claim.paymentId : null,
     rejectReasonCode: claim.status === "REJECTED" ? (claim.rejectReason as BankTransferRejectReason | null) : null,
     rejectNote: claim.status === "REJECTED" ? claim.rejectNote : null,
     canResubmit,

@@ -13,7 +13,7 @@ import { bankAccountNumberSchema } from "../finance/bank-details.js";
 //  - Nothing here proves a payment. A PENDING claim never changes an invoice.
 //  - Every amount shown to a parent is whatever the API returned; never compute.
 
-export const BANK_TRANSFER_CONTRACT_VERSION = "1.1.0";
+export const BANK_TRANSFER_CONTRACT_VERSION = "1.1.1";
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -226,6 +226,13 @@ export interface ParentBankTransferClaimDto {
   confirmedKobo: number | null;
   appliedKobo: number | null;
   receiptAvailable: boolean;
+  /**
+   * The payment this claim posted, for the guardian receipt download
+   * (GET /portal/students/:studentId/payments/:paymentId/receipt.pdf). Set ONLY
+   * when status = APPROVED; null for PENDING and REJECTED. Guardian surface only:
+   * public payment links never carry it (they download by claim id).
+   */
+  paymentId: string | null;
   /** Set when status = REJECTED. */
   rejectReasonCode: BankTransferRejectReason | null;
   rejectNote: string | null;
@@ -428,7 +435,7 @@ export interface PublicPaymentLinkDto {
 }
 
 export type PublicBankTransferCheckoutDto = Omit<ParentBankTransferCheckoutDto, "invoiceId">;
-export type PublicBankTransferClaimDto = Omit<ParentBankTransferClaimDto, "invoiceId" | "checkoutId"> & {
+export type PublicBankTransferClaimDto = Omit<ParentBankTransferClaimDto, "invoiceId" | "checkoutId" | "paymentId"> & {
   checkoutId: string;
 };
 

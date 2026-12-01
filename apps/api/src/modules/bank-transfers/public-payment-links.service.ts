@@ -357,7 +357,8 @@ function publicCheckout(dto: ParentBankTransferCheckoutDto): PublicBankTransferC
   return rest;
 }
 function publicClaim(dto: ParentBankTransferClaimDto): PublicBankTransferClaimDto {
-  const { invoiceId: _invoiceId, ...rest } = dto;
+  // Public links see neither the invoice id nor the payment id: their receipt is
+  // fetched by claim id, scoped to the link.
+  const { invoiceId: _invoiceId, paymentId: _paymentId, ...rest } = dto;
   return rest;
 }
-

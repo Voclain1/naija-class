@@ -1665,4 +1665,102 @@ describe("Direct Bank Transfer (integration)", () => {
     expect((await pdfOf(S(`/${none.body.id}/proof/download`), fx.bursar)).status).toBe(404);
   });
 
+  // ── v1.1.1: paymentId on approved guardian claims (whole-invoice receipt downloads) ──
+
+  it("an approved guardian claim carries its paymentId, so a whole-invoice claim can download its receipt; pending and rejected carry null", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 150_000_00);
+    const claimOf = async (id: string) => (await request(app.getHttpServer()).get(P(`/bank-transfer/claims/${id}`)).set(auth(fx.parent))).body;
+    const receipt = (paymentId: string, token = fx.parent, studentId = fx.studentId) =>
+      pdfOf(`/api/v1/portal/students/${studentId}/payments/${paymentId}/receipt.pdf`, token);
+
+    // pending and rejected: no payment to hand out
+    const first = await pendingClaim(fx, invoiceId, 150_000_00);
+    expect(await claimOf(first.claimId)).toMatchObject({ status: "PENDING", paymentId: null });
+    await reject(fx.bursar, first.claimId, { reasonCode: "NOT_RECEIVED" });
+    expect(await claimOf(first.claimId)).toMatchObject({ status: "REJECTED", paymentId: null });
+    const listed = await request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices/${invoiceId}/bank-transfer`)).set(auth(fx.parent));
+    expect(listed.body.claims.every((c: { paymentId: string | null }) => c.paymentId === null)).toBe(true);
+
+    // resubmit (a WHOLE-invoice claim, no instalment) → approve → the claim now names the payment
+    const again = await submit(fx.parent, "", { amountKobo: 150_000_00 }, { file: { buf: PNG } }, `/bank-transfer/claims/${first.claimId}/resubmit`);
+    expect(again.status).toBe(201);
+    expect(again.body.paymentId).toBeNull();
+    const ok = await approve(fx.owner, again.body.id, approveBody(150_000_00));
+    const claim = await claimOf(again.body.id);
+    expect(claim).toMatchObject({ status: "APPROVED", installmentId: null, paymentId: ok.body.paymentId, receiptAvailable: true });
+    const relisted = await request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices/${invoiceId}/bank-transfer`)).set(auth(fx.parent));
+    expect(relisted.body.claims).toHaveLength(2);
+    expect(relisted.body.claims.find((c: { id: string }) => c.id === again.body.id).paymentId).toBe(ok.body.paymentId);
+
+    // …and that id works against the EXISTING guardian receipt endpoint
+    const pdf = await receipt(claim.paymentId);
+    expect(pdf.status).toBe(200);
+    const text = assertValidPdf(pdf.body as Buffer);
+    expect(text).toContain(ok.body.receiptNumber);
+    expect(text).toContain("NGN 150,000.00");
+
+    // authorization is unchanged: not another guardian, school, or child
+    const other = await setupSchool();
+    expect((await receipt(claim.paymentId, fx.otherParent)).status).toBe(404); // same school, not linked
+    expect((await receipt(claim.paymentId, other.parent, other.studentId)).status).toBe(404); // other school
+    expect((await receipt(claim.paymentId, fx.parent, other.studentId)).status).toBe(404); // right guardian, someone else's child
+    expect((await receipt(claim.paymentId, "")).status).toBe(401);
+    expect((await request(app.getHttpServer()).get(P(`/bank-transfer/claims/${again.body.id}`)).set(auth(fx.otherParent))).status).toBe(404);
+    expect((await request(app.getHttpServer()).get(P(`/bank-transfer/claims/${again.body.id}`)).set(auth(other.parent))).status).toBe(404);
+    expect(JSON.stringify((await request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices/${invoiceId}/bank-transfer`)).set(auth(fx.otherParent))).body)).not.toContain(claim.paymentId);
+  });
+
+  it("partial payments: each approved claim names its own payment, and each receipt shows its own running balance", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    const a = await pendingClaim(fx, invoiceId, 40_000_00);
+    const okA = await approve(fx.owner, a.claimId, approveBody(40_000_00));
+    const b = await pendingClaim(fx, invoiceId, 60_000_00);
+    const okB = await approve(fx.owner, b.claimId, approveBody(60_000_00));
+    const view = (id: string) => request(app.getHttpServer()).get(P(`/bank-transfer/claims/${id}`)).set(auth(fx.parent)).then((r) => r.body);
+    const [ca, cb] = [await view(a.claimId), await view(b.claimId)];
+    expect([ca.paymentId, cb.paymentId]).toEqual([okA.body.paymentId, okB.body.paymentId]);
+    expect(ca.paymentId).not.toBe(cb.paymentId);
+
+    const dl = (paymentId: string) => pdfOf(`/api/v1/portal/students/${fx.studentId}/payments/${paymentId}/receipt.pdf`, fx.parent);
+    const ta = assertValidPdf((await dl(ca.paymentId)).body as Buffer);
+    expect(ta).toContain("NGN 40,000.00");
+    expect(ta).toContain("NGN 60,000.00"); // balance after the first payment
+    const tb = assertValidPdf((await dl(cb.paymentId)).body as Buffer);
+    expect(tb).toContain("NGN 60,000.00");
+    expect(tb).toContain("NGN 100,000.00"); // paid to date after the second
+    // a refunded payment's id is still returned (history) but its receipt is gone
+    await request(app.getHttpServer()).post("/api/v1/refunds").set(auth(fx.owner)).send({ paymentId: ca.paymentId, amount: 40_000_00, reason: "returned" });
+    const after = await view(a.claimId);
+    expect(after).toMatchObject({ status: "APPROVED", paymentId: ca.paymentId, receiptAvailable: false });
+    expect((await dl(ca.paymentId)).status).toBe(404);
+  });
+
+  it("public-link claim DTOs never carry paymentId or invoiceId, approved or not", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const pc = await publicClaim(fx, invoiceId, 50_000_00);
+    const check = async (expectStatus: string) => {
+      const claimRes = await request(app.getHttpServer()).get(PUB(pc.token, `/bank-transfer/claims/${pc.claimId}`));
+      const pageRes = await request(app.getHttpServer()).get(PUB(pc.token));
+      for (const dto of [claimRes.body, pageRes.body.claims[0]]) {
+        expect(dto.status).toBe(expectStatus);
+        expect(Object.keys(dto)).not.toContain("paymentId");
+        expect(Object.keys(dto)).not.toContain("invoiceId");
+      }
+      expect(jsonOf(pageRes.body)).not.toContain(paymentIdOf);
+    };
+    let paymentIdOf = "none";
+    await check("PENDING");
+    const ok = await approve(fx.owner, pc.claimId, approveBody(50_000_00));
+    paymentIdOf = ok.body.paymentId;
+    await check("APPROVED");
+    // the public receipt route still works by claim id, and the guardian view of the same claim DOES have the id
+    expect((await request(app.getHttpServer()).get(PUB(pc.token, `/claims/${pc.claimId}/receipt.pdf`))).status).toBe(200);
+    expect((await request(app.getHttpServer()).get(P(`/bank-transfer/claims/${pc.claimId}`)).set(auth(fx.parent))).body.paymentId).toBe(ok.body.paymentId);
+    const sub = await pubSubmit(pc.token, "", { amountKobo: 1_000 }, {}, `/bank-transfer/claims/${pc.claimId}/resubmit`);
+    expect(Object.keys(sub.body)).not.toContain("paymentId");
+  });
+
 });

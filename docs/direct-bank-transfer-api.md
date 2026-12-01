@@ -1,4 +1,4 @@
-# SchoolKit Direct Bank Transfer — API contract v1.1.0
+# SchoolKit Direct Bank Transfer — API contract v1.1.1
 
 Issue #577. Backend: Claude Code. Frontend: Codex. **This document and
 `packages/types/src/bank-transfer/index.ts` are the contract**; the types file
@@ -22,6 +22,7 @@ against the real backend, not fixtures.
 | 5 | Proofs are **scanned**: claim/staff DTOs gain `proofStatus`; `GET /finance/bank-transfers/:id/proof/download` streams the file safely; `POST …/proof/rescan`. §13 | New fields |
 | 6 | Staff DTO gains `viaPublicLink`, `paidToPreviousAccount`, `decision.paymentStatus`. | Additive |
 | 7 | e2e: `e2e/tests/assistant-activation.spec.ts` count of the generic "Pilot features" list is 3 (the platform switch `direct-bank-transfer` is a row there). Already on the branch since `5bc3300`. | Test pin |
+| 8 | `ParentBankTransferClaimDto.paymentId` (v1.1.1): set when APPROVED, else null, so whole-invoice claims can download receipts. Guardian DTO only; public DTO omits it. | Additive |
 
 ## 1. What it is (and is not)
 
@@ -149,8 +150,11 @@ multipart fields and `Idempotency-Key`. Creates a **new** claim
 A resubmission rides the original checkout and ignores its expiry (the parent already
 transferred) but is checked against the school's current availability.
 
-Receipts: the existing parent receipt/payment surfaces show an approved claim's
-payment as `method: "BANK_TRANSFER"`; no new receipt endpoint for parents.
+Receipts: an APPROVED claim carries `paymentId` (null for PENDING and REJECTED), so
+the guardian app downloads the receipt with the existing endpoint
+`GET /portal/students/:studentId/payments/:paymentId/receipt.pdf` (§12) — enabled when
+`receiptAvailable`. `paymentId` is on the **guardian** claim DTO only; public-link claims
+never carry it (they use `…/claims/:claimId/receipt.pdf`). No new endpoint.
 
 ### Superseded checkouts (v1.1)
 
