@@ -47,7 +47,8 @@ export class StudentFinanceSearchService {
         return Prisma.sql`AND (lower(first_name) LIKE ${p} OR lower(last_name) LIKE ${p}
           OR lower(coalesce(middle_name, '')) LIKE ${p} OR lower(admission_number) LIKE ${p})`;
       });
-      const where = Prisma.sql`school_id = ${schoolId} AND status = 'ACTIVE' ${Prisma.join(tokenSql, " ")}`;
+      const tokenFilter = tokenSql.length > 0 ? Prisma.join(tokenSql, " ") : Prisma.empty; // empty q lists everyone, bounded by the page
+      const where = Prisma.sql`school_id = ${schoolId} AND status = 'ACTIVE' ${tokenFilter}`;
       const [{ count }] = await db.$queryRaw<{ count: bigint }[]>`SELECT count(*) AS count FROM students WHERE ${where}`;
       const ids = await db.$queryRaw<{ id: string }[]>`
         SELECT id FROM students WHERE ${where}

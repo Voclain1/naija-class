@@ -329,7 +329,7 @@ export interface StaffBankTransferClaimDto {
     rejectReasonCode: BankTransferRejectReason | null;
     rejectNote: string | null;
     /** v1.2: how the credit was identified and what the officer confirmed. Null on a rejection. */
-    evidence: import("./v1-2.js").BankTransferDecisionEvidenceDto | null;
+    evidence?: import("./v1-2.js").BankTransferDecisionEvidenceDto | null;
   } | null;
 }
 

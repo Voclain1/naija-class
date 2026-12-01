@@ -514,14 +514,14 @@ Changing the bank account asks you to **confirm it is really you**, because a ch
 
 **Confirming a transfer.** Open the **bank transfers** list in Finance. Each waiting transfer shows who claims to have paid, how much, the date, and any proof they attached. Open your bank statement and find the credit, then:
 
-- **Confirm:** type the amount that **actually reached the account**, the **bank's own transaction number** from the statement, and when it was credited. The amount can differ from what the parent said; yours is the one recorded.
+- **Confirm:** type the amount that **actually reached the account** and when it was credited. If your statement shows the bank's own transaction number, type it; that is the strongest check. If it does not, tick that you checked the statement. If you have recorded another credit of the same amount around the same time, SchoolKit shows it and asks you to confirm this is a separate payment. The amount can differ from what the parent said; yours is the one recorded.
 - **Reject:** choose a reason (for example *not received* or *wrong amount*). The parent is told and can send it again with corrections unless you say they cannot.
 
 Good to know:
 
-- The same bank transaction number can only ever be confirmed once, on any invoice.
+- A specific bank transaction number can only ever be confirmed once, on any invoice. Without one, the checks are yours and the audit trail's: SchoolKit cannot prove a credit with no bank number is unique.
 - If more money arrived than the invoice needs (or the invoice changed since the parent paid), SchoolKit asks you to confirm before it records it. The extra is kept as **unapplied funds** on the invoice's reconciliation list so it is never lost; if you send it back, a refund closes the entry.
-- If the receipt or the notification fails, the payment still stands. Use the retry option on that transfer.
+- If the receipt cannot be made straight away (for example storage is down), the payment still stands and SchoolKit keeps trying for you. If it still fails, the payment shows a receipt problem and you can retry it. Parents see the receipt as soon as it exists.
 - Proof files are checked when they are uploaded, and are only ever downloaded, never opened inside SchoolKit. If a file cannot be checked it is held, and you can still decide from your bank statement.
 - Parents who can pay by transfer see it as one more way to pay; parents are **never** shown another family's details.
 

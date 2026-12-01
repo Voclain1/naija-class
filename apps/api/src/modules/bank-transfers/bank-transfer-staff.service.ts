@@ -43,8 +43,10 @@ const AUDIT_REJECT = "bank-transfer.claim.reject";
 const AUDIT_PROOF_VIEW = "bank-transfer.proof.view";
 const PROOF_URL_TTL_SECONDS = 5 * 60;
 const MAX_CREDIT_FUTURE_MS = 10 * 60_000;
-// "Near in time" for the evidence-based duplicate review.
+// "Near in time" for the evidence-based duplicate review: any same-amount credit within 24 h, or the same
+// payer paying the same amount within 72 h. Equal monthly instalments from one parent are NOT flagged.
 const DUPLICATE_WINDOW_MS = 24 * 3_600_000;
+const SAME_PAYER_WINDOW_MS = 72 * 3_600_000;
 
 interface ResolvedIdentifier {
   raw: string | null;
@@ -529,7 +531,13 @@ export class BankTransferStaffService {
         status: "APPROVED",
         verifiedKobo: amount,
         NOT: { id: claim.id },
-        OR: [{ bankCreditedAt: { gte: from, lte: to } }, { payerName: { equals: claim.payerName, mode: "insensitive" } }],
+        OR: [
+          { bankCreditedAt: { gte: from, lte: to } },
+          {
+            payerName: { equals: claim.payerName, mode: "insensitive" },
+            bankCreditedAt: { gte: new Date(creditedAt.getTime() - SAME_PAYER_WINDOW_MS), lte: new Date(creditedAt.getTime() + SAME_PAYER_WINDOW_MS) },
+          },
+        ],
       },
       select: { id: true, paymentId: true, bankCreditedAt: true, payerName: true },
       orderBy: { bankCreditedAt: "desc" },
