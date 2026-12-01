@@ -8,10 +8,12 @@ import { BANK_TRANSFER_LIMITS, formatKobo, submitBankTransferClaimSchema, type P
 import { apiFetch } from "../lib/api/client";
 import { uploadMultipart } from "../lib/api/native-upload";
 import { Body, Button, Caption, Card, Heading, Notice } from "./ui";
+import { useTheme } from "../theme/theme-provider";
 
 export function GuardianBankTransfer({ checkout, onDone }: {
   checkout: ParentBankTransferCheckoutDto; onDone: (claim: ParentBankTransferClaimDto) => void;
 }) {
+  const { colors } = useTheme();
   const [amount, setAmount] = useState("");
   const [payer, setPayer] = useState("");
   const [date, setDate] = useState(() => new Date(Date.now() + 3_600_000).toISOString().slice(0, 16).replace("T", " "));
@@ -27,7 +29,7 @@ export function GuardianBankTransfer({ checkout, onDone }: {
     return () => { if (uri) void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined); };
   }, [proof]);
   const destination = checkout.destination;
-  const style = { borderWidth: 1, borderColor: "#D9E0DC", borderRadius: 10, padding: 12, color: "#13262E", backgroundColor: "white" } as const;
+  const style = { borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 12, color: colors.foreground, backgroundColor: colors.card } as const;
 
   async function attach() {
     try {
@@ -88,7 +90,7 @@ export function GuardianBankTransfer({ checkout, onDone }: {
   if (!destination || checkout.superseded) return <Notice tone="danger">Bank details changed. Start a new checkout or contact your school if you already sent money.</Notice>;
   return <Card style={{ gap: 16, borderRadius: 18 }}>
     <Caption>SchoolKit · Secure checkout</Caption>
-    <View style={{ backgroundColor: "#F3F6F4", borderRadius: 12, padding: 16, gap: 6 }}>
+    <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 16, gap: 6 }}>
       <Caption>Amount payable</Caption><Heading>{formatKobo(checkout.currentPayableKobo)}</Heading>
     </View>
     <Heading>Bank details</Heading>
@@ -98,14 +100,14 @@ export function GuardianBankTransfer({ checkout, onDone }: {
       onPress={() => void Clipboard.setStringAsync(destination.accountNumber).then(() => setCopied(true)).catch(() => setError("Could not copy the account number."))} />
     <View style={{ gap: 4 }}><Caption>Transfer reference</Caption><Body>{checkout.referenceCode}</Body><Button title="Copy reference" variant="secondary" onPress={() => void Clipboard.setStringAsync(checkout.referenceCode).catch(() => setError("Could not copy the reference."))} /></View>
     <Caption>After sending the transfer, report it below. Your school checks the credit before recording payment.</Caption>
-    <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: "#D9E0DC", paddingTop: 16 }}>
+    <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16 }}>
       <Heading>Confirm your transfer</Heading>
       <Caption>Enter the details of the payment you sent.</Caption>
-      <TextInput style={style} accessibilityLabel="Amount transferred" placeholder="Amount transferred (₦)" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
-      <TextInput style={style} accessibilityLabel="Payer account name" placeholder="Payer account name" maxLength={120} value={payer} onChangeText={setPayer} />
+      <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Amount transferred" placeholder="Amount transferred (₦)" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
+      <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Payer account name" placeholder="Payer account name" maxLength={120} value={payer} onChangeText={setPayer} />
       <Caption>Transfer date and time in WAT (YYYY-MM-DD HH:mm)</Caption>
-      <TextInput style={style} accessibilityLabel="Transfer date and time in WAT" value={date} onChangeText={setDate} />
-      <TextInput style={style} accessibilityLabel="Bank transaction reference" placeholder="Bank transaction reference (optional)" maxLength={64} value={reference} onChangeText={setReference} />
+      <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Transfer date and time in WAT" value={date} onChangeText={setDate} />
+      <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Bank transaction reference" placeholder="Bank transaction reference (optional)" maxLength={64} value={reference} onChangeText={setReference} />
       <Button title={proof ? `Replace proof · ${proof.name}` : "Attach proof (optional)"} variant="secondary" disabled={busy} onPress={() => void attach()} />
       {proof && <Button title="Remove proof" variant="secondary" disabled={busy} onPress={() => setProof(undefined)} />}
       {error && <Notice tone="danger">{error}</Notice>}

@@ -13,6 +13,7 @@ import { describeOutcome, type CheckoutOutcome } from "../../../src/lib/payments
 import { ApiError, ApiNetworkError } from "../../../src/lib/api/client";
 import { useSession } from "../../../src/lib/auth/session";
 import { spacing } from "../../../src/theme/tokens";
+import { useTheme } from "../../../src/theme/theme-provider";
 import {
   Body,
   Button,
@@ -48,6 +49,7 @@ import {
 //
 export default function StudentDetailScreen() {
   const router = useRouter();
+  const { colors } = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { status } = useSession();
   const queryClient = useQueryClient();
@@ -279,7 +281,7 @@ export default function StudentDetailScreen() {
                   {formatKobo(invoice.totalPaid)} paid
                   {payable ? ` · ${formatKobo(owed)} outstanding` : " · settled"}
                 </Body>
-                {(hasPending || transferNotice === invoice.id) && <Notice tone="info">Bank transfer awaiting school confirmation.</Notice>}
+                {(hasPending || transferNotice === invoice.id) && <Card style={{ backgroundColor: colors.tileGold, gap: 6, borderRadius: 14 }}><Heading>Awaiting school confirmation</Heading><Body>Bank transfer submitted. The school will verify the credit before updating your invoice.</Body><Caption>Do not send the same transfer again.</Caption></Card>}
                 {payable && (invoice.installments ?? []).filter((item) => item.outstanding > 0).map((item) => <Button key={item.id}
                   title={`Pay instalment · ${formatKobo(item.outstanding)}`} variant="secondary"
                   disabled={!canStart || pay.isPending || transferCheckout.isPending || Boolean(selection)}
@@ -309,7 +311,7 @@ export default function StudentDetailScreen() {
                     });
                   }} /> : <Card style={{ borderRadius: 18, gap: 16 }}>
                     <Caption>SchoolKit · Secure checkout</Caption>
-                    <View style={{ backgroundColor: "#F3F6F4", borderRadius: 12, padding: 16, gap: 6 }}><Caption>Payment summary</Caption><Heading>{formatKobo(selection.amount)}</Heading><Body muted>{invoice.term.name}</Body></View>
+                    <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 16, gap: 6 }}><Caption>Payment summary</Caption><Heading>{formatKobo(selection.amount)}</Heading><Body muted>{invoice.term.name}</Body></View>
                     <Heading>Choose how to pay</Heading>
                     {option?.methods.paystack.available && <Button title="Pay with Paystack" onPress={() => {
                       pay.mutate({ invoiceId: invoice.id, installmentId: selection.installmentId ?? undefined });

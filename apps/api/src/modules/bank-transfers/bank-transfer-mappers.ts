@@ -27,6 +27,7 @@ export interface ClaimRow {
   verifiedKobo: number | null;
   appliedKobo: number | null;
   bankTxnId: string | null;
+  bankTxnNorm: string | null;
   bankCreditedAt: Date | null;
   paymentId: string | null;
   rejectReason: string | null;
