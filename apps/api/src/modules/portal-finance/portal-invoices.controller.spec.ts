@@ -262,6 +262,11 @@ describe("PortalInvoicesController (Phase 4 / Slice 4)", () => {
         "totalDiscount",
         "totalDue",
         "totalPaid",
+        // v1.2 (docs/direct-bank-transfer-api.md §15): the guardian's own payments' receipt
+        // metadata and the count of their bank-transfer claims awaiting the school. Ids of
+        // the family's own payments only; still no schoolId, issuedBy or any staff field.
+        "receipts",
+        "pendingBankTransferClaims",
         "dueDate",
         "issuedAt",
         "createdAt",
