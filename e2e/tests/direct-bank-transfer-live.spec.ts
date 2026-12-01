@@ -82,7 +82,8 @@ test("guardian and public payers submit, receive verified allocations and downlo
     const parent = await parentContext.newPage();
     await signInGuardian(parent, guardian);
     await parent.goto(PORTAL_BASE_URL + "/students/" + guardian.studentId);
-    await parent.getByRole("button", { name: /Direct bank transfer · Instalment 1/ }).click();
+    await parent.getByRole("button", { name: "Pay ₦15,000.00" }).first().click({ timeout: 15000 });
+    await parent.getByRole("region", { name: "Payment methods" }).getByRole("button", { name: "Direct bank transfer" }).click({ timeout: 15000 });
     const checkout = parent.getByRole("region", { name: "Direct bank transfer checkout" });
     await expect(checkout.getByText("0001234567")).toBeVisible();
     const yesterday = new Date(Date.now() - 86_400_000);
@@ -195,7 +196,7 @@ test("guardian and public payers submit, receive verified allocations and downlo
 });
 
 test("approved whole-invoice guardian claim downloads a PDF only for the linked guardian", async ({ browser }) => {
-  const { admin, suffix, guardian, invoice } = await setupTransferInvoice(browser);
+  const { admin, guardian, invoice } = await setupTransferInvoice(browser);
   const parentContext = await browser.newContext();
   const otherContext = await browser.newContext();
   try {
@@ -214,12 +215,24 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
       await expect(parent.getByRole("heading", { name: "Awaiting school confirmation" })).toBeVisible();
       await expect(parent.getByRole("button", { name: "Download receipt PDF" })).toHaveCount(0);
     }
-    await parent.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
+    await parent.getByRole("button", { name: /Pay full balance/ }).click({ timeout: 15000 });
+    await parent.getByRole("region", { name: "Payment methods" }).getByRole("button", { name: "Direct bank transfer" }).click({ timeout: 15000 });
     await fillClaim();
     const pending = await withTenant(admin.schoolId, (db) => db.bankTransferClaim.findFirstOrThrow({
       where: { invoiceId: invoice.id },
     }));
     expect(pending.paymentId).toBeNull();
+    await expect(parent.getByText(/A bank transfer is awaiting school confirmation/)).toBeVisible();
+    await admin.page.goto("/staff/finance/invoices/" + invoice.id);
+    await expect(admin.page.getByRole("link", { name: /bank transfer awaiting verification/ })).toBeVisible();
+    await admin.page.goto("/staff/dashboard");
+    await expect(admin.page.getByRole("link", { name: /bank transfer awaiting verification/ })).toBeVisible();
+    await admin.page.goto("/staff/finance/dashboard");
+    await expect(admin.page.getByRole("link", { name: /bank transfer awaiting verification/ }).first()).toBeVisible();
+    const search = admin.page.getByRole("region", { name: "Student invoice search" });
+    await search.getByLabel("Student name or admission number").fill("Chidinma");
+    await expect(search.getByRole("heading", { name: "Chidinma Adeleke" })).toBeVisible();
+    await expect(search.getByRole("link", { name: /First Term/ })).toHaveAttribute("href", new RegExp(invoice.id));
     expect((await parent.request.get(receiptUrl(pending.id))).status()).toBe(404);
 
     await admin.page.goto("/staff/finance/bank-transfers");
@@ -238,8 +251,9 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
     await admin.page.goto("/staff/finance/bank-transfers");
     await admin.page.getByRole("button", { name: /Chidinma Adeleke/ }).click();
     await admin.page.getByLabel("Actual credited amount (₦)").fill("30000");
-    await admin.page.getByLabel("Bank transaction ID").fill("FICTIONAL-WHOLE-" + suffix);
     await admin.page.getByLabel(/Bank credit date and time/).fill(creditTime);
+    await admin.page.getByRole("button", { name: "Review statement matches" }).click();
+    await expect(admin.page.getByText("No matching confirmed credits were found.")).toBeVisible();
     await expect(admin.page.getByLabel(/independently verified/)).not.toBeChecked();
     await admin.page.getByLabel(/independently verified/).check();
     await admin.page.getByRole("button", { name: "Confirm and record payment" }).click();
@@ -258,6 +272,11 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
     const url = receiptUrl(payment.id);
     expect((await otherContext.request.get(url)).status()).toBe(401);
     const otherGuardian = await createPortalGuardian(admin.api, { suffix: uniqueSuffix(), schoolId: admin.schoolId });
+    await admin.page.goto("/staff/finance/dashboard");
+    const balances = admin.page.getByRole("region", { name: "Student invoice search" });
+    await balances.getByLabel("Student name or admission number").fill("Chidinma");
+    await expect(balances.getByText("No open invoice").first()).toBeVisible();
+    await expect(balances.getByRole("link", { name: /First Term/ })).toHaveAttribute("href", new RegExp(invoice.id));
     const stranger = await otherContext.newPage();
     await signInGuardian(stranger, otherGuardian);
     expect((await stranger.request.get(url)).status()).toBe(404);

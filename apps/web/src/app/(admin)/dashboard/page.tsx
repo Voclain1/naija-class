@@ -14,6 +14,7 @@ import { SchoolProfileCard } from "@/components/admin/school-profile-card";
 import { CollectionByLevel } from "@/components/finance/collection-by-level";
 import { BrandLoadingInline } from "@/components/brand-loading-screen";
 import { Badge } from "@/components/ui/badge";
+import { PendingTransfers } from "@/components/finance/pending-transfers";
 import { AlertList } from "@/components/shared/alert-list";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { LogoReminder } from "@/components/dashboard/logo-reminder";
@@ -168,7 +169,7 @@ export default function DashboardPage() {
       ? null
       : dashboard.enrolled.count - dashboard.enrolled.previousTermCount;
 
-  const actionItemCount = dashboard.needsYouToday.reduce((total, a) => total + a.count, 0);
+  const actionItemCount = dashboard.needsYouToday.reduce((total, a) => total + a.count, dashboard.bankTransfers?.pendingCount ?? 0);
 
   return (
     <div className="flex flex-col gap-8">
@@ -332,14 +333,15 @@ export default function DashboardPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <AlertList
+            <PendingTransfers count={dashboard.bankTransfers?.pendingCount} />
+            {(!dashboard.bankTransfers?.pendingCount || dashboard.needsYouToday.some((item) => item.count > 0)) && <AlertList
               items={dashboard.needsYouToday.map((alert) => ({
                 key: alert.type,
                 label: ALERT_LABELS[alert.type],
                 count: alert.count,
                 href: alert.href,
               }))}
-            />
+            />}
           </CardContent>
         </Card>
       </div>

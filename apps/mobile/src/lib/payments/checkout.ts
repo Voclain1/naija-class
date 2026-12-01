@@ -26,8 +26,9 @@ import { pollPaymentOutcome, type CheckoutOutcome } from "./poll";
 export async function runCheckout(
   studentId: string,
   invoiceId: string,
+  installmentId?: string,
 ): Promise<CheckoutOutcome> {
-  const init = await initiatePayment(studentId, invoiceId);
+  const init = await initiatePayment(studentId, invoiceId, installmentId);
 
   // Resolves when the browser reaches APP_PAYMENT_RETURN_URL ("success" in
   // expo's terms, which only means the redirect happened) or when the parent

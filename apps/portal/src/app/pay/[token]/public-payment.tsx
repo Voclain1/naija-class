@@ -9,6 +9,7 @@ import {
 import { TransferCheckout, TransferStatusCard, type TransferDraft } from "@school-kit/ui";
 import { BrandHeading } from "@/components/brand-mark";
 import { claimStatus } from "@/components/finance/direct-bank-transfer";
+import { PaymentMethods, PaymentMethodCard } from "@/components/finance/payment-methods";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
 
 const base = "/api/public-pay";
@@ -198,12 +199,15 @@ export function PublicPayment({ token }: { token: string }) {
         {page.invoiceState === "PAID" && <p>This invoice is fully paid.</p>}
         {page.invoiceState === "CLOSED" && <p>This invoice is closed.</p>}
         {page.invoiceState === "PAYABLE" && <>
-          {page.targets.map((target) => <div key={target.installmentId ?? "whole"} className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-            <p>{target.label} · <strong>{formatKobo(target.payableKobo)}</strong></p>
-            {page.methods.bankTransfer.available && target.payableKobo > 0 && <button type="button" className={button}
-              disabled={busy} onClick={() => void start(target.installmentId)}>Direct bank transfer · {target.label}</button>}
-          </div>)}
-          {paystack && <a className="font-semibold text-primary underline" href={paystack} rel="noreferrer">Pay with Paystack</a>}
+          <PaymentMethods school={page.schoolName}
+            amount={formatKobo((page.targets.find((target) => target.installmentId === null) ?? page.targets[0])?.payableKobo ?? 0)}
+            reference={page.termLabel ?? undefined}>
+            {paystack && <PaymentMethodCard method="paystack" href={paystack} />}
+            {page.targets.map((target) => page.methods.bankTransfer.available && target.payableKobo > 0
+              && <PaymentMethodCard key={target.installmentId ?? "whole"} method="transfer" disabled={busy}
+                label={`Direct bank transfer · ${target.label}`}
+                onClick={() => void start(target.installmentId)} />)}
+          </PaymentMethods>
           {!paystack && !page.methods.bankTransfer.available && <p>No payment method is available. Contact the school for help.</p>}
         </>}
         {page.methods.bankTransfer.available && page.supersededCheckout && <button type="button" className={button}

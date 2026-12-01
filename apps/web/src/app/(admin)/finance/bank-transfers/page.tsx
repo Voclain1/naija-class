@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   BANK_TRANSFER_LIMITS,
-  approveBankTransferClaimSchema,
+  approveBankTransferClaimV12Schema,
   bankTransferRejectReasonValues,
   formatKobo,
   rejectBankTransferClaimSchema,
   type BankTransferClaimStatus,
+  type BankTransferDuplicateRecordDto,
   type PaginatedStaffBankTransferClaimsDto,
   type StaffBankTransferClaimDto,
 } from "@school-kit/types";
@@ -20,7 +21,7 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { hasPermission } from "@/lib/auth/has-permission";
 import {
   approveTransferClaim, getTransferClaim, downloadTransferProof, listTransferClaims, rescanTransferProof,
-  rejectTransferClaim, retryTransferReceipt,
+  rejectTransferClaim, retryTransferReceipt, reviewTransferDuplicates,
 } from "@/lib/finance/bank-transfers-api";
 import { getPaymentReceiptUrl } from "@/lib/finance/payments-api";
 
@@ -57,6 +58,10 @@ function Review({ claim, canWrite, reload, onChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [proofNotice, setProofNotice] = useState("");
+  const [duplicates, setDuplicates] = useState<BankTransferDuplicateRecordDto[]>([]);
+  const [hardConflict, setHardConflict] = useState<BankTransferDuplicateRecordDto>();
+  const [reviewed, setReviewed] = useState(false);
+  const [useParentReference, setUseParentReference] = useState(false);
   const [receipt, setReceipt] = useState<string>();
   const [allocation, setAllocation] = useState<AllocationPreview>();
   const [destinationChanged, setDestinationChanged] = useState(claim.destinationChanged);
@@ -72,7 +77,17 @@ function Review({ claim, canWrite, reload, onChange }: {
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED") setAllocation(allocationPreview(cause.details));
       if (cause instanceof ApiError && cause.code === "BANK_TRANSFER_DESTINATION_CHANGED") setDestinationChanged(true);
-      if (cause instanceof ApiError && cause.code === "BANK_TRANSFER_CLAIM_NOT_PENDING") reload();
+      if (cause instanceof ApiError) {
+        if (cause.code === "BANK_TRANSFER_CLAIM_NOT_PENDING" || cause.code === "BANK_TRANSFER_APPROVAL_CONFLICT") reload();
+        if (cause.code === "BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED") {
+          const details = cause.details as { candidates?: BankTransferDuplicateRecordDto[] } | undefined;
+          setDuplicates(details?.candidates ?? []);
+        }
+        if (cause.code === "DUPLICATE_BANK_TRANSACTION") {
+          const details = cause.details as { existing?: BankTransferDuplicateRecordDto } | undefined;
+          setHardConflict(details?.existing);
+        }
+      }
       setError(message(cause));
     } finally {
       busyRef.current = false;
@@ -95,19 +110,37 @@ function Review({ claim, canWrite, reload, onChange }: {
     }
     const amount = transferAmountKobo(String(data.get("amount") ?? ""));
     const creditedAt = new Date(String(data.get("date") ?? ""));
-    if (!amount || Number.isNaN(creditedAt.getTime()) || data.get("independent") !== "on") {
+    const preview = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "preview";
+    if (!amount || Number.isNaN(creditedAt.getTime()) || (!preview && data.get("independent") !== "on")) {
       return setError("Enter the credited amount and date, and confirm you checked the bank statement.");
     }
-    const body = approveBankTransferClaimSchema.safeParse({
+    const body = approveBankTransferClaimV12Schema.safeParse({
       verifiedAmountKobo: Number(amount),
-      bankTransactionId: data.get("reference"),
+      bankTransactionId: useParentReference ? undefined : String(data.get("reference") ?? "").trim() || undefined,
+      useParentReference,
+      statementVerified: data.get("independent") === "on",
+      confirmNoDuplicate: data.get("distinct-credit") === "on",
       bankCreditedAt: creditedAt.toISOString(),
       confirmUnapplied: data.get("unapplied") === "on",
       acknowledgeDestinationChange: data.get("destination") === "on",
       note,
     });
     if (!body.success) return setError("Check the credited amount, bank transaction ID and note.");
-    void perform(async () => onChange((await approveTransferClaim(claim.id, body.data)).claim));
+    if (preview) {
+      const { verifiedAmountKobo, bankCreditedAt, bankTransactionId, useParentReference } = body.data;
+      void perform(async () => {
+        const result = await reviewTransferDuplicates(claim.id, { verifiedAmountKobo, bankCreditedAt, bankTransactionId, useParentReference });
+        setReviewed(true);
+        setDuplicates(result.candidates);
+        setHardConflict(result.hardConflict ?? undefined);
+      });
+    } else {
+      void perform(async () => {
+        const result = await approveTransferClaim(claim.id, body.data);
+        onChange(result.claim);
+        if (result.receiptIssued) setReceipt(httpsLink((await getPaymentReceiptUrl(result.paymentId)).url));
+      });
+    }
   }
 
   const decision = claim.decision;
@@ -160,12 +193,20 @@ function Review({ claim, canWrite, reload, onChange }: {
           const result = await getPaymentReceiptUrl(decision.paymentId!);
           setReceipt(httpsLink(result.url));
         })}>Request receipt link</Button>
+        {receipt && <button type="button" className="p-2 font-semibold text-primary underline" onClick={() => void perform(async () => {
+          await navigator.clipboard.writeText(httpsLink((await getPaymentReceiptUrl(decision.paymentId!)).url) ?? receipt);
+        })}>Copy receipt link</button>}
         {receipt && <a className="p-2 font-semibold text-primary underline" href={receipt} target="_blank" rel="noopener noreferrer">Open receipt</a>}
       </div>}
-      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && decision.paymentId && !decision.receiptIssued && canWrite &&
+      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && !decision.receiptIssued && (decision.appliedKobo ?? 0) > 0 && <p>Payment recorded. Receipt is being prepared.</p>}
+      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && decision.paymentId && (decision.appliedKobo ?? 0) > 0 && !decision.receiptIssued && canWrite &&
         <Button type="button" variant="outline" className="justify-self-start" disabled={busy} onClick={() => void perform(async () => {
           await retryTransferReceipt(claim.id);
-          onChange(await getTransferClaim(claim.id));
+          const refreshed = await getTransferClaim(claim.id);
+          onChange(refreshed);
+          if (refreshed.decision?.receiptIssued && refreshed.decision.paymentId) {
+            setReceipt(httpsLink((await getPaymentReceiptUrl(refreshed.decision.paymentId)).url));
+          }
         })}>Retry receipt only</Button>}
     </section>}
     {claim.status === "PENDING" && canWrite && <section className="grid gap-3 border-t pt-4">
@@ -175,15 +216,33 @@ function Review({ claim, canWrite, reload, onChange }: {
       </div>
       <form key={mode} className="grid gap-3" onSubmit={decide} aria-busy={busy} onChange={(event) => {
         const target = event.target;
-        if (target instanceof HTMLInputElement && ["amount", "reference", "date"].includes(target.name)) setAllocation(undefined);
+        if (target instanceof HTMLInputElement && ["amount", "reference", "date", "parent-reference"].includes(target.name)) {
+          setAllocation(undefined); setDuplicates([]); setHardConflict(undefined); setReviewed(false);
+        }
       }}>
         {mode === "confirm" ? <>
           <p className="text-sm text-muted-foreground">Check the school’s bank statement before confirming. A screenshot is supporting evidence only.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <TransferField title="Actual credited amount (₦)"><Input name="amount" inputMode="decimal" required /></TransferField>
-            <TransferField title="Bank transaction ID"><Input name="reference" minLength={4} maxLength={64} required /></TransferField>
+            <TransferField title="Bank transaction ID (optional)"><Input name="reference" minLength={3} maxLength={64} disabled={useParentReference} /></TransferField>
             <TransferField title="Bank credit date and time (your local time)"><Input name="date" type="datetime-local" required /></TransferField>
           </div>
+          {claim.bankReference && <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="parent-reference" checked={useParentReference} onChange={(event) => setUseParentReference(event.target.checked)} />
+            Use the parent’s reference ({claim.bankReference}) after finding it on the statement.
+          </label>}
+          <p className="text-sm text-muted-foreground">Without a specific bank reference, verify the credit and review any matching payments before approving.</p>
+          <Button type="submit" value="preview" formNoValidate variant="outline" disabled={busy}>Review statement matches</Button>
+          {reviewed && !hardConflict && !duplicates.length && <p role="status" className="text-sm">No matching confirmed credits were found.</p>}
+          {hardConflict && <p role="alert" className="text-sm">This reference was already posted for {hardConflict.studentName}. <Link className="underline" href={`/finance/invoices/${hardConflict.invoiceId}`}>Open existing invoice</Link></p>}
+          {duplicates.length > 0 && <fieldset className="grid gap-2 rounded-lg border bg-accent p-3 text-sm">
+            <legend>Possible matching credits</legend>
+            <ul>{duplicates.map((row) => <li key={row.claimId ?? row.paymentId ?? row.invoiceId}>
+              <Link className="underline" href={`/finance/invoices/${row.invoiceId}`}>{row.studentName} · {formatKobo(row.amountKobo)}</Link>
+              {row.creditedAt && ` · ${dateTime(row.creditedAt)}`}{row.receiptNumber && ` · ${row.receiptNumber}`}
+            </li>)}</ul>
+            <label><input type="checkbox" name="distinct-credit" required /> I reviewed these entries and verified this is a separate credit.</label>
+          </fieldset>}
           <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" name="independent" required /> I independently verified this credit in the bank statement.</label>
           {destinationChanged && <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" name="destination" required /> I verified which account received the transfer.</label>}
           {allocation && <div className="grid gap-2 rounded-md border bg-accent p-3 text-sm">
@@ -200,7 +259,7 @@ function Review({ claim, canWrite, reload, onChange }: {
         <TransferField title={mode === "reject" ? "Note for the parent (optional)" : "Verification note (optional)"}>
           <Input name="note" maxLength={BANK_TRANSFER_LIMITS.noteMax} />
         </TransferField>
-        <Button className="justify-self-start" type="submit" disabled={busy}>
+        <Button className="justify-self-start" type="submit" disabled={busy || (mode === "confirm" && Boolean(hardConflict))}>
           {busy ? "Saving decision…" : mode === "confirm" ? "Confirm and record payment" : "Reject transfer submission"}
         </Button>
       </form>
@@ -296,7 +355,7 @@ export default function BankTransfersPage() {
           <Button variant="outline" disabled={page * data.limit >= data.total} onClick={() => setPage(page + 1)}>Next</Button>
         </div>}
       </section>
-      {detail && detail.id === selected ? <Review key={detail.id + detail.status} claim={detail} canWrite={mayWrite} reload={reload}
+      {detail && detail.id === selected ? <Review key={detail.id} claim={detail} canWrite={mayWrite} reload={reload}
         onChange={(claim) => { setDetail(claim); reload(); }} />
         : detailError ? <p role="alert" className="text-sm text-destructive">{detailError} <button type="button" className="underline" onClick={reload}>Retry</button></p>
         : selected && <p role="status">Loading transfer details…</p>}

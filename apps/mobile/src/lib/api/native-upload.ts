@@ -29,6 +29,7 @@ export interface MultipartUpload {
   mimeType: string;
   /** Plain form fields sent alongside the file. */
   parameters: Record<string, string>;
+  headers?: Record<string, string>;
 }
 
 export async function uploadMultipart<T>(path: string, upload: MultipartUpload): Promise<T> {
@@ -40,7 +41,7 @@ export async function uploadMultipart<T>(path: string, upload: MultipartUpload):
       fieldName: upload.fieldName,
       mimeType: upload.mimeType,
       parameters: upload.parameters,
-      headers: { Accept: "application/json", ...bearerHeader() },
+      headers: { Accept: "application/json", ...bearerHeader(), ...upload.headers },
     });
   } catch (cause) {
     // The native layer threw: the file could not be read, or the request

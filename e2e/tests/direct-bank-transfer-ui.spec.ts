@@ -29,7 +29,7 @@ const pending: ParentBankTransferClaimDto = {
   rejectReasonCode: null, rejectNote: null, canResubmit: false, resubmissionOf: null, decidedAt: null,
 };
 
-async function guardian(page: Page, options: { available?: boolean; changed?: boolean; claims?: ParentBankTransferClaimDto[]; failFirstClaim?: boolean } = {}) {
+async function guardian(page: Page, options: { available?: boolean; changed?: boolean; claims?: ParentBankTransferClaimDto[]; failFirstClaim?: boolean; unified?: boolean } = {}) {
   await page.context().addCookies([{ name: "sk_portal_session", value: "fixture-only", url: portal }]);
   const requests: { path: string; body: string; key?: string }[] = [];
   await page.route("**/api/portal/**", async (route) => {
@@ -41,6 +41,12 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
     } });
     if (pathname === "/api/portal/school") return route.fulfill({ json: { name: school, logoUrl: null, phone: null } });
     if (pathname === "/api/portal/me/consent") return route.fulfill({ json: { current: true } });
+    if (options.unified && pathname === `/api/portal/students/${student}/payment-options`) return route.fulfill({ json: {
+      studentId: student,
+      invoices: [{ invoiceId: invoice, termName: "First term", isCurrentTerm: false, status: "ISSUED", balanceKobo: 4500000,
+        targets: [{ installmentId: null, label: "Whole invoice", payableKobo: 4500000 }, { installmentId: instalment, label: "Instalment 1", payableKobo: 2250000 }],
+        methods: { paystack: { available: true }, bankTransfer: { available: true } } }],
+    } });
     if (pathname === path) return route.fulfill({ json: { data: [{
       id: invoice, studentId: student, term: { name: "First term" }, totalAmount: 4500000,
       totalDue: 4500000, totalDiscount: 0, totalPaid: 0, status: "ISSUED", items: [], dueDate: null,
@@ -380,3 +386,25 @@ test("existing bank details form sends reauthentication for destination edits", 
   expect(saved).toMatchObject({ bankAccountNumber: "0009876543", currentPassword: "fictional-password" });
   await expect(page.getByLabel("Current password to change the bank account")).toHaveCount(0);
 });
+
+
+for (const width of [390, 1280]) {
+  test(`unified checkout offers both eligible methods on an older invoice at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 950 });
+    const requests = await guardian(page, { unified: true });
+    await page.getByRole("button", { name: /Pay full balance/ }).click();
+    const methods = page.getByRole("region", { name: "Payment methods" });
+    await expect(methods.getByRole("heading", { name: "Choose how to pay" })).toBeVisible();
+    await expect(methods.getByText("₦45,000.00")).toBeVisible();
+    await expect(methods.getByRole("button", { name: "Pay with Paystack" })).toBeVisible();
+    await expect(methods.getByRole("button", { name: "Direct bank transfer" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach(`checkout-${width}`, { body: await methods.screenshot(), contentType: "image/png" });
+    await page.getByRole("button", { name: "Back to invoice" }).click();
+    await page.getByRole("button", { name: "Pay ₦22,500.00" }).click();
+    await expect(methods.getByText("₦22,500.00")).toBeVisible();
+    await methods.getByRole("button", { name: "Pay with Paystack" }).click();
+    await expect(page).toHaveURL(/fixturePaystack=1/);
+    expect(JSON.parse(requests.at(-1)?.body ?? "{}").installmentId).toBe(instalment);
+  });
+}

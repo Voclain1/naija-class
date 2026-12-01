@@ -3,10 +3,10 @@ import { Linking, ScrollView, StyleSheet, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatKobo, ONLINE_PAYMENT_NOTE, type PortalInvoiceDto } from "@school-kit/types";
+import { formatKobo, ONLINE_PAYMENT_NOTE, type ParentBankTransferCheckoutDto, type PortalInvoiceDto, type PortalPaymentOptionDto } from "@school-kit/types";
 
 import { classLabel } from "../../../src/lib/family/class-label";
-import { getBankDetails, getBankTransferAvailability, getStudent, listInvoices } from "../../../src/lib/api/portal";
+import { getBankDetails, getPaymentOptions, getStudent, listInvoices, startGuardianBankTransfer } from "../../../src/lib/api/portal";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { runCheckout } from "../../../src/lib/payments/checkout";
 import { describeOutcome, type CheckoutOutcome } from "../../../src/lib/payments/poll";
@@ -31,6 +31,8 @@ import { HealthRecord } from "../../../src/components/health-record";
 import { HostelCard } from "../../../src/components/hostel-card";
 import { LibraryCard } from "../../../src/components/library-card";
 import { TransportCard } from "../../../src/components/transport-card";
+import { GuardianBankTransfer } from "../../../src/components/guardian-bank-transfer";
+import { GuardianReceipt } from "../../../src/components/guardian-receipt";
 import { StudentPortalAccess } from "../../../src/components/student-portal-access";
 import {
   canPay,
@@ -44,30 +46,6 @@ import {
 // portal showed and the app did not: what each fee is FOR, and the school's
 // bank account for a transfer. Paying itself was already here.
 //
-// Receipts are deliberately NOT here: a receipt is issued by the school
-// (C1), and a parent asks the office for theirs.
-
-function GuardianTransferLink({ studentId, invoiceId }: { studentId: string; invoiceId: string }) {
-  const [error, setError] = useState(false);
-  const availability = useQuery({
-    queryKey: ["guardian", "bank-transfer-availability", studentId, invoiceId],
-    queryFn: () => getBankTransferAvailability(studentId, invoiceId),
-    networkMode: "always",
-    retry: false,
-    gcTime: 0,
-  });
-  if (!availability.data?.available && !availability.data?.claims.length) return null;
-  return <>
-    <Button title="Bank transfer in Parent Portal" variant="secondary" onPress={() => {
-      setError(false);
-      const url = `https://portal.schoolkit.ng/students/${encodeURIComponent(studentId)}#bank-transfer-${encodeURIComponent(invoiceId)}`;
-      void Linking.openURL(url).catch(() => setError(true));
-    }} />
-    <Caption>Sign in to the Parent Portal to report a transfer or check its status.</Caption>
-    {error && <Notice tone="danger">Could not open the Parent Portal. Try again.</Notice>}
-  </>;
-}
-
 export default function StudentDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -77,7 +55,10 @@ export default function StudentDetailScreen() {
   const [outcome, setOutcome] = useState<
     { outcome: CheckoutOutcome; invoice: PortalInvoiceDto } | null
   >(null);
+  const [transferNotice, setTransferNotice] = useState<string>();
   const [payError, setPayError] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ invoice: PortalInvoiceDto; installmentId: string | null; amount: number }>();
+  const [checkout, setCheckout] = useState<ParentBankTransferCheckoutDto>();
   const [copied, setCopied] = useState(false);
 
   const studentId = typeof id === "string" ? id : "";
@@ -102,13 +83,25 @@ export default function StudentDetailScreen() {
     retry: false,
   });
 
+  const options = useQuery({
+    queryKey: ["guardian", "payment-options", studentId], queryFn: () => getPaymentOptions(studentId),
+    enabled: studentId.length > 0, retry: false, gcTime: 0,
+  });
+  const legacy = options.error instanceof ApiError && options.error.status === 404;
+  const transferCheckout = useMutation({
+    mutationFn: (target: NonNullable<typeof selection>) =>
+      startGuardianBankTransfer(studentId, target.invoice.id, target.installmentId ?? undefined),
+    onSuccess: setCheckout,
+    onError: (error) => setPayError(error instanceof Error ? error.message : "Could not start the transfer checkout."),
+  });
+
   const pay = useMutation({
-    mutationFn: (invoiceId: string) => runCheckout(studentId, invoiceId),
+    mutationFn: ({ invoiceId, installmentId }: { invoiceId: string; installmentId?: string }) => runCheckout(studentId, invoiceId, installmentId),
     onMutate: () => {
       setOutcome(null);
       setPayError(null);
     },
-    onSuccess: (result, invoiceId) => {
+    onSuccess: (result, { invoiceId }) => {
       const invoice = invoicesQuery.data?.data.find((item) => item.id === invoiceId);
       if (invoice) setOutcome({ outcome: result, invoice });
       // Re-read the invoice from the server rather than adjusting anything
@@ -133,6 +126,18 @@ export default function StudentDetailScreen() {
       );
     },
   });
+
+  function choosePayment(invoice: PortalInvoiceDto, option: PortalPaymentOptionDto | undefined, installmentId: string | null, amount: number) {
+    if (legacy || (option?.methods.paystack.available && !option.methods.bankTransfer.available)) {
+      pay.mutate({ invoiceId: invoice.id, installmentId: installmentId ?? undefined });
+      return;
+    }
+    const target = option?.targets.find((item) => item.installmentId === installmentId);
+    if (!target?.payableKobo) return;
+    setPayError(null);
+    setCheckout(undefined);
+    setSelection({ invoice, installmentId, amount: target.payableKobo ?? amount });
+  }
 
   if (status !== "authenticated") return <Redirect href="/login" />;
 
@@ -250,6 +255,9 @@ export default function StudentDetailScreen() {
           invoices.map((invoice) => {
             const owed = invoiceBalance(invoice);
             const payable = canPay(invoice);
+            const option = options.data?.invoices.find((item) => item.invoiceId === invoice.id);
+            const canStart = legacy || option?.methods.paystack.available || option?.methods.bankTransfer.available;
+            const hasPending = (invoice.pendingBankTransferClaims ?? 0) > 0;
             return (
               <Card key={invoice.id}>
                 <View style={styles.invoiceHead}>
@@ -269,24 +277,56 @@ export default function StudentDetailScreen() {
                   {formatKobo(invoice.totalPaid)} paid
                   {payable ? ` · ${formatKobo(owed)} outstanding` : " · settled"}
                 </Body>
+                {hasPending && <Notice tone="info">Bank transfer awaiting school confirmation.</Notice>}
+                {payable && (invoice.installments ?? []).filter((item) => item.outstanding > 0).map((item) => <Button key={item.id}
+                  title={`Pay instalment · ${formatKobo(item.outstanding)}`} variant="secondary"
+                  disabled={!canStart || pay.isPending || transferCheckout.isPending}
+                  onPress={() => choosePayment(invoice, option, item.id, item.outstanding)} />)}
                 {payable ? (
                   <Button
                     title={`Pay ${formatKobo(owed)}`}
                     // One in-flight checkout at a time, app-wide. Two
                     // concurrent Paystack sessions for the same family is a
                     // duplicate-payment risk, not a convenience.
-                    loading={pay.isPending && pay.variables === invoice.id}
-                    disabled={pay.isPending}
-                    onPress={() => pay.mutate(invoice.id)}
+                    loading={pay.isPending && pay.variables?.invoiceId === invoice.id}
+                    disabled={pay.isPending || transferCheckout.isPending || !canStart}
+                    onPress={() => choosePayment(invoice, option, null, owed)}
                   />
                 ) : null}
                 {payable ? <Caption>{ONLINE_PAYMENT_NOTE}</Caption> : null}
-                <GuardianTransferLink studentId={studentId} invoiceId={invoice.id} />
+                {payable && options.isError && !legacy && <Button title="Retry payment methods" variant="secondary" onPress={() => void options.refetch()} />}
+                {selection?.invoice.id === invoice.id && <View style={{ gap: spacing.sm }}>
+                  {checkout ? <GuardianBankTransfer key={checkout.id} checkout={checkout} onDone={(claim) => {
+                    setTransferNotice(claim.id);
+                    setCheckout(undefined);
+                    setSelection(undefined);
+                    void queryClient.invalidateQueries({ queryKey: queryKeys.invoices(studentId) });
+                  }} /> : <Card>
+                    <Label>SchoolKit · Secure checkout</Label>
+                    <Heading>{formatKobo(selection.amount)}</Heading>
+                    <Body>{invoice.term.name}</Body>
+                    {option?.methods.paystack.available && <Button title="Pay with Paystack" onPress={() => {
+                      pay.mutate({ invoiceId: invoice.id, installmentId: selection.installmentId ?? undefined });
+                      setSelection(undefined);
+                    }} />}
+                    {option?.methods.bankTransfer.available && <Button title="Direct bank transfer" variant="secondary"
+                      loading={transferCheckout.isPending} disabled={transferCheckout.isPending} onPress={() => transferCheckout.mutate(selection)} />}
+                  </Card>}
+                  <Button title="Back to invoice" variant="secondary" disabled={transferCheckout.isPending} onPress={() => { setCheckout(undefined); setSelection(undefined); }} />
+                </View>}
+                {invoice.receipts?.map((receipt) => <View key={receipt.paymentId} style={{ gap: spacing.sm }}>
+                  <Caption>{receipt.method.replaceAll("_", " ")} · {formatKobo(receipt.appliedKobo)}{receipt.receiptNumber ? ` · ${receipt.receiptNumber}` : ""}</Caption>
+                  {receipt.receiptAvailable ? <GuardianReceipt studentId={studentId} paymentId={receipt.paymentId} />
+                    : receipt.receiptStatus === "PENDING" ? <Caption>Receipt being prepared</Caption>
+                      : receipt.receiptStatus === "FAILED" ? <Caption>Receipt delayed. Contact the school if it remains unavailable.</Caption>
+                        : receipt.receiptStatus === "UNAPPLIED" ? <Caption>Funds awaiting reconciliation</Caption> : null}
+                </View>)}
               </Card>
             );
           })
         )}
 
+        {transferNotice && <Notice tone="info">Transfer submitted. Your school will verify it before the balance changes.</Notice>}
         {transfer ? (
           <Card>
             <Label>Or pay by bank transfer</Label>

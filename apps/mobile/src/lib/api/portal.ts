@@ -119,12 +119,13 @@ export function getBankTransferAvailability(studentId: string, invoiceId: string
 export function initiatePayment(
   studentId: string,
   invoiceId: string,
+  installmentId?: string,
 ): Promise<PaystackInitResponseDto> {
   return apiFetch<PaystackInitResponseDto>(
     `/portal/students/${encodeURIComponent(studentId)}/invoices/${encodeURIComponent(invoiceId)}/pay`,
     // "app": Paystack returns the browser to a portal page that hands straight
     // back to schoolkit://payments/callback (see lib/payments/checkout.ts).
-    { method: "POST", body: { returnTo: "app" } },
+    { method: "POST", body: { returnTo: "app", installmentId } },
   );
 }
 
@@ -375,4 +376,14 @@ export function guardianSetEmailPreferences(announcements: boolean): Promise<Por
 /** The school store's price list (2026-10-19). Read-only; no ordering. */
 export function getStorePrices(): Promise<PortalStorePriceListDto> {
   return apiFetch<PortalStorePriceListDto>("/portal/store/prices");
+}
+
+export function getPaymentOptions(studentId: string): Promise<import("@school-kit/types").PortalPaymentOptionsDto> {
+  return apiFetch(`/portal/students/${encodeURIComponent(studentId)}/payment-options`);
+}
+
+export function startGuardianBankTransfer(studentId: string, invoiceId: string, installmentId?: string): Promise<import("@school-kit/types").ParentBankTransferCheckoutDto> {
+  return apiFetch(`/portal/students/${encodeURIComponent(studentId)}/invoices/${encodeURIComponent(invoiceId)}/bank-transfer/checkouts`, {
+    method: "POST", body: installmentId ? { installmentId } : {},
+  });
 }

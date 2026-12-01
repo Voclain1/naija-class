@@ -9,10 +9,12 @@ import {
   type ParentBankTransferCheckoutDto,
   type ParentBankTransferClaimDto,
   type PortalInvoiceDto,
+  type PortalPaymentOptionDto,
   type SupersededBankTransferCheckoutDto,
   type SchoolContactResponse,
 } from "@school-kit/types";
 import { TransferCheckout, TransferStatusCard, type TransferDraft, type TransferStatus } from "@school-kit/ui";
+import { PaymentMethods, PaymentMethodCard } from "./payment-methods";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
 import { BrandHeading } from "@/components/brand-mark";
 import { portalJson } from "@/lib/portal-api";
@@ -49,7 +51,16 @@ export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" 
   return { ...shared, kind: "pending", proofQuarantined: claim.proofStatus === "QUARANTINED" };
 }
 
-export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoiceDto }) {
+export type GuardianPaymentSelection = { installmentId: string | null; amount: number; label: string };
+
+export function GuardianDirectBankTransfer({ invoice, option, selection, onCloseSelection, onPaystack, onPending }: {
+  invoice: PortalInvoiceDto;
+  option?: PortalPaymentOptionDto;
+  selection?: GuardianPaymentSelection;
+  onCloseSelection: () => void;
+  onPaystack: (installmentId?: string) => void;
+  onPending: (count: number) => void;
+}) {
   const path = `/students/${encodeURIComponent(invoice.studentId)}/invoices/${encodeURIComponent(invoice.id)}/bank-transfer`;
   const [data, setData] = useState<ParentBankTransferAvailabilityDto>();
   const [checkout, setCheckout] = useState<ParentBankTransferCheckoutDto>();
@@ -59,6 +70,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const starting = useRef(false);
+  const gateway = useRef<HTMLDivElement>(null);
   const submission = useRef<{ signature: string; key: string } | undefined>(undefined);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -69,6 +81,10 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
         ? { ...current, superseded: true, destination: null, destinationChangedSinceIssued: true } : current);
     }
   }, [path]);
+
+  useEffect(() => {
+    onPending(data?.claims.filter((claim) => claim.status === "PENDING").length ?? invoice.pendingBankTransferClaims ?? 0);
+  }, [data, invoice.pendingBankTransferClaims, onPending]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -159,6 +175,35 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
     return claimStatus(result.body);
   }
 
+  useEffect(() => {
+    if (selection && !schoolName) {
+      const controller = new AbortController();
+      void portalJson<SchoolContactResponse>("/school", { signal: controller.signal }).then((result) => {
+        if (!controller.signal.aborted && result.ok) setSchoolName(result.body.name);
+      });
+      return () => controller.abort();
+    }
+  }, [selection, schoolName]);
+
+  useEffect(() => {
+    if (selection) gateway.current?.focus();
+  }, [selection, checkout]);
+
+  function choosePaystack() {
+    onCloseSelection();
+    onPaystack(selection?.installmentId ?? undefined);
+  }
+
+  if (selection && !checkout && !previous && !resubmitting) return <div ref={gateway} tabIndex={-1} className="grid gap-2">
+    <PaymentMethods school={schoolName} amount={money(selection.amount)} reference={`Invoice ${invoice.id} · ${selection.label}`}>
+      {option?.methods.paystack.available && <PaymentMethodCard method="paystack" onClick={choosePaystack} />}
+      {option?.methods.bankTransfer.available
+        && <PaymentMethodCard method="transfer" disabled={busy} onClick={() => void start(selection.installmentId)} />}
+      {error && <p role="alert" className="text-sm">{error}</p>}
+    </PaymentMethods>
+    <button type="button" className={button} onClick={onCloseSelection}>Back to invoice</button>
+  </div>;
+
   if (!data || (!data.available && !data.claims.length && !data.supersededCheckout)) return null;
   async function reportPrevious(target: SupersededBankTransferCheckoutDto) {
     setCheckout(undefined);
@@ -174,8 +219,8 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
       ? "The school’s bank details changed. Do not send a transfer to the previous account."
       : checkout && Date.parse(checkout.expiresAt) <= Date.now() ? "This checkout expired. Close it and start a new checkout." : undefined;
     const wholePayable = data.targets.find((target) => target.installmentId === null)?.payableKobo;
-    return <section aria-label="Direct bank transfer checkout">
-      <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); setPrevious(undefined); void refresh(); }}>
+    return <section ref={gateway} tabIndex={-1} aria-label="Direct bank transfer checkout">
+      <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); setPrevious(undefined); onCloseSelection(); void refresh(); }}>
         Back to invoice
       </button>
       {checkout?.superseded && data.supersededCheckout && <button type="button" className={button}
@@ -195,7 +240,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
   const superseded = new Set(data.claims.map((claim) => claim.resubmissionOf));
   return <section id={`bank-transfer-${invoice.id}`} className="grid scroll-mt-4 gap-3 border-t pt-3" aria-label="Direct bank transfers">
     <div className="flex flex-wrap gap-2">
-      {data.available && data.targets.filter((target) => target.payableKobo > 0).map((target) => (
+      {!option && data.available && data.targets.filter((target) => target.payableKobo > 0).map((target) => (
         <button type="button" className={button} disabled={busy} key={target.installmentId ?? "whole"}
           onClick={() => void start(target.installmentId)}>Direct bank transfer · {target.label}</button>
       ))}
@@ -208,7 +253,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
       status={claimStatus(
         claim,
         superseded.has(claim.id) ? undefined : () => void correct(claim),
-        claim.installmentId === null && claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
+        !invoice.receipts && claim.installmentId === null && claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
           ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(claim.paymentId)}/receipt.pdf`} />
           : undefined,
       )} />)}

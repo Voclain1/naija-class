@@ -1,5 +1,8 @@
 import type {
-  ApproveBankTransferClaimInput,
+  ApproveBankTransferClaimV12Input,
+  BankTransferDuplicateReviewInput,
+  BankTransferDuplicateReviewResultDto,
+  BankTransferPendingCountsDto,
   ApproveBankTransferClaimResultDto,
   BankTransferClaimStatus,
   BankTransferProofStatus,
@@ -32,9 +35,16 @@ export const downloadTransferProof = (id: string, extension: string) =>
   downloadApiFile(`${claimPath(id)}/proof/download`, `transfer-proof.${extension}`);
 export const rescanTransferProof = (id: string) =>
   apiFetch<{ proofStatus: BankTransferProofStatus | null; removed: boolean }>(`${claimPath(id)}/proof/rescan`, { method: "POST" });
-export const approveTransferClaim = (id: string, body: ApproveBankTransferClaimInput) =>
+export const approveTransferClaim = (id: string, body: ApproveBankTransferClaimV12Input) =>
   apiFetch<ApproveBankTransferClaimResultDto>(`${claimPath(id)}/approve`, { method: "POST", body });
 export const rejectTransferClaim = (id: string, body: RejectBankTransferClaimInput) =>
   apiFetch<StaffBankTransferClaimDto>(`${claimPath(id)}/reject`, { method: "POST", body });
 export const retryTransferReceipt = (id: string) =>
   apiFetch<{ receiptIssued: boolean; receiptNumber: string | null }>(`${claimPath(id)}/receipt/retry`, { method: "POST" });
+
+
+export const reviewTransferDuplicates = (id: string, body: BankTransferDuplicateReviewInput) =>
+  apiFetch<BankTransferDuplicateReviewResultDto>(`${claimPath(id)}/duplicate-review`, { method: "POST", body });
+
+export const getPendingTransferCounts = (ids: string[], signal?: AbortSignal) =>
+  apiFetch<BankTransferPendingCountsDto>(`${root}/pending-counts?${new URLSearchParams({ invoiceIds: ids.join(",") })}`, { signal });
