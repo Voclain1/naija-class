@@ -26,7 +26,7 @@ export function PaymentMethodCard({ method, href, onClick, disabled, label }: {
   const title = label ?? (isTransfer ? "Direct bank transfer" : "Pay with Paystack");
   const style = "flex min-h-14 w-full items-center gap-3 rounded-xl border border-[#0E5C43]/20 bg-white p-3 text-left text-[#0E5C43] hover:border-[#3FB68B] focus-visible:outline-2 focus-visible:outline-[#0E5C43] disabled:opacity-50";
   const content = <>
-    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#F7F5EF] font-semibold" aria-hidden>{isTransfer ? "₦" : "₵"}</span>
+    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#F7F5EF] font-semibold" aria-hidden>{isTransfer ? "₦" : <span className="h-3 w-5 rounded-sm border border-current bg-gradient-to-b from-transparent via-current to-transparent" />}</span>
     <span className="min-w-0 flex-1">
       <span className="block font-semibold">{title}</span>
       <span className="block text-xs">{isTransfer ? "Send to the school’s account, then report your transfer." : "Continue to the school’s online payment provider."}</span>
