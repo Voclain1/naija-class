@@ -56,6 +56,18 @@ export type DashboardAlertType =
   // completeness report uses, inside the dashboard's one transaction.
   | "term_health";
 
+/**
+ * v1.2 (docs/direct-bank-transfer-api.md §16): bank-transfer claims waiting for the school's
+ * finance team. A SEPARATE field rather than a new `DashboardAlertType`, because the web and
+ * mobile apps hold exhaustive maps over that union; the frontend shows it under "Needs you
+ * today" when `pendingCount > 0`. Present only for owner/admin/bursar (otherwise null).
+ */
+export interface DashboardBankTransfersDto {
+  pendingCount: number;
+  oldestPendingAt: string | null;
+  href: string;
+}
+
 export interface DashboardAlertDto {
   type: DashboardAlertType;
   count: number;
@@ -117,6 +129,8 @@ export interface AdminDashboardDto {
   collectionByGroup: DashboardCollectionGroupDto[];
 
   needsYouToday: DashboardAlertDto[];
+  /** v1.2: pending bank-transfer claims, null when the viewer is not finance staff. */
+  bankTransfers?: DashboardBankTransfersDto | null;
 
   attendanceTrend: DashboardAttendanceWeekDto[]; // last 8 weeks, oldest first
 

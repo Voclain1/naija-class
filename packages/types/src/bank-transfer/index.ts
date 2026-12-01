@@ -13,7 +13,7 @@ import { bankAccountNumberSchema } from "../finance/bank-details.js";
 //  - Nothing here proves a payment. A PENDING claim never changes an invoice.
 //  - Every amount shown to a parent is whatever the API returned; never compute.
 
-export const BANK_TRANSFER_CONTRACT_VERSION = "1.1.1";
+export const BANK_TRANSFER_CONTRACT_VERSION = "1.2.0";
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -54,7 +54,11 @@ export const BANK_TRANSFER_ERROR_CODES = [
   "BANK_TRANSFER_DUPLICATE_SUBMISSION", // 409 — Idempotency-Key reused with a different submission
   "BANK_TRANSFER_DESTINATION_CHANGED", // 409 — approval needs acknowledgeDestinationChange
   "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED", // 409 — details: { verifiedKobo, appliedKobo, unappliedKobo, invoiceStatus }
-  "DUPLICATE_BANK_TRANSACTION", // 409 — this bank transaction id already posted
+  "DUPLICATE_BANK_TRANSACTION", // 409 — this specific bank identifier already posted; details.existing (v1.2) is the record
+  "BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED", // 409 (v1.2) — possible duplicates; details.candidates; resend with confirmNoDuplicate
+  "BANK_TRANSFER_STATEMENT_VERIFICATION_REQUIRED", // 409 (v1.2) — no statement identifier: resend with statementVerified=true
+  "BANK_TRANSFER_PARENT_REFERENCE_MISSING", // 400 (v1.2) — useParentReference but the claim has no reference
+  "BANK_TRANSFER_APPROVAL_CONFLICT", // 409 (v1.2) — an unrelated uniqueness conflict; nothing posted, refresh and retry
   "IDEMPOTENCY_KEY_REQUIRED", // 400 — claim POST without a valid Idempotency-Key header
   "INVALID_TRANSFER_DATE", // 400 — older than 90 days or in the future
   "INVALID_CREDIT_TIME", // 400 — bankCreditedAt in the future
@@ -324,6 +328,8 @@ export interface StaffBankTransferClaimDto {
     receiptIssued: boolean;
     rejectReasonCode: BankTransferRejectReason | null;
     rejectNote: string | null;
+    /** v1.2: how the credit was identified and what the officer confirmed. Null on a rejection. */
+    evidence: import("./v1-2.js").BankTransferDecisionEvidenceDto | null;
   } | null;
 }
 
@@ -459,3 +465,4 @@ export interface PublicPaymentPageDto {
   supersededCheckout: SupersededBankTransferCheckoutDto | null;
   claims: PublicBankTransferClaimDto[];
 }
+export * from "./v1-2.js";
