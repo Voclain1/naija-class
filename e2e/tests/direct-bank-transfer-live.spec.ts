@@ -56,12 +56,15 @@ async function signInGuardian(parent: Page, guardian: PortalGuardian) {
 }
 
 async function ensureFixtureReceipt(schoolId: string, paymentId: string, label: string) {
-  // CI has no private receipt storage. Seed only the issued receipt number
-  // when needed; the application generates the PDF bytes from its real ledger.
+  // CI has no private receipt storage. Seed issued receipt metadata when
+  // needed; the PDF endpoint generates its bytes from the real ledger.
   await withTenant(schoolId, async (db) => {
     await db.payment.updateMany({
       where: { id: paymentId, receiptNumber: null },
-      data: { receiptNumber: `RCP/FIXTURE/${label}/${paymentId}` },
+      data: {
+        receiptNumber: `RCP/FIXTURE/${label}/${paymentId}`,
+        receiptUrl: `receipts/${schoolId}/${paymentId}.html`,
+      },
     });
   });
 }
