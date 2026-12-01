@@ -75,13 +75,18 @@ const MORE_TABS = [
 // the dashboard has; on this shared row it would appear on six pages with
 // nothing to export.
 function FinanceSectionActions() {
-  const { permissions } = useAuth();
-
-  if (!hasPermission(permissions, "payment.record")) return null;
+  const { permissions, roles } = useAuth();
+  const canRecord = hasPermission(permissions, "payment.record");
+  const canVerify = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) &&
+    hasPermission(permissions, "payment.read");
+  if (!canRecord && !canVerify) return null;
 
   return (
     <div className="flex items-center gap-2">
-      <DropdownMenu>
+      {canVerify && <Button asChild size="sm" variant="outline">
+        <Link href="/finance/bank-transfers">Payment verification</Link>
+      </Button>}
+      {canRecord && <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" size="sm" variant="outline">
             More <ChevronDown className="ml-1 h-4 w-4" aria-hidden />
@@ -94,13 +99,13 @@ function FinanceSectionActions() {
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
-      </DropdownMenu>
-      <Button asChild size="sm">
+      </DropdownMenu>}
+      {canRecord && <Button asChild size="sm">
         <Link href="/finance/payments/record">
           <Receipt className="mr-2 h-4 w-4" aria-hidden />
           Record payment
         </Link>
-      </Button>
+      </Button>}
     </div>
   );
 }

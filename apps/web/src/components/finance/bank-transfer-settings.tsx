@@ -8,6 +8,7 @@ import { resolveSchoolBankDetails, type SchoolMeDto } from "@school-kit/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ApiError } from "@/lib/api-client";
 import { getSchoolMe, patchSchoolMe } from "@/lib/onboarding/schools-api";
 
 // "Bank transfer details" — the account PARENTS are shown.
@@ -30,6 +31,9 @@ const BLANK = { bankName: "", bankAccountName: "", bankAccountNumber: "" };
 
 export function BankTransferSettings() {
   const [form, setForm] = useState(BLANK);
+  const [original, setOriginal] = useState(BLANK);
+  const [requiresPassword, setRequiresPassword] = useState(false);
+  const changed = Object.keys(BLANK).some((key) => form[key as keyof typeof BLANK].trim() !== original[key as keyof typeof BLANK]);
   const [enabled, setEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -39,11 +43,13 @@ export function BankTransferSettings() {
   useEffect(() => {
     getSchoolMe()
       .then((school: SchoolMeDto) => {
-        setForm({
+        const details = {
           bankName: school.bankName ?? "",
           bankAccountName: school.bankAccountName ?? "",
           bankAccountNumber: school.bankAccountNumber ?? "",
-        });
+        };
+        setForm(details);
+        setOriginal(details);
         setEnabled(school.bankDetailsEnabled);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load bank details."))
@@ -59,22 +65,37 @@ export function BankTransferSettings() {
     bankDetailsEnabled: enabled,
   });
 
-  async function onSubmit(e: FormEvent) {
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (saving) return;
+    const element = e.currentTarget;
+    const currentPassword = String(new FormData(element).get("currentPassword") ?? "");
     setSaving(true);
     setError(null);
     setSaved(false);
     try {
-      await patchSchoolMe({
+      const school = await patchSchoolMe({
         bankName: form.bankName.trim() || null,
         bankAccountName: form.bankAccountName.trim() || null,
         bankAccountNumber: form.bankAccountNumber.trim() || null,
         bankDetailsEnabled: enabled,
+        ...(currentPassword ? { currentPassword } : {}),
       });
+      const details = {
+        bankName: school.bankName ?? "",
+        bankAccountName: school.bankAccountName ?? "",
+        bankAccountNumber: school.bankAccountNumber ?? "",
+      };
+      setForm(details);
+      setOriginal(details);
+      setRequiresPassword(false);
       setSaved(true);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "REAUTHENTICATION_REQUIRED") setRequiresPassword(true);
       setError(err instanceof Error ? err.message : "Could not save bank details.");
     } finally {
+      const password = element.elements.namedItem("currentPassword");
+      if (password instanceof HTMLInputElement) password.value = "";
       setSaving(false);
     }
   }
@@ -89,7 +110,7 @@ export function BankTransferSettings() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-md border bg-card p-4">
+    <form aria-label="Bank transfer details" onSubmit={onSubmit} className="flex flex-col gap-4 rounded-md border bg-card p-4">
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-medium">Bank transfer details</h2>
         <p className="text-xs text-muted-foreground">
@@ -139,6 +160,11 @@ export function BankTransferSettings() {
           a parent&apos;s money to a stranger.
         </p>
       </div>
+
+      {(changed || requiresPassword) && <div className="grid gap-1">
+        <Label htmlFor="bank-current-password">Current password to change the bank account</Label>
+        <Input id="bank-current-password" name="currentPassword" type="password" autoComplete="current-password" maxLength={200} required />
+      </div>}
 
       <label className="flex items-start gap-2 text-sm">
         <input

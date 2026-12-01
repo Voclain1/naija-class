@@ -69,13 +69,11 @@ test("the platform admin, and only the platform admin, switches the Assistant on
       await expect(item(key).getByText("Not working", { exact: true })).toBeVisible();
     }
     await expect(item("student-intake").getByText("The Assistant panel is not working for this school, so staff cannot reach it.")).toBeVisible();
-    // The Assistant's switches are not repeated in the generic pilot list.
-    // Three rows: the help assistant; voice (2026-11-21), which is listed
-    // there until the SchoolKit Assistant section shows it with its own status
-    // (GET /platform-admin/schools/:id/voice; docs/modules/assistant-voice.md);
-    // and Direct bank transfer (2026-11-30, docs/direct-bank-transfer-api.md),
-    // the platform switch an operator turns on for a school.
-    await expect(dialog.getByRole("region", { name: "Pilot features" }).getByRole("listitem")).toHaveCount(3);
+    // The Assistant’s switches are not repeated in the generic pilot list.
+    // Help, voice and the new opt-in bank-transfer feature remain in that list.
+    const pilot = dialog.getByRole("region", { name: "Pilot features" });
+    await expect(pilot.getByRole("listitem")).toHaveCount(3);
+    await expect(pilot.getByText("Direct bank transfer", { exact: true })).toBeVisible();
 
     // ---- 3. Panel and one task on ---------------------------------------------
     await item("assistant-workspace").getByRole("button", { name: `Turn on Assistant panel for ${school.schoolName}` }).click();

@@ -1,0 +1,216 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  BANK_TRANSFER_LIMITS,
+  formatKobo as money,
+  submitBankTransferClaimSchema,
+  type ParentBankTransferAvailabilityDto,
+  type ParentBankTransferCheckoutDto,
+  type ParentBankTransferClaimDto,
+  type PortalInvoiceDto,
+  type SupersededBankTransferCheckoutDto,
+  type SchoolContactResponse,
+} from "@school-kit/types";
+import { TransferCheckout, TransferStatusCard, type TransferDraft, type TransferStatus } from "@school-kit/ui";
+import { ReceiptDownload } from "@/components/finance/receipt-download";
+import { BrandHeading } from "@/components/brand-mark";
+import { portalJson } from "@/lib/portal-api";
+
+const button = "min-h-11 rounded-lg border bg-card px-3 py-2 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+const dateTime = (value: string) => new Date(value).toLocaleString("en-NG", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" }) + " WAT";
+
+const rejectReason = {
+  NOT_RECEIVED: "The school could not find a matching credit.",
+  AMOUNT_MISMATCH: "The transfer amount could not be matched.",
+  WRONG_ACCOUNT: "The payment did not reach the expected account.",
+  DUPLICATE: "The school already recorded this transfer.",
+  UNREADABLE_PROOF: "The school could not read your proof of payment.",
+  OTHER: "The school could not confirm this transfer.",
+};
+
+export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" | "paymentId">, retry?: () => void, receipt?: React.ReactNode): TransferStatus {
+  const shared = {
+    amount: money(claim.confirmedKobo ?? claim.claimedKobo),
+    reference: claim.bankReference ?? claim.id,
+    submittedAt: dateTime(claim.submittedAt),
+  };
+  if (claim.status === "APPROVED") {
+    return { ...shared, kind: "approved", receipt: <p className="text-sm text-muted-foreground">
+      {claim.appliedKobo !== null && <>Applied to invoice: {money(claim.appliedKobo)}. </>}
+      {claim.receiptAvailable ? receipt ?? "The school issued a receipt. Download it from invoice payment history."
+        : "The payment is recorded. The receipt is not available yet."}
+    </p> };
+  }
+  if (claim.status === "REJECTED") return {
+    ...shared, kind: "rejected", reason: claim.rejectNote || (claim.rejectReasonCode ? rejectReason[claim.rejectReasonCode] : rejectReason.OTHER),
+    retry: claim.canResubmit ? retry : undefined,
+  };
+  return { ...shared, kind: "pending", proofQuarantined: claim.proofStatus === "QUARANTINED" };
+}
+
+export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoiceDto }) {
+  const path = `/students/${encodeURIComponent(invoice.studentId)}/invoices/${encodeURIComponent(invoice.id)}/bank-transfer`;
+  const [data, setData] = useState<ParentBankTransferAvailabilityDto>();
+  const [checkout, setCheckout] = useState<ParentBankTransferCheckoutDto>();
+  const [previous, setPrevious] = useState<SupersededBankTransferCheckoutDto>();
+  const [resubmitting, setResubmitting] = useState<ParentBankTransferClaimDto>();
+  const [schoolName, setSchoolName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const starting = useRef(false);
+  const submission = useRef<{ signature: string; key: string } | undefined>(undefined);
+
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const result = await portalJson<ParentBankTransferAvailabilityDto>(path, { cache: "no-store", signal });
+    if (!signal?.aborted && result.ok) {
+      setData(result.body);
+      setCheckout((current) => current && current.id === result.body.supersededCheckout?.id
+        ? { ...current, superseded: true, destination: null, destinationChangedSinceIssued: true } : current);
+    }
+  }, [path]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!checkout || checkout.superseded) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(controller.signal); }, 30_000);
+    return () => { window.clearInterval(timer); controller.abort(); };
+  }, [checkout, refresh]);
+
+  async function start(installmentId: string | null) {
+    if (starting.current) return;
+    starting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const [result, school] = await Promise.all([
+        portalJson<ParentBankTransferCheckoutDto>(`${path}/checkouts`, {
+          method: "POST", json: installmentId ? { installmentId } : {},
+        }, (url) => { window.location.assign(url); }),
+        portalJson<SchoolContactResponse>("/school"),
+      ]);
+      if (!result.ok) {
+        setError(result.message);
+        await refresh();
+        return;
+      }
+      setSchoolName(school.ok ? school.body.name : "Your school");
+      setCheckout(result.body);
+      setPrevious(undefined);
+      setResubmitting(undefined);
+      submission.current = undefined;
+    } finally {
+      starting.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function correct(claim: ParentBankTransferClaimDto) {
+    const school = await portalJson<SchoolContactResponse>("/school");
+    setSchoolName(school.ok ? school.body.name : "Your school");
+    submission.current = undefined;
+    setCheckout(undefined);
+    setPrevious(undefined);
+    setResubmitting(claim);
+  }
+
+  function validate(draft: TransferDraft) {
+    const fields = submitBankTransferClaimSchema.safeParse({
+      amountKobo: draft.amountKobo, payerName: draft.payerName, transferredAt: draft.transferredAt,
+      bankReference: draft.bankReference,
+    });
+    if (!fields.success) return "Check the amount, payer name, date and transaction reference.";
+    const offset = Date.parse(draft.transferredAt) - Date.now();
+    if (offset < -BANK_TRANSFER_LIMITS.transferredAtMaxAgeDays * 86_400_000 ||
+        offset > BANK_TRANSFER_LIMITS.transferredAtMaxFutureMinutes * 60_000) {
+      return "Enter the date and time of a transfer made within the last 90 days.";
+    }
+    return null;
+  }
+
+  async function submit(draft: TransferDraft) {
+    const { proof, ...fields } = draft;
+    const signature = JSON.stringify([fields, proof?.name, proof?.size, proof?.lastModified]);
+    if (submission.current?.signature !== signature) submission.current = { signature, key: crypto.randomUUID() };
+    const body = new FormData();
+    for (const [name, value] of Object.entries(fields)) if (value) body.append(name, value);
+    if (proof) body.append("proof", proof);
+    if (previous || resubmitting?.paidToPreviousAccount) body.append("paidToPreviousAccount", "true");
+    const endpoint = resubmitting
+      ? `/bank-transfer/claims/${encodeURIComponent(resubmitting.id)}/resubmit`
+      : `/bank-transfer/checkouts/${encodeURIComponent((previous ?? checkout)!.id)}/claims`;
+    const result = await portalJson<ParentBankTransferClaimDto>(endpoint, {
+      method: "POST", body, headers: { "Idempotency-Key": submission.current.key },
+    }, (url) => { window.location.assign(url); });
+    if (!result.ok) {
+      if (result.code === "BANK_TRANSFER_DESTINATION_CHANGED") {
+        setCheckout((current) => current && { ...current, superseded: true, destination: null, destinationChangedSinceIssued: true });
+        await refresh();
+      } else if (result.code === "BANK_TRANSFER_CHECKOUT_EXPIRED" || result.code === "BANK_TRANSFER_CLAIM_ALREADY_PENDING") await refresh();
+      throw new Error(result.message);
+    }
+    setData((current) => current ? { ...current, claims: [result.body, ...current.claims.filter((c) => c.id !== result.body.id)] } : current);
+    return claimStatus(result.body);
+  }
+
+  if (!data || (!data.available && !data.claims.length && !data.supersededCheckout)) return null;
+  async function reportPrevious(target: SupersededBankTransferCheckoutDto) {
+    setCheckout(undefined);
+    setResubmitting(undefined);
+    submission.current = undefined;
+    setPrevious(target);
+    const school = await portalJson<SchoolContactResponse>("/school");
+    setSchoolName(school.ok ? school.body.name : "Your school");
+  }
+
+  if (checkout || resubmitting || previous) {
+    const stale = checkout?.destinationChangedSinceIssued
+      ? "The school’s bank details changed. Do not send a transfer to the previous account."
+      : checkout && Date.parse(checkout.expiresAt) <= Date.now() ? "This checkout expired. Close it and start a new checkout." : undefined;
+    const wholePayable = data.targets.find((target) => target.installmentId === null)?.payableKobo;
+    return <section aria-label="Direct bank transfer checkout">
+      <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); setPrevious(undefined); void refresh(); }}>
+        Back to invoice
+      </button>
+      {checkout?.superseded && data.supersededCheckout && <button type="button" className={button}
+        onClick={() => void reportPrevious(data.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
+      <TransferCheckout key={checkout?.id ?? resubmitting?.id ?? previous?.id} previousReference={previous?.referenceCode} brand={<BrandHeading tagline="Payments" />}
+        schoolName={schoolName} invoiceReference={invoice.id}
+        instalmentReference={data.targets.find((target) => target.installmentId && target.installmentId === (checkout?.installmentId ?? resubmitting?.installmentId))?.label}
+        outstanding={wholePayable !== undefined ? money(wholePayable) : undefined}
+        payable={money(checkout?.currentPayableKobo ?? 0)} transferReference={checkout?.referenceCode ?? ""}
+        destination={checkout?.destination} stale={stale} expires={checkout && dateTime(checkout.expiresAt)}
+        notice={checkout?.amountChangedSinceIssued ? "The amount due has changed since this checkout was issued. Check the updated amount above and report only what you transferred." : undefined}
+        proof={{ types: BANK_TRANSFER_LIMITS.proofMimeTypes, maxBytes: BANK_TRANSFER_LIMITS.proofMaxBytes, description: "PNG, JPEG or PDF, up to 5 MiB." }}
+        amountLimitKobo="100000000000" validate={validate} onSubmit={submit} />
+    </section>;
+  }
+
+  const superseded = new Set(data.claims.map((claim) => claim.resubmissionOf));
+  return <section id={`bank-transfer-${invoice.id}`} className="grid scroll-mt-4 gap-3 border-t pt-3" aria-label="Direct bank transfers">
+    <div className="flex flex-wrap gap-2">
+      {data.available && data.targets.filter((target) => target.payableKobo > 0).map((target) => (
+        <button type="button" className={button} disabled={busy} key={target.installmentId ?? "whole"}
+          onClick={() => void start(target.installmentId)}>Direct bank transfer · {target.label}</button>
+      ))}
+      {data.available && data.supersededCheckout && <button type="button" className={button}
+        onClick={() => void reportPrevious(data.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
+      {data.claims.length > 0 && <button type="button" className={button} onClick={() => window.location.reload()}>Refresh invoice and transfer status</button>}
+    </div>
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {data.claims.map((claim) => <TransferStatusCard key={claim.id}
+      status={claimStatus(
+        claim,
+        superseded.has(claim.id) ? undefined : () => void correct(claim),
+        claim.installmentId === null && claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
+          ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(claim.paymentId)}/receipt.pdf`} />
+          : undefined,
+      )} />)}
+  </section>;
+}

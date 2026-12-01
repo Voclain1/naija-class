@@ -1,0 +1,40 @@
+import type {
+  ApproveBankTransferClaimInput,
+  ApproveBankTransferClaimResultDto,
+  BankTransferClaimStatus,
+  BankTransferProofStatus,
+  BankTransferSettingsDto,
+  PaginatedStaffBankTransferClaimsDto,
+  RejectBankTransferClaimInput,
+  StaffBankTransferClaimDto,
+  UpdateBankTransferSettingsInput,
+} from "@school-kit/types";
+import { downloadApiFile } from "../file-download";
+import { apiFetch } from "../api-client";
+
+const root = "/finance/bank-transfers";
+const settings = "/finance/bank-transfer/settings";
+const claimPath = (id: string) => `${root}/${encodeURIComponent(id)}`;
+
+export const getTransferSettings = (signal?: AbortSignal) => apiFetch<BankTransferSettingsDto>(settings, { signal });
+export const updateTransferSettings = (body: UpdateBankTransferSettingsInput) =>
+  apiFetch<BankTransferSettingsDto>(settings, { method: "PUT", body });
+export const listTransferClaims = ({ status, page, limit, invoiceId, signal }: {
+  status?: BankTransferClaimStatus; page: number; limit: number; invoiceId?: string; signal?: AbortSignal;
+}) => {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (status) params.set("status", status);
+  if (invoiceId) params.set("invoiceId", invoiceId);
+  return apiFetch<PaginatedStaffBankTransferClaimsDto>(`${root}?${params}`, { signal });
+};
+export const getTransferClaim = (id: string, signal?: AbortSignal) => apiFetch<StaffBankTransferClaimDto>(claimPath(id), { signal });
+export const downloadTransferProof = (id: string, extension: string) =>
+  downloadApiFile(`${claimPath(id)}/proof/download`, `transfer-proof.${extension}`);
+export const rescanTransferProof = (id: string) =>
+  apiFetch<{ proofStatus: BankTransferProofStatus | null; removed: boolean }>(`${claimPath(id)}/proof/rescan`, { method: "POST" });
+export const approveTransferClaim = (id: string, body: ApproveBankTransferClaimInput) =>
+  apiFetch<ApproveBankTransferClaimResultDto>(`${claimPath(id)}/approve`, { method: "POST", body });
+export const rejectTransferClaim = (id: string, body: RejectBankTransferClaimInput) =>
+  apiFetch<StaffBankTransferClaimDto>(`${claimPath(id)}/reject`, { method: "POST", body });
+export const retryTransferReceipt = (id: string) =>
+  apiFetch<{ receiptIssued: boolean; receiptNumber: string | null }>(`${claimPath(id)}/receipt/retry`, { method: "POST" });

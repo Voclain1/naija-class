@@ -41,6 +41,8 @@ import { HomeworkCard } from "@/components/homework-card";
 import { LibraryCard } from "@/components/library-card";
 import { TransportCard } from "@/components/transport-card";
 import { StudentPortalAccess } from "@/components/student-portal-access";
+import { ReceiptDownload } from "@/components/finance/receipt-download";
+import { GuardianDirectBankTransfer } from "@/components/finance/direct-bank-transfer";
 import { SchoolBanner } from "@/components/school-banner";
 import { schoolCodeHere } from "@/lib/portal-path";
 import { usePortalRouter } from "@/lib/portal-router";
@@ -582,7 +584,10 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
                       <li key={payment.id}>
                         {payment.status === "REVERSED" ? "Reversed" : payment.allocatedKobo ? "Applied" : "Awaiting reconciliation"}
                         {" · "}{formatNaira(payment.allocatedKobo)}
-                        {payment.receiptNumber && <> · Receipt {payment.receiptNumber}</>}
+                        {payment.receiptNumber && <> · Receipt {payment.receiptNumber}
+                          {payment.status === "SUCCESS" && payment.allocatedKobo > 0 && <> · <ReceiptDownload
+                            path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(payment.id)}/receipt.pdf`} /></>}
+                        </>}
                       </li>
                     ))}
                   </ul>
@@ -596,6 +601,8 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
       {(!invoice.installments?.length && ["ISSUED", "PARTIALLY_PAID"].includes(invoice.status)) && (
         <InstallmentRequests invoice={invoice} />
       )}
+
+      <GuardianDirectBankTransfer invoice={invoice} />
 
       {payState.kind === "error" && (
         <p role="alert" className="text-sm text-destructive">
