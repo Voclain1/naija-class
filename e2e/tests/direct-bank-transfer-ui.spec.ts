@@ -25,7 +25,7 @@ const checkout: ParentBankTransferCheckoutDto = {
 const pending: ParentBankTransferClaimDto = {
   id: claimId, checkoutId, invoiceId: invoice, installmentId: null, status: "PENDING",
   claimedKobo: 1250050, payerName: "Fixture Parent", transferredAt: now(), bankReference: "BANK-FIXTURE",
-  hasProof: false, proofStatus: null, paidToPreviousAccount: false, submittedAt: now(), confirmedKobo: null, appliedKobo: null, receiptAvailable: false,
+  hasProof: false, proofStatus: null, paidToPreviousAccount: false, submittedAt: now(), confirmedKobo: null, appliedKobo: null, receiptAvailable: false, paymentId: null,
   rejectReasonCode: null, rejectNote: null, canResubmit: false, resubmissionOf: null, decidedAt: null,
 };
 

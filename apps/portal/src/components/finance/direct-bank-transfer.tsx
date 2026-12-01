@@ -13,6 +13,7 @@ import {
   type SchoolContactResponse,
 } from "@school-kit/types";
 import { TransferCheckout, TransferStatusCard, type TransferDraft, type TransferStatus } from "@school-kit/ui";
+import { ReceiptDownload } from "@/components/finance/receipt-download";
 import { BrandHeading } from "@/components/brand-mark";
 import { portalJson } from "@/lib/portal-api";
 
@@ -28,7 +29,7 @@ const rejectReason = {
   OTHER: "The school could not confirm this transfer.",
 };
 
-export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId">, retry?: () => void, receipt?: React.ReactNode): TransferStatus {
+export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" | "paymentId">, retry?: () => void, receipt?: React.ReactNode): TransferStatus {
   const shared = {
     amount: money(claim.confirmedKobo ?? claim.claimedKobo),
     reference: claim.bankReference ?? claim.id,
@@ -204,6 +205,12 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {data.claims.map((claim) => <TransferStatusCard key={claim.id}
-      status={claimStatus(claim, superseded.has(claim.id) ? undefined : () => void correct(claim))} />)}
+      status={claimStatus(
+        claim,
+        superseded.has(claim.id) ? undefined : () => void correct(claim),
+        claim.installmentId === null && claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
+          ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(claim.paymentId)}/receipt.pdf`} />
+          : undefined,
+      )} />)}
   </section>;
 }

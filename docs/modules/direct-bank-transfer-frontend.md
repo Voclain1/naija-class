@@ -52,13 +52,10 @@ schemas come from `@school-kit/types`.
   never caches responses and suppresses the token URL as a referrer.
 - Retired bank details are hidden. A payer who already sent a transfer can
   report it using the superseded reference and an explicit acknowledgement.
-- Approved public claims can download real PDFs through the token that
-  created them. Signed-in guardians can download PDFs from instalment payment
-  history, where the portal returns the authorized payment ID.
-- Known v1.1 gap: a whole-invoice guardian claim exposes receipt availability
-  but the API returns neither its payment ID nor an invoice-level payment
-  history. The UI can report availability but a guardian download from that
-  claim needs an additive backend contract field or authorized history.
+- Approved public claims expose a receipt PDF through their issuing link.
+  Signed-in guardians can download authorised whole-invoice claim receipts
+  using the payment ID exposed by v1.1.1. Instalment receipts remain in
+  instalment payment history. Pending and rejected claims offer no download.
 
 Qualification uses only fictional Virgo Fidelis Montessori School records.
 The hosted browser test exercises real PostgreSQL allocations and PDF byte
