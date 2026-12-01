@@ -32,7 +32,7 @@
 //                                 stay under Vercel's 4.5 MB request cap).
 //                                 Bank transfer uploads below are also multipart.
 
-import { BANK_TRANSFER_LIMITS } from "@school-kit/types";
+import { boundedTransferBody } from "@/lib/bounded-transfer-body";
 import { cookies, headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -44,36 +44,6 @@ const COOKIE_MAX_AGE = 2_592_000; // 30 days — matches GUARDIAN_SESSION_TTL_MS
 const PRODUCTION_HOST = "portal.schoolkit.ng";
 const MULTIPART_PATH = "messages/images";
 const TRANSFER_UPLOAD = /^bank-transfer\/(?:checkouts\/[a-f0-9-]+\/claims|claims\/[a-f0-9-]+\/resubmit)$/i;
-const MAX_TRANSFER_BODY = BANK_TRANSFER_LIMITS.proofMaxBytes + 64 * 1024;
-
-async function boundedTransferBody(request: NextRequest): Promise<ArrayBuffer | null> {
-  const reader = request.body?.getReader();
-  if (!reader) return new ArrayBuffer(0);
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > MAX_TRANSFER_BODY) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes.buffer;
-}
-
 // Bug found 2026-07-17 during the guardian-invite manual test: a
 // misconfigured NEXT_PUBLIC_API_URL made this route's fetch() fail with
 // ECONNREFUSED, which was uncaught here, so Next.js returned its own
@@ -116,6 +86,15 @@ async function forward(
       },
       ...(body !== undefined ? { body } : {}),
     });
+    if (method === "GET" && /^students\/[\da-f-]{36}\/payments\/[\da-f-]{36}\/receipt\.pdf$/i.test(subPath)
+      && resp.ok && resp.headers.get("content-type")?.split(";")[0] === "application/pdf") {
+      return new NextResponse(resp.body, { headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": resp.headers.get("content-disposition") ?? 'attachment; filename="receipt.pdf"',
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      } });
+    }
     text = await resp.text();
   } catch (err) {
     console.error("[portal proxy] upstream fetch failed", err);

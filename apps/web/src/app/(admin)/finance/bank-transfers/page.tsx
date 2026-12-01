@@ -9,7 +9,6 @@ import {
   formatKobo,
   rejectBankTransferClaimSchema,
   type BankTransferClaimStatus,
-  type BankTransferProofUrlDto,
   type PaginatedStaffBankTransferClaimsDto,
   type StaffBankTransferClaimDto,
 } from "@school-kit/types";
@@ -20,7 +19,7 @@ import { ApiError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth/use-auth";
 import { hasPermission } from "@/lib/auth/has-permission";
 import {
-  approveTransferClaim, getTransferClaim, getTransferProof, listTransferClaims,
+  approveTransferClaim, getTransferClaim, downloadTransferProof, listTransferClaims, rescanTransferProof,
   rejectTransferClaim, retryTransferReceipt,
 } from "@/lib/finance/bank-transfers-api";
 import { getPaymentReceiptUrl } from "@/lib/finance/payments-api";
@@ -57,7 +56,7 @@ function Review({ claim, canWrite, reload, onChange }: {
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [proof, setProof] = useState<BankTransferProofUrlDto>();
+  const [proofNotice, setProofNotice] = useState("");
   const [receipt, setReceipt] = useState<string>();
   const [allocation, setAllocation] = useState<AllocationPreview>();
   const [destinationChanged, setDestinationChanged] = useState(claim.destinationChanged);
@@ -129,13 +128,23 @@ function Review({ claim, canWrite, reload, onChange }: {
     </dl>
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="outline" asChild><Link href={`/finance/invoices/${encodeURIComponent(claim.invoiceId)}`}>Open invoice</Link></Button>
-      {claim.hasProof && <>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => void perform(async () => setProof(await getTransferProof(claim.id)))}>Request proof link</Button>
-        {proof && Date.parse(proof.expiresAt) > Date.now() && httpsLink(proof.url) && (
-          <a href={httpsLink(proof.url)} target="_blank" rel="noopener noreferrer" className="p-2 text-sm font-semibold text-primary underline">Open private proof</a>
-        )}
+      {claim.proofStatus === "CLEAN" && <Button type="button" variant="outline" disabled={busy}
+        onClick={() => void perform(() => downloadTransferProof(claim.id, claim.proofMime === "application/pdf" ? "pdf" : claim.proofMime === "image/png" ? "png" : "jpg"))}>
+        Download scanned proof
+      </Button>}
+      {claim.proofStatus === "QUARANTINED" && <>
+        <span role="status" className="text-sm">Proof quarantined pending a successful scan.</span>
+        {canWrite && <Button type="button" variant="outline" disabled={busy} onClick={() => void perform(async () => {
+          const result = await rescanTransferProof(claim.id);
+          setProofNotice(result.removed ? "Unsafe proof was removed." : result.proofStatus === "CLEAN" ? "Proof passed the scan." : "Proof remains quarantined.");
+          const updated = await getTransferClaim(claim.id);
+          onChange(updated);
+        })}>Rescan proof</Button>}
       </>}
+      {proofNotice && <span role="status" className="text-sm">{proofNotice}</span>}
     </div>
+    {claim.viaPublicLink && <p className="text-sm text-muted-foreground">Submitted through a public payment link.</p>}
+    {claim.paidToPreviousAccount && <p className="text-sm text-muted-foreground">The payer reports sending to the previous account.</p>}
     {claim.possibleDuplicate && <p role="status" className="rounded-md bg-accent p-3 text-sm">Possible duplicate. Check the transaction ID in the bank statement and existing records.</p>}
     {destinationChanged && <p role="status" className="rounded-md bg-accent p-3 text-sm">The school’s bank details changed after checkout. Verify the credit against the account the parent used.</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error} <button type="button" className="underline" onClick={reload}>Refresh claim</button></p>}
@@ -144,7 +153,8 @@ function Review({ claim, canWrite, reload, onChange }: {
       <p>{dateTime(decision.decidedAt)} · {decision.decidedBy}</p>
       {decision.verifiedKobo !== null && <p>Verified {formatKobo(decision.verifiedKobo)} · Applied {formatKobo(decision.appliedKobo ?? 0)} · Unapplied {formatKobo(decision.unappliedKobo ?? 0)}</p>}
       {decision.rejectReasonCode && <p>{decision.rejectReasonCode.toLowerCase().replaceAll("_", " ")}{decision.rejectNote ? ` · ${decision.rejectNote}` : ""}</p>}
-      {decision.receiptIssued && decision.paymentId && <div className="flex flex-wrap items-center gap-2">
+      {decision.paymentStatus === "REVERSED" && <p>Payment reversed.</p>}
+      {decision.paymentStatus === "SUCCESS" && decision.receiptIssued && decision.paymentId && <div className="flex flex-wrap items-center gap-2">
         <span>{decision.receiptNumber}</span>
         <Button type="button" variant="outline" disabled={busy} onClick={() => void perform(async () => {
           const result = await getPaymentReceiptUrl(decision.paymentId!);
@@ -152,7 +162,7 @@ function Review({ claim, canWrite, reload, onChange }: {
         })}>Request receipt link</Button>
         {receipt && <a className="p-2 font-semibold text-primary underline" href={receipt} target="_blank" rel="noopener noreferrer">Open receipt</a>}
       </div>}
-      {claim.status === "APPROVED" && decision.paymentId && !decision.receiptIssued && canWrite &&
+      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && decision.paymentId && !decision.receiptIssued && canWrite &&
         <Button type="button" variant="outline" className="justify-self-start" disabled={busy} onClick={() => void perform(async () => {
           await retryTransferReceipt(claim.id);
           onChange(await getTransferClaim(claim.id));

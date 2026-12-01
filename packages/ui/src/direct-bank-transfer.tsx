@@ -16,7 +16,7 @@ export type TransferDraft = {
 };
 
 export type TransferStatus =
-  | { kind: "pending"; amount: string; reference: string; submittedAt: string }
+  | { kind: "pending"; proofQuarantined?: boolean; amount: string; reference: string; submittedAt: string }
   | { kind: "rejected"; amount: string; reference: string; submittedAt: string; reason: string; retry?: () => void }
   | { kind: "approved"; amount: string; reference: string; submittedAt: string; remaining?: string; receipt?: ReactNode };
 
@@ -59,6 +59,7 @@ export function TransferStatusCard({ status }: { status: TransferStatus }) {
           <div><dt className="text-muted-foreground">Outstanding balance</dt><dd className="font-semibold">{status.remaining}</dd></div>
         )}
       </dl>
+      {status.kind === "pending" && status.proofQuarantined && <p className="text-sm">The school has your submission. Its attachment is quarantined until it can be scanned.</p>}
       {status.kind === "approved" && status.receipt}
       {status.kind === "rejected" && status.retry && (
         <button type="button" className={secondary} onClick={status.retry}>Correct and resubmit</button>
@@ -70,12 +71,13 @@ export function TransferStatusCard({ status }: { status: TransferStatus }) {
 export type TransferCheckoutProps = {
   brand?: ReactNode;
   schoolName: string;
-  invoiceReference: string;
+  invoiceReference?: string;
+  previousReference?: string;
   instalmentReference?: string;
   outstanding?: string;
   payable: string;
   transferReference: string;
-  destination?: TransferDestination;
+  destination?: TransferDestination | null;
   validate?: (draft: TransferDraft) => string | null;
   expires?: string;
   notice?: string;
@@ -107,6 +109,7 @@ export function TransferCheckout(props: TransferCheckoutProps) {
     event.preventDefault();
     if (submitting.current || props.stale) return;
     const form = new FormData(event.currentTarget);
+    if (props.previousReference && form.get("previous") !== "on") return;
     const amountKobo = transferAmountKobo(String(form.get("amount") ?? ""));
     const payerName = String(form.get("payer") ?? "").trim();
     const enteredDate = String(form.get("date") ?? "");
@@ -153,7 +156,9 @@ export function TransferCheckout(props: TransferCheckoutProps) {
       <header>
         <p className="text-sm font-medium text-muted-foreground">{props.schoolName}</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Direct bank transfer</h1>
-        <p className="mt-2 break-all text-sm text-muted-foreground">Invoice {props.invoiceReference}{props.instalmentReference && ` · ${props.instalmentReference}`}</p>
+        {(props.invoiceReference || props.instalmentReference) && <p className="mt-2 break-words text-sm text-muted-foreground">
+          {[props.invoiceReference && `Invoice ${props.invoiceReference}`, props.instalmentReference].filter(Boolean).join(" · ")}
+        </p>}
       </header>
       {props.stale ? <p role="alert" className="rounded-xl border bg-card p-5">{props.stale}</p>
         : status ? <TransferStatusCard status={status} />
@@ -195,6 +200,10 @@ export function TransferCheckout(props: TransferCheckoutProps) {
               <h2 className="text-lg font-semibold">Tell the school about your transfer</h2>
               <p className="mt-1 text-sm text-muted-foreground">Enter what you actually sent, even if it only covers part of the invoice.</p>
             </div>
+            {props.previousReference && <label className="flex items-start gap-2 rounded-lg border bg-accent p-3 text-sm">
+              <input className="mt-1" type="checkbox" name="previous" required />
+              <span>I already transferred to the previous account (reference {props.previousReference}). Do not send another transfer.</span>
+            </label>}
             <TransferField title="Amount transferred (₦)"><input className={field} name="amount" inputMode="decimal" required /></TransferField>
             <TransferField title="Payer account name"><input className={field} name="payer" required /></TransferField>
             <TransferField title="Transfer date and time (your local time)"><input className={field} name="date" type="datetime-local" required /></TransferField>

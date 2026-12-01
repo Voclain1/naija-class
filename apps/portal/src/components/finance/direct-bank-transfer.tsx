@@ -9,6 +9,7 @@ import {
   type ParentBankTransferCheckoutDto,
   type ParentBankTransferClaimDto,
   type PortalInvoiceDto,
+  type SupersededBankTransferCheckoutDto,
   type SchoolContactResponse,
 } from "@school-kit/types";
 import { TransferCheckout, TransferStatusCard, type TransferDraft, type TransferStatus } from "@school-kit/ui";
@@ -27,7 +28,7 @@ const rejectReason = {
   OTHER: "The school could not confirm this transfer.",
 };
 
-function claimStatus(claim: ParentBankTransferClaimDto, retry?: () => void): TransferStatus {
+export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId">, retry?: () => void, receipt?: React.ReactNode): TransferStatus {
   const shared = {
     amount: money(claim.confirmedKobo ?? claim.claimedKobo),
     reference: claim.bankReference ?? claim.id,
@@ -36,7 +37,7 @@ function claimStatus(claim: ParentBankTransferClaimDto, retry?: () => void): Tra
   if (claim.status === "APPROVED") {
     return { ...shared, kind: "approved", receipt: <p className="text-sm text-muted-foreground">
       {claim.appliedKobo !== null && <>Applied to invoice: {money(claim.appliedKobo)}. </>}
-      {claim.receiptAvailable ? "The school issued a receipt. Check invoice payment history or ask the school for a copy."
+      {claim.receiptAvailable ? receipt ?? "The school issued a receipt. Download it from invoice payment history."
         : "The payment is recorded. The receipt is not available yet."}
     </p> };
   }
@@ -44,13 +45,14 @@ function claimStatus(claim: ParentBankTransferClaimDto, retry?: () => void): Tra
     ...shared, kind: "rejected", reason: claim.rejectNote || (claim.rejectReasonCode ? rejectReason[claim.rejectReasonCode] : rejectReason.OTHER),
     retry: claim.canResubmit ? retry : undefined,
   };
-  return { ...shared, kind: "pending" };
+  return { ...shared, kind: "pending", proofQuarantined: claim.proofStatus === "QUARANTINED" };
 }
 
 export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoiceDto }) {
   const path = `/students/${encodeURIComponent(invoice.studentId)}/invoices/${encodeURIComponent(invoice.id)}/bank-transfer`;
   const [data, setData] = useState<ParentBankTransferAvailabilityDto>();
   const [checkout, setCheckout] = useState<ParentBankTransferCheckoutDto>();
+  const [previous, setPrevious] = useState<SupersededBankTransferCheckoutDto>();
   const [resubmitting, setResubmitting] = useState<ParentBankTransferClaimDto>();
   const [schoolName, setSchoolName] = useState("");
   const [error, setError] = useState("");
@@ -88,6 +90,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
       }
       setSchoolName(school.ok ? school.body.name : "Your school");
       setCheckout(result.body);
+      setPrevious(undefined);
       setResubmitting(undefined);
       submission.current = undefined;
     } finally {
@@ -101,6 +104,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
     setSchoolName(school.ok ? school.body.name : "Your school");
     submission.current = undefined;
     setCheckout(undefined);
+    setPrevious(undefined);
     setResubmitting(claim);
   }
 
@@ -125,31 +129,46 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
     const body = new FormData();
     for (const [name, value] of Object.entries(fields)) if (value) body.append(name, value);
     if (proof) body.append("proof", proof);
+    if (previous || resubmitting?.paidToPreviousAccount) body.append("paidToPreviousAccount", "true");
     const endpoint = resubmitting
       ? `/bank-transfer/claims/${encodeURIComponent(resubmitting.id)}/resubmit`
-      : `/bank-transfer/checkouts/${encodeURIComponent(checkout!.id)}/claims`;
+      : `/bank-transfer/checkouts/${encodeURIComponent((previous ?? checkout)!.id)}/claims`;
     const result = await portalJson<ParentBankTransferClaimDto>(endpoint, {
       method: "POST", body, headers: { "Idempotency-Key": submission.current.key },
     }, (url) => { window.location.assign(url); });
     if (!result.ok) {
-      if (result.code === "BANK_TRANSFER_CHECKOUT_EXPIRED" || result.code === "BANK_TRANSFER_CLAIM_ALREADY_PENDING") await refresh();
+      if (result.code === "BANK_TRANSFER_DESTINATION_CHANGED") {
+        setCheckout((current) => current && { ...current, superseded: true, destination: null, destinationChangedSinceIssued: true });
+        await refresh();
+      } else if (result.code === "BANK_TRANSFER_CHECKOUT_EXPIRED" || result.code === "BANK_TRANSFER_CLAIM_ALREADY_PENDING") await refresh();
       throw new Error(result.message);
     }
     setData((current) => current ? { ...current, claims: [result.body, ...current.claims.filter((c) => c.id !== result.body.id)] } : current);
     return claimStatus(result.body);
   }
 
-  if (!data || (!data.available && !data.claims.length)) return null;
-  if (checkout || resubmitting) {
+  if (!data || (!data.available && !data.claims.length && !data.supersededCheckout)) return null;
+  async function reportPrevious(target: SupersededBankTransferCheckoutDto) {
+    setCheckout(undefined);
+    setResubmitting(undefined);
+    submission.current = undefined;
+    setPrevious(target);
+    const school = await portalJson<SchoolContactResponse>("/school");
+    setSchoolName(school.ok ? school.body.name : "Your school");
+  }
+
+  if (checkout || resubmitting || previous) {
     const stale = checkout?.destinationChangedSinceIssued
       ? "The school’s bank details changed. Do not send another transfer. Contact the school if you already transferred."
       : checkout && Date.parse(checkout.expiresAt) <= Date.now() ? "This checkout expired. Close it and start a new checkout." : undefined;
     const wholePayable = data.targets.find((target) => target.installmentId === null)?.payableKobo;
     return <section aria-label="Direct bank transfer checkout">
-      <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); void refresh(); }}>
+      <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); setPrevious(undefined); void refresh(); }}>
         Back to invoice
       </button>
-      <TransferCheckout key={checkout?.id ?? resubmitting?.id} brand={<BrandHeading tagline="Payments" />}
+      {checkout?.superseded && data.supersededCheckout && <button type="button" className={button}
+        onClick={() => void reportPrevious(data.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
+      <TransferCheckout key={checkout?.id ?? resubmitting?.id ?? previous?.id} previousReference={previous?.referenceCode} brand={<BrandHeading tagline="Payments" />}
         schoolName={schoolName} invoiceReference={invoice.id}
         instalmentReference={data.targets.find((target) => target.installmentId && target.installmentId === (checkout?.installmentId ?? resubmitting?.installmentId))?.label}
         outstanding={wholePayable !== undefined ? money(wholePayable) : undefined}
@@ -168,6 +187,8 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
         <button type="button" className={button} disabled={busy} key={target.installmentId ?? "whole"}
           onClick={() => void start(target.installmentId)}>Direct bank transfer · {target.label}</button>
       ))}
+      {data.available && data.supersededCheckout && <button type="button" className={button}
+        onClick={() => void reportPrevious(data.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
       {data.claims.length > 0 && <button type="button" className={button} onClick={() => window.location.reload()}>Refresh invoice and transfer status</button>}
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

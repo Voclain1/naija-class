@@ -20,12 +20,12 @@ const now = () => new Date().toISOString();
 const checkout: ParentBankTransferCheckoutDto = {
   id: checkoutId, invoiceId: invoice, installmentId: null, expectedKobo: 4500000,
   destination, referenceCode: "SK-FIXTURE", expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-  destinationChangedSinceIssued: false, amountChangedSinceIssued: false, currentPayableKobo: 4500000,
+  destinationChangedSinceIssued: false, superseded: false, amountChangedSinceIssued: false, currentPayableKobo: 4500000,
 };
 const pending: ParentBankTransferClaimDto = {
   id: claimId, checkoutId, invoiceId: invoice, installmentId: null, status: "PENDING",
   claimedKobo: 1250050, payerName: "Fixture Parent", transferredAt: now(), bankReference: "BANK-FIXTURE",
-  hasProof: false, submittedAt: now(), confirmedKobo: null, appliedKobo: null, receiptAvailable: false,
+  hasProof: false, proofStatus: null, paidToPreviousAccount: false, submittedAt: now(), confirmedKobo: null, appliedKobo: null, receiptAvailable: false,
   rejectReasonCode: null, rejectNote: null, canResubmit: false, resubmissionOf: null, decidedAt: null,
 };
 
@@ -49,7 +49,7 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
     if (pathname === `${path}/${invoice}/bank-transfer`) {
       const response: ParentBankTransferAvailabilityDto = {
         available: options.available ?? true, unavailableReason: options.available === false ? "FEATURE_OFF" : null,
-        invoiceId: invoice, openCheckout: null, claims: options.claims ?? [],
+        invoiceId: invoice, openCheckout: null, supersededCheckout: null, claims: options.claims ?? [],
         targets: [{ installmentId: null, label: "Whole invoice", payableKobo: 4500000 },
           { installmentId: instalment, label: "Instalment 1", payableKobo: 2250000 }],
       };
@@ -62,7 +62,8 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
         return route.fulfill({ status: 201, json: {
           ...checkout, installmentId: data.installmentId ?? null,
           currentPayableKobo: data.installmentId ? 2250000 : 4500000,
-          destinationChangedSinceIssued: options.changed ?? false,
+          destinationChangedSinceIssued: options.changed ?? false, superseded: options.changed ?? false,
+          destination: options.changed ? null : checkout.destination,
         } });
       }
       if (options.failFirstClaim && requests.filter((row) => row.path.endsWith("/claims")).length === 1) {
@@ -173,7 +174,7 @@ const staffClaim: StaffBankTransferClaimDto = {
   id: claimId, status: "PENDING", invoiceId: invoice, installmentId: instalment, studentId: student,
   studentName: "Ada Fixture", guardianName: "Fixture Parent", admissionNumber: "VF-001",
   referenceCode: "SK-FIXTURE", claimedKobo: 1250050, payerName: "Fixture Parent", transferredAt: now(),
-  bankReference: "BANK-FIXTURE", hasProof: true, proofMime: "application/pdf", destination,
+  bankReference: "BANK-FIXTURE", hasProof: true, proofStatus: "CLEAN", viaPublicLink: false, paidToPreviousAccount: false, proofMime: "application/pdf", destination,
   destinationChanged: false, invoiceStatus: "ISSUED", invoiceBalanceKobo: 4500000,
   targetBalanceKobo: 2250000, possibleDuplicate: false, submittedAt: now(), resubmissionOf: null, decision: null,
 };
@@ -216,7 +217,7 @@ async function staff(page: Page, permissions: string[], settingsPage = false) {
       decisions.push(input);
       claim = { ...claim, status: "REJECTED", decision: {
         decidedAt: now(), decidedBy: "Fixture Bursar", verifiedKobo: null, appliedKobo: null,
-        unappliedKobo: null, bankTransactionId: null, bankCreditedAt: null, paymentId: null,
+        unappliedKobo: null, bankTransactionId: null, bankCreditedAt: null, paymentId: null, paymentStatus: null,
         receiptNumber: null, receiptIssued: false, rejectReasonCode: "NOT_RECEIVED", rejectNote: "Check your reference.",
       } };
       return route.fulfill({ json: claim });
@@ -231,7 +232,7 @@ async function staff(page: Page, permissions: string[], settingsPage = false) {
       claim = { ...claim, status: "APPROVED", decision: {
         decidedAt: now(), decidedBy: "Fixture Bursar", verifiedKobo: 1250050, appliedKobo: 1000000,
         unappliedKobo: 250050, bankTransactionId: "BANK-FIXTURE", bankCreditedAt: now(),
-        paymentId: invoice, receiptNumber: "VF-R-001", receiptIssued: true, rejectReasonCode: null, rejectNote: null,
+        paymentId: invoice, paymentStatus: "SUCCESS", receiptNumber: "VF-R-001", receiptIssued: true, rejectReasonCode: null, rejectNote: null,
       } };
       return route.fulfill({ json: { claim } });
     }

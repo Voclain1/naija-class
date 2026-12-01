@@ -2,13 +2,14 @@ import type {
   ApproveBankTransferClaimInput,
   ApproveBankTransferClaimResultDto,
   BankTransferClaimStatus,
-  BankTransferProofUrlDto,
+  BankTransferProofStatus,
   BankTransferSettingsDto,
   PaginatedStaffBankTransferClaimsDto,
   RejectBankTransferClaimInput,
   StaffBankTransferClaimDto,
   UpdateBankTransferSettingsInput,
 } from "@school-kit/types";
+import { downloadApiFile } from "../file-download";
 import { apiFetch } from "../api-client";
 
 const root = "/finance/bank-transfers";
@@ -27,7 +28,10 @@ export const listTransferClaims = ({ status, page, limit, invoiceId, signal }: {
   return apiFetch<PaginatedStaffBankTransferClaimsDto>(`${root}?${params}`, { signal });
 };
 export const getTransferClaim = (id: string, signal?: AbortSignal) => apiFetch<StaffBankTransferClaimDto>(claimPath(id), { signal });
-export const getTransferProof = (id: string) => apiFetch<BankTransferProofUrlDto>(`${claimPath(id)}/proof`);
+export const downloadTransferProof = (id: string, extension: string) =>
+  downloadApiFile(`${claimPath(id)}/proof/download`, `transfer-proof.${extension}`);
+export const rescanTransferProof = (id: string) =>
+  apiFetch<{ proofStatus: BankTransferProofStatus | null; removed: boolean }>(`${claimPath(id)}/proof/rescan`, { method: "POST" });
 export const approveTransferClaim = (id: string, body: ApproveBankTransferClaimInput) =>
   apiFetch<ApproveBankTransferClaimResultDto>(`${claimPath(id)}/approve`, { method: "POST", body });
 export const rejectTransferClaim = (id: string, body: RejectBankTransferClaimInput) =>
