@@ -70,6 +70,8 @@ export function PublicPayment({ token }: { token: string }) {
       if (!signal?.aborted) {
         terminal.current = false;
         setPage(data);
+        setCheckout((current) => current && current.id === data.supersededCheckout?.id
+          ? { ...current, superseded: true, destination: null } : current);
       }
     } catch (cause) {
       if (!signal?.aborted) fail(cause);
@@ -81,6 +83,13 @@ export function PublicPayment({ token }: { token: string }) {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  useEffect(() => {
+    if (!checkout || checkout.superseded) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => { if (!document.hidden) void load(controller.signal); }, 30_000);
+    return () => { window.clearInterval(timer); controller.abort(); };
+  }, [checkout, load]);
 
   function reset() {
     setCheckout(undefined);

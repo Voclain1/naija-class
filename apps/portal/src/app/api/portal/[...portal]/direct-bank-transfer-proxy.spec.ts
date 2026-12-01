@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BANK_TRANSFER_LIMITS } from "@school-kit/types";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 vi.mock("@/lib/client-ip-signature", () => ({ clientIpHeaders: () => ({}) }));
 
@@ -51,4 +51,17 @@ describe("guardian bank transfer proxy", () => {
     expect(result.status).toBe(413);
     expect(await result.json()).toMatchObject({ error: { code: "FILE_TOO_LARGE" } });
   });
+});
+
+it("streams a guardian receipt only through the authorized student payment route", async () => {
+  const forward = vi.fn(async (_url: string, init: RequestInit) => {
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fictional-guardian-session");
+    return new Response("%PDF-fixture", { headers: { "Content-Type": "application/pdf" } });
+  });
+  vi.stubGlobal("fetch", forward);
+  const path = ["students", checkoutId, "payments", checkoutId, "receipt.pdf"];
+  const response = await GET(new NextRequest(url), { params: Promise.resolve({ portal: path }) });
+  expect(await response.text()).toBe("%PDF-fixture");
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("content-disposition")).toMatch(/^attachment/);
 });

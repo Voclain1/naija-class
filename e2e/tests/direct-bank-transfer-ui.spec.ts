@@ -49,7 +49,10 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
     if (pathname === `${path}/${invoice}/bank-transfer`) {
       const response: ParentBankTransferAvailabilityDto = {
         available: options.available ?? true, unavailableReason: options.available === false ? "FEATURE_OFF" : null,
-        invoiceId: invoice, openCheckout: null, supersededCheckout: null, claims: options.claims ?? [],
+        invoiceId: invoice, openCheckout: null, supersededCheckout: options.changed ? {
+          id: checkoutId, installmentId: null, referenceCode: checkout.referenceCode,
+          expectedKobo: checkout.expectedKobo, expiresAt: checkout.expiresAt,
+        } : null, claims: options.claims ?? [],
         targets: [{ installmentId: null, label: "Whole invoice", payableKobo: 4500000 },
           { installmentId: instalment, label: "Instalment 1", payableKobo: 2250000 }],
       };
@@ -130,7 +133,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
 }
 
 test("changed destination is blocked and confirmed receipts use authoritative status", async ({ page }) => {
-  await guardian(page, { changed: true, claims: [{
+  const requests = await guardian(page, { changed: true, claims: [{
     ...pending, status: "APPROVED", appliedKobo: 1250050, confirmedKobo: 1250050, receiptAvailable: true,
   }, {
     ...pending, id: instalment, status: "REJECTED", rejectNote: "Check the reference.", canResubmit: true,
@@ -145,6 +148,18 @@ test("changed destination is blocked and confirmed receipts use authoritative st
   await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "bank details changed" })).toBeVisible();
   await expect(page.getByRole("button", { name: "I’ve made the transfer" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Report a transfer already sent to the previous account" }).click();
+  await expect(page.getByText("0001234567")).toHaveCount(0);
+  await page.getByLabel("Amount transferred (₦)").fill("12500.50");
+  await page.getByLabel("Payer account name").fill("Fixture Parent");
+  const yesterday = new Date(Date.now() - 86_400_000);
+  await page.getByLabel(/Transfer date and time/).fill(yesterday.toISOString().slice(0, 16));
+  await page.getByRole("button", { name: "I’ve made the transfer" }).click();
+  expect(requests.filter((item) => item.path.endsWith("/claims"))).toHaveLength(0);
+  await page.getByRole("checkbox", { name: /already transferred to the previous account/ }).check();
+  await page.getByRole("button", { name: "I’ve made the transfer" }).click();
+  await expect(page.getByRole("heading", { name: "Awaiting school confirmation" })).toBeVisible();
+  expect(requests.at(-1)?.body).toMatch(/name="paidToPreviousAccount"\r?\n\r?\ntrue/);
 });
 
 test("whole-invoice retry reuses the submission key and supports a proof upload", async ({ page }) => {
@@ -179,10 +194,10 @@ const staffClaim: StaffBankTransferClaimDto = {
   targetBalanceKobo: 2250000, possibleDuplicate: false, submittedAt: now(), resubmissionOf: null, decision: null,
 };
 
-async function staff(page: Page, permissions: string[], settingsPage = false) {
+async function staff(page: Page, permissions: string[], settingsPage = false, quarantine = false) {
   await page.context().addCookies([{ name: "sk_session", value: "fixture-only", url: web }]);
   const decisions: Record<string, unknown>[] = [];
-  let claim = staffClaim;
+  let claim: StaffBankTransferClaimDto = quarantine ? { ...staffClaim, proofStatus: "QUARANTINED" } : staffClaim;
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/auth/me") return route.fulfill({ json: {
@@ -211,6 +226,13 @@ async function staff(page: Page, permissions: string[], settingsPage = false) {
     }
     if (path.endsWith("/bank-transfers")) return route.fulfill({ json: { data: [claim], total: 1, page: 1, limit: 25 } });
     if (path.endsWith(`/bank-transfers/${claimId}`)) return route.fulfill({ json: claim });
+    if (path.endsWith("/proof/rescan")) {
+      claim = { ...claim, proofStatus: "CLEAN" };
+      return route.fulfill({ json: { proofStatus: "CLEAN", removed: false } });
+    }
+    if (path.endsWith("/proof/download")) return route.fulfill({
+      contentType: "application/pdf", body: "%PDF-fixture", headers: { "Content-Disposition": 'attachment; filename="proof.pdf"' },
+    });
     if (path.endsWith("/receipt")) return route.fulfill({ json: { url: "https://example.test/fictional-receipt.pdf", expiresAt: now() } });
     if (path.endsWith("/reject")) {
       const input = route.request().postDataJSON() as Record<string, unknown>;
@@ -301,4 +323,60 @@ test("owner can configure bank transfer separately with password reauthenticatio
     { enabled: true, accountNumber: "0001234568" },
     { enabled: true, accountNumber: "0001234568", currentPassword: "fictional-password" },
   ]);
+});
+
+test("public checkout works without a session and exposes only an existing Paystack link", async ({ page }, info) => {
+  const token = `${invoice}.${"a".repeat(43)}`;
+  const publicApi = `/api/public-pay/${token}`;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(`**${publicApi}**`, (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === publicApi) return route.fulfill({ json: {
+      schoolName: school, studentDisplayName: "Ada F.", termLabel: "First term",
+      invoiceState: "PAYABLE", expiresAt: checkout.expiresAt, openCheckout: null, supersededCheckout: null, claims: [],
+      targets: [{ installmentId: null, label: "Whole invoice", payableKobo: 4500000 }],
+      methods: { bankTransfer: { available: true }, paystack: { available: true, url: "https://paystack.com/pay/fictional" } },
+    } });
+    if (pathname.endsWith("/checkout")) return route.fulfill({ status: 201, json: checkout });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto(`${portal}/pay/${token}`);
+  await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveAttribute("href", "https://paystack.com/pay/fictional");
+  await expect(page.getByText("Ada F.")).toBeVisible();
+  await info.attach("public-methods", { body: await page.screenshot(), contentType: "image/png" });
+  await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
+  await expect(page.getByText("0001234567")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await info.attach("public-checkout", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+});
+
+
+test("staff can download proof only after a clean scan", async ({ page }) => {
+  await staff(page, ["payment.read", "payment.record"], false, true);
+  await page.getByRole("button", { name: /Ada Fixture/ }).click();
+  await expect(page.getByText("Proof quarantined pending a successful scan.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download scanned proof" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Rescan proof" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download scanned proof" }).click();
+  expect((await download).suggestedFilename()).toBe("proof.pdf");
+});
+
+test("existing bank details form sends reauthentication for destination edits", async ({ page }) => {
+  await staff(page, ["*"], true);
+  let saved: Record<string, unknown> | undefined;
+  await page.route("**/api/v1/schools/me", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: {
+      bankName: destination.bankName, bankAccountName: destination.accountName, bankAccountNumber: "0009876543",
+      bankDetailsEnabled: false,
+    } });
+  });
+  await page.getByLabel("Account number", { exact: true }).fill("0009876543");
+  await page.getByLabel("Current password to change the bank account").fill("fictional-password");
+  await page.getByRole("button", { name: "Save bank details" }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  expect(saved).toMatchObject({ bankAccountNumber: "0009876543", currentPassword: "fictional-password" });
+  await expect(page.getByLabel("Current password to change the bank account")).toHaveCount(0);
 });

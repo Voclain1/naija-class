@@ -62,7 +62,11 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const result = await portalJson<ParentBankTransferAvailabilityDto>(path, { cache: "no-store", signal });
-    if (!signal?.aborted && result.ok) setData(result.body);
+    if (!signal?.aborted && result.ok) {
+      setData(result.body);
+      setCheckout((current) => current && current.id === result.body.supersededCheckout?.id
+        ? { ...current, superseded: true, destination: null, destinationChangedSinceIssued: true } : current);
+    }
   }, [path]);
 
   useEffect(() => {
@@ -70,6 +74,13 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
     void refresh(controller.signal);
     return () => controller.abort();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!checkout || checkout.superseded) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(controller.signal); }, 30_000);
+    return () => { window.clearInterval(timer); controller.abort(); };
+  }, [checkout, refresh]);
 
   async function start(installmentId: string | null) {
     if (starting.current) return;
@@ -159,7 +170,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
 
   if (checkout || resubmitting || previous) {
     const stale = checkout?.destinationChangedSinceIssued
-      ? "The school’s bank details changed. Do not send another transfer. Contact the school if you already transferred."
+      ? "The school’s bank details changed. Do not send a transfer to the previous account."
       : checkout && Date.parse(checkout.expiresAt) <= Date.now() ? "This checkout expired. Close it and start a new checkout." : undefined;
     const wholePayable = data.targets.find((target) => target.installmentId === null)?.payableKobo;
     return <section aria-label="Direct bank transfer checkout">
