@@ -28,6 +28,10 @@ jobs:
               error = []
               with ZipFile(f) as archive:
                   for s in archive.namelist():
+                      if s == "test.trace":
+                          events = [json.loads(line) for line in archive.read(s).splitlines()]
+                          last = [str((e.get("title"), e.get("stack", [])[:1])) for e in events if e.get("type") == "before"][-12:]
+                          print("::notice::" + " | ".join(last)[:3000])
                       if not s.endswith(".trace"):
                           continue
                       for line in archive.read(s).splitlines():
