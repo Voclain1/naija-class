@@ -11,6 +11,7 @@ import {
   type BankTransferClaimStatus,
   type BankTransferDuplicateRecordDto,
   type PaginatedStaffBankTransferClaimsDto,
+  type ReceiptStatus,
   type StaffBankTransferClaimDto,
 } from "@school-kit/types";
 import { EmptyState, PageHeader, TransferField, transferAmountKobo } from "@school-kit/ui";
@@ -23,7 +24,7 @@ import {
   approveTransferClaim, getTransferClaim, downloadTransferProof, listTransferClaims, rescanTransferProof,
   rejectTransferClaim, retryTransferReceipt, reviewTransferDuplicates,
 } from "@/lib/finance/bank-transfers-api";
-import { getPaymentReceiptUrl } from "@/lib/finance/payments-api";
+import { getPayment, getPaymentReceiptUrl } from "@/lib/finance/payments-api";
 
 const select = "min-h-10 rounded-md border border-input bg-background px-3 text-sm";
 const statusLabels = { PENDING: "Awaiting verification", APPROVED: "Confirmed", REJECTED: "Rejected" };
@@ -66,6 +67,28 @@ function Review({ claim, canWrite, reload, onChange }: {
   const [allocation, setAllocation] = useState<AllocationPreview>();
   const [destinationChanged, setDestinationChanged] = useState(claim.destinationChanged);
   const [mode, setMode] = useState<"confirm" | "reject">("confirm");
+
+  const [receiptStatus, setReceiptStatus] = useState<ReceiptStatus>();
+  const decisionPaymentId = claim.decision?.paymentId;
+  const awaitingReceipt = claim.decision?.paymentStatus === "SUCCESS" && !claim.decision.receiptIssued && (claim.decision.appliedKobo ?? 0) > 0;
+  useEffect(() => {
+    if (!awaitingReceipt || !decisionPaymentId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function check() {
+      try {
+        const payment = await getPayment(decisionPaymentId!);
+        if (cancelled) return;
+        setReceiptStatus(payment.receiptStatus);
+        if (payment.receiptStatus === "ISSUED") {
+          const url = await getPaymentReceiptUrl(decisionPaymentId!);
+          if (!cancelled) setReceipt(httpsLink(url.url));
+        } else if (payment.receiptStatus === "PENDING") timer = setTimeout(() => void check(), 5000);
+      } catch { /* The retry action remains available. */ }
+    }
+    void check();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [awaitingReceipt, decisionPaymentId]);
 
   async function perform(action: () => Promise<void>) {
     if (busyRef.current) return;
@@ -186,9 +209,10 @@ function Review({ claim, canWrite, reload, onChange }: {
       <p>{dateTime(decision.decidedAt)} · {decision.decidedBy}</p>
       {decision.verifiedKobo !== null && <p>Verified {formatKobo(decision.verifiedKobo)} · Applied {formatKobo(decision.appliedKobo ?? 0)} · Unapplied {formatKobo(decision.unappliedKobo ?? 0)}</p>}
       {decision.rejectReasonCode && <p>{decision.rejectReasonCode.toLowerCase().replaceAll("_", " ")}{decision.rejectNote ? ` · ${decision.rejectNote}` : ""}</p>}
+      {decision.paymentStatus === "SUCCESS" && decision.appliedKobo === 0 && <p>Funds recorded for reconciliation. No invoice receipt has been issued.</p>}
       {decision.paymentStatus === "REVERSED" && <p>Payment reversed.</p>}
-      {decision.paymentStatus === "SUCCESS" && decision.receiptIssued && decision.paymentId && <div className="flex flex-wrap items-center gap-2">
-        <span>{decision.receiptNumber}</span>
+      {decision.paymentStatus === "SUCCESS" && (decision.receiptIssued || receiptStatus === "ISSUED") && decision.paymentId && <div className="flex flex-wrap items-center gap-2">
+        {decision.receiptNumber && <span>{decision.receiptNumber}</span>}
         <Button type="button" variant="outline" disabled={busy} onClick={() => void perform(async () => {
           const result = await getPaymentReceiptUrl(decision.paymentId!);
           setReceipt(httpsLink(result.url));
@@ -198,8 +222,8 @@ function Review({ claim, canWrite, reload, onChange }: {
         })}>Copy receipt link</button>}
         {receipt && <a className="p-2 font-semibold text-primary underline" href={receipt} target="_blank" rel="noopener noreferrer">Open receipt</a>}
       </div>}
-      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && !decision.receiptIssued && (decision.appliedKobo ?? 0) > 0 && <p>Payment recorded. Receipt is being prepared.</p>}
-      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && decision.paymentId && (decision.appliedKobo ?? 0) > 0 && !decision.receiptIssued && canWrite &&
+      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && !decision.receiptIssued && receiptStatus !== "ISSUED" && (decision.appliedKobo ?? 0) > 0 && <p>{receiptStatus === "FAILED" ? "Payment recorded. Receipt could not be issued. Retry receipt." : "Payment recorded. Receipt is being prepared."}</p>}
+      {claim.status === "APPROVED" && decision.paymentStatus === "SUCCESS" && decision.paymentId && (decision.appliedKobo ?? 0) > 0 && !decision.receiptIssued && receiptStatus !== "ISSUED" && canWrite &&
         <Button type="button" variant="outline" className="justify-self-start" disabled={busy} onClick={() => void perform(async () => {
           await retryTransferReceipt(claim.id);
           const refreshed = await getTransferClaim(claim.id);

@@ -50,7 +50,7 @@ export function GuardianBankTransfer({ checkout, onDone }: {
     const parts = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(amount.trim());
     const creditTime = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(date) ? new Date(date.replace(" ", "T") + ":00+01:00") : null;
     const parsed = submitBankTransferClaimSchema.safeParse({
-      amountKobo: parts ? Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0")) : 0,
+      amountKobo: parts ? (BigInt(parts[1]!) * 100n + BigInt((parts[2] ?? "").padEnd(2, "0"))).toString() : "",
       payerName: payer, transferredAt: creditTime && Number.isFinite(+creditTime) ? creditTime.toISOString() : "",
       bankReference: reference,
     });

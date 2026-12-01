@@ -408,3 +408,34 @@ for (const width of [390, 1280]) {
     expect(JSON.parse(requests.at(-1)?.body ?? "{}").installmentId).toBe(instalment);
   });
 }
+
+test("finance student search keeps current paid invoices and earlier arrears visible", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 950 });
+  await staff(page, ["*"], true);
+  const row = (invoiceId: string, termName: string, status: string, balanceKobo: number) => ({
+    invoiceId, termName, status, academicYearLabel: "2026/2027", supplementary: false,
+    totalDueKobo: 4500000, totalPaidKobo: 4500000 - balanceKobo, balanceKobo,
+    dueDate: null, pendingBankTransferClaims: balanceKobo > 0 ? 1 : 0,
+  });
+  await page.route("**/api/v1/finance/student-balances?**", (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    expect(q).toBe("Ada");
+    return route.fulfill({ json: { total: 2, limit: 10, page: 1, data: [{
+      studentId: student, name: "Ada Fixture", admissionNumber: "VF-001", className: "JSS 2 A",
+      currentTermState: "PAID", hasOpenInvoices: true, outstandingKobo: 2250000,
+      currentInvoices: [row(invoice, "Second Term", "PAID", 0)],
+      arrears: [row(instalment, "First Term", "PARTIALLY_PAID", 2250000)],
+    }, {
+      studentId: claimId, name: "Ada Noinvoice", admissionNumber: "VF-002", className: "JSS 2 A",
+      currentTermState: "NO_INVOICE", hasOpenInvoices: false, outstandingKobo: 0, currentInvoices: [], arrears: [],
+    }] } });
+  });
+  await page.goto(`${web}/staff/finance/dashboard`);
+  const search = page.getByRole("region", { name: "Student invoice search" });
+  await search.getByLabel("Student name or admission number").fill("Ada");
+  await expect(search.getByRole("link", { name: /Second Term/ })).toBeVisible();
+  await expect(search.getByRole("link", { name: /First Term/ })).toBeVisible();
+  await expect(search.getByRole("link", { name: /awaiting verification/ })).toHaveAttribute("href", new RegExp(instalment));
+  await expect(search.getByText("No open invoice", { exact: true })).toBeVisible();
+  await info.attach("finance-search-390", { body: await search.screenshot(), contentType: "image/png" });
+});

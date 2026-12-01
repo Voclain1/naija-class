@@ -611,7 +611,7 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
                 <span className="tabular-nums">
                   {item.outstanding === 0 ? "Paid" : canPay ? (
                     <button type="button" className="rounded-md border px-3 py-1.5 font-medium"
-                      disabled={payState.kind === "starting" || methodsLoading || noMethod} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
+                      disabled={payState.kind === "starting" || methodsLoading || noMethod || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
                       Pay {formatNaira(item.outstanding)}
                     </button>
                   ) : "Closed"}
@@ -643,16 +643,18 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
       <GuardianDirectBankTransfer invoice={invoice} option={option} selection={selection} onCloseSelection={() => setSelection(undefined)}
         onPaystack={(installmentId) => void onPay(installmentId)} onPending={setPendingTransfers} />
 
+      {canPay && methodsLoading && !methodsFailed && <p role="status" className="text-sm text-muted-foreground">Checking available payment methods…</p>}
       {canPay && methodsFailed && <p role="alert" className="text-sm">Could not check payment methods. <button type="button" className="underline" onClick={onRetryMethods}>Retry</button></p>}
       {canPay && noMethod && <p className="text-sm text-muted-foreground">No payment method is available. Contact the school.</p>}
       {Boolean(invoice.receipts?.length) && <section aria-label="Receipts" className="grid gap-2 border-t pt-3">
         <h4 className="font-semibold">Receipts</h4>
         {invoice.receipts?.map((receipt) => <div key={receipt.paymentId} className="text-sm">
-          <p>{receipt.method.replaceAll("_", " ")} · {formatNaira(receipt.appliedKobo)}{receipt.receiptNumber && ` · ${receipt.receiptNumber}`}</p>
+          <p>{receipt.method.replaceAll("_", " ")} · {formatNaira(receipt.appliedKobo)}{receipt.receiptAvailable && receipt.receiptNumber && ` · ${receipt.receiptNumber}`}</p>
           {receipt.receiptAvailable ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(receipt.paymentId)}/receipt.pdf`} />
             : receipt.receiptStatus === "PENDING" ? <p>Receipt being prepared</p>
               : receipt.receiptStatus === "FAILED" ? <p>Receipt delayed. Contact the school if it remains unavailable.</p>
-                : receipt.receiptStatus === "UNAPPLIED" ? <p>Funds awaiting reconciliation</p> : null}
+                : receipt.receiptStatus === "UNAPPLIED" ? <p>Funds awaiting reconciliation</p>
+                  : receipt.receiptStatus === "VOID" ? <p>Payment reversed</p> : null}
         </div>)}
       </section>}
       {payState.kind === "error" && (
@@ -666,7 +668,7 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
           <button
             type="button"
             onClick={() => choosePayment({ installmentId: null, amount: balance, label: "Whole invoice" })}
-            disabled={payState.kind === "starting" || methodsLoading || noMethod}
+            disabled={payState.kind === "starting" || methodsLoading || noMethod || Boolean(selection)}
             className="h-10 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             {payState.kind === "starting" ? "Redirecting to payment…" : `Pay full balance · ${formatNaira(balance)}`}

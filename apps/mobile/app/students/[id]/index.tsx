@@ -277,10 +277,10 @@ export default function StudentDetailScreen() {
                   {formatKobo(invoice.totalPaid)} paid
                   {payable ? ` · ${formatKobo(owed)} outstanding` : " · settled"}
                 </Body>
-                {hasPending && <Notice tone="info">Bank transfer awaiting school confirmation.</Notice>}
+                {(hasPending || transferNotice === invoice.id) && <Notice tone="info">Bank transfer awaiting school confirmation.</Notice>}
                 {payable && (invoice.installments ?? []).filter((item) => item.outstanding > 0).map((item) => <Button key={item.id}
                   title={`Pay instalment · ${formatKobo(item.outstanding)}`} variant="secondary"
-                  disabled={!canStart || pay.isPending || transferCheckout.isPending}
+                  disabled={!canStart || pay.isPending || transferCheckout.isPending || Boolean(selection)}
                   onPress={() => choosePayment(invoice, option, item.id, item.outstanding)} />)}
                 {payable ? (
                   <Button
@@ -289,18 +289,22 @@ export default function StudentDetailScreen() {
                     // concurrent Paystack sessions for the same family is a
                     // duplicate-payment risk, not a convenience.
                     loading={pay.isPending && pay.variables?.invoiceId === invoice.id}
-                    disabled={pay.isPending || transferCheckout.isPending || !canStart}
+                    disabled={pay.isPending || transferCheckout.isPending || !canStart || Boolean(selection)}
                     onPress={() => choosePayment(invoice, option, null, owed)}
                   />
                 ) : null}
                 {payable ? <Caption>{ONLINE_PAYMENT_NOTE}</Caption> : null}
+                {payable && options.isLoading && <Caption>Checking available payment methods…</Caption>}
+                {payable && options.data && !canStart && <Caption>No payment method is available. Contact the school.</Caption>}
                 {payable && options.isError && !legacy && <Button title="Retry payment methods" variant="secondary" onPress={() => void options.refetch()} />}
                 {selection?.invoice.id === invoice.id && <View style={{ gap: spacing.sm }}>
                   {checkout ? <GuardianBankTransfer key={checkout.id} checkout={checkout} onDone={(claim) => {
-                    setTransferNotice(claim.id);
+                    setTransferNotice(claim.invoiceId);
                     setCheckout(undefined);
                     setSelection(undefined);
-                    void queryClient.invalidateQueries({ queryKey: queryKeys.invoices(studentId) });
+                    void invoicesQuery.refetch().then((result) => {
+                      if (result.isSuccess) setTransferNotice((current) => current === invoice.id ? undefined : current);
+                    });
                   }} /> : <Card>
                     <Label>SchoolKit · Secure checkout</Label>
                     <Heading>{formatKobo(selection.amount)}</Heading>
@@ -315,18 +319,18 @@ export default function StudentDetailScreen() {
                   <Button title="Back to invoice" variant="secondary" disabled={transferCheckout.isPending} onPress={() => { setCheckout(undefined); setSelection(undefined); }} />
                 </View>}
                 {invoice.receipts?.map((receipt) => <View key={receipt.paymentId} style={{ gap: spacing.sm }}>
-                  <Caption>{receipt.method.replaceAll("_", " ")} · {formatKobo(receipt.appliedKobo)}{receipt.receiptNumber ? ` · ${receipt.receiptNumber}` : ""}</Caption>
+                  <Caption>{receipt.method.replaceAll("_", " ")} · {formatKobo(receipt.appliedKobo)}{receipt.receiptAvailable && receipt.receiptNumber ? ` · ${receipt.receiptNumber}` : ""}</Caption>
                   {receipt.receiptAvailable ? <GuardianReceipt studentId={studentId} paymentId={receipt.paymentId} />
                     : receipt.receiptStatus === "PENDING" ? <Caption>Receipt being prepared</Caption>
                       : receipt.receiptStatus === "FAILED" ? <Caption>Receipt delayed. Contact the school if it remains unavailable.</Caption>
-                        : receipt.receiptStatus === "UNAPPLIED" ? <Caption>Funds awaiting reconciliation</Caption> : null}
+                        : receipt.receiptStatus === "UNAPPLIED" ? <Caption>Funds awaiting reconciliation</Caption>
+                          : receipt.receiptStatus === "VOID" ? <Caption>Payment reversed</Caption> : null}
                 </View>)}
               </Card>
             );
           })
         )}
 
-        {transferNotice && <Notice tone="info">Transfer submitted. Your school will verify it before the balance changes.</Notice>}
         {transfer ? (
           <Card>
             <Label>Or pay by bank transfer</Label>
