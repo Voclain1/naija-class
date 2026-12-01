@@ -262,10 +262,7 @@ export const submitBankTransferClaimSchema = z
      * account after issuing it) and the parent already paid the old account;
      * otherwise a superseded checkout answers 409 BANK_TRANSFER_DESTINATION_CHANGED.
      */
-    paidToPreviousAccount: z
-      .enum(["true", "false"])
-      .optional()
-      .transform((v) => v === "true"),
+    paidToPreviousAccount: z.enum(["true", "false"]).optional(),
   })
   .strict();
 export type SubmitBankTransferClaimInput = z.infer<typeof submitBankTransferClaimSchema>;

@@ -6282,7 +6282,9 @@ model BankTransferCheckout {
   invoiceId              String   @map("invoice_id")
   installmentId          String?  @map("installment_id") // no FK: plans are replaced, never edited
   studentId              String   @map("student_id")
-  guardianId             String   @map("guardian_id")
+  guardianId             String?  @map("guardian_id")
+  publicLinkId           String?  @map("public_link_id")
+  supersededAt           DateTime? @map("superseded_at")
   expectedKobo           Int      @map("expected_kobo")
   referenceCode          String   @map("reference_code")
   bankName               String   @map("bank_name")
@@ -6293,6 +6295,7 @@ model BankTransferCheckout {
   createdAt              DateTime @default(now()) @map("created_at")
 
   claims BankTransferClaim[]
+  publicLink PublicPaymentLink? @relation(fields: [publicLinkId], references: [id], onDelete: Restrict)
 
   @@unique([schoolId, referenceCode])
   @@index([schoolId, invoiceId, guardianId])
@@ -6306,7 +6309,11 @@ model BankTransferClaim {
   invoiceId        String    @map("invoice_id")
   installmentId    String?   @map("installment_id")
   studentId        String    @map("student_id")
-  guardianId       String    @map("guardian_id")
+  guardianId       String?   @map("guardian_id")
+  publicLinkId     String?   @map("public_link_id")
+  submitterRef     String    @map("submitter_ref") // "g:<guardianId>" or "l:<publicLinkId>"
+  proofStatus      String?   @map("proof_status") // CLEAN | QUARANTINED
+  paidToPreviousAccount Boolean @default(false) @map("paid_to_previous_account")
   status           String // PENDING | APPROVED | REJECTED (CHECK in the migration)
   claimedKobo      Int       @map("claimed_kobo")
   payerName        String    @map("payer_name")
@@ -6334,9 +6341,32 @@ model BankTransferClaim {
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
   checkout BankTransferCheckout @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  publicLink PublicPaymentLink? @relation(fields: [publicLinkId], references: [id], onDelete: Restrict)
 
-  @@unique([schoolId, guardianId, submissionKey])
+  @@unique([schoolId, submitterRef, submissionKey])
   @@index([schoolId, status, createdAt])
   @@index([schoolId, invoiceId])
   @@map("bank_transfer_claims")
+}
+
+// A tokenised, sign-in-free payment page for one invoice (or one instalment).
+// The token is "<schoolId>.<random>"; only its SHA-256 is stored.
+model PublicPaymentLink {
+  id            String    @id @default(uuid())
+  schoolId      String    @map("school_id")
+  invoiceId     String    @map("invoice_id")
+  installmentId String?   @map("installment_id")
+  studentId     String    @map("student_id")
+  tokenHash     String    @unique @map("token_hash")
+  createdBy     String    @map("created_by")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  lastUsedAt    DateTime? @map("last_used_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  checkouts BankTransferCheckout[]
+  claims    BankTransferClaim[]
+
+  @@index([schoolId, invoiceId])
+  @@map("public_payment_links")
 }

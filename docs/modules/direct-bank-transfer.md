@@ -66,17 +66,51 @@ Updates no existing row, switches nothing on, adds no SECURITY DEFINER function
 (count stays 23). Rollback SQL is in the migration header (verified inside a
 rolled-back transaction).
 
+## Release hardening (2026-12-01, contract v1.1)
+
+- **Public payment links** (`public_payment_links`): token `<schoolId>.<43 random chars>`, SHA-256 only
+  stored, expiry (default 14, max 60 days), revocable, per-link claim cap. The school id in the token lets
+  the lookup run under that school's own RLS, so **no SECURITY DEFINER function was added** (count stays 23).
+  Claims by a link are visible only through it (`submitter_ref` `l:<id>` namespaces idempotency keys).
+  The public API never creates a Paystack link; it only surfaces one the school already issued and is
+  still live. Existing Paystack links, webhooks and checkout are untouched.
+- **Bank account security**: `PATCH /schools/me` now re-asks for the password when the destination changes
+  (it was the bypass); both writers share `bank-destination-change.ts`; every change supersedes open
+  checkouts (A→B→A never revives one) and is audited old → new with the superseded count. A source-scanning
+  spec fails on any third writer. Audit of other paths: none wrote the columns except `paystack-setup`,
+  which writes a different record (the payout request).
+- **Receipts**: guardian `GET /portal/students/:studentId/payments/:paymentId/receipt.pdf` and public
+  `GET /public/pay/:token/claims/:claimId/receipt.pdf`. Generated on demand by a dependency-free PDF writer
+  (no browser in the API process); scoped by guardian link + student + payment, or by link + claim;
+  reversed, pending and fully-unapplied payments are 404.
+- **Uploads**: built-in structural scan (PNG/JPEG structure, markup in images, PDF active content incl.
+  inside Flate object streams, obfuscated names, encryption, decompression bombs), optional ClamAV
+  (`CLAMAV_HOST`), quarantine when a configured scanner cannot answer, safe streamed download
+  (`attachment`, `nosniff`, `sandbox`), audited.
+- **Unapplied funds** (`paystack_payment_exceptions`) were verified end to end: written by approval,
+  listed by the school and platform-admin reconciliation endpoints, reviewable, counted by the revenue
+  KPI split (`grossCashCollected` / `unappliedCashCollected`) and closed by a full refund
+  (`RESOLVED_BY_REFUND`). Verification found the table's CHECK constraint refused that status; migration
+  `20270129120000` widens it. `…/reverify` stays Paystack-only by design.
+- **Voice test**: `assistant-voice.service.spec.ts` failed in CI at 23:59 UTC on a month end because its
+  clock crossed a UTC month boundary (reproduced: `expected 400 to be 260`); the spec's ledger clock is now
+  pinned to mid-month.
+
 ## Limitations (also in the PR)
 
-1. No unauthenticated public checkout: existing "payment links" are
-   Paystack-hosted and carry no school-signed token; this rides the guardian
-   portal session.
-2. `PATCH /schools/me` can still change the same bank columns without the
-   password re-check (existing behaviour, audited old → new). Changes made there
-   are detected by the fingerprint but not re-authenticated.
-3. The reconciliation queue is the existing `paystack_payment_exceptions` table
-   (name predates this); bank-transfer rows use the `BTX-<paymentId>` reference.
-4. Refunding a bank-transfer payment uses the existing manual-reversal flow.
-5. Matching is human: no bank API, statement import or automatic matching.
-6. Proof files are not virus-scanned (type/size/magic only) and never served
-   inline: only a five-minute signed link, audited.
+1. Matching is human: no bank API, statement import or automatic matching. The officer's bank transaction
+   id is trusted input (unique per school, never from the parent).
+2. The built-in scan is structural, not antivirus. Real signature scanning needs a ClamAV the platform must
+   run; until `CLAMAV_HOST` is set, only the structural layer protects staff who download proofs, which are
+   attachment-only. ClamAV integration is tested against a protocol fake, not a real clamd.
+3. Receipt PDFs are plain (no logo / school colours); the branded HTML receipt in storage is unchanged.
+   Text outside Latin-1 is replaced by "?" and the naira sign is written "NGN".
+4. Unapplied funds live in the existing `paystack_payment_exceptions` table (name predates this feature).
+   There is no in-product "apply to another invoice" step: recovery is review or a full refund.
+5. A public link is a bearer capability: anyone holding it can submit claims for that invoice (capped,
+   and every claim is still verified against the bank statement by staff). Tokens cannot be re-displayed.
+6. `fee-risk` (existing, not changed) judges on-time payment by gross `amount`, so unapplied surplus can
+   count towards "paid by due date"; same for Paystack overpayments.
+7. The e2e suite has no Playwright journey for bank transfer (UI is Codex's); API behaviour is covered by
+   real-database HTTP tests.
+8. Local verification used PostgreSQL 16; CI runs 18 (see the PR for the CI run on the final commit).

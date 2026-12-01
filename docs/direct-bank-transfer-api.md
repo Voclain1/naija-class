@@ -126,7 +126,7 @@ whole invoice. A checkout never reserves or locks money.
 body identical, HTTP 200 instead of 201), a different body under the same key → 409
 `BANK_TRANSFER_DUPLICATE_SUBMISSION`. Text fields per
 `SubmitBankTransferClaimInput` (`amountKobo`, `payerName`, `transferredAt`,
-optional `bankReference`). Optional file part **`proof`**: PNG, JPEG or PDF,
+optional `bankReference`, optional `paidToPreviousAccount` = `"true"`, see Superseded checkouts). Optional file part **`proof`**: PNG, JPEG or PDF,
 ≤ 5 MiB, type decided from the file's bytes (declared type and name ignored);
 else 400 `INVALID_PROOF_FILE` / 413 `FILE_TOO_LARGE`. (WebP, GIF, SVG, HTML and anything else are refused even if the browser calls them images.) `transferredAt` must be
 within the last 90 days and ≤ 10 min in the future. One PENDING claim per

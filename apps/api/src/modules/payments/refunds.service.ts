@@ -173,6 +173,27 @@ export class RefundsService {
         await this.paymentLinkInvalidation?.markForArchive(db, authCtx.schoolId, payment.invoiceId);
       }
 
+      // Direct Bank Transfer (issue #577): funds a bank transfer left UNAPPLIED
+      // are returned by this same full reversal, so their reconciliation row is
+      // closed here rather than left OPEN forever. Scoped to the BTX- reference
+      // of THIS payment; Paystack rows (PSK-…) are untouched.
+      const resolved = await db.paystackPaymentException.updateMany({
+        where: { schoolId: authCtx.schoolId, reference: `BTX-${payment.id}`, NOT: { reviewStatus: "RESOLVED_BY_REFUND" } },
+        data: { reviewStatus: "RESOLVED_BY_REFUND", reviewedAt: new Date() },
+      });
+      if (resolved.count > 0) {
+        await db.auditLog.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            userId: authCtx.userId,
+            action: "payment.reconciliation.review",
+            entityType: "paystack_exception",
+            entityId: `BTX-${payment.id}`,
+            metadata: { status: "RESOLVED_BY_REFUND", paymentId: payment.id, refundId: refund.id },
+          },
+        });
+      }
+
       // 11. Audit log.
       await db.auditLog.create({
         data: {

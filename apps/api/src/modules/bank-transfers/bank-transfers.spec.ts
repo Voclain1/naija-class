@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { createServer, type Server } from "node:net";
+
 import { Global, INestApplication, Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { APP_FILTER } from "@nestjs/core";
@@ -19,7 +21,10 @@ import { StorageModule } from "../../common/storage/storage.module.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
+import { FinanceModule } from "../finance/finance.module.js";
+import { SchoolsModule } from "../schools/schools.module.js";
 import { BankTransfersModule } from "./bank-transfers.module.js";
+import { ProofScanService, staticScan } from "./proof-scan.service.js";
 
 // Direct Bank Transfer (issue #577) — real database, real RLS, real HTTP stack
 // (guards, validation, multipart), real storage on disk. Only Redis and the
@@ -39,9 +44,15 @@ const paystackStub = {
   initializeTransaction: vi.fn(),
 };
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2)]);
-const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n");
+function chunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  return Buffer.concat([len, Buffer.from(type, "latin1"), data, Buffer.alloc(4)]); // CRC is not checked by the scan
+}
+// Structurally complete files: signature + header chunk … end chunk; JPEG ends FFD9; PDF ends %%EOF.
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", Buffer.alloc(13, 1)), chunk("IDAT", Buffer.alloc(32, 2)), chunk("IEND", Buffer.alloc(0))]);
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2), Buffer.from([0xff, 0xd9])]);
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n");
 const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0, 0, 0, 0]), Buffer.from("WEBPVP8 "), Buffer.alloc(32)]);
 
 const runId = Math.random().toString(36).slice(2, 8);
@@ -52,6 +63,7 @@ describe("Direct Bank Transfer (integration)", () => {
   let app: INestApplication;
   let storage: StorageService;
   let payments: PaymentsService;
+  let scanner: ProofScanService;
   const schools = new Set<string>();
 
   // ── fixtures ────────────────────────────────────────────────────────────
@@ -203,7 +215,7 @@ describe("Direct Bank Transfer (integration)", () => {
     token: string,
     checkoutId: string,
     f: { amountKobo: number; payerName?: string; transferredAt?: string; bankReference?: string },
-    o: { key?: string | null; file?: { buf: Buffer; name?: string; type?: string } } = {},
+    o: { key?: string | null; file?: { buf: Buffer; name?: string; type?: string }; paidToPreviousAccount?: boolean } = {},
     path = `/bank-transfer/checkouts/${checkoutId}/claims`,
   ) {
     let r = request(app.getHttpServer()).post(P(path)).set(auth(token));
@@ -214,6 +226,7 @@ describe("Direct Bank Transfer (integration)", () => {
       .field("payerName", f.payerName ?? "Ngozi Obi")
       .field("transferredAt", f.transferredAt ?? new Date(Date.now() - 3_600_000).toISOString());
     if (f.bankReference) r = r.field("bankReference", f.bankReference);
+    if (o.paidToPreviousAccount) r = r.field("paidToPreviousAccount", "true");
     if (o.file) r = r.attach("proof", o.file.buf, { filename: o.file.name ?? "proof.png", contentType: o.file.type ?? "image/png" });
     return r;
   }
@@ -242,7 +255,7 @@ describe("Direct Bank Transfer (integration)", () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [ConfigModule.forRoot({ isGlobal: true }), MockRedisAuthModule, StorageModule, BankTransfersModule],
+      imports: [ConfigModule.forRoot({ isGlobal: true }), MockRedisAuthModule, StorageModule, BankTransfersModule, SchoolsModule, FinanceModule],
       providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
     })
       .overrideProvider(PaystackService)
@@ -253,6 +266,7 @@ describe("Direct Bank Transfer (integration)", () => {
     await app.init();
     storage = app.get(StorageService);
     payments = app.get(PaymentsService);
+    scanner = app.get(ProofScanService);
   });
 
   afterAll(async () => {
@@ -263,6 +277,7 @@ describe("Direct Bank Transfer (integration)", () => {
         await db.$executeRawUnsafe(`UPDATE bank_transfer_claims SET resubmission_of = NULL WHERE school_id = '${id}'`);
         await db.$executeRawUnsafe(`DELETE FROM bank_transfer_claims WHERE school_id = '${id}'`);
         await db.$executeRawUnsafe(`DELETE FROM bank_transfer_checkouts WHERE school_id = '${id}'`);
+        await db.$executeRawUnsafe(`DELETE FROM public_payment_links WHERE school_id = '${id}'`);
       }).catch(() => undefined);
       await basePrisma.school.delete({ where: { id } }).catch(() => undefined);
     }
@@ -723,14 +738,22 @@ describe("Direct Bank Transfer (integration)", () => {
     const put = await request(app.getHttpServer()).put("/api/v1/finance/bank-transfer/settings").set(auth(fx.owner)).send({ bankName: "Zenith", accountNumber: "1111111111", currentPassword: PASSWORD });
     expect(put.status).toBe(200);
 
+    // The old checkout is superseded: no longer "open", no account details shown again.
     const av = await request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices/${invoiceId}/bank-transfer`)).set(auth(fx.parent));
-    expect(av.body.openCheckout).toMatchObject({ id: co.body.id, destinationChangedSinceIssued: true, destination: { bankName: "GTBank", accountNumber: "0123456789" } });
+    expect(av.body.openCheckout).toBeNull();
+    expect(av.body.supersededCheckout).toMatchObject({ id: co.body.id, referenceCode: co.body.referenceCode });
+    expect(JSON.stringify(av.body.supersededCheckout)).not.toContain("0123456789");
 
-    // the parent already transferred to the OLD account: claim accepted, flagged for the officer
-    const cl = await submit(fx.parent, co.body.id, { amountKobo: 50_000_00 });
+    // Claiming against it without saying "I paid the old account" is refused…
+    const noAck = await submit(fx.parent, co.body.id, { amountKobo: 50_000_00 });
+    expect(noAck.status).toBe(409);
+    expect(noAck.body.error.code).toBe("BANK_TRANSFER_DESTINATION_CHANGED");
+    // …with it, the claim is accepted and flagged: the money may already be in the old account.
+    const cl = await submit(fx.parent, co.body.id, { amountKobo: 50_000_00 }, { paidToPreviousAccount: true });
     expect(cl.status).toBe(201);
+    expect(cl.body.paidToPreviousAccount).toBe(true);
     const d = await request(app.getHttpServer()).get(S(`/${cl.body.id}`)).set(auth(fx.bursar));
-    expect(d.body).toMatchObject({ destinationChanged: true, destination: { accountNumber: "0123456789" } });
+    expect(d.body).toMatchObject({ destinationChanged: true, paidToPreviousAccount: true, destination: { accountNumber: "0123456789" } });
 
     const body = approveBody(50_000_00);
     const blocked = await approve(fx.bursar, cl.body.id, body);
@@ -952,4 +975,694 @@ describe("Direct Bank Transfer (integration)", () => {
     const av = await request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices/${invoiceId}/bank-transfer`)).set(auth(fx.parent));
     expect(av.body.openCheckout).toMatchObject({ id: co.body.id, expectedKobo: 100_000_00, currentPayableKobo: 75_000_00, amountChangedSinceIssued: true });
   });
+  // ═══ Release hardening (PR #580, v1.1) ═══════════════════════════════════════
+
+  // ── helpers ─────────────────────────────────────────────────────────────────
+  const PUB = (token: string, path = "") => `/api/v1/public/pay/${token}${path}`;
+  async function makeLink(fx: Fx, invoiceId: string, body: Record<string, unknown> = {}, token = fx.bursar) {
+    return request(app.getHttpServer()).post(`/api/v1/finance/invoices/${invoiceId}/public-links`).set(auth(token)).send(body);
+  }
+  function pubSubmit(
+    linkToken: string,
+    checkoutId: string,
+    f: { amountKobo: number; payerName?: string; transferredAt?: string },
+    o: { key?: string | null; file?: { buf: Buffer; name?: string; type?: string }; paidToPreviousAccount?: boolean } = {},
+    path = `/bank-transfer/checkouts/${checkoutId}/claims`,
+  ) {
+    let r = request(app.getHttpServer()).post(PUB(linkToken, path));
+    const key = o.key === undefined ? randomUUID() : o.key;
+    if (key) r = r.set("Idempotency-Key", key);
+    r = r
+      .field("amountKobo", String(f.amountKobo))
+      .field("payerName", f.payerName ?? "Chinedu Obi")
+      .field("transferredAt", f.transferredAt ?? new Date(Date.now() - 3_600_000).toISOString());
+    if (o.paidToPreviousAccount) r = r.field("paidToPreviousAccount", "true");
+    if (o.file) r = r.attach("proof", o.file.buf, { filename: o.file.name ?? "proof.png", contentType: o.file.type ?? "image/png" });
+    return r;
+  }
+  /** A link, a checkout through it and a pending claim made through it. */
+  async function publicClaim(fx: Fx, invoiceId: string, amount: number, installmentId?: string) {
+    const link = await makeLink(fx, invoiceId, installmentId ? { installmentId } : {});
+    expect(link.status, JSON.stringify(link.body)).toBe(201);
+    const co = await request(app.getHttpServer()).post(PUB(link.body.token, "/bank-transfer/checkout")).send(installmentId ? { installmentId } : {});
+    expect(co.status, JSON.stringify(co.body)).toBe(201);
+    const cl = await pubSubmit(link.body.token, co.body.id, { amountKobo: amount }, { file: { buf: PNG } });
+    expect(cl.status, JSON.stringify(cl.body)).toBe(201);
+    return { token: link.body.token as string, linkId: link.body.id as string, checkoutId: co.body.id as string, claimId: cl.body.id as string };
+  }
+  /** Every xref offset must point at its object: a structurally valid PDF. */
+  function assertValidPdf(pdf: Buffer): string {
+    const text = pdf.toString("latin1");
+    expect(text.startsWith("%PDF-1.")).toBe(true);
+    expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
+    const start = Number(/startxref\n(\d+)/.exec(text)![1]);
+    expect(text.slice(start, start + 4)).toBe("xref");
+    const entries = [...text.slice(start).matchAll(/^(\d{10}) \d{5} n $/gm)];
+    expect(entries.length).toBeGreaterThanOrEqual(6);
+    entries.forEach((m, i) => expect(text.slice(Number(m[1]), Number(m[1]) + 8)).toMatch(new RegExp(`^${i + 1} 0 obj`)));
+    return text;
+  }
+  const jsonOf = (x: unknown) => JSON.stringify(x);
+
+  // ── P0: public checkout ─────────────────────────────────────────────────────
+
+  it("public link: issued by finance staff only, shown once, stored only as a hash", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    expect((await makeLink(fx, invoiceId, {}, fx.teacher)).status).toBe(403);
+    expect((await request(app.getHttpServer()).post(`/api/v1/finance/invoices/${invoiceId}/public-links`).send({})).status).toBe(401);
+    expect((await makeLink(fx, invoiceId, { validityDays: 61 })).status).toBe(400);
+    expect((await makeLink(fx, invoiceId, { surprise: true })).status).toBe(400);
+
+    const r = await makeLink(fx, invoiceId, { validityDays: 7 });
+    expect(r.status).toBe(201);
+    expect(r.body.token).toMatch(new RegExp(`^${fx.schoolId}\\.[A-Za-z0-9_-]{43}$`));
+    expect(r.body.url).toContain(`/pay/${r.body.token}`);
+    expect(new Date(r.body.expiresAt).getTime()).toBeGreaterThan(Date.now() + 6.9 * 86_400_000);
+    expect(new Date(r.body.expiresAt).getTime()).toBeLessThan(Date.now() + 7.1 * 86_400_000);
+
+    const row = await withTenant(fx.schoolId, (db) => db.publicPaymentLink.findUniqueOrThrow({ where: { id: r.body.id } }));
+    expect(jsonOf(row)).not.toContain(r.body.token.split(".")[1]); // the secret is nowhere in the row
+    expect(row.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    const audits = await withTenant(fx.schoolId, (db) => db.auditLog.findMany({ where: { schoolId: fx.schoolId, entityId: r.body.id } }));
+    expect(audits.map((a) => a.action)).toContain("public-payment-link.create");
+    expect(jsonOf(audits)).not.toContain(r.body.token.split(".")[1]);
+
+    const list = await request(app.getHttpServer()).get(`/api/v1/finance/invoices/${invoiceId}/public-links`).set(auth(fx.bursar));
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).toMatchObject({ id: r.body.id, status: "ACTIVE", revokedAt: null });
+    expect(jsonOf(list.body)).not.toContain(r.body.token);
+
+    // not for cancelled, paid or foreign invoices
+    const other = await setupSchool();
+    expect((await makeLink(other, invoiceId, {}, other.owner)).status).toBe(404);
+    await withTenant(fx.schoolId, (db) => db.invoice.update({ where: { id: invoiceId }, data: { status: "CANCELLED" } }));
+    expect((await makeLink(fx, invoiceId)).body.error.code).toBe("INVOICE_NOT_PAYABLE");
+  });
+
+  it("public page: discloses only what paying needs — no ids, contacts or bank details before a checkout", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    const { token } = (await makeLink(fx, invoiceId)).body;
+    const r = await request(app.getHttpServer()).get(PUB(token));
+    expect(r.status).toBe(200);
+    expect(r.headers["cache-control"]).toContain("no-store");
+    expect(r.body).toMatchObject({
+      studentDisplayName: "Ada O.",
+      invoiceState: "PAYABLE",
+      targets: [{ installmentId: null, label: "Whole invoice", payableKobo: 100_000_00 }],
+      methods: { bankTransfer: { available: true, unavailableReason: null }, paystack: { available: false, url: null } },
+      openCheckout: null,
+      supersededCheckout: null,
+      claims: [],
+    });
+    expect(r.body.schoolName).toContain("BT School");
+    const text = jsonOf(r.body);
+    for (const secret of [fx.studentId, invoiceId, fx.guardianId, fx.schoolId, "Ngozi", "Obi", "ADM-", "0123456789", "GTBank", "+234"]) {
+      expect(text, `leaked ${secret}`).not.toContain(secret);
+    }
+  });
+
+  it("public flow end to end: pick bank transfer → bank details → claim with proof → staff approve → status → receipt PDF", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 120_000_00);
+    const { token } = (await makeLink(fx, invoiceId)).body;
+
+    const co = await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({});
+    expect(co.status).toBe(201);
+    expect(co.body).toMatchObject({ expectedKobo: 120_000_00, destination: { bankName: "GTBank", accountNumber: "0123456789" }, superseded: false });
+    expect(co.body.invoiceId).toBeUndefined();
+    // same open checkout again (idempotent), and the page now carries it
+    expect((await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({})).body.id).toBe(co.body.id);
+    expect((await request(app.getHttpServer()).get(PUB(token))).body.openCheckout.id).toBe(co.body.id);
+
+    const key = randomUUID();
+    const when = new Date(Date.now() - 600_000).toISOString();
+    const cl = await pubSubmit(token, co.body.id, { amountKobo: 120_000_00, transferredAt: when }, { key, file: { buf: PNG } });
+    expect(cl.status).toBe(201);
+    expect(cl.body).toMatchObject({ status: "PENDING", hasProof: true, proofStatus: "CLEAN", claimedKobo: 120_000_00 });
+    expect(cl.body.invoiceId).toBeUndefined();
+    // retry = same claim; pending changes nothing
+    const again = await pubSubmit(token, co.body.id, { amountKobo: 120_000_00, transferredAt: when }, { key, file: { buf: PNG } });
+    expect([again.status, again.body.id]).toEqual([200, cl.body.id]);
+    expect(await inv(fx, invoiceId)).toEqual({ status: "ISSUED", totalPaid: 0 });
+    expect((await request(app.getHttpServer()).get(PUB(token, `/claims/${cl.body.id}/receipt.pdf`))).status).toBe(404); // nothing to receipt yet
+
+    // staff sees it as a public-link claim and approves
+    const staff = await request(app.getHttpServer()).get(S(`/${cl.body.id}`)).set(auth(fx.bursar));
+    expect(staff.body).toMatchObject({ status: "PENDING", viaPublicLink: true, guardianName: "", payerName: "Chinedu Obi" });
+    const ok = await approve(fx.bursar, cl.body.id, approveBody(120_000_00));
+    expect(ok.body).toMatchObject({ invoiceStatus: "PAID", receiptIssued: true });
+
+    const status = await request(app.getHttpServer()).get(PUB(token, `/bank-transfer/claims/${cl.body.id}`));
+    expect(status.body).toMatchObject({ status: "APPROVED", confirmedKobo: 120_000_00, appliedKobo: 120_000_00, receiptAvailable: true });
+    const page = await request(app.getHttpServer()).get(PUB(token));
+    expect(page.body).toMatchObject({ invoiceState: "PAID", targets: [{ payableKobo: 0 }] });
+    expect(page.body.methods.bankTransfer.available).toBe(false);
+    expect((await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({})).body.error.code).toBe("INVOICE_ALREADY_PAID");
+
+    const pdf = await request(app.getHttpServer()).get(PUB(token, `/claims/${cl.body.id}/receipt.pdf`)).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers["content-type"]).toBe("application/pdf");
+    expect(pdf.headers["content-disposition"]).toMatch(/^attachment; filename="receipt-[A-Za-z0-9-]+\.pdf"$/);
+    expect(pdf.headers["cache-control"]).toBe("no-store");
+    expect(pdf.headers["x-content-type-options"]).toBe("nosniff");
+    const text = assertValidPdf(pdf.body as Buffer);
+    expect(text).toContain(ok.body.receiptNumber);
+    expect(text).toContain("Ada Obi");
+    expect(text).toContain("NGN 120,000.00");
+    expect(text).toContain("Bank transfer");
+  });
+
+  it("public link tokens: malformed/unknown are 404, expired and revoked are 410 on every route, other schools' ids never resolve", async () => {
+    const fx = await setupSchool();
+    const other = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const made = await makeLink(fx, invoiceId);
+    const { token, id } = made.body;
+    const secret = token.split(".")[1];
+
+    for (const bad of ["nonsense", `${fx.schoolId}.short`, `${fx.schoolId}.${"A".repeat(43)}`, `${other.schoolId}.${secret}`, `${randomUUID()}.${secret}`, `${fx.schoolId}.${secret}x`, `../${secret}`]) {
+      const r = await request(app.getHttpServer()).get(PUB(encodeURIComponent(bad)));
+      expect([r.status, bad]).toEqual([404, bad]);
+      expect(r.body.error.code).toBe("NOT_FOUND");
+    }
+
+    // expired
+    await withTenant(fx.schoolId, (db) => db.publicPaymentLink.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } }));
+    const routes = [
+      () => request(app.getHttpServer()).get(PUB(token)),
+      () => request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({}),
+      () => request(app.getHttpServer()).get(PUB(token, `/bank-transfer/claims/${randomUUID()}`)),
+      () => request(app.getHttpServer()).get(PUB(token, `/claims/${randomUUID()}/receipt.pdf`)),
+    ];
+    for (const call of routes) {
+      const r = await call();
+      expect(r.status).toBe(410);
+      expect(r.body.error.code).toBe("PAYMENT_LINK_EXPIRED");
+    }
+    expect((await request(app.getHttpServer()).get(`/api/v1/finance/invoices/${invoiceId}/public-links`).set(auth(fx.bursar))).body[0].status).toBe("EXPIRED");
+
+    // revoked: stops the very next request, audited, idempotent, staff-only
+    await withTenant(fx.schoolId, (db) => db.publicPaymentLink.update({ where: { id }, data: { expiresAt: new Date(Date.now() + 86_400_000) } }));
+    expect((await request(app.getHttpServer()).get(PUB(token))).status).toBe(200);
+    expect((await request(app.getHttpServer()).post(`/api/v1/finance/public-links/${id}/revoke`).set(auth(fx.teacher))).status).toBe(403);
+    expect((await request(app.getHttpServer()).post(`/api/v1/finance/public-links/${id}/revoke`).set(auth(other.owner))).status).toBe(404);
+    const rev = await request(app.getHttpServer()).post(`/api/v1/finance/public-links/${id}/revoke`).set(auth(fx.bursar));
+    expect(rev.body.status).toBe("REVOKED");
+    await request(app.getHttpServer()).post(`/api/v1/finance/public-links/${id}/revoke`).set(auth(fx.bursar));
+    for (const call of routes) expect((await call()).status).toBe(410);
+    expect(await withTenant(fx.schoolId, (db) => db.auditLog.count({ where: { schoolId: fx.schoolId, action: "public-payment-link.revoke", entityId: id } }))).toBe(1);
+  });
+
+  it("a revoked link cannot submit even with a checkout it already holds", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const link = (await makeLink(fx, invoiceId)).body;
+    const co = await request(app.getHttpServer()).post(PUB(link.token, "/bank-transfer/checkout")).send({});
+    await request(app.getHttpServer()).post(`/api/v1/finance/public-links/${link.id}/revoke`).set(auth(fx.bursar));
+    expect((await pubSubmit(link.token, co.body.id, { amountKobo: 50_000_00 })).status).toBe(410);
+    expect(await withTenant(fx.schoolId, (db) => db.bankTransferClaim.count({ where: { schoolId: fx.schoolId } }))).toBe(0);
+  });
+
+  it("an instalment link offers, and accepts, only that instalment", async () => {
+    const fx = await setupSchool();
+    const { invoiceId, installmentIds } = await makeInvoice(fx, 100_000_00, { installments: [60_000_00, 40_000_00] });
+    expect((await makeLink(fx, invoiceId, { installmentId: randomUUID() })).status).toBe(404);
+    const { token } = (await makeLink(fx, invoiceId, { installmentId: installmentIds[1] })).body;
+    const page = await request(app.getHttpServer()).get(PUB(token));
+    expect(page.body.targets).toEqual([{ installmentId: installmentIds[1], label: expect.stringContaining("Instalment 2"), payableKobo: 40_000_00 }]);
+    // the whole invoice and the other instalment are refused; the locked one works
+    expect((await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({})).status).toBe(201);
+    expect((await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({ installmentId: installmentIds[0] })).status).toBe(404);
+    const co = await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({ installmentId: installmentIds[1] });
+    expect(co.body).toMatchObject({ installmentId: installmentIds[1], expectedKobo: 40_000_00 });
+  });
+
+  it("claims are visible only through the link that made them; idempotency keys are per link; guardian and public claims do not mix", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    const a = await publicClaim(fx, invoiceId, 100_000_00);
+    const b = (await makeLink(fx, invoiceId)).body; // a second link for the same invoice
+    expect((await request(app.getHttpServer()).get(PUB(b.token, `/bank-transfer/claims/${a.claimId}`))).status).toBe(404);
+    expect((await request(app.getHttpServer()).get(PUB(b.token))).body.claims).toEqual([]);
+    expect((await pubSubmit(b.token, a.checkoutId, { amountKobo: 1_000 })).status).toBe(404); // not B's checkout
+    expect((await pubSubmit(b.token, "", { amountKobo: 1_000 }, {}, `/bank-transfer/claims/${a.claimId}/resubmit`)).status).toBe(404);
+    // a parent's own (guardian) claim is not exposed to a link, and a link's claim is not B's
+    const g = await pendingClaim(fx, invoiceId, 5_000_00);
+    expect((await request(app.getHttpServer()).get(PUB(a.token, `/bank-transfer/claims/${g.claimId}`))).status).toBe(404);
+    // the same Idempotency-Key on two links never replays the other's claim
+    const coB = await request(app.getHttpServer()).post(PUB(b.token, "/bank-transfer/checkout")).send({});
+    const sharedKey = randomUUID();
+    const when = new Date(Date.now() - 100_000).toISOString();
+    const c1 = await pubSubmit(a.token, (await request(app.getHttpServer()).post(PUB(a.token, "/bank-transfer/checkout")).send({})).body.id, { amountKobo: 70_000, transferredAt: when }, { key: sharedKey });
+    expect([201, 409]).toContain(c1.status); // A already has a pending claim on this checkout
+    const c2 = await pubSubmit(b.token, coB.body.id, { amountKobo: 70_000, transferredAt: when }, { key: sharedKey });
+    expect(c2.status).toBe(201);
+    expect(c2.body.id).not.toBe(a.claimId);
+    // link-bound receipt: B cannot pull A's receipt
+    await approve(fx.owner, a.claimId, approveBody(100_000_00));
+    expect((await request(app.getHttpServer()).get(PUB(b.token, `/claims/${a.claimId}/receipt.pdf`))).status).toBe(404);
+    expect((await request(app.getHttpServer()).get(PUB(a.token, `/claims/${a.claimId}/receipt.pdf`))).status).toBe(200);
+  });
+
+  it("claims through one link are capped per day, and a superseded checkout needs the 'already paid' statement here too", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    const link = (await makeLink(fx, invoiceId)).body;
+    const co = await request(app.getHttpServer()).post(PUB(link.token, "/bank-transfer/checkout")).send({});
+    for (let i = 0; i < 10; i += 1) {
+      const cl = await pubSubmit(link.token, co.body.id, { amountKobo: 1_000 + i });
+      expect(cl.status, `claim ${i}`).toBe(201);
+      await reject(fx.owner, cl.body.id, { reasonCode: "NOT_RECEIVED" });
+    }
+    const eleventh = await pubSubmit(link.token, co.body.id, { amountKobo: 5_000 });
+    expect(eleventh.status).toBe(429);
+    expect(eleventh.body.error.code).toBe("PUBLIC_LINK_LIMIT");
+
+    const fx2 = await setupSchool();
+    const i2 = await makeInvoice(fx2, 50_000_00);
+    const l2 = (await makeLink(fx2, i2.invoiceId)).body;
+    const c2 = await request(app.getHttpServer()).post(PUB(l2.token, "/bank-transfer/checkout")).send({});
+    await request(app.getHttpServer()).put("/api/v1/finance/bank-transfer/settings").set(auth(fx2.owner)).send({ accountNumber: "5555555555", currentPassword: PASSWORD });
+    const page = await request(app.getHttpServer()).get(PUB(l2.token));
+    expect(page.body.openCheckout).toBeNull();
+    expect(page.body.supersededCheckout).toMatchObject({ id: c2.body.id });
+    expect(jsonOf(page.body)).not.toContain("0123456789");
+    expect((await pubSubmit(l2.token, c2.body.id, { amountKobo: 50_000_00 })).body.error.code).toBe("BANK_TRANSFER_DESTINATION_CHANGED");
+    expect((await pubSubmit(l2.token, c2.body.id, { amountKobo: 50_000_00 }, { paidToPreviousAccount: true })).status).toBe(201);
+    const fresh = await request(app.getHttpServer()).post(PUB(l2.token, "/bank-transfer/checkout")).send({});
+    expect(fresh.body.destination).toMatchObject({ accountNumber: "5555555555" });
+  });
+
+  it("method selection: a live Paystack link already issued is offered and preserved; the public API never creates one; the switch off hides bank transfer only", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    await withTenant(fx.schoolId, (db) =>
+      db.paymentLink.create({
+        data: {
+          schoolId: fx.schoolId, invoiceId, amount: 50_000_00, status: "LIVE", createdBy: fx.ownerId,
+          requestCode: `PRQ_${runId}${n}`, hostedUrl: "https://paystack.com/pay/existing-link", expiresAt: new Date(Date.now() + 86_400_000),
+        },
+      }),
+    );
+    const { token } = (await makeLink(fx, invoiceId)).body;
+    let page = await request(app.getHttpServer()).get(PUB(token));
+    expect(page.body.methods.paystack).toEqual({ available: true, url: "https://paystack.com/pay/existing-link" });
+    expect(page.body.methods.bankTransfer.available).toBe(true);
+
+    await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({});
+    const links = await withTenant(fx.schoolId, (db) => db.paymentLink.findMany({ where: { schoolId: fx.schoolId } }));
+    expect(links).toHaveLength(1); // untouched: same row, same status, same URL
+    expect(links[0]).toMatchObject({ status: "LIVE", hostedUrl: "https://paystack.com/pay/existing-link" });
+    expect(paystackStub.initializeTransaction).not.toHaveBeenCalled();
+
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { featureSwitches: {} } });
+    page = await request(app.getHttpServer()).get(PUB(token));
+    expect(page.body.methods.bankTransfer).toEqual({ available: false, unavailableReason: "FEATURE_OFF" });
+    expect(page.body.methods.paystack.available).toBe(true); // Paystack is unaffected
+    expect((await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({})).body.error.code).toBe("BANK_TRANSFER_UNAVAILABLE");
+  });
+
+  // ── P0: bank account security ───────────────────────────────────────────────
+
+  it("PATCH /schools/me: changing the destination needs the password; identical values and other fields do not; the password is never stored", async () => {
+    const fx = await setupSchool();
+    const url = "/api/v1/schools/me";
+    const patch = (body: Record<string, unknown>, token = fx.owner) => request(app.getHttpServer()).patch(url).set(auth(token)).send(body);
+    const stored = () => basePrisma.school.findUniqueOrThrow({ where: { id: fx.schoolId }, select: { bankName: true, bankAccountName: true, bankAccountNumber: true, motto: true } });
+
+    // each destination field, without / with a wrong password: refused, nothing written
+    for (const body of [{ bankAccountNumber: "9999999999" }, { bankName: "Evil Bank" }, { bankAccountName: "Thief Ltd" }, { bankAccountNumber: null }]) {
+      for (const extra of [{}, { currentPassword: "wrong-wrong-1" }]) {
+        const r = await patch({ ...body, ...extra });
+        expect([r.status, r.body.error?.code]).toEqual([403, "REAUTHENTICATION_REQUIRED"]);
+      }
+    }
+    expect(await stored()).toMatchObject({ bankName: "GTBank", bankAccountNumber: "0123456789" });
+    expect((await patch({ bankAccountNumber: "9999999999" }, fx.bursar)).status).toBe(403); // role gate, unchanged
+    expect((await patch({ bankAccountNumber: "9999999999", currentPassword: PASSWORD }, fx.teacher)).status).toBe(403);
+
+    // password alone is not a change; a non-bank field needs none; identical values need none
+    expect((await patch({ currentPassword: PASSWORD })).status).toBe(400);
+    expect((await patch({ motto: "Light" })).status).toBe(200);
+    expect((await patch({ bankAccountNumber: "0123456789", bankName: "GTBank" })).status).toBe(200);
+    expect((await patch({ bankDetailsEnabled: true })).status).toBe(200);
+
+    // the right password makes the change, audited old → new, password nowhere
+    const ok = await patch({ bankAccountNumber: "7777777777", currentPassword: PASSWORD });
+    expect(ok.status).toBe(200);
+    expect(ok.body.bankAccountNumber).toBe("7777777777");
+    expect(jsonOf(ok.body)).not.toContain(PASSWORD);
+    const audits = await withTenant(fx.schoolId, (db) => db.auditLog.findMany({ where: { schoolId: fx.schoolId, action: "school.update" }, orderBy: { createdAt: "desc" } }));
+    expect(audits[0]!.metadata).toMatchObject({ bankDetailsChange: { bankAccountNumber: { from: "0123456789", to: "7777777777" } } });
+    expect(jsonOf(audits)).not.toContain(PASSWORD);
+    expect(await stored()).toMatchObject({ bankAccountNumber: "7777777777", motto: "Light" });
+  });
+
+  it("a destination change supersedes every open checkout (A→B→A never revives one), audited with the count; unrelated edits do not", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const co = await checkout(fx, invoiceId);
+    const patch = (body: Record<string, unknown>) => request(app.getHttpServer()).patch("/api/v1/schools/me").set(auth(fx.owner)).send(body);
+    const supersededAt = () => withTenant(fx.schoolId, (db) => db.bankTransferCheckout.findUniqueOrThrow({ where: { id: co.body.id }, select: { supersededAt: true } }));
+
+    expect((await patch({ motto: "unrelated" })).status).toBe(200);
+    expect((await supersededAt()).supersededAt).toBeNull();
+
+    expect((await patch({ bankAccountNumber: "8888888888", currentPassword: PASSWORD })).status).toBe(200);
+    expect((await supersededAt()).supersededAt).not.toBeNull();
+    const a = await withTenant(fx.schoolId, (db) => db.auditLog.findFirstOrThrow({ where: { schoolId: fx.schoolId, action: "bank-transfer.checkouts.superseded" } }));
+    expect(a.metadata).toMatchObject({ count: 1, via: "patch-schools-me" });
+
+    // back to the ORIGINAL account: the old checkout stays superseded
+    expect((await patch({ bankAccountNumber: "0123456789", currentPassword: PASSWORD })).status).toBe(200);
+    const av = await request(app.getHttpServer()).get(P(`/students/${fx.studentId}/invoices/${invoiceId}/bank-transfer`)).set(auth(fx.parent));
+    expect(av.body.openCheckout).toBeNull();
+    expect(av.body.supersededCheckout.id).toBe(co.body.id);
+    expect(jsonOf(av.body)).not.toContain("0123456789");
+    const fresh = await checkout(fx, invoiceId);
+    expect(fresh.body.id).not.toBe(co.body.id);
+    expect(fresh.body.superseded).toBe(false);
+
+    // the settings endpoint supersedes through the same helper
+    expect((await request(app.getHttpServer()).put("/api/v1/finance/bank-transfer/settings").set(auth(fx.owner)).send({ bankName: "Zenith", currentPassword: PASSWORD })).status).toBe(200);
+    expect((await withTenant(fx.schoolId, (db) => db.bankTransferCheckout.findUniqueOrThrow({ where: { id: fresh.body.id }, select: { supersededAt: true } }))).supersededAt).not.toBeNull();
+    // already-submitted claims and public links are untouched
+    expect(await withTenant(fx.schoolId, (db) => db.publicPaymentLink.count({ where: { schoolId: fx.schoolId, revokedAt: { not: null } } }))).toBe(0);
+  });
+
+  // ── P0: receipts ────────────────────────────────────────────────────────────
+
+  async function pdfOf(url: string, token?: string) {
+    let r = request(app.getHttpServer()).get(url);
+    if (token) r = r.set(auth(token));
+    return r.buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => cb(null, Buffer.concat(chunks)));
+    });
+  }
+
+  it("guardian receipt PDF: linked guardian only, scoped to the student AND the payment, any method; everything else is 404", async () => {
+    const a = await setupSchool();
+    const b = await setupSchool();
+    const { invoiceId } = await makeInvoice(a, 100_000_00);
+    const cash = await payments.recordManual({ sessionId: "s", userId: a.ownerId, schoolId: a.schoolId }, { invoiceId, amount: 40_000_00, method: "CASH", paidAt: new Date().toISOString() }, reqCtx);
+    expect(cash.receiptNumber).toBeTruthy();
+    const url = (studentId: string, paymentId: string) => `/api/v1/portal/students/${studentId}/payments/${paymentId}/receipt.pdf`;
+
+    const ok = await pdfOf(url(a.studentId, cash.id), a.parent);
+    expect(ok.status).toBe(200);
+    expect(ok.headers["content-type"]).toBe("application/pdf");
+    expect(ok.headers["content-disposition"]).toContain("attachment");
+    const text = assertValidPdf(ok.body as Buffer);
+    expect(text).toContain(cash.receiptNumber!);
+    expect(text).toContain("NGN 40,000.00");
+    expect(text).toContain("Balance");
+
+    expect((await pdfOf(url(a.studentId, cash.id))).status).toBe(401);
+    expect((await pdfOf(url(a.studentId, cash.id), a.owner)).status).toBe(401); // a staff token is not a guardian's
+    expect((await pdfOf(url(a.studentId, cash.id), a.otherParent)).status).toBe(404); // same school, not linked
+    expect((await pdfOf(url(a.studentId, cash.id), b.parent)).status).toBe(404); // other school
+    expect((await pdfOf(url(b.studentId, cash.id), b.parent)).status).toBe(404); // own child, someone else's payment
+    expect((await pdfOf(url(a.studentId, randomUUID()), a.parent)).status).toBe(404);
+
+    // cross-STUDENT inside one family: a second linked child's payment through the first child's path
+    const sibling = await withTenant(a.schoolId, async (db) => {
+      const s = await db.student.create({ data: { schoolId: a.schoolId, admissionNumber: `SIB-${runId}${n}`, firstName: "Obi", lastName: "Junior", dateOfBirth: new Date("2017-01-01"), gender: "MALE" }, select: { id: true } });
+      await db.studentGuardian.create({ data: { schoolId: a.schoolId, studentId: s.id, guardianId: a.guardianId, isPrimary: false, canPickup: true } });
+      const y = await db.academicYear.create({ data: { schoolId: a.schoolId, label: `SY${runId}${n}`, startDate: new Date("2021-09-01"), endDate: new Date("2022-07-31") }, select: { id: true } });
+      const t = await db.term.create({ data: { schoolId: a.schoolId, academicYearId: y.id, sequence: 1, name: "T", startDate: new Date("2021-09-01"), endDate: new Date("2021-12-15") }, select: { id: true } });
+      const i = await db.invoice.create({ data: { schoolId: a.schoolId, studentId: s.id, termId: t.id, academicYearId: y.id, status: "ISSUED", items: [], totalAmount: 10_000_00, totalDiscount: 0, totalDue: 10_000_00, totalPaid: 0, issuedAt: new Date() }, select: { id: true } });
+      return { studentId: s.id, invoiceId: i.id };
+    });
+    const sibPay = await payments.recordManual({ sessionId: "s", userId: a.ownerId, schoolId: a.schoolId }, { invoiceId: sibling.invoiceId, amount: 10_000_00, method: "CASH", paidAt: new Date().toISOString() }, reqCtx);
+    expect((await pdfOf(url(sibling.studentId, sibPay.id), a.parent)).status).toBe(200); // linked to both children
+    expect((await pdfOf(url(a.studentId, sibPay.id), a.parent)).status).toBe(404); // right guardian, wrong child for that payment
+    expect((await pdfOf(url(sibling.studentId, cash.id), a.parent)).status).toBe(404);
+
+    // a payment with no issued receipt yet is "not ready", a pending/failed one does not exist
+    await withTenant(a.schoolId, (db) => db.payment.update({ where: { id: cash.id }, data: { receiptNumber: null, receiptUrl: null } }));
+    const notReady = await pdfOf(url(a.studentId, cash.id), a.parent);
+    expect(notReady.status).toBe(409);
+    expect((notReady.body as unknown as { error?: { code?: string } }).error?.code ?? JSON.parse((notReady.body as Buffer).toString()).error.code).toBe("RECEIPT_NOT_AVAILABLE");
+  });
+
+  it("receipts are refused for reversed and for fully-unapplied payments", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    const { claimId } = await pendingClaim(fx, invoiceId, 100_000_00);
+    const ok = await approve(fx.owner, claimId, approveBody(100_000_00));
+    const url = `/api/v1/portal/students/${fx.studentId}/payments/${ok.body.paymentId}/receipt.pdf`;
+    expect((await pdfOf(url, fx.parent)).status).toBe(200);
+
+    // refund it (full reversal): receipt goes away, claim stays APPROVED history with paymentStatus REVERSED
+    const refund = await request(app.getHttpServer()).post("/api/v1/refunds").set(auth(fx.owner)).send({ paymentId: ok.body.paymentId, amount: 100_000_00, reason: "returned to payer" });
+    expect(refund.status, jsonOf(refund.body)).toBe(201);
+    expect((await pdfOf(url, fx.parent)).status).toBe(404);
+    const staff = await request(app.getHttpServer()).get(S(`/${claimId}`)).set(auth(fx.owner));
+    expect(staff.body).toMatchObject({ status: "APPROVED", decision: { paymentStatus: "REVERSED" } });
+    expect((await request(app.getHttpServer()).get(P(`/bank-transfer/claims/${claimId}`)).set(auth(fx.parent))).body.receiptAvailable).toBe(false);
+    // …and the bank transaction id stays used: a refunded transfer cannot be posted again
+    const dup = await pendingClaim(fx, (await makeInvoice(fx, 30_000_00)).invoiceId, 30_000_00);
+    const again = await approve(fx.owner, dup.claimId, approveBody(30_000_00, { bankTransactionId: staff.body.decision.bankTransactionId }));
+    expect(again.body.error.code).toBe("DUPLICATE_BANK_TRANSACTION");
+
+    // entirely unapplied (cancelled invoice): money held, no receipt to download
+    const fx2 = await setupSchool();
+    const i2 = await makeInvoice(fx2, 50_000_00);
+    const c2 = await pendingClaim(fx2, i2.invoiceId, 50_000_00);
+    await withTenant(fx2.schoolId, (db) => db.invoice.update({ where: { id: i2.invoiceId }, data: { status: "CANCELLED" } }));
+    const held = await approve(fx2.owner, c2.claimId, approveBody(50_000_00, { confirmUnapplied: true }));
+    expect((await pdfOf(`/api/v1/portal/students/${fx2.studentId}/payments/${held.body.paymentId}/receipt.pdf`, fx2.parent)).status).toBe(404);
+  });
+
+  // ── P1: unapplied funds through reconciliation, recovery and reporting ──────
+
+  it("unapplied bank-transfer funds appear in reconciliation, can be reviewed, are counted in reporting, and are closed by a refund", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 100_000_00);
+    const { claimId } = await pendingClaim(fx, invoiceId, 130_000_00);
+    const ok = await approve(fx.owner, claimId, approveBody(130_000_00, { confirmUnapplied: true }));
+    expect(ok.body).toMatchObject({ appliedKobo: 100_000_00, unappliedKobo: 30_000_00 });
+    const ref = `BTX-${ok.body.paymentId}`;
+
+    // school-side reconciliation (existing endpoints) lists it, including for the bursar
+    const list = await request(app.getHttpServer()).get(`/api/v1/payments/invoice/${invoiceId}/reconciliation`).set(auth(fx.bursar));
+    expect(list.status).toBe(200);
+    expect(list.body.items).toHaveLength(1);
+    expect(list.body.items[0]).toMatchObject({ reference: ref, reason: "INVOICE_OVERPAYMENT", unappliedKobo: 30_000_00, reviewStatus: "OPEN", invoiceId });
+    expect((await request(app.getHttpServer()).get(`/api/v1/payments/invoice/${invoiceId}/reconciliation`).set(auth(fx.teacher))).status).toBe(403);
+
+    // reporting: gross, applied and unapplied all agree (the existing KPI split)
+    const term = await withTenant(fx.schoolId, (db) => db.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { termId: true } }));
+    const rev = await request(app.getHttpServer()).get(`/api/v1/finance/revenue-trajectory?termId=${term.termId}`).set(auth(fx.owner));
+    expect(rev.status, jsonOf(rev.body)).toBe(200);
+    expect(jsonOf(rev.body)).toMatch(/"grossCashCollected":13000000/);
+    expect(jsonOf(rev.body)).toMatch(/"unappliedCashCollected":3000000/);
+
+    // review (owner/admin only) is audited and does not close the money
+    const review = (token: string) =>
+      request(app.getHttpServer()).post(`/api/v1/payments/invoice/${invoiceId}/reconciliation/review`).set(auth(token))
+        .send({ reference: ref, reason: "INVOICE_OVERPAYMENT", status: "ACKNOWLEDGED", evidenceRef: "stmt-2026-12-01" });
+    expect((await review(fx.bursar)).status).toBe(403);
+    expect((await review(fx.owner)).status).toBe(200);
+    expect((await request(app.getHttpServer()).get(`/api/v1/payments/invoice/${invoiceId}/reconciliation`).set(auth(fx.owner))).body.items[0].reviewStatus).toBe("ACKNOWLEDGED");
+
+    // recovery: returning the money (full reversal) closes the row and never touches other rows
+    const other = await makeInvoice(fx, 20_000_00);
+    const oc = await pendingClaim(fx, other.invoiceId, 25_000_00);
+    await approve(fx.owner, oc.claimId, approveBody(25_000_00, { confirmUnapplied: true }));
+    const refund = await request(app.getHttpServer()).post("/api/v1/refunds").set(auth(fx.owner)).send({ paymentId: ok.body.paymentId, amount: 130_000_00, reason: "overpayment returned" });
+    expect(refund.status, jsonOf(refund.body)).toBe(201);
+    const rows = await withTenant(fx.schoolId, (db) => db.paystackPaymentException.findMany({ where: { schoolId: fx.schoolId }, orderBy: { createdAt: "asc" } }));
+    expect(rows.find((r) => r.reference === ref)).toMatchObject({ reviewStatus: "RESOLVED_BY_REFUND" });
+    expect(rows.filter((r) => r.reference !== ref).every((r) => r.reviewStatus === "OPEN")).toBe(true);
+    expect(await inv(fx, invoiceId)).toEqual({ status: "REFUNDED", totalPaid: 0 });
+    expect(await withTenant(fx.schoolId, (db) => db.auditLog.count({ where: { schoolId: fx.schoolId, action: "payment.reconciliation.review", entityId: ref } }))).toBeGreaterThanOrEqual(2);
+  });
+
+  // ── P1: proof scanning, quarantine, safe download ───────────────────────────
+
+  const pdfWith = (body: string) => Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog ${body} >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`);
+
+  it("static scan: structurally broken or active files are flagged; ordinary files and random stream bytes are not", async () => {
+    const { deflateSync } = await import("node:zlib");
+    const flagged = (b: Buffer, k: "png" | "jpg" | "pdf") => staticScan(b, k);
+
+    expect(flagged(PNG, "png")).toEqual({ verdict: "CLEAN" });
+    expect(flagged(JPEG, "jpg")).toEqual({ verdict: "CLEAN" });
+    expect(flagged(PDF, "pdf")).toEqual({ verdict: "CLEAN" });
+
+    for (const [name, buf, kind] of [
+      ["png with data after IEND", Buffer.concat([PNG, Buffer.from("MZ...payload")]), "png"],
+      ["png cut off", PNG.subarray(0, PNG.length - 20), "png"],
+      ["png with a script comment chunk", Buffer.concat([PNG.subarray(0, 8), chunk("IHDR", Buffer.alloc(13)), chunk("tEXt", Buffer.from("Comment\0<script>alert(1)</script>")), chunk("IEND", Buffer.alloc(0))]), "png"],
+      ["jpeg without end marker", JPEG.subarray(0, JPEG.length - 2), "jpg"],
+      ["jpeg with php", Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("<?php system($_GET[1]); ?>"), Buffer.from([0xff, 0xd9])]), "jpg"],
+      ["pdf with JavaScript", pdfWith("/OpenAction << /S /JavaScript /JS (app.alert(1)) >>"), "pdf"],
+      ["pdf with Launch", pdfWith("/AA << /O << /S /Launch /F (cmd.exe) >> >>"), "pdf"],
+      ["pdf with an embedded file", pdfWith("/Names << /EmbeddedFiles 2 0 R >>"), "pdf"],
+      ["pdf with a form post", pdfWith("/A << /S /SubmitForm /F (http://x) >>"), "pdf"],
+      ["pdf with an obfuscated name", pdfWith("/Java#53cript 3 0 R"), "pdf"],
+      ["pdf encrypted", pdfWith("/Encrypt 9 0 R"), "pdf"],
+      ["pdf without an end marker", Buffer.from("%PDF-1.4\n1 0 obj\n<< >>\nendobj\n"), "pdf"],
+    ] as const) {
+      expect(flagged(buf, kind).verdict, name).toBe("MALICIOUS");
+    }
+
+    // dangerous names hidden in a Flate-compressed object stream are found
+    const hidden = deflateSync(Buffer.from("<< /Type /Catalog /OpenAction << /S /JavaScript /JS (x) >> >>"));
+    const withStream = Buffer.concat([Buffer.from("%PDF-1.5\n5 0 obj\n<< /Type /ObjStm /Filter /FlateDecode /Length " + hidden.length + " >>\nstream\n"), hidden, Buffer.from("\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")]);
+    expect(flagged(withStream, "pdf").verdict).toBe("MALICIOUS");
+
+    // random binary inside a stream (which may contain "/JS " by chance) is never matched raw
+    const noise = Buffer.concat([Buffer.from("/JS /Launch #41 /AA "), Buffer.alloc(4096, 0x2f)]);
+    const benign = Buffer.concat([Buffer.from("%PDF-1.4\n1 0 obj\n<< /Length " + noise.length + " >>\nstream\n"), noise, Buffer.from("\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")]);
+    expect(flagged(benign, "pdf")).toEqual({ verdict: "CLEAN" });
+    // a decompression bomb is held (ERROR → quarantine), never inflated past the cap
+    const bomb = deflateSync(Buffer.alloc(40 * 1024 * 1024, 0x20));
+    const bombPdf = Buffer.concat([Buffer.from("%PDF-1.5\n5 0 obj\n<< /Filter /FlateDecode /Length " + bomb.length + " >>\nstream\n"), bomb, Buffer.from("\nendstream\nendobj\n%%EOF\n")]);
+    expect(flagged(bombPdf, "pdf").verdict).toBe("ERROR");
+  });
+
+  it("a malicious proof is refused at upload: nothing stored, no claim, a security audit row without the bytes", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const co = await checkout(fx, invoiceId);
+    const bad = pdfWith("/OpenAction << /S /JavaScript /JS (app.alert(1)) >>");
+    const r = await submit(fx.parent, co.body.id, { amountKobo: 50_000_00 }, { file: { buf: bad, name: "statement.pdf", type: "application/pdf" } });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatchObject({ code: "INVALID_PROOF_FILE", details: { reason: "SCAN" } });
+    expect(await withTenant(fx.schoolId, (db) => db.bankTransferClaim.count({ where: { schoolId: fx.schoolId } }))).toBe(0);
+    const a = await withTenant(fx.schoolId, (db) => db.auditLog.findFirstOrThrow({ where: { schoolId: fx.schoolId, action: "bank-transfer.proof.blocked" } }));
+    expect(a.metadata).toMatchObject({ ext: "pdf" });
+    expect(jsonOf(a.metadata)).not.toContain("alert");
+    // the same through a public link
+    const link = (await makeLink(fx, invoiceId)).body;
+    const pco = await request(app.getHttpServer()).post(PUB(link.token, "/bank-transfer/checkout")).send({});
+    expect((await pubSubmit(link.token, pco.body.id, { amountKobo: 50_000_00 }, { file: { buf: bad, name: "s.pdf", type: "application/pdf" } })).status).toBe(400);
+    // …while a clean retry with the same key and no file still works
+    expect((await submit(fx.parent, co.body.id, { amountKobo: 50_000_00 })).status).toBe(201);
+  });
+
+  describe("ClamAV and quarantine", () => {
+    let server: Server;
+    let mode: "ok" | "found" | "silent" = "ok";
+    let port = 0;
+    const scannerState = () => scanner as unknown as { host?: string; port: number };
+
+    beforeAll(async () => {
+      server = createServer((socket) => {
+        let buf = Buffer.alloc(0);
+        socket.on("data", (d) => {
+          buf = Buffer.concat([buf, d]);
+          if (!buf.subarray(0, 10).equals(Buffer.from("zINSTREAM\0")) && buf.length >= 10) return socket.destroy();
+          let pos = 10;
+          for (;;) {
+            if (buf.length < pos + 4) return;
+            const len = buf.readUInt32BE(pos);
+            if (len === 0) break;
+            pos += 4 + len;
+            if (buf.length < pos) return;
+          }
+          if (mode === "silent") return;
+          socket.end(mode === "found" ? "stream: Eicar-Test-Signature FOUND\0" : "stream: OK\0");
+        });
+      });
+      await new Promise<void>((res) => server.listen(0, "127.0.0.1", res));
+      port = (server.address() as { port: number }).port;
+    });
+    afterAll(async () => {
+      scannerState().host = undefined;
+      await new Promise<void>((res) => server.close(() => res()));
+    });
+
+    it("clean → CLEAN; signature → refused; unreachable or silent scanner → QUARANTINED (held, not openable) until re-scanned", async () => {
+      const fx = await setupSchool();
+      const s = scannerState();
+      s.host = "127.0.0.1";
+      s.port = port;
+
+      mode = "ok";
+      const i1 = await makeInvoice(fx, 50_000_00);
+      const ok = await pendingClaim(fx, i1.invoiceId, 50_000_00);
+      expect((await request(app.getHttpServer()).get(S(`/${ok.claimId}`)).set(auth(fx.owner))).body.proofStatus).toBe("CLEAN");
+
+      mode = "found";
+      const i2 = await makeInvoice(fx, 50_000_00);
+      const co2 = await checkout(fx, i2.invoiceId);
+      const hit = await submit(fx.parent, co2.body.id, { amountKobo: 50_000_00 }, { file: { buf: PNG } });
+      expect([hit.status, hit.body.error.details]).toEqual([400, { reason: "SCAN" }]);
+
+      // scanner unreachable: the claim is accepted, the proof is held
+      s.port = 1;
+      const i3 = await makeInvoice(fx, 50_000_00);
+      const co3 = await checkout(fx, i3.invoiceId);
+      const held = await submit(fx.parent, co3.body.id, { amountKobo: 50_000_00 }, { file: { buf: JPEG, name: "a.jpg", type: "image/jpeg" } });
+      expect(held.status).toBe(201);
+      expect(held.body).toMatchObject({ hasProof: true, proofStatus: "QUARANTINED" });
+      const id = held.body.id as string;
+      expect((await request(app.getHttpServer()).get(S(`/${id}/proof`)).set(auth(fx.owner))).body.error.code).toBe("PROOF_QUARANTINED");
+      expect((await request(app.getHttpServer()).get(S(`/${id}/proof/download`)).set(auth(fx.owner))).body.error.code).toBe("PROOF_QUARANTINED");
+      // the claim can still be decided from the bank statement
+      expect((await approve(fx.owner, id, approveBody(50_000_00))).status).toBe(200);
+
+      // re-scan: still unreachable → stays held; clean → opens; signature → deleted
+      s.port = port;
+      mode = "silent";
+      const stay = await request(app.getHttpServer()).post(S(`/${id}/proof/rescan`)).set(auth(fx.bursar)).timeout({ deadline: 30_000 });
+      expect(stay.body).toEqual({ proofStatus: "QUARANTINED", removed: false });
+      mode = "ok";
+      expect((await request(app.getHttpServer()).post(S(`/${id}/proof/rescan`)).set(auth(fx.teacher))).status).toBe(403);
+      expect((await request(app.getHttpServer()).post(S(`/${id}/proof/rescan`)).set(auth(fx.bursar))).body).toEqual({ proofStatus: "CLEAN", removed: false });
+      expect((await request(app.getHttpServer()).get(S(`/${id}/proof`)).set(auth(fx.owner))).status).toBe(200);
+
+      s.host = undefined; // static scan only again
+      const i4 = await makeInvoice(fx, 50_000_00);
+      const q = await pendingClaim(fx, i4.invoiceId, 50_000_00);
+      await withTenant(fx.schoolId, (db) => db.bankTransferClaim.update({ where: { id: q.claimId }, data: { proofStatus: "QUARANTINED" } }));
+      s.host = "127.0.0.1";
+      mode = "found";
+      expect((await request(app.getHttpServer()).post(S(`/${q.claimId}/proof/rescan`)).set(auth(fx.owner))).body).toEqual({ proofStatus: null, removed: true });
+      const gone = await withTenant(fx.schoolId, (db) => db.bankTransferClaim.findUniqueOrThrow({ where: { id: q.claimId } }));
+      expect([gone.proofExt, gone.proofStatus, gone.proofMime]).toEqual([null, null, null]);
+      await expect(storage.get(fx.schoolId, { kind: "bank-transfer-proof", claimId: q.claimId, ext: "png" })).rejects.toBeTruthy();
+      s.host = undefined;
+    }, 60_000);
+  });
+
+  it("proof download streams with safe headers, is audited and is staff-only; a claim without proof has none", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    const co = await checkout(fx, invoiceId);
+    const cl = await submit(fx.parent, co.body.id, { amountKobo: 50_000_00 }, { file: { buf: PDF, name: "../../etc/passwd.html", type: "text/html" } });
+    expect(cl.status).toBe(201);
+    const dl = await pdfOf(S(`/${cl.body.id}/proof/download`), fx.bursar);
+    expect(dl.status).toBe(200);
+    expect(dl.headers).toMatchObject({
+      "content-type": "application/pdf",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+      "content-security-policy": "sandbox",
+    });
+    expect(dl.headers["content-disposition"]).toMatch(/^attachment; filename="transfer-proof-[0-9a-f]{8}\.pdf"$/);
+    expect((dl.body as Buffer).equals(PDF)).toBe(true);
+    expect(await withTenant(fx.schoolId, (db) => db.auditLog.count({ where: { schoolId: fx.schoolId, action: "bank-transfer.proof.view", entityId: cl.body.id } }))).toBe(1);
+    expect((await pdfOf(S(`/${cl.body.id}/proof/download`), fx.teacher)).status).toBe(403);
+    expect((await pdfOf(S(`/${cl.body.id}/proof/download`), fx.parent)).status).toBe(401);
+    expect((await pdfOf(S(`/${cl.body.id}/proof/download`))).status).toBe(401);
+    const other = await setupSchool();
+    expect((await pdfOf(S(`/${cl.body.id}/proof/download`), other.owner)).status).toBe(404);
+    const i2 = await makeInvoice(fx, 10_000_00);
+    const c2 = await checkout(fx, i2.invoiceId);
+    const none = await submit(fx.parent, c2.body.id, { amountKobo: 10_000_00 });
+    expect((await pdfOf(S(`/${none.body.id}/proof/download`), fx.bursar)).status).toBe(404);
+  });
+
 });

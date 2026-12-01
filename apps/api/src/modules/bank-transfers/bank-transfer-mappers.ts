@@ -10,7 +10,8 @@ export interface ClaimRow {
   invoiceId: string;
   installmentId: string | null;
   studentId: string;
-  guardianId: string;
+  guardianId: string | null;
+  publicLinkId: string | null;
   status: string;
   claimedKobo: number;
   payerName: string;
@@ -18,6 +19,8 @@ export interface ClaimRow {
   bankReference: string | null;
   proofExt: string | null;
   proofMime: string | null;
+  proofStatus: string | null;
+  paidToPreviousAccount: boolean;
   resubmissionOf: string | null;
   decidedAt: Date | null;
   decidedBy: string | null;
@@ -60,6 +63,8 @@ export function toParentClaimDto(
     transferredAt: claim.transferredAt.toISOString(),
     bankReference: claim.bankReference,
     hasProof: claim.proofExt !== null,
+    proofStatus: claim.proofStatus as ParentBankTransferClaimDto["proofStatus"],
+    paidToPreviousAccount: claim.paidToPreviousAccount,
     submittedAt: claim.createdAt.toISOString(),
     confirmedKobo: claim.status === "APPROVED" ? claim.verifiedKobo : null,
     appliedKobo: claim.status === "APPROVED" ? claim.appliedKobo : null,

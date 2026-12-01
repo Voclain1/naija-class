@@ -47,12 +47,21 @@ export class BankTransfersPortalController {
   constructor(private readonly service: BankTransferParentService) {}
 
   @Get("students/:studentId/invoices/:invoiceId/bank-transfer")
-  availability(
+  async availability(
     @CurrentGuardian() ctx: GuardianAuthContext,
     @Param("studentId") studentId: string,
     @Param("invoiceId") invoiceId: string,
   ): Promise<ParentBankTransferAvailabilityDto> {
-    return this.service.availability(ctx, studentId, invoiceId);
+    const page = await this.service.pageFor(this.service.guardianScope(ctx.schoolId, ctx.guardianId), studentId, invoiceId);
+    return {
+      available: page.available,
+      unavailableReason: page.unavailableReason,
+      invoiceId,
+      targets: page.targets,
+      openCheckout: page.openCheckout,
+      supersededCheckout: page.supersededCheckout,
+      claims: page.claims,
+    };
   }
 
   @Post("students/:studentId/invoices/:invoiceId/bank-transfer/checkouts")
@@ -65,7 +74,7 @@ export class BankTransfersPortalController {
     @Body(new ZodValidationPipe(createBankTransferCheckoutSchema)) body: CreateBankTransferCheckoutInput,
     @Ip() ip: string,
   ): Promise<ParentBankTransferCheckoutDto> {
-    return this.service.createCheckout(ctx, studentId, invoiceId, body.installmentId ?? null, { ipAddress: ip });
+    return this.service.createCheckoutFor(this.service.guardianScope(ctx.schoolId, ctx.guardianId), studentId, invoiceId, body.installmentId ?? null, { ipAddress: ip });
   }
 
   @Post("bank-transfer/checkouts/:checkoutId/claims")
@@ -81,7 +90,7 @@ export class BankTransfersPortalController {
     @Ip() ip: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<ParentBankTransferClaimDto> {
-    const out = await this.service.submitClaim(ctx, checkoutId, body, file ? { buffer: file.buffer } : undefined, key, {
+    const out = await this.service.submitClaimFor(this.service.guardianScope(ctx.schoolId, ctx.guardianId), checkoutId, body, file ? { buffer: file.buffer } : undefined, key, {
       ipAddress: ip,
     });
     res.status(out.replayed ? 200 : 201);
@@ -90,7 +99,7 @@ export class BankTransfersPortalController {
 
   @Get("bank-transfer/claims/:claimId")
   getClaim(@CurrentGuardian() ctx: GuardianAuthContext, @Param("claimId") claimId: string): Promise<ParentBankTransferClaimDto> {
-    return this.service.getClaim(ctx, claimId);
+    return this.service.getClaimFor(this.service.guardianScope(ctx.schoolId, ctx.guardianId), claimId);
   }
 
   @Post("bank-transfer/claims/:claimId/resubmit")
@@ -106,7 +115,7 @@ export class BankTransfersPortalController {
     @Ip() ip: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<ParentBankTransferClaimDto> {
-    const out = await this.service.resubmit(ctx, claimId, body, file ? { buffer: file.buffer } : undefined, key, {
+    const out = await this.service.resubmitFor(this.service.guardianScope(ctx.schoolId, ctx.guardianId), claimId, body, file ? { buffer: file.buffer } : undefined, key, {
       ipAddress: ip,
     });
     res.status(out.replayed ? 200 : 201);

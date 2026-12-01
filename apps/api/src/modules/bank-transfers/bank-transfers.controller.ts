@@ -1,13 +1,18 @@
-import { Body, Controller, Get, HttpCode, Ip, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Ip, Param, Post, Put, Query, Res, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
+import type { Response } from "express";
 import {
   approveBankTransferClaimSchema,
+  createPublicPaymentLinkSchema,
   listBankTransferClaimsSchema,
   rejectBankTransferClaimSchema,
   updateBankTransferSettingsSchema,
   type ApproveBankTransferClaimInput,
   type ApproveBankTransferClaimResultDto,
   type BankTransferProofUrlDto,
+  type CreatePublicPaymentLinkInput,
+  type PublicPaymentLinkCreatedDto,
+  type PublicPaymentLinkDto,
   type BankTransferSettingsDto,
   type ListBankTransferClaimsInput,
   type PaginatedStaffBankTransferClaimsDto,
@@ -24,6 +29,7 @@ import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { BankTransferSettingsService } from "./bank-transfer-settings.service.js";
 import { BankTransferStaffService } from "./bank-transfer-staff.service.js";
+import { PublicPaymentLinksService } from "./public-payment-links.service.js";
 
 // School settings for Direct Bank Transfer. Reading is finance staff
 // (owner / admin / bursar, checked in the service); writing is owner / admin
@@ -79,6 +85,40 @@ export class BankTransfersController {
     return this.staff.proofUrl(authCtx, id, { ipAddress: ip });
   }
 
+  // Streams the proof with headers a browser cannot misread: a fixed type taken
+  // from the file's own bytes at upload, attachment (never inline), nosniff, a
+  // sandboxing CSP, no caching. Audited like the signed-link route.
+  @Get(":id/proof/download")
+  @Permissions("payment.read")
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  async proofDownload(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Ip() ip: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const file = await this.staff.proofDownload(authCtx, id, { ipAddress: ip });
+    res
+      .status(200)
+      .set({
+        "Content-Type": file.mime,
+        "Content-Disposition": `attachment; filename="transfer-proof-${file.claimId.slice(0, 8)}.${file.ext}"`,
+        "Content-Length": String(file.buffer.length),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+      })
+      .end(file.buffer);
+  }
+
+  @Post(":id/proof/rescan")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  rescan(@CurrentUser() authCtx: AuthContext, @Param("id") id: string, @Ip() ip: string) {
+    return this.staff.rescanProof(authCtx, id, { ipAddress: ip });
+  }
+
   @Post(":id/approve")
   @HttpCode(200)
   @Permissions("payment.record")
@@ -111,5 +151,38 @@ export class BankTransfersController {
     @Param("id") id: string,
   ): Promise<{ receiptIssued: boolean; receiptNumber: string | null }> {
     return this.staff.retryReceipt(authCtx, id);
+  }
+}
+
+// Staff issue and manage public payment links (docs/direct-bank-transfer-api.md §11).
+@Controller("finance")
+@UseGuards(AuthGuard, PermissionsGuard)
+export class PublicPaymentLinksStaffController {
+  constructor(private readonly links: PublicPaymentLinksService) {}
+
+  @Post("invoices/:invoiceId/public-links")
+  @HttpCode(201)
+  @Permissions("payment.record")
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  create(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("invoiceId") invoiceId: string,
+    @Body(new ZodValidationPipe(createPublicPaymentLinkSchema)) body: CreatePublicPaymentLinkInput,
+    @Ip() ip: string,
+  ): Promise<PublicPaymentLinkCreatedDto> {
+    return this.links.create(authCtx, invoiceId, body, { ipAddress: ip });
+  }
+
+  @Get("invoices/:invoiceId/public-links")
+  @Permissions("payment.read")
+  list(@CurrentUser() authCtx: AuthContext, @Param("invoiceId") invoiceId: string): Promise<PublicPaymentLinkDto[]> {
+    return this.links.list(authCtx, invoiceId);
+  }
+
+  @Post("public-links/:linkId/revoke")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  revoke(@CurrentUser() authCtx: AuthContext, @Param("linkId") linkId: string, @Ip() ip: string): Promise<PublicPaymentLinkDto> {
+    return this.links.revoke(authCtx, linkId, { ipAddress: ip });
   }
 }

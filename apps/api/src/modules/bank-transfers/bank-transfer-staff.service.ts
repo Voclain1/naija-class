@@ -21,6 +21,7 @@ import { StorageService } from "../../common/storage/storage.service.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { installmentOutstanding } from "../payments/installment-progress.js";
 import { PaymentsService } from "../payments/payments.service.js";
+import { ProofScanService } from "./proof-scan.service.js";
 import {
   completeDestination,
   destinationFingerprint,
@@ -54,6 +55,7 @@ export class BankTransferStaffService {
   constructor(
     private readonly payments: PaymentsService,
     private readonly storage: StorageService,
+    private readonly scanner: ProofScanService,
     @Optional() private readonly events?: EventNotifierService,
   ) {}
 
@@ -96,10 +98,13 @@ export class BankTransferStaffService {
     const row = await withTenant(authCtx.schoolId, async (db) => {
       const claim = await db.bankTransferClaim.findUnique({
         where: { id: claimId },
-        select: { id: true, schoolId: true, proofExt: true, proofMime: true },
+        select: { id: true, schoolId: true, proofExt: true, proofMime: true, proofStatus: true },
       });
       if (!claim || claim.schoolId !== authCtx.schoolId || !claim.proofExt || !claim.proofMime) {
         throw new NotFoundError("No proof was uploaded for this claim.");
+      }
+      if (claim.proofStatus !== "CLEAN") {
+        throw new ConflictError("PROOF_QUARANTINED", "This proof is being held until it has been scanned. Decide from the bank statement, or re-scan it.");
       }
       // The view itself is audited: a proof can show a payer's account details.
       await db.auditLog.create({
@@ -121,6 +126,75 @@ export class BankTransferStaffService {
       PROOF_URL_TTL_SECONDS,
     );
     return { url, mime: row.proofMime!, expiresAt: new Date(Date.now() + PROOF_URL_TTL_SECONDS * 1000).toISOString() };
+  }
+
+  /** The proof's bytes for a safe, audited download (the controller sets the headers). */
+  async proofDownload(
+    authCtx: AuthContext,
+    claimId: string,
+    reqCtx: RequestContext,
+  ): Promise<{ buffer: Buffer; mime: string; ext: "jpg" | "png" | "pdf"; claimId: string }> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    const claim = await withTenant(authCtx.schoolId, async (db) => {
+      const row = await db.bankTransferClaim.findUnique({
+        where: { id: claimId },
+        select: { id: true, schoolId: true, proofExt: true, proofMime: true, proofStatus: true },
+      });
+      if (!row || row.schoolId !== authCtx.schoolId || !row.proofExt || !row.proofMime) {
+        throw new NotFoundError("No proof was uploaded for this claim.");
+      }
+      if (row.proofStatus !== "CLEAN") {
+        throw new ConflictError("PROOF_QUARANTINED", "This proof is being held until it has been scanned. Decide from the bank statement, or re-scan it.");
+      }
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: AUDIT_PROOF_VIEW,
+          entityType: "bank_transfer_claim",
+          entityId: row.id,
+          ipAddress: reqCtx.ipAddress,
+          metadata: { via: "download" },
+        },
+      });
+      return row;
+    });
+    const ext = claim.proofExt as "jpg" | "png" | "pdf";
+    const buffer = await this.storage.get(authCtx.schoolId, { kind: "bank-transfer-proof", claimId, ext });
+    return { buffer, mime: claim.proofMime!, ext, claimId };
+  }
+
+  /** Re-scan a held proof: CLEAN opens it; a flagged file is deleted and its claim keeps the statement-only decision path. */
+  async rescanProof(authCtx: AuthContext, claimId: string, reqCtx: RequestContext): Promise<{ proofStatus: "CLEAN" | "QUARANTINED" | null; removed: boolean }> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    const claim = await withTenant(authCtx.schoolId, (db) =>
+      db.bankTransferClaim.findUnique({ where: { id: claimId }, select: { id: true, schoolId: true, proofExt: true, proofStatus: true } }),
+    );
+    if (!claim || claim.schoolId !== authCtx.schoolId || !claim.proofExt) throw new NotFoundError("No proof was uploaded for this claim.");
+    const ext = claim.proofExt as "jpg" | "png" | "pdf";
+    const buffer = await this.storage.get(authCtx.schoolId, { kind: "bank-transfer-proof", claimId, ext });
+    const verdict = await this.scanner.scan(buffer, ext);
+    const removed = verdict.verdict === "MALICIOUS";
+    if (removed) await this.storage.delete(authCtx.schoolId, { kind: "bank-transfer-proof", claimId, ext }).catch(() => undefined);
+    const status = verdict.verdict === "CLEAN" ? "CLEAN" : verdict.verdict === "ERROR" ? "QUARANTINED" : null;
+    await withTenant(authCtx.schoolId, async (db) => {
+      await db.bankTransferClaim.update({
+        where: { id: claimId },
+        data: removed ? { proofExt: null, proofMime: null, proofBytes: null, proofStatus: null } : { proofStatus: status },
+      });
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: "bank-transfer.proof.rescan",
+          entityType: "bank_transfer_claim",
+          entityId: claimId,
+          ipAddress: reqCtx.ipAddress,
+          metadata: { verdict: verdict.verdict, removed },
+        },
+      });
+    });
+    return { proofStatus: status, removed };
   }
 
   // ─── Approve ──────────────────────────────────────────────────────────────
@@ -178,7 +252,7 @@ export class BankTransferStaffService {
           }),
         ]);
         const current = completeDestination(school);
-        const destinationChanged = !current || destinationFingerprint(current) !== checkout.destinationFingerprint;
+        const destinationChanged = !current || destinationFingerprint(current) !== checkout.destinationFingerprint || checkout.supersededAt !== null;
         if (destinationChanged && !input.acknowledgeDestinationChange) {
           throw new ConflictError(
             "BANK_TRANSFER_DESTINATION_CHANGED",
@@ -344,7 +418,7 @@ export class BankTransferStaffService {
       return claim.guardianId;
     });
     try {
-      await this.events?.bankTransferRejected({ schoolId: authCtx.schoolId, guardianId, claimId });
+      if (guardianId) await this.events?.bankTransferRejected({ schoolId: authCtx.schoolId, guardianId, claimId });
     } catch (err) {
       this.logger.warn(`Rejection notification for claim ${claimId} failed; the decision stands. ${String(err)}`);
     }
@@ -385,7 +459,7 @@ export class BankTransferStaffService {
         select: { id: true, firstName: true, lastName: true, admissionNumber: true },
       }),
       db.guardian.findMany({
-        where: { schoolId, id: { in: [...new Set(rows.map((r) => r.guardianId))] } },
+        where: { schoolId, id: { in: [...new Set(rows.map((r) => r.guardianId).filter((id): id is string => !!id))] } },
         select: { id: true, firstName: true, lastName: true },
       }),
       db.invoice.findMany({
@@ -394,7 +468,7 @@ export class BankTransferStaffService {
       }),
       db.payment.findMany({
         where: { schoolId, id: { in: rows.map((r) => r.paymentId).filter((id): id is string => !!id) } },
-        select: { id: true, receiptNumber: true, receiptUrl: true },
+        select: { id: true, receiptNumber: true, receiptUrl: true, status: true },
       }),
       db.school.findUniqueOrThrow({
         where: { id: schoolId },
@@ -414,7 +488,7 @@ export class BankTransferStaffService {
     for (const row of rows) {
       const checkout = checkoutMap.get(row.checkoutId)!;
       const student = studentMap.get(row.studentId);
-      const guardian = guardianMap.get(row.guardianId);
+      const guardian = row.guardianId ? guardianMap.get(row.guardianId) : undefined;
       const invoice = invoiceMap.get(row.invoiceId);
       const invoiceBalance = invoice ? Math.max(0, invoice.totalDue - invoice.totalPaid) : 0;
       const target =
@@ -455,8 +529,11 @@ export class BankTransferStaffService {
         bankReference: row.bankReference,
         hasProof: row.proofExt !== null,
         proofMime: row.proofMime,
+        proofStatus: row.proofStatus as StaffBankTransferClaimDto["proofStatus"],
+        viaPublicLink: row.publicLinkId !== null,
+        paidToPreviousAccount: row.paidToPreviousAccount,
         destination: { bankName: checkout.bankName, accountName: checkout.accountName, accountNumber: checkout.accountNumber },
-        destinationChanged: currentFp !== checkout.destinationFingerprint,
+        destinationChanged: currentFp !== checkout.destinationFingerprint || checkout.supersededAt !== null,
         invoiceStatus: invoice?.status ?? "UNKNOWN",
         invoiceBalanceKobo: invoiceBalance,
         targetBalanceKobo: target,
@@ -473,6 +550,7 @@ export class BankTransferStaffService {
               bankTransactionId: row.bankTxnId,
               bankCreditedAt: row.bankCreditedAt ? row.bankCreditedAt.toISOString() : null,
               paymentId: row.paymentId,
+              paymentStatus: payment?.status ?? null,
               receiptNumber: payment?.receiptNumber ?? null,
               receiptIssued: !!payment?.receiptNumber && !!payment?.receiptUrl,
               rejectReasonCode: row.status === "REJECTED" ? (row.rejectReason as BankTransferRejectReason | null) : null,
