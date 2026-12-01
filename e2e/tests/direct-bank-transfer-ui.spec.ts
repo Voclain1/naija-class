@@ -111,7 +111,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
     await expect(surface.getByText(invoice, { exact: false })).toHaveCount(0);
     await expect(surface.getByText("₦22,500.00")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await info.attach("checkout", { body: await surface.screenshot(), contentType: "image/png" });
+    await info.attach("checkout", { body: await surface.screenshot({ path: info.outputPath(`transfer-${viewport.width}-preview.png`) }), contentType: "image/png" });
     await surface.getByRole("button", { name: "Copy account number" }).click();
     await expect(surface.getByText("Account number copied.")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("0001234567");
@@ -135,7 +135,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
     expect(requests.filter((row) => row.path.endsWith("/claims"))).toHaveLength(1);
     expect(requests[1]?.body).toMatch(/name="amountKobo"\r?\n\r?\n1250050/);
     expect(requests[1]?.key).toMatch(/^[a-z0-9-]+$/i);
-    await info.attach("pending", { body: await surface.screenshot(), contentType: "image/png" });
+    await info.attach("pending", { body: await surface.screenshot({ path: info.outputPath(`pending-${viewport.width}-preview.png`) }), contentType: "image/png" });
   });
 }
 
@@ -148,8 +148,13 @@ test("changed destination is blocked and confirmed receipts use authoritative st
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
   await expect(page.getByText(/school issued a receipt/)).toBeVisible();
   await expect(page.getByText("Check the reference.")).toBeVisible();
-  await info.attach("approved", { body: await page.getByRole("region", { name: "Payment confirmed" }).screenshot(), contentType: "image/png" });
-  await info.attach("rejected", { body: await page.getByRole("region", { name: "Transfer submission rejected" }).screenshot(), contentType: "image/png" });
+  const originalViewport = page.viewportSize();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 950 });
+    await info.attach(`approved-${width}`, { body: await page.getByRole("region", { name: "Payment confirmed" }).screenshot({ path: info.outputPath(`approved-${width}-preview.png`) }), contentType: "image/png" });
+    await info.attach(`rejected-${width}`, { body: await page.getByRole("region", { name: "Transfer submission rejected" }).screenshot({ path: info.outputPath(`rejected-${width}-preview.png`) }), contentType: "image/png" });
+  }
+  if (originalViewport) await page.setViewportSize(originalViewport);
   await page.getByRole("button", { name: "Correct and resubmit" }).click();
   await expect(page.getByLabel("Payer account name")).toBeVisible();
   await expect(page.getByText("0001234567")).toHaveCount(0);
@@ -352,11 +357,11 @@ test("public checkout works without a session and exposes only an existing Payst
   await page.goto(`${portal}/pay/${token}`);
   await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveAttribute("href", "https://paystack.com/pay/fictional");
   await expect(page.getByText("Ada F.")).toBeVisible();
-  await info.attach("public-methods", { body: await page.screenshot(), contentType: "image/png" });
+  await info.attach("public-methods", { body: await page.screenshot({ path: info.outputPath("public-methods-preview.png") }), contentType: "image/png" });
   await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
   await expect(page.getByText("0001234567")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await info.attach("public-checkout", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  await info.attach("public-checkout", { body: await page.screenshot({ fullPage: true, path: info.outputPath("public-transfer-preview.png") }), contentType: "image/png" });
 });
 
 
@@ -404,7 +409,7 @@ for (const width of [390, 1280]) {
     await expect(methods.getByRole("button", { name: "Pay with Paystack" })).toBeVisible();
     await expect(methods.getByRole("button", { name: "Direct bank transfer" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await info.attach(`checkout-${width}`, { body: await methods.screenshot(), contentType: "image/png" });
+    await info.attach(`checkout-${width}`, { body: await methods.screenshot({ path: info.outputPath(`methods-${width}-preview.png`) }), contentType: "image/png" });
     await page.getByRole("button", { name: "Back to invoice" }).click();
     await page.getByRole("button", { name: "Pay ₦22,500.00" }).click();
     await expect(methods.getByText("₦22,500.00")).toBeVisible();
