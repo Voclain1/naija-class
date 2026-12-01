@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-export function ReceiptDownload({ path, publicLink = false }: { path: string; publicLink?: boolean }) {
+export function ReceiptDownload({ path, publicLink = false, prominent = false }: { path: string; publicLink?: boolean; prominent?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function download() {
@@ -30,7 +30,7 @@ export function ReceiptDownload({ path, publicLink = false }: { path: string; pu
     }
   }
   return <>
-    <button type="button" className="font-semibold text-primary underline" disabled={busy} onClick={() => void download()}>
+    <button type="button" className={prominent ? "min-h-11 w-full rounded-lg bg-[#0E5C43] px-4 py-2 text-sm font-semibold text-white hover:bg-[#094A35] focus-visible:ring-2 focus-visible:ring-[#0E5C43] disabled:opacity-50" : "font-semibold text-primary underline"} disabled={busy} onClick={() => void download()}>
       {busy ? "Downloading…" : "Download receipt PDF"}
     </button>
     {error && <span role="alert" className="block text-sm text-destructive">{error}</span>}

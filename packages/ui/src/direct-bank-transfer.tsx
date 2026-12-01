@@ -2,9 +2,9 @@
 
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-const field = "min-h-11 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const primary = "min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
-const secondary = "min-h-11 rounded-lg border bg-card px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+const field = "min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-[#13262E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E5C43]";
+const primary = "min-h-12 rounded-lg bg-[#0E5C43] px-4 py-2 text-sm font-semibold text-white hover:bg-[#094A35] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E5C43] disabled:opacity-50";
+const secondary = "min-h-11 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-[#0E5C43] hover:bg-[#F7FAF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E5C43] disabled:opacity-50";
 
 export type TransferDestination = { bankName: string; accountName: string; accountNumber: string };
 export type TransferDraft = {
@@ -41,29 +41,36 @@ export function TransferField({ title, children }: { title: string; children: Re
 export function TransferStatusCard({ status }: { status: TransferStatus }) {
   const heading = status.kind === "pending" ? "Awaiting school confirmation"
     : status.kind === "rejected" ? "Transfer submission rejected" : "Payment confirmed";
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(status.reference);
   return (
-    <section aria-label={heading} className="grid gap-4 rounded-2xl border bg-card p-5 shadow-sm sm:p-7">
-      <div role="status">
-        <h2 className="text-xl font-semibold tracking-tight">{heading}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {status.kind === "pending" && "The school will check its bank statement. Your invoice updates after confirmation. Do not transfer again for this submission."}
-          {status.kind === "rejected" && status.reason}
-          {status.kind === "approved" && "The school confirmed this payment and recorded it against your invoice."}
-        </p>
+    <section aria-label={heading} className="mx-auto grid w-full max-w-[960px] overflow-hidden rounded-2xl border border-slate-200 bg-white text-[#13262E] shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[1.12fr_0.88fr]">
+      <div className="grid content-center justify-items-center gap-4 px-6 py-9 text-center sm:p-10">
+        <div className={status.kind === "approved" ? "grid size-16 place-items-center rounded-full bg-[#E3F5EB] text-[#0E5C43]" : status.kind === "pending" ? "grid size-16 place-items-center rounded-full bg-[#FFF4DC] text-[#986817]" : "grid size-16 place-items-center rounded-full bg-red-50 text-red-700"} aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            {status.kind === "approved" ? <path d="m5 12 4 4L19 6"/> : status.kind === "pending" ? <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></> : <><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></>}
+          </svg>
+        </div>
+        <div role="status" className="space-y-2">
+          <h2 className="text-xl font-semibold tracking-tight">{heading}</h2>
+          <p className="max-w-sm text-sm leading-relaxed text-slate-600">
+            {status.kind === "pending" && "The school will check its bank statement. Your invoice updates after confirmation. Do not transfer again for this submission."}
+            {status.kind === "rejected" && status.reason}
+            {status.kind === "approved" && "The school confirmed this payment and recorded it against your invoice."}
+          </p>
+        </div>
+        {status.kind === "pending" && status.proofQuarantined && <p className="text-sm text-slate-600">The school has your submission. Its attachment is quarantined until it can be scanned.</p>}
+        {status.kind === "approved" && <div className="w-full">{status.receipt}</div>}
+        {status.kind === "rejected" && status.retry && <button type="button" className={primary + " w-full"} onClick={status.retry}>Correct and resubmit</button>}
       </div>
-      <dl className="grid min-w-0 gap-2 text-sm sm:grid-cols-2">
-        <div><dt className="text-muted-foreground">{status.kind === "approved" ? "Confirmed amount" : "Submitted amount"}</dt><dd className="font-semibold">{status.amount}</dd></div>
-        <div><dt className="text-muted-foreground">Submission reference</dt><dd className="break-all font-semibold">{status.reference}</dd></div>
-        <div><dt className="text-muted-foreground">Submitted</dt><dd>{status.submittedAt}</dd></div>
-        {status.kind === "approved" && status.remaining !== undefined && (
-          <div><dt className="text-muted-foreground">Outstanding balance</dt><dd className="font-semibold">{status.remaining}</dd></div>
-        )}
-      </dl>
-      {status.kind === "pending" && status.proofQuarantined && <p className="text-sm">The school has your submission. Its attachment is quarantined until it can be scanned.</p>}
-      {status.kind === "approved" && status.receipt}
-      {status.kind === "rejected" && status.retry && (
-        <button type="button" className={secondary} onClick={status.retry}>Correct and resubmit</button>
-      )}
+      <aside className="grid content-start gap-5 border-t border-slate-200 bg-[#F7F8F7] p-5 sm:p-8 md:border-l md:border-t-0" aria-label="Transfer summary">
+        <h3 className="text-sm font-semibold">Transfer summary</h3>
+        <dl className="grid min-w-0 gap-4 text-sm">
+          <div><dt className="text-slate-500">{status.kind === "approved" ? "Confirmed amount" : "Submitted amount"}</dt><dd className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">{status.amount}</dd></div>
+          {!isUuid && <div className="border-t border-slate-200 pt-3"><dt className="text-slate-500">Submission reference</dt><dd className="mt-1 break-words font-medium">{status.reference}</dd></div>}
+          <div className="border-t border-slate-200 pt-3"><dt className="text-slate-500">Submitted</dt><dd className="mt-1">{status.submittedAt}</dd></div>
+          {status.kind === "approved" && status.remaining !== undefined && <div><dt className="text-slate-500">Outstanding balance</dt><dd className="font-semibold">{status.remaining}</dd></div>}
+        </dl>
+      </aside>
     </section>
   );
 }
@@ -151,29 +158,26 @@ export function TransferCheckout(props: TransferCheckoutProps) {
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-5xl gap-6 px-4 py-6 sm:px-6 sm:py-10">
-      {props.brand}
-      <header>
-        <p className="text-sm font-medium text-muted-foreground">{props.schoolName}</p>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Direct bank transfer</h1>
-        {(props.invoiceReference || props.instalmentReference) && <p className="mt-2 break-words text-sm text-muted-foreground">
-          {[props.invoiceReference && `Invoice ${props.invoiceReference}`, props.instalmentReference].filter(Boolean).join(" · ")}
-        </p>}
+    <div className="mx-auto grid w-full max-w-[960px] min-w-0 gap-4 text-[#13262E]">
+      <header className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:px-6">
+        {props.brand}
+        <div className="flex flex-wrap items-baseline justify-between gap-2"><h1 className="text-lg font-semibold tracking-tight">Direct bank transfer</h1><p className="text-sm text-slate-600">{props.schoolName}</p></div>
+        {(props.invoiceReference || props.instalmentReference) && <p className="text-xs text-slate-500">{[props.invoiceReference, props.instalmentReference].filter(Boolean).join(" · ")}</p>}
       </header>
-      {props.stale ? <p role="alert" className="rounded-xl border bg-card p-5">{props.stale}</p>
+      {props.stale ? <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><h2 className="mb-2 text-lg font-semibold">Checkout unavailable</h2><p className="text-sm leading-relaxed text-slate-600">{props.stale}</p></div>
         : status ? <TransferStatusCard status={status} />
-        : <div className={props.destination ? "grid min-w-0 gap-5 md:grid-cols-2 md:items-start" : "grid min-w-0 gap-5"}>
-          {props.destination && <section className="grid min-w-0 gap-5 rounded-2xl border bg-card p-5 shadow-sm sm:p-7" aria-label="Transfer instructions">
-            <div className="grid gap-1 rounded-xl bg-accent p-4">
+        : <div className={props.destination ? "grid min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[1.12fr_0.88fr]" : "grid min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white"}>
+          {props.destination && <section className="order-1 grid min-w-0 content-start gap-5 border-b border-slate-200 bg-[#F7F8F7] p-5 sm:p-8 md:order-2 md:border-b-0 md:border-l" aria-label="Transfer instructions">
+            <div className="grid gap-1 border-b border-slate-200 pb-5">
               <span className="text-sm text-muted-foreground">Amount payable</span>
-              <strong className="break-words text-3xl font-semibold tracking-tight">{props.payable}</strong>
+              <strong className="break-words text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">{props.payable}</strong>
               {props.outstanding !== undefined && <span className="text-sm text-muted-foreground">Invoice outstanding {props.outstanding}</span>}
             </div>
             <div>
               <h2 className="text-lg font-semibold">Send to the school’s bank account</h2>
               <p className="mt-1 text-sm text-muted-foreground">Make the transfer in your banking app. The school will check for the actual credit before recording payment.</p>
             </div>
-            <dl className="grid gap-3 text-sm">
+            <dl className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm">
               <div><dt className="text-muted-foreground">Bank</dt><dd className="font-semibold">{props.destination.bankName}</dd></div>
               <div><dt className="text-muted-foreground">Account name</dt><dd className="break-words font-semibold">{props.destination.accountName}</dd></div>
               <div>
@@ -195,9 +199,9 @@ export function TransferCheckout(props: TransferCheckoutProps) {
             {props.expires && <p className="text-sm text-muted-foreground">Checkout expires {props.expires}.</p>}
             {props.notice && <p role="status" className="rounded-lg border bg-accent p-3 text-sm">{props.notice}</p>}
           </section>}
-          <form className="grid min-w-0 gap-4 rounded-2xl border bg-card p-5 shadow-sm sm:p-7" onSubmit={submit} aria-busy={busy}>
+          <form className="order-2 grid min-w-0 content-start gap-4 p-5 sm:p-8 md:order-1" onSubmit={submit} aria-busy={busy}>
             <div>
-              <h2 className="text-lg font-semibold">Tell the school about your transfer</h2>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#0E5C43]">Transfer confirmation</p><h2 className="text-xl font-semibold tracking-tight">Tell the school about your transfer</h2>
               <p className="mt-1 text-sm text-muted-foreground">Enter what you actually sent, even if it only covers part of the invoice.</p>
             </div>
             {props.previousReference && <label className="flex items-start gap-2 rounded-lg border bg-accent p-3 text-sm">

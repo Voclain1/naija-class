@@ -188,7 +188,14 @@ those; it doesn't replace them.
   (`c:\Users\acer\Desktop\Naija-class\`) and Claude Code's memory directory
   (derived from the folder name). Don't rename either mid-session.
 
-## Latest state (updated 2026-11-25)
+## Latest state (updated 2026-12-01)
+
+### Direct Bank Transfer v1.2 frontend
+
+Draft [#584](https://github.com/Voclain1/naija-class/pull/584) implements issue
+[#582](https://github.com/Voclain1/naija-class/issues/582) against backend PR
+[#583](https://github.com/Voclain1/naija-class/pull/583). See the
+[session notes](journal/2026-12-01-direct-bank-transfer-v12-frontend.md).
 
 ### Direct Bank Transfer frontend (2026-11-30)
 

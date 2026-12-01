@@ -29,7 +29,7 @@ const pending: ParentBankTransferClaimDto = {
   rejectReasonCode: null, rejectNote: null, canResubmit: false, resubmissionOf: null, decidedAt: null,
 };
 
-async function guardian(page: Page, options: { available?: boolean; changed?: boolean; claims?: ParentBankTransferClaimDto[]; failFirstClaim?: boolean } = {}) {
+async function guardian(page: Page, options: { available?: boolean; changed?: boolean; claims?: ParentBankTransferClaimDto[]; failFirstClaim?: boolean; unified?: boolean } = {}) {
   await page.context().addCookies([{ name: "sk_portal_session", value: "fixture-only", url: portal }]);
   const requests: { path: string; body: string; key?: string }[] = [];
   await page.route("**/api/portal/**", async (route) => {
@@ -41,6 +41,12 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
     } });
     if (pathname === "/api/portal/school") return route.fulfill({ json: { name: school, logoUrl: null, phone: null } });
     if (pathname === "/api/portal/me/consent") return route.fulfill({ json: { current: true } });
+    if (options.unified && pathname === `/api/portal/students/${student}/payment-options`) return route.fulfill({ json: {
+      studentId: student,
+      invoices: [{ invoiceId: invoice, termName: "First term", isCurrentTerm: false, status: "ISSUED", balanceKobo: 4500000,
+        targets: [{ installmentId: null, label: "Whole invoice", payableKobo: 4500000 }, { installmentId: instalment, label: "Instalment 1", payableKobo: 2250000 }],
+        methods: { paystack: { available: true }, bankTransfer: { available: true } } }],
+    } });
     if (pathname === path) return route.fulfill({ json: { data: [{
       id: invoice, studentId: student, term: { name: "First term" }, totalAmount: 4500000,
       totalDue: 4500000, totalDiscount: 0, totalPaid: 0, status: "ISSUED", items: [], dueDate: null,
@@ -102,9 +108,10 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
     const surface = page.getByRole("region", { name: "Direct bank transfer checkout" });
     await expect(surface.getByText(school, { exact: true })).toBeVisible();
     await expect(surface.getByText("0001234567")).toBeVisible();
+    await expect(surface.getByText(invoice, { exact: false })).toHaveCount(0);
     await expect(surface.getByText("₦22,500.00")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await info.attach("checkout", { body: await surface.screenshot(), contentType: "image/png" });
+    await info.attach("checkout", { body: await surface.screenshot({ path: info.outputPath(`transfer-${viewport.width}-preview.png`) }), contentType: "image/png" });
     await surface.getByRole("button", { name: "Copy account number" }).click();
     await expect(surface.getByText("Account number copied.")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("0001234567");
@@ -128,11 +135,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
     expect(requests.filter((row) => row.path.endsWith("/claims"))).toHaveLength(1);
     expect(requests[1]?.body).toMatch(/name="amountKobo"\r?\n\r?\n1250050/);
     expect(requests[1]?.key).toMatch(/^[a-z0-9-]+$/i);
-    await info.attach("pending", { body: await surface.screenshot(), contentType: "image/png" });
+    await info.attach("pending", { body: await surface.screenshot({ path: info.outputPath(`pending-${viewport.width}-preview.png`) }), contentType: "image/png" });
   });
 }
 
-test("changed destination is blocked and confirmed receipts use authoritative status", async ({ page }) => {
+test("changed destination is blocked and confirmed receipts use authoritative status", async ({ page }, info) => {
   const requests = await guardian(page, { changed: true, claims: [{
     ...pending, status: "APPROVED", appliedKobo: 1250050, confirmedKobo: 1250050, receiptAvailable: true,
   }, {
@@ -141,6 +148,13 @@ test("changed destination is blocked and confirmed receipts use authoritative st
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
   await expect(page.getByText(/school issued a receipt/)).toBeVisible();
   await expect(page.getByText("Check the reference.")).toBeVisible();
+  const originalViewport = page.viewportSize();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 950 });
+    await info.attach(`approved-${width}`, { body: await page.getByRole("region", { name: "Payment confirmed" }).screenshot({ path: info.outputPath(`approved-${width}-preview.png`) }), contentType: "image/png" });
+    await info.attach(`rejected-${width}`, { body: await page.getByRole("region", { name: "Transfer submission rejected" }).screenshot({ path: info.outputPath(`rejected-${width}-preview.png`) }), contentType: "image/png" });
+  }
+  if (originalViewport) await page.setViewportSize(originalViewport);
   await page.getByRole("button", { name: "Correct and resubmit" }).click();
   await expect(page.getByLabel("Payer account name")).toBeVisible();
   await expect(page.getByText("0001234567")).toHaveCount(0);
@@ -343,11 +357,11 @@ test("public checkout works without a session and exposes only an existing Payst
   await page.goto(`${portal}/pay/${token}`);
   await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveAttribute("href", "https://paystack.com/pay/fictional");
   await expect(page.getByText("Ada F.")).toBeVisible();
-  await info.attach("public-methods", { body: await page.screenshot(), contentType: "image/png" });
+  await info.attach("public-methods", { body: await page.screenshot({ path: info.outputPath("public-methods-preview.png") }), contentType: "image/png" });
   await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
   await expect(page.getByText("0001234567")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await info.attach("public-checkout", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  await info.attach("public-checkout", { body: await page.screenshot({ fullPage: true, path: info.outputPath("public-transfer-preview.png") }), contentType: "image/png" });
 });
 
 
@@ -379,4 +393,59 @@ test("existing bank details form sends reauthentication for destination edits", 
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   expect(saved).toMatchObject({ bankAccountNumber: "0009876543", currentPassword: "fictional-password" });
   await expect(page.getByLabel("Current password to change the bank account")).toHaveCount(0);
+});
+
+
+for (const width of [390, 1280]) {
+  test(`unified checkout offers both eligible methods on an older invoice at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 950 });
+    const requests = await guardian(page, { unified: true });
+    await page.getByRole("button", { name: /Pay full balance/ }).click();
+    const methods = page.getByRole("region", { name: "Payment methods" });
+    await expect(methods.getByRole("heading", { name: "Choose how to pay" })).toBeVisible();
+    await expect(methods.getByRole("complementary", { name: "Payment summary" })).toBeVisible();
+    await expect(methods.getByText(invoice, { exact: false })).toHaveCount(0);
+    await expect(methods.getByText("₦45,000.00")).toBeVisible();
+    await expect(methods.getByRole("button", { name: "Pay with Paystack" })).toBeVisible();
+    await expect(methods.getByRole("button", { name: "Direct bank transfer" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach(`checkout-${width}`, { body: await methods.screenshot({ path: info.outputPath(`methods-${width}-preview.png`) }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Back to invoice" }).click();
+    await page.getByRole("button", { name: "Pay ₦22,500.00" }).click();
+    await expect(methods.getByText("₦22,500.00")).toBeVisible();
+    await methods.getByRole("button", { name: "Pay with Paystack" }).click();
+    await expect(page).toHaveURL(/fixturePaystack=1/);
+    expect(JSON.parse(requests.at(-1)?.body ?? "{}").installmentId).toBe(instalment);
+  });
+}
+
+test("finance student search keeps current paid invoices and earlier arrears visible", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 950 });
+  await staff(page, ["*"], true);
+  const row = (invoiceId: string, termName: string, status: string, balanceKobo: number) => ({
+    invoiceId, termName, status, academicYearLabel: "2026/2027", supplementary: false,
+    totalDueKobo: 4500000, totalPaidKobo: 4500000 - balanceKobo, balanceKobo,
+    dueDate: null, pendingBankTransferClaims: balanceKobo > 0 ? 1 : 0,
+  });
+  await page.route("**/api/v1/finance/student-balances?**", (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    expect(q).toBe("Ada");
+    return route.fulfill({ json: { total: 2, limit: 10, page: 1, data: [{
+      studentId: student, name: "Ada Fixture", admissionNumber: "VF-001", className: "JSS 2 A",
+      currentTermState: "PAID", hasOpenInvoices: true, outstandingKobo: 2250000,
+      currentInvoices: [row(invoice, "Second Term", "PAID", 0)],
+      arrears: [row(instalment, "First Term", "PARTIALLY_PAID", 2250000)],
+    }, {
+      studentId: claimId, name: "Ada Noinvoice", admissionNumber: "VF-002", className: "JSS 2 A",
+      currentTermState: "NO_INVOICE", hasOpenInvoices: false, outstandingKobo: 0, currentInvoices: [], arrears: [],
+    }] } });
+  });
+  await page.goto(`${web}/staff/finance/dashboard`);
+  const search = page.getByRole("region", { name: "Student invoice search" });
+  await search.getByLabel("Student name or admission number").fill("Ada");
+  await expect(search.getByRole("link", { name: /Second Term/ })).toBeVisible();
+  await expect(search.getByRole("link", { name: /First Term/ })).toBeVisible();
+  await expect(search.getByRole("link", { name: /awaiting verification/ })).toHaveAttribute("href", new RegExp(instalment));
+  await expect(search.getByText("No open invoice", { exact: true })).toBeVisible();
+  await info.attach("finance-search-390", { body: await search.screenshot(), contentType: "image/png" });
 });

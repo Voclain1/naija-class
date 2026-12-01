@@ -1,5 +1,6 @@
 "use client";
 
+import { InvoicePendingTransfers } from "@/components/finance/pending-transfers";
 import { PublicPaymentLinks } from "@/components/finance/public-payment-links";
 import { StaffInstallmentRequests } from "./installment-requests";
 import { useEffect, useState } from "react";
@@ -590,6 +591,8 @@ export default function InvoiceDetailPage() {
         </Badge>
       </div>
 
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
+        <InvoicePendingTransfers invoiceId={invoice.id} />}
       {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
         <PublicPaymentLinks key={invoice.id} invoiceId={invoice.id} installments={plan?.installments ?? []}
           payable={["ISSUED", "PARTIALLY_PAID"].includes(invoice.status) && invoice.totalDue > invoice.totalPaid}

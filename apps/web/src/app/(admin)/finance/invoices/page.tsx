@@ -24,6 +24,8 @@ import { PrerequisiteNotice } from "@/components/setup/prerequisite-notice";
 import { PrintButton } from "@/components/shared/print-button";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { usePendingTransferCounts } from "@/components/finance/pending-transfers";
+import { hasPermission } from "@/lib/auth/has-permission";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { listAcademicYears, listTerms } from "@/lib/academic-years/academic-years-api";
@@ -92,7 +94,7 @@ export default function InvoicesPage() {
   // Cancelling is `@Permissions("invoice.cancel")` on the server. Read the
   // signed-in user's grant here so the row action reflects it, rather than
   // offering the action and letting a 403 be the answer.
-  const { permissions } = useAuth();
+  const { permissions, roles } = useAuth();
 
   // ── Deep link from the finance dashboard (?tab=list&yearId=&termId=) ──
   // Read ONCE, on mount. See lib/finance/ledger-deep-link.ts for both rules:
@@ -144,6 +146,9 @@ export default function InvoicesPage() {
   const [tab, setTab] = useState<Tab>(link.openList ? "list" : "generate");
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | "">("");
   const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
+  const canReadTransfers = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read");
+  const pendingTransfers = usePendingTransferCounts(canReadTransfers && tab === "list" ? invoices.map(({ id }) => id) : []);
+
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [listLoading, setListLoading] = useState(false);
@@ -760,6 +765,8 @@ export default function InvoicesPage() {
                       </TableCell>
                       <TableCell>
                         <Badge variant={STATUS_VARIANTS[inv.status]}>{invoiceStatusLabel[inv.status]}</Badge>
+                        {Boolean(pendingTransfers?.[inv.id]) && <Link className="mt-1 block text-xs font-semibold text-primary underline"
+                          href={`/finance/bank-transfers?invoiceId=${inv.id}`}>{pendingTransfers?.[inv.id]} awaiting verification</Link>}
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums">{formatKobo(inv.totalDue)}</TableCell>
                       <TableCell className="text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">

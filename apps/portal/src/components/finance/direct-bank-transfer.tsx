@@ -9,12 +9,13 @@ import {
   type ParentBankTransferCheckoutDto,
   type ParentBankTransferClaimDto,
   type PortalInvoiceDto,
+  type PortalPaymentOptionDto,
   type SupersededBankTransferCheckoutDto,
   type SchoolContactResponse,
 } from "@school-kit/types";
 import { TransferCheckout, TransferStatusCard, type TransferDraft, type TransferStatus } from "@school-kit/ui";
+import { CheckoutBrand, PaymentMethods, PaymentMethodCard } from "./payment-methods";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
-import { BrandHeading } from "@/components/brand-mark";
 import { portalJson } from "@/lib/portal-api";
 
 const button = "min-h-11 rounded-lg border bg-card px-3 py-2 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
@@ -36,11 +37,11 @@ export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" 
     submittedAt: dateTime(claim.submittedAt),
   };
   if (claim.status === "APPROVED") {
-    return { ...shared, kind: "approved", receipt: <p className="text-sm text-muted-foreground">
-      {claim.appliedKobo !== null && <>Applied to invoice: {money(claim.appliedKobo)}. </>}
-      {claim.receiptAvailable ? receipt ?? "The school issued a receipt. Download it from invoice payment history."
-        : "The payment is recorded. The receipt is not available yet."}
-    </p> };
+    return { ...shared, kind: "approved", receipt: <div className="grid gap-3 text-sm text-slate-600">
+      {claim.appliedKobo !== null && <p>Applied to invoice: {money(claim.appliedKobo)}.</p>}
+      {claim.receiptAvailable ? receipt ?? <p>The school issued a receipt. Download it from invoice payment history.</p>
+        : <p>The payment is recorded. The receipt is not available yet.</p>}
+    </div> };
   }
   if (claim.status === "REJECTED") return {
     ...shared, kind: "rejected", reason: claim.rejectNote || (claim.rejectReasonCode ? rejectReason[claim.rejectReasonCode] : rejectReason.OTHER),
@@ -49,7 +50,16 @@ export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" 
   return { ...shared, kind: "pending", proofQuarantined: claim.proofStatus === "QUARANTINED" };
 }
 
-export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoiceDto }) {
+export type GuardianPaymentSelection = { installmentId: string | null; amount: number; label: string };
+
+export function GuardianDirectBankTransfer({ invoice, option, selection, onCloseSelection, onPaystack, onPending }: {
+  invoice: PortalInvoiceDto;
+  option?: PortalPaymentOptionDto;
+  selection?: GuardianPaymentSelection;
+  onCloseSelection: () => void;
+  onPaystack: (installmentId?: string) => void;
+  onPending: (count: number) => void;
+}) {
   const path = `/students/${encodeURIComponent(invoice.studentId)}/invoices/${encodeURIComponent(invoice.id)}/bank-transfer`;
   const [data, setData] = useState<ParentBankTransferAvailabilityDto>();
   const [checkout, setCheckout] = useState<ParentBankTransferCheckoutDto>();
@@ -59,6 +69,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const starting = useRef(false);
+  const gateway = useRef<HTMLDivElement>(null);
   const submission = useRef<{ signature: string; key: string } | undefined>(undefined);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -69,6 +80,10 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
         ? { ...current, superseded: true, destination: null, destinationChangedSinceIssued: true } : current);
     }
   }, [path]);
+
+  useEffect(() => {
+    onPending(data?.claims.filter((claim) => claim.status === "PENDING").length ?? invoice.pendingBankTransferClaims ?? 0);
+  }, [data, invoice.pendingBankTransferClaims, onPending]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -83,7 +98,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
     return () => { window.clearInterval(timer); controller.abort(); };
   }, [checkout, refresh]);
 
-  async function start(installmentId: string | null) {
+  const start = useCallback(async (installmentId: string | null) => {
     if (starting.current) return;
     starting.current = true;
     setBusy(true);
@@ -109,7 +124,13 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
       starting.current = false;
       setBusy(false);
     }
-  }
+  }, [path, refresh]);
+
+  useEffect(() => {
+    if (selection && option?.methods.bankTransfer.available && !option.methods.paystack.available) {
+      void start(selection.installmentId);
+    }
+  }, [selection, option, start]);
 
   async function correct(claim: ParentBankTransferClaimDto) {
     const school = await portalJson<SchoolContactResponse>("/school");
@@ -159,6 +180,35 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
     return claimStatus(result.body);
   }
 
+  useEffect(() => {
+    if (selection && !schoolName) {
+      const controller = new AbortController();
+      void portalJson<SchoolContactResponse>("/school", { signal: controller.signal }).then((result) => {
+        if (!controller.signal.aborted && result.ok) setSchoolName(result.body.name);
+      });
+      return () => controller.abort();
+    }
+  }, [selection, schoolName]);
+
+  useEffect(() => {
+    if (selection) gateway.current?.focus();
+  }, [selection, checkout]);
+
+  function choosePaystack() {
+    onCloseSelection();
+    onPaystack(selection?.installmentId ?? undefined);
+  }
+
+  if (selection && !checkout && !previous && !resubmitting) return <div ref={gateway} tabIndex={-1} className="grid gap-3" data-payment-checkout>
+    <PaymentMethods school={schoolName} amount={money(selection.amount)} reference={`${invoice.term.name} · ${selection.label}`}>
+      {option?.methods.paystack.available && <PaymentMethodCard method="paystack" onClick={choosePaystack} />}
+      {option?.methods.bankTransfer.available
+        && <PaymentMethodCard method="transfer" disabled={busy} onClick={() => void start(selection.installmentId)} />}
+      {error && <p role="alert" className="text-sm">{error}</p>}
+    </PaymentMethods>
+    <button type="button" className={button} onClick={onCloseSelection}>Back to invoice</button>
+  </div>;
+
   if (!data || (!data.available && !data.claims.length && !data.supersededCheckout)) return null;
   async function reportPrevious(target: SupersededBankTransferCheckoutDto) {
     setCheckout(undefined);
@@ -174,14 +224,14 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
       ? "The school’s bank details changed. Do not send a transfer to the previous account."
       : checkout && Date.parse(checkout.expiresAt) <= Date.now() ? "This checkout expired. Close it and start a new checkout." : undefined;
     const wholePayable = data.targets.find((target) => target.installmentId === null)?.payableKobo;
-    return <section aria-label="Direct bank transfer checkout">
-      <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); setPrevious(undefined); void refresh(); }}>
+    return <section ref={gateway} tabIndex={-1} aria-label="Direct bank transfer checkout" data-payment-checkout className="grid gap-3">
+      <button type="button" className={button} onClick={() => { setCheckout(undefined); setResubmitting(undefined); setPrevious(undefined); onCloseSelection(); void refresh(); }}>
         Back to invoice
       </button>
       {checkout?.superseded && data.supersededCheckout && <button type="button" className={button}
         onClick={() => void reportPrevious(data.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
-      <TransferCheckout key={checkout?.id ?? resubmitting?.id ?? previous?.id} previousReference={previous?.referenceCode} brand={<BrandHeading tagline="Payments" />}
-        schoolName={schoolName} invoiceReference={invoice.id}
+      <TransferCheckout key={checkout?.id ?? resubmitting?.id ?? previous?.id} previousReference={previous?.referenceCode} brand={<CheckoutBrand />}
+        schoolName={schoolName} invoiceReference={invoice.term.name}
         instalmentReference={data.targets.find((target) => target.installmentId && target.installmentId === (checkout?.installmentId ?? resubmitting?.installmentId))?.label}
         outstanding={wholePayable !== undefined ? money(wholePayable) : undefined}
         payable={money(checkout?.currentPayableKobo ?? 0)} transferReference={checkout?.referenceCode ?? ""}
@@ -195,7 +245,7 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
   const superseded = new Set(data.claims.map((claim) => claim.resubmissionOf));
   return <section id={`bank-transfer-${invoice.id}`} className="grid scroll-mt-4 gap-3 border-t pt-3" aria-label="Direct bank transfers">
     <div className="flex flex-wrap gap-2">
-      {data.available && data.targets.filter((target) => target.payableKobo > 0).map((target) => (
+      {!option && data.available && data.targets.filter((target) => target.payableKobo > 0).map((target) => (
         <button type="button" className={button} disabled={busy} key={target.installmentId ?? "whole"}
           onClick={() => void start(target.installmentId)}>Direct bank transfer · {target.label}</button>
       ))}
@@ -208,8 +258,12 @@ export function GuardianDirectBankTransfer({ invoice }: { invoice: PortalInvoice
       status={claimStatus(
         claim,
         superseded.has(claim.id) ? undefined : () => void correct(claim),
-        claim.installmentId === null && claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
-          ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(claim.paymentId)}/receipt.pdf`} />
+        claim.status === "APPROVED" && claim.receiptAvailable && claim.paymentId
+          ? invoice.receipts?.some((receipt) => receipt.paymentId === claim.paymentId && receipt.receiptAvailable)
+            ? <a className="rounded-lg bg-[#0E5C43] px-4 py-3 text-sm font-semibold text-white hover:bg-[#094A35]" href={`#receipt-${claim.paymentId}`}>View receipt in payment history</a>
+            : !invoice.receipts && claim.installmentId === null
+              ? <ReceiptDownload prominent path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(claim.paymentId)}/receipt.pdf`} />
+              : undefined
           : undefined,
       )} />)}
   </section>;

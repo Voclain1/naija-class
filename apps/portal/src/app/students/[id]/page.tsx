@@ -41,8 +41,10 @@ import { HomeworkCard } from "@/components/homework-card";
 import { LibraryCard } from "@/components/library-card";
 import { TransportCard } from "@/components/transport-card";
 import { StudentPortalAccess } from "@/components/student-portal-access";
+import type { PortalPaymentOptionDto, PortalPaymentOptionsDto } from "@school-kit/types";
+import { portalJson } from "@/lib/portal-api";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
-import { GuardianDirectBankTransfer } from "@/components/finance/direct-bank-transfer";
+import { GuardianDirectBankTransfer, type GuardianPaymentSelection } from "@/components/finance/direct-bank-transfer";
 import { SchoolBanner } from "@/components/school-banner";
 import { schoolCodeHere } from "@/lib/portal-path";
 import { usePortalRouter } from "@/lib/portal-router";
@@ -131,7 +133,21 @@ async function parseErrorMessage(res: Response): Promise<string> {
 export default function StudentDetailPage() {
   const params = useParams<{ id: string }>();
   const router = usePortalRouter();
+  const [options, setOptions] = useState<{ studentId: string; invoices: PortalPaymentOptionDto[]; legacy: boolean }>();
+  const [optionsFailed, setOptionsFailed] = useState(false);
+  const [optionsRetry, setOptionsRetry] = useState(0);
   const [state, setState] = useState<LoadState>({ kind: "loading" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void portalJson<PortalPaymentOptionsDto>(`/students/${encodeURIComponent(params.id)}/payment-options`, { signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.ok || result.status === 404) setOptions({ studentId: params.id, invoices: result.ok ? result.body.invoices : [], legacy: !result.ok });
+        else setOptionsFailed(true);
+      });
+    return () => controller.abort();
+  }, [params.id, optionsRetry]);
 
   useEffect(() => {
     let cancelled = false;
@@ -242,7 +258,7 @@ export default function StudentDetailPage() {
   }, [params.id, router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
       <SchoolBanner />
       {/* Sign out is reachable from EVERY authenticated surface, not just
           the home page — a guardian who lands here from an emailed link
@@ -362,7 +378,9 @@ export default function StudentDetailPage() {
             )}
 
             {state.invoices.map((invoice) => (
-              <InvoiceCard key={invoice.id} invoice={invoice} />
+              <InvoiceCard key={invoice.id} invoice={invoice} methodsLoading={options?.studentId !== params.id}
+                legacyMethods={options?.legacy === true} methodsFailed={optionsFailed} onRetryMethods={() => { setOptionsFailed(false); setOptionsRetry((n) => n + 1); }}
+                option={options?.studentId === params.id ? options.invoices.find((item) => item.invoiceId === invoice.id) : undefined} />
             ))}
 
             {/* Below the invoices, not above: card payment stays the primary
@@ -468,8 +486,12 @@ type PayState =
 // already paid — shown inline via the server's own message, not a generic
 // failure, matching how INVOICE_ALREADY_PAID's error message reads as
 // production copy already ("This invoice is already fully paid.").
-function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
+function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFailed, onRetryMethods }: {
+  invoice: PortalInvoiceDto; option?: PortalPaymentOptionDto; legacyMethods: boolean; methodsLoading: boolean; methodsFailed: boolean; onRetryMethods: () => void;
+}) {
   const [payState, setPayState] = useState<PayState>({ kind: "idle" });
+  const [selection, setSelection] = useState<GuardianPaymentSelection>();
+  const [pendingTransfers, setPendingTransfers] = useState(invoice.pendingBankTransferClaims ?? 0);
   const balance = invoice.totalDue - invoice.totalPaid;
   const canPay = PAYABLE_STATUSES.has(invoice.status) && balance > 0;
 
@@ -505,6 +527,18 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
       });
     }
   }
+
+  function choosePayment(target: GuardianPaymentSelection) {
+    if (methodsLoading) return;
+    const live = option?.targets.find((item) => item.installmentId === target.installmentId);
+    if (option && (!live || live.payableKobo <= 0)) return;
+    if (legacyMethods || (option?.methods.paystack.available && !option.methods.bankTransfer.available)) {
+      void onPay(target.installmentId ?? undefined);
+      return;
+    }
+    setSelection(live ? { ...target, amount: live.payableKobo, label: live.label } : target);
+  }
+  const noMethod = !legacyMethods && !methodsLoading && (!option || (!option.methods.paystack.available && !option.methods.bankTransfer.available));
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-sm">
@@ -563,6 +597,10 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
         </div>
       </div>
 
+      {pendingTransfers > 0 && <p role="status" className="rounded-lg border border-[#E0A52E] bg-[#F7F5EF] p-3 text-sm font-medium text-[#0E5C43]">
+        {pendingTransfers === 1 ? "A bank transfer is" : `${pendingTransfers} bank transfers are`} awaiting school confirmation. The balance updates after verification.
+      </p>}
+
       {(invoice.installments?.length ?? 0) > 0 && (
         <section className="space-y-2 border-t pt-3">
           <h4 className="text-sm font-semibold">Payment schedule</h4>
@@ -573,7 +611,7 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
                 <span className="tabular-nums">
                   {item.outstanding === 0 ? "Paid" : canPay ? (
                     <button type="button" className="rounded-md border px-3 py-1.5 font-medium"
-                      disabled={payState.kind === "starting"} onClick={() => void onPay(item.id)}>
+                      disabled={payState.kind === "starting" || methodsLoading || noMethod || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
                       Pay {formatNaira(item.outstanding)}
                     </button>
                   ) : "Closed"}
@@ -585,7 +623,7 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
                         {payment.status === "REVERSED" ? "Reversed" : payment.allocatedKobo ? "Applied" : "Awaiting reconciliation"}
                         {" · "}{formatNaira(payment.allocatedKobo)}
                         {payment.receiptNumber && <> · Receipt {payment.receiptNumber}
-                          {payment.status === "SUCCESS" && payment.allocatedKobo > 0 && <> · <ReceiptDownload
+                          {!invoice.receipts && payment.status === "SUCCESS" && payment.allocatedKobo > 0 && <> · <ReceiptDownload
                             path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(payment.id)}/receipt.pdf`} /></>}
                         </>}
                       </li>
@@ -602,8 +640,23 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
         <InstallmentRequests invoice={invoice} />
       )}
 
-      <GuardianDirectBankTransfer invoice={invoice} />
+      <GuardianDirectBankTransfer invoice={invoice} option={option} selection={selection} onCloseSelection={() => setSelection(undefined)}
+        onPaystack={(installmentId) => void onPay(installmentId)} onPending={setPendingTransfers} />
 
+      {canPay && methodsLoading && !methodsFailed && <p role="status" className="text-sm text-muted-foreground">Checking available payment methods…</p>}
+      {canPay && methodsFailed && <p role="alert" className="text-sm">Could not check payment methods. <button type="button" className="underline" onClick={onRetryMethods}>Retry</button></p>}
+      {canPay && noMethod && <p className="text-sm text-muted-foreground">No payment method is available. Contact the school.</p>}
+      {Boolean(invoice.receipts?.length) && <section aria-label="Receipts" className="grid gap-2 border-t pt-3">
+        <h4 className="font-semibold">Receipts</h4>
+        {invoice.receipts?.map((receipt) => <div key={receipt.paymentId} id={`receipt-${receipt.paymentId}`} className="scroll-mt-4 rounded-lg border border-slate-200 p-3 text-sm">
+          <p>{receipt.method.replaceAll("_", " ")} · {formatNaira(receipt.appliedKobo)}{receipt.receiptAvailable && receipt.receiptNumber && ` · ${receipt.receiptNumber}`}</p>
+          {receipt.receiptAvailable ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(receipt.paymentId)}/receipt.pdf`} />
+            : receipt.receiptStatus === "PENDING" ? <p>Receipt being prepared</p>
+              : receipt.receiptStatus === "FAILED" ? <p>Receipt delayed. Contact the school if it remains unavailable.</p>
+                : receipt.receiptStatus === "UNAPPLIED" ? <p>Funds awaiting reconciliation</p>
+                  : receipt.receiptStatus === "VOID" ? <p>Payment reversed</p> : null}
+        </div>)}
+      </section>}
       {payState.kind === "error" && (
         <p role="alert" className="text-sm text-destructive">
           {payState.message}
@@ -614,8 +667,8 @@ function InvoiceCard({ invoice }: { invoice: PortalInvoiceDto }) {
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
-            onClick={() => void onPay()}
-            disabled={payState.kind === "starting"}
+            onClick={() => choosePayment({ installmentId: null, amount: balance, label: "Whole invoice" })}
+            disabled={payState.kind === "starting" || methodsLoading || noMethod || Boolean(selection)}
             className="h-10 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             {payState.kind === "starting" ? "Redirecting to payment…" : `Pay full balance · ${formatNaira(balance)}`}

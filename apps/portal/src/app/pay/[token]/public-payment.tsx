@@ -7,8 +7,8 @@ import {
   type SupersededBankTransferCheckoutDto,
 } from "@school-kit/types";
 import { TransferCheckout, TransferStatusCard, type TransferDraft } from "@school-kit/ui";
-import { BrandHeading } from "@/components/brand-mark";
 import { claimStatus } from "@/components/finance/direct-bank-transfer";
+import { CheckoutBrand, PaymentMethods, PaymentMethodCard } from "@/components/finance/payment-methods";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
 
 const base = "/api/public-pay";
@@ -132,7 +132,7 @@ export function PublicPayment({ token }: { token: string }) {
   }
 
   function status(claim: PublicBankTransferClaimDto) {
-    return claimStatus(claim, () => { reset(); setCorrection(claim); }, <ReceiptDownload publicLink
+    return claimStatus(claim, () => { reset(); setCorrection(claim); }, <ReceiptDownload publicLink prominent
       path={`${endpoint}/claims/${encodeURIComponent(claim.id)}/receipt.pdf`} />);
   }
 
@@ -166,9 +166,9 @@ export function PublicPayment({ token }: { token: string }) {
   const expired = checkout && Date.parse(checkout.expiresAt) <= Date.now();
   const supersededIds = new Set(page?.claims.map((claim) => claim.resubmissionOf));
 
-  return <main className="mx-auto grid min-h-screen w-full max-w-5xl content-start gap-5 px-4 py-6 sm:px-8 sm:py-10">
-    {(!page || (!checkout && !prior && !correction)) && <BrandHeading tagline="Payments" />}
-    {error && <p role="alert" className="rounded-lg border bg-card p-4 text-sm">{error}</p>}
+  return <main className="mx-auto grid min-h-screen w-full max-w-[1024px] content-start gap-5 px-4 py-6 sm:px-8 sm:py-12">
+    {!page && <div className="rounded-xl border border-slate-200 bg-white p-5"><CheckoutBrand /></div>}
+    {error && <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-700"><h2 className="mb-2 text-lg font-semibold text-[#13262E]">{terminal.current ? "Payment link unavailable" : "Unable to complete request"}</h2>{error}</div>}
     {!page && !error && <p role="status">Loading payment details…</p>}
     {!page && error && !terminal.current && <button type="button" className={button} onClick={() => void load()}>Try again</button>}
     {page && (checkout || prior || correction ? <>
@@ -177,7 +177,7 @@ export function PublicPayment({ token }: { token: string }) {
         {checkout?.superseded && page.supersededCheckout && <button className={button} type="button"
           onClick={() => reportPrevious(page.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
       </div>
-      <TransferCheckout key={checkout?.id ?? prior?.id ?? correction?.id} brand={<BrandHeading tagline="Payments" />}
+      <TransferCheckout key={checkout?.id ?? prior?.id ?? correction?.id} brand={<CheckoutBrand />}
         schoolName={page.schoolName} instalmentReference={page.targets.find((target) => target.installmentId === checkout?.installmentId)?.label}
         destination={checkout?.destination} previousReference={prior?.referenceCode}
         payable={formatKobo(checkout?.currentPayableKobo ?? 0)} transferReference={checkout?.referenceCode ?? ""}
@@ -188,22 +188,24 @@ export function PublicPayment({ token }: { token: string }) {
         proof={{ types: BANK_TRANSFER_LIMITS.proofMimeTypes, maxBytes: BANK_TRANSFER_LIMITS.proofMaxBytes, description: "PNG, JPEG or PDF, up to 5 MiB." }}
         amountLimitKobo="100000000000" validate={validate} onSubmit={submit} />
     </> : <>
-      <header className="grid gap-1">
-        <p className="text-sm text-muted-foreground">{page.schoolName}</p>
-        <h1 className="text-3xl font-bold tracking-tight">School payment</h1>
+      <header className="grid gap-1 px-1">
+        <h1 className="text-base font-semibold tracking-tight">School payment</h1>
         <p>{page.studentDisplayName}{page.termLabel && ` · ${page.termLabel}`}</p>
         <p className="text-sm text-muted-foreground">Link expires {new Date(page.expiresAt).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" })} WAT.</p>
       </header>
-      <section aria-label="Payment methods" className="grid gap-3 rounded-xl border bg-card p-5">
+      <section aria-label="Payment options" className="grid gap-3">
         {page.invoiceState === "PAID" && <p>This invoice is fully paid.</p>}
         {page.invoiceState === "CLOSED" && <p>This invoice is closed.</p>}
         {page.invoiceState === "PAYABLE" && <>
-          {page.targets.map((target) => <div key={target.installmentId ?? "whole"} className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-            <p>{target.label} · <strong>{formatKobo(target.payableKobo)}</strong></p>
-            {page.methods.bankTransfer.available && target.payableKobo > 0 && <button type="button" className={button}
-              disabled={busy} onClick={() => void start(target.installmentId)}>Direct bank transfer · {target.label}</button>}
-          </div>)}
-          {paystack && <a className="font-semibold text-primary underline" href={paystack} rel="noreferrer">Pay with Paystack</a>}
+          <PaymentMethods school={page.schoolName}
+            amount={formatKobo((page.targets.find((target) => target.installmentId === null) ?? page.targets[0])?.payableKobo ?? 0)}
+            reference={page.termLabel ?? undefined}>
+            {paystack && <PaymentMethodCard method="paystack" href={paystack} />}
+            {page.targets.map((target) => page.methods.bankTransfer.available && target.payableKobo > 0
+              && <PaymentMethodCard key={target.installmentId ?? "whole"} method="transfer" disabled={busy}
+                label={`Direct bank transfer · ${target.label}`}
+                onClick={() => void start(target.installmentId)} />)}
+          </PaymentMethods>
           {!paystack && !page.methods.bankTransfer.available && <p>No payment method is available. Contact the school for help.</p>}
         </>}
         {page.methods.bankTransfer.available && page.supersededCheckout && <button type="button" className={button}

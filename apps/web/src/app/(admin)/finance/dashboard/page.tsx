@@ -30,6 +30,8 @@ import { cn } from "@/lib/utils";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { resolveBillingWindow } from "@/lib/finance/billing-window";
 import type { CsvColumn } from "@/lib/csv-export";
+import { PendingTransfers, useSchoolPendingTransfers } from "@/components/finance/pending-transfers";
+import { StudentFinanceSearch } from "@/components/finance/student-finance-search";
 import { useAuth } from "@/lib/auth/use-auth";
 import {
   getCollectionByLevel,
@@ -150,7 +152,9 @@ export default function FinanceDashboardPage() {
   const [trajectoryError, setTrajectoryError] = useState<string | null>(null);
   const [byLevelError, setByLevelError] = useState<string | null>(null);
 
-  const { permissions, school } = useAuth();
+  const { permissions, school, roles } = useAuth();
+  const financeRole = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key));
+  const pendingSummary = useSchoolPendingTransfers(financeRole && hasPermission(permissions, "payment.read") ? school?.id : undefined);
   // Where the term stands, derived from the trajectory's own week buckets
   // rather than the mockup's hard-coded "Week 3 of 13". Null whenever there
   // is nothing truthful to say — see resolveBillingWindow.
@@ -250,6 +254,8 @@ export default function FinanceDashboardPage() {
 
   return (
     <div className="finance-refresh mx-auto max-w-7xl space-y-6 py-3 sm:py-5">
+      <PendingTransfers count={pendingSummary ?? dashboard?.pendingBankTransfers?.pendingCount} />
+      {financeRole && hasPermission(permissions, "invoice.read") && <StudentFinanceSearch />}
       {/* Eyebrow + title + card-payment status.
           The mockup paired this eyebrow with a Paystack subaccount NUMBER and
           bank name. The status is real and useful — a school needs to know at
