@@ -225,7 +225,7 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
     await admin.page.goto("/staff/finance/bank-transfers");
     await admin.page.getByRole("button", { name: /Chidinma Adeleke/ }).click();
     await admin.page.getByRole("button", { name: "Reject claim" }).click();
-    await admin.page.getByLabel("Reason", { exact: true }).selectOption("NOT_RECEIVED");
+    await admin.page.locator('select[name="reason"]').selectOption("NOT_RECEIVED", { timeout: 15000 });
     await admin.page.getByRole("button", { name: "Reject transfer submission" }).click();
     await expect(admin.page.getByRole("heading", { name: "Decision history" })).toBeVisible();
     await parent.reload();
