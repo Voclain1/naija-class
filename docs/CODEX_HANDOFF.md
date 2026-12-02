@@ -188,7 +188,13 @@ those; it doesn't replace them.
   (`c:\Users\acer\Desktop\Naija-class\`) and Claude Code's memory directory
   (derived from the folder name). Don't rename either mid-session.
 
-## Latest state (updated 2026-12-01)
+## Latest state (updated 2026-12-02)
+
+### Finance 2.0 design gate (#585)
+
+The [Finance 2.0 review](reviews/finance-2.0/README.md) records the production-baseline audit, preservation matrix, navigation proposal, workflow phases and browser-rendered design evidence. Prototype work lives on `design/finance-2-workspace`. Owner approval is required before changing the application. Coordinate the shared finance navigation work with #586.
+
+### Prior handoff (2026-12-01)
 
 ### Direct Bank Transfer v1.2 frontend
 
