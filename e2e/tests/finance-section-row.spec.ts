@@ -16,7 +16,7 @@ import { loginAsAdmin } from "../fixtures/session.js";
 // not eyeballed — the strip's scrollWidth exceeding its clientWidth while the
 // button shares its row.
 
-const WIDTHS = [390, 430, 768, 1024, 1280, 1440];
+const WIDTHS = [320, 360, 390, 430, 768, 1024, 1280, 1440];
 
 test("Record payment never squeezes the finance tabs", async ({ browser }) => {
   test.setTimeout(4 * 60 * 1000);
@@ -31,6 +31,21 @@ test("Record payment never squeezes the finance tabs", async ({ browser }) => {
     // renamed label), there is nothing to share a row with and every
     // measurement below would pass for the wrong reason.
     await expect(button, `button visible at ${width}px`).toBeVisible();
+
+    // Visibility alone does not detect a partly clipped flex item. Measure
+    // every action against the viewport before scrolling or clicking it.
+    for (const action of [
+      admin.page.getByRole("link", { name: "Payment verification", exact: true }),
+      admin.page.getByRole("button", { name: "More", exact: true }),
+      button,
+    ]) {
+      await expect(action).toBeVisible();
+      const box = await action.boundingBox();
+      expect(box, `action measured at ${width}px`).not.toBeNull();
+      expect(box!.x, `action left edge at ${width}px`).toBeGreaterThanOrEqual(-1);
+      expect(box!.x + box!.width, `action right edge at ${width}px`).toBeLessThanOrEqual(width + 1);
+    }
+
 
     const m = await admin.page.evaluate(() => {
       const nav = document.querySelector<HTMLElement>('nav[aria-label="Finance sections"]');

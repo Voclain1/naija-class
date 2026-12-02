@@ -82,7 +82,7 @@ function FinanceSectionActions() {
   if (!canRecord && !canVerify) return null;
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
       {canVerify && <Button asChild size="sm" variant="outline">
         <Link href="/finance/bank-transfers">Payment verification</Link>
       </Button>}
