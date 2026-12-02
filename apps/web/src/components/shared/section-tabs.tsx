@@ -97,7 +97,7 @@ export function SectionTabs({
   return (
     <div className="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-end xl:gap-3">
       {tabs}
-      <div className="flex shrink-0 items-center justify-end gap-2 xl:pb-1">{actions}</div>
+      <div className="flex min-w-0 max-w-full shrink-0 items-center justify-end gap-2 xl:pb-1">{actions}</div>
     </div>
   );
 }
