@@ -410,7 +410,7 @@ export default function FeesPage() {
 
   return (
     <div className="schoolkit-workspace flex w-full flex-col gap-6">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <header className="finance-page-heading flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Fees</h1>
           <p className="text-sm text-muted-foreground">

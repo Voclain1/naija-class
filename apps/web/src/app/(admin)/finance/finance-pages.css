@@ -105,13 +105,9 @@
 
 @media (max-width: 639.98px) {
   .finance-pages {
-    margin-inline: -0.5rem;
-    width: calc(100% + 1rem);
+    width: 100%;
   }
 
-  .finance-pages .finance-invoice-page {
-    overflow-x: clip;
-  }
 
   .finance-page-heading {
     border-radius: 1rem;
@@ -130,4 +126,19 @@
   .finance-pages table tbody tr {
     transition: none;
   }
+}
+
+
+@media screen {
+  [data-finance-balance="outstanding"] { @apply font-semibold text-amber-800 dark:text-amber-300; }
+  [data-finance-balance="overdue"] { @apply font-semibold text-red-700 dark:text-red-300; }
+  [data-finance-balance="paid"] { @apply font-semibold text-emerald-800 dark:text-emerald-300; }
+  .finance-pages :is(.finance-meta-grid, .finance-summary-grid) > div { @apply border border-border/60 bg-card; }
+  .finance-pages .finance-page-heading { @apply border border-border/60; }
+  .finance-pages table :is(th, td) { @apply leading-relaxed; }
+}
+
+@media (max-width: 639.98px) {
+  .finance-pages select { width: 100%; max-width: 100%; padding-right: 1.5rem; }
+  .finance-pages :is(button, [role="button"]) { white-space: normal; }
 }

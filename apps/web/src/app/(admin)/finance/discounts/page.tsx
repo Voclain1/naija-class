@@ -266,7 +266,7 @@ export default function DiscountsPage() {
 
   return (
     <div className="max-w-5xl space-y-6 p-6">
-      <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Discount Rules</h1>
+      <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Discount rules</h1>
       <p className="text-sm text-muted-foreground">
         Manually assign fee discounts to individual students. Each rule targets
         one fee item or one fee category for a specified duration.

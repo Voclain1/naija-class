@@ -242,6 +242,13 @@ export default function InvoiceDetailPage() {
       .finally(() => setLoading(false));
   }, [id]);
 
+  useEffect(() => {
+    if (loading || !id) return;
+    const anchor = window.location.hash.slice(1);
+    if (anchor !== "payment-history" && anchor !== "record-payment") return;
+    document.getElementById(anchor)?.focus();
+  }, [id, loading]);
+
   // When invoice loads and plan mode is auto, seed the plan rows.
   useEffect(() => {
     if (invoice && planMode === "auto") {
@@ -573,31 +580,69 @@ export default function InvoiceDetailPage() {
           {relatedDataError} Information already shown has not been changed.
         </InlineAlert>
       )}
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
+        <InvoicePendingTransfers invoiceId={invoice.id} />}
+
       {/* Header */}
       <div className="finance-page-heading flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">
-            {invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : "Invoice"}
+            {studentLabel}
           </h1>
           {invoice.kind === "SUPPLEMENTARY" && (
             <p className="mt-1 text-sm text-muted-foreground">
               For charges raised after this term&apos;s invoice was issued.
             </p>
           )}
-          <p className="mt-0.5 font-mono text-sm text-muted-foreground">{invoice.id}</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : "Term invoice"} · {termLabel}</p>
         </div>
         <Badge variant={STATUS_VARIANTS[invoice.status]} className="px-3 py-1 text-sm">
           {invoiceStatusLabel[invoice.status]}
         </Badge>
       </div>
 
-      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
-        <InvoicePendingTransfers invoiceId={invoice.id} />}
+      <dl className="finance-summary-grid grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-3">
+        <div>
+          <dt className="text-muted-foreground">Total due</dt>
+          <dd className="font-mono text-lg font-semibold tabular-nums">{formatKobo(invoice.totalDue)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Paid</dt>
+          <dd className="font-mono text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+            {formatKobo(invoice.totalPaid)}
+          </dd>
+        </div>
+        {invoice.totalPaid > invoice.totalDue ? (
+          <div>
+            <dt className="text-muted-foreground">Overpaid</dt>
+            <dd className="font-mono text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+              {formatKobo(invoice.totalPaid - invoice.totalDue)}
+            </dd>
+          </div>
+        ) : (
+          <div>
+            <dt className="text-muted-foreground">Outstanding balance</dt>
+            <dd className="font-mono text-lg font-semibold tabular-nums">
+              <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(invoice.totalDue - invoice.totalPaid)}</strong>
+            </dd>
+          </div>
+        )}
+      </dl>
+
       {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
         <PublicPaymentLinks key={invoice.id} invoiceId={invoice.id} installments={plan?.installments ?? []}
           payable={["ISSUED", "PARTIALLY_PAID"].includes(invoice.status) && invoice.totalDue > invoice.totalPaid}
           canWrite={hasPermission(permissions, "payment.record")} />}
 
+
+      <nav aria-label="Invoice actions" className="flex flex-wrap gap-2 print:hidden">
+        {hasPermission(permissions, "payment.read") && <Button variant="outline" size="sm" asChild>
+          <Link href="#payment-history">Payment history</Link>
+        </Button>}
+        {hasPermission(permissions, "payment.record") && PAYABLE.has(invoice.status) && <Button size="sm" asChild>
+          <Link href="#record-payment">Record this payment</Link>
+        </Button>}
+      </nav>
 
       {/* Snapshot banner */}
       {invoice.issuedAt && (
@@ -685,33 +730,7 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Payment summary */}
-      <dl className="finance-summary-grid grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-3">
-        <div>
-          <dt className="text-muted-foreground">Total due</dt>
-          <dd className="font-mono text-lg font-semibold tabular-nums">{formatKobo(invoice.totalDue)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Paid</dt>
-          <dd className="font-mono text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-            {formatKobo(invoice.totalPaid)}
-          </dd>
-        </div>
-        {invoice.totalPaid > invoice.totalDue ? (
-          <div>
-            <dt className="text-muted-foreground">Overpaid</dt>
-            <dd className="font-mono text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
-              {formatKobo(invoice.totalPaid - invoice.totalDue)}
-            </dd>
-          </div>
-        ) : (
-          <div>
-            <dt className="text-muted-foreground">Balance</dt>
-            <dd className="font-mono text-lg font-semibold tabular-nums">
-              {formatKobo(invoice.totalDue - invoice.totalPaid)}
-            </dd>
-          </div>
-        )}
-      </dl>
+
 
       {/* Two online payments can both land on one invoice (docs/deferred.md,
           "Double-PENDING overpayment"); the API records both, because the
@@ -833,7 +852,7 @@ export default function InvoiceDetailPage() {
       )}
 
       {/* Payment history */}
-      <div>
+      <div id="payment-history" tabIndex={-1} className="scroll-mt-24">
         <h2 className="mb-3 text-base font-semibold text-foreground">Payments</h2>
         {lastRecorded && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
@@ -1173,8 +1192,8 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Record payment form */}
-      {PAYABLE.has(invoice.status) && (
-        <div className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+      {hasPermission(permissions, "payment.record") && PAYABLE.has(invoice.status) && (
+        <div id="record-payment" tabIndex={-1} className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
           <h2 className="text-base font-semibold text-foreground">Record payment</h2>
           <form onSubmit={handleRecordPayment} className="space-y-3">
             {plan && (

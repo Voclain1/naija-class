@@ -175,7 +175,7 @@ function Review({ claim, canWrite, reload, onChange }: {
     </header>
     <dl className="grid min-w-0 gap-3 text-sm sm:grid-cols-2">
       <div><dt className="text-muted-foreground">Claimed amount</dt><dd className="font-semibold">{formatKobo(claim.claimedKobo)}</dd></div>
-      <div><dt className="text-muted-foreground">Invoice balance</dt><dd>{formatKobo(claim.invoiceBalanceKobo)} · {claim.invoiceStatus}</dd></div>
+      <div><dt className="text-muted-foreground">Invoice balance</dt><dd data-finance-balance={claim.invoiceStatus === "OVERDUE" ? "overdue" : claim.invoiceBalanceKobo > 0 ? "outstanding" : undefined}>{formatKobo(claim.invoiceBalanceKobo)} · {claim.invoiceStatus}</dd></div>
       <div><dt className="text-muted-foreground">Current balance for this payment</dt><dd>{formatKobo(claim.targetBalanceKobo)}</dd></div>
       <div><dt className="text-muted-foreground">Payer account name</dt><dd className="break-words">{claim.payerName}</dd></div>
       <div><dt className="text-muted-foreground">Transfer date</dt><dd>{dateTime(claim.transferredAt)}</dd></div>
@@ -350,6 +350,12 @@ export default function BankTransfersPage() {
     return () => controller.abort();
   }, [selected, mayRead, revision]);
 
+  useEffect(() => {
+    if (selected && window.matchMedia("(max-width: 1279px)").matches) {
+      document.getElementById("transfer-detail")?.focus();
+    }
+  }, [selected]);
+
   if (!mayRead) return <EmptyState title="Payment verification is restricted" body="Ask your school administrator for finance access." />;
   const text = search.trim().toLowerCase();
   const visible = data?.data.filter((claim) => [claim.studentName, claim.admissionNumber, claim.invoiceId, claim.referenceCode, claim.bankReference].some((value) => value?.toLowerCase().includes(text))) ?? [];
@@ -359,7 +365,7 @@ export default function BankTransfersPage() {
     <PageHeader title="Payment verification" subtitle="Review parent bank transfer submissions against the school’s bank statement."
       actions={pending !== undefined && <span className="rounded-full bg-accent px-3 py-1 text-sm font-semibold">{pending} awaiting verification</span>} />
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] xl:items-start">
-      <section className="grid min-w-0 gap-3 rounded-xl border bg-card p-4" aria-label="Transfer queue">
+      <section className={`grid min-w-0 gap-3 rounded-xl border bg-card p-4 ${selected ? "max-xl:hidden" : ""}`} aria-label="Transfer queue">
         <div className="grid gap-3 sm:grid-cols-2">
           <TransferField title="Status"><select className={select} value={status} onChange={(event) => {
             setPage(1); setStatus(event.target.value as BankTransferClaimStatus | "");
@@ -387,10 +393,17 @@ export default function BankTransfersPage() {
           <Button variant="outline" disabled={page * data.limit >= data.total} onClick={() => setPage(page + 1)}>Next</Button>
         </div>}
       </section>
+      {selected && <section id="transfer-detail" tabIndex={-1} aria-label="Transfer details" className="grid min-w-0 gap-2 scroll-mt-24">
+        <Button type="button" variant="outline" className="w-fit xl:hidden" onClick={() => {
+          setSelected(undefined);
+          setDetail(undefined);
+          requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-label="Transfer queue"] input')?.focus());
+        }}>Back to transfer queue</Button>
       {detail && detail.id === selected ? <Review key={detail.id} claim={detail} canWrite={mayWrite} reload={reload}
         onChange={(claim) => { setDetail(claim); reload(); }} />
         : detailError ? <p role="alert" className="text-sm text-destructive">{detailError} <button type="button" className="underline" onClick={reload}>Retry</button></p>
-        : selected && <p role="status">Loading transfer details…</p>}
+        : <p role="status">Loading transfer details…</p>}
+      </section>}
     </div>
   </div>;
 }

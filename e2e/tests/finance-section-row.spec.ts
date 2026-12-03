@@ -16,7 +16,7 @@ import { loginAsAdmin } from "../fixtures/session.js";
 // not eyeballed — the strip's scrollWidth exceeding its clientWidth while the
 // button shares its row.
 
-const WIDTHS = [390, 430, 768, 1024, 1280, 1440];
+const WIDTHS = [320, 360, 390, 430, 768, 1024, 1280, 1440];
 
 test("Record payment never squeezes the finance tabs", async ({ browser }) => {
   test.setTimeout(4 * 60 * 1000);

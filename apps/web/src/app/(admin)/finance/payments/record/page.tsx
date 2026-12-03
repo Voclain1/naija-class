@@ -314,7 +314,7 @@ function PayForm({
               </span>
               <span className="text-right">
                 <span className="block text-xs text-muted-foreground">Balance</span>
-                <span className="font-semibold tabular-nums">{formatKobo(balanceOf(b))}</span>
+                <span className="tabular-nums" data-finance-balance={b.status === "OVERDUE" ? "overdue" : "outstanding"}>{formatKobo(balanceOf(b))} outstanding</span>
               </span>
             </label>
           ))}

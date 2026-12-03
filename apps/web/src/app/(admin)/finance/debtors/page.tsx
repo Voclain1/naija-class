@@ -398,7 +398,7 @@ function DebtorsWorkspace() {
                     <TableCell>{d.classArm}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatKobo(d.totalDue)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatKobo(d.totalPaid)}</TableCell>
-                    <TableCell className="text-right font-medium tabular-nums text-foreground">
+                    <TableCell className="text-right tabular-nums" data-finance-balance={d.status === "OVERDUE" ? "overdue" : "outstanding"}>
                       {formatKobo(d.balance)}
                     </TableCell>
                     <TableCell>{d.dueDate ?? "—"}</TableCell>
