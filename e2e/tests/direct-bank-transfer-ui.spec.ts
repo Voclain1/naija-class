@@ -419,6 +419,23 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("an open payment choice keeps every other payment button disabled", async ({ page }) => {
+  // Finance 2.0 audit: the cleanup that hid the whole-invoice button also
+  // re-enabled the per-instalment buttons, so a second selection (and, for a
+  // bank-only school, a second checkout) could replace the one on screen.
+  await page.setViewportSize({ width: 390, height: 950 });
+  const requests = await guardian(page, { unified: true });
+  const instalmentButton = page.getByRole("button", { name: "Pay ₦22,500.00", exact: true });
+  await instalmentButton.click();
+  await expect(page.getByRole("region", { name: "Payment methods" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Pay full balance/ })).toHaveCount(0);
+  await expect(instalmentButton).toBeDisabled();
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", { name: "Back to invoice" }).click();
+  await expect(instalmentButton).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Pay full balance/ })).toBeVisible();
+});
+
 test("finance student search keeps current paid invoices and earlier arrears visible", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 950 });
   await staff(page, ["*"], true);

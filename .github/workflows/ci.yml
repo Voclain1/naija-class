@@ -284,12 +284,22 @@ jobs:
             e2e/playwright-report
             e2e/test-results
           retention-days: 7
+      - name: Upload Finance workspace review screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: finance-workspace-previews-${{ matrix.shard }}
+          path: e2e/test-results/**/finance-*-preview.png
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload fictional instalment previews
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: instalment-previews-${{ matrix.shard }}
-          path: e2e/test-results/**/*-preview.png
+          path: |
+            e2e/test-results/**/*-preview.png
+            !e2e/test-results/**/finance-*-preview.png
           if-no-files-found: ignore
           retention-days: 7
 

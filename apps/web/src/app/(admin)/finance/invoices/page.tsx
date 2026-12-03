@@ -364,7 +364,7 @@ export default function InvoicesPage() {
 
   return (
     <div className="schoolkit-workspace mx-auto max-w-7xl space-y-6 py-3 sm:py-5">
-      <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Invoices</h1>
+      <h1 className="finance-page-heading font-serif text-2xl font-medium tracking-tight text-foreground">Invoices</h1>
       <BillingAssistant onIssued={() => setListReloadKey((k) => k + 1)} />
 
       {/* The two ways a fee run here silently produces nothing. With no fees
@@ -666,6 +666,7 @@ export default function InvoicesPage() {
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Total due</TableHead>
                   <TableHead className="text-right">Paid</TableHead>
+                  <TableHead className="text-right">Balance</TableHead>
                   <TableHead>Due date</TableHead>
                   <TableHead className="w-40 print:hidden" />
                 </TableRow>
@@ -673,7 +674,7 @@ export default function InvoicesPage() {
               <TableBody>
                 {listView.kind === "loading" && (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-6 text-center text-muted-foreground">
+                    <TableCell colSpan={8} className="py-6 text-center text-muted-foreground">
                       Loading invoices…
                     </TableCell>
                   </TableRow>
@@ -681,7 +682,7 @@ export default function InvoicesPage() {
 
                 {listView.kind === "error" && (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-8">
+                    <TableCell colSpan={8} className="py-8">
                       <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 text-center">
                         <AlertTriangle className="h-6 w-6 text-destructive" aria-hidden />
                         <div>
@@ -703,7 +704,7 @@ export default function InvoicesPage() {
 
                 {listView.kind === "empty" && (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-8 text-center">
+                    <TableCell colSpan={8} className="py-8 text-center">
                       <p className="font-medium text-foreground">No invoices yet</p>
                       <p className="text-sm text-muted-foreground">
                         Nothing has been billed for this selection. Use the{" "}
@@ -715,7 +716,7 @@ export default function InvoicesPage() {
 
                 {listView.kind === "filtered-empty" && (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-8 text-center">
+                    <TableCell colSpan={8} className="py-8 text-center">
                       <p className="font-medium text-foreground">
                         No &ldquo;{listView.statusLabel}&rdquo; invoices here
                       </p>
@@ -772,6 +773,10 @@ export default function InvoicesPage() {
                       <TableCell className="text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                         {formatKobo(inv.totalPaid)}
                       </TableCell>
+                      <TableCell className="text-right tabular-nums" data-finance-balance={
+                        inv.status === "OVERDUE" ? "overdue" : inv.status === "PAID" ? "paid" :
+                          ["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && inv.totalDue > inv.totalPaid ? "outstanding" : undefined
+                      }>{formatKobo(inv.totalDue - inv.totalPaid)}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">{inv.dueDate ?? "—"}</TableCell>
                       <TableCell className="text-right print:hidden">
                         <div className="flex justify-end gap-3">

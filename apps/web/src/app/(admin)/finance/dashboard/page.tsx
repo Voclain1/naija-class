@@ -253,27 +253,12 @@ export default function FinanceDashboardPage() {
   }, [termId, loadTrajectory, loadByLevel]);
 
   return (
-    <div className="finance-refresh mx-auto max-w-7xl space-y-6 py-3 sm:py-5">
-      <PendingTransfers count={pendingSummary ?? dashboard?.pendingBankTransfers?.pendingCount} />
-      {financeRole && hasPermission(permissions, "invoice.read") && <StudentFinanceSearch />}
-      {/* Eyebrow + title + card-payment status.
-          The mockup paired this eyebrow with a Paystack subaccount NUMBER and
-          bank name. The status is real and useful — a school needs to know at
-          a glance whether parents can pay by card — so it is built; the
-          account number is not, and is deliberately not repeated in this
-          comment either, because a bank-account-shaped string does not belong
-          in the repo at all. This page renders on every finance visit, so an
-          account number here would spread through logs, screenshots and
-          screen shares for information nobody needs at a glance. Same
-          reasoning that keeps banking detail out of
-          platform_admin_list_paystack_setup_requests (CLAUDE.md, SECURITY
-          DEFINER inventory). resolvePaystackStatus carries the rule and is
-          specced, including that its label can never contain a digit. */}
-      <div className="relative overflow-hidden rounded-3xl border border-emerald-100 bg-gradient-to-br from-white via-emerald-50/70 to-white px-5 py-6 shadow-sm dark:border-emerald-900 dark:from-card dark:via-emerald-950/30 dark:to-card sm:px-8 sm:py-8">
+    <div className="finance-refresh mx-auto max-w-7xl space-y-4 py-1 sm:space-y-6 sm:py-3">
+      <div className="rounded-2xl border bg-card px-4 py-3 shadow-sm sm:px-6 sm:py-5">
         <div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700 dark:text-emerald-300">
-              Bursary terminal
+              Finance workspace
             </p>
             {/* Dot + label, never an identifier. Amber for "switched off" and
                 muted for "never set up" rather than red for both: neither is
@@ -303,8 +288,8 @@ export default function FinanceDashboardPage() {
               )}
             </span>
           </div>
-          <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
-            Finance dashboard
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+            Finance overview
           </h1>
           {dashboard && (
             <p className="mt-1 text-sm text-muted-foreground">
@@ -316,6 +301,8 @@ export default function FinanceDashboardPage() {
 
       </div>
 
+      {financeRole && hasPermission(permissions, "invoice.read") && <StudentFinanceSearch />}
+      <PendingTransfers count={pendingSummary ?? dashboard?.pendingBankTransfers?.pendingCount} />
       {/* Session + term. Previously two bare native <select> boxes with
           stacked labels in their own row — stock browser chrome sitting under
           a restyled page, which is most of why this screen read as
@@ -448,6 +435,53 @@ export default function FinanceDashboardPage() {
 
       {dashboard && !loading && (
         <div className="space-y-6 finance-refresh-content">
+          {/* KPI row. Every footer below is derived from a field this DTO
+              actually returns — the mockup's "Tuition: N1,200 / Levy: N300"
+              and "Last recorded: Never" breakdowns have no source in
+              FinanceDashboardDto and are NOT invented here. */}
+          {/* One column on a phone, matching the admin dashboard. Two columns of
+              full naira figures at 430px is what clipped the numerals. */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <StatCard
+              label="Total billed"
+              value={formatKobo(dashboard.totalInvoiced)}
+              icon={<FileText className="h-4 w-4" />}
+              footer="Issued, non-cancelled invoices"
+            />
+            <StatCard
+              label="Total collected"
+              value={formatKobo(dashboard.totalCollected)}
+              icon={<Wallet className="h-4 w-4" />}
+              footer={`${dashboard.collectionRatePercent}% of invoiced`}
+            />
+            <StatCard
+              label="Outstanding balance"
+              value={formatKobo(dashboard.outstandingBalance)}
+              icon={<AlertTriangle className="h-4 w-4" />}
+              tone={dashboard.outstandingBalance > 0 ? "warning" : "default"}
+              footer={`${dashboard.debtorCount} unpaid invoice${dashboard.debtorCount === 1 ? "" : "s"}`}
+            />
+            <StatCard
+              label="Debtor count"
+              value={String(dashboard.debtorCount)}
+              icon={<Users className="h-4 w-4" />}
+              footer="Invoices with an outstanding balance"
+            />
+            <StatCard
+              label="Total expenses"
+              value={formatKobo(dashboard.totalExpenses)}
+              icon={<Receipt className="h-4 w-4" />}
+              footer="Recorded within this term's dates"
+            />
+            <StatCard
+              label="Net position"
+              value={formatKobo(dashboard.netPosition)}
+              icon={<Scale className="h-4 w-4" />}
+              tone={dashboard.netPosition >= 0 ? "positive" : "negative"}
+              footer="Collected minus expenses"
+            />
+          </div>
+
           {/* Collection rate meter — a single ratio against a limit. The term
               name moved into the page header, so it is stated once. */}
           <Card>
@@ -560,118 +594,80 @@ export default function FinanceDashboardPage() {
             </Card>
           )}
 
-          {/* KPI row. Every footer below is derived from a field this DTO
-              actually returns — the mockup's "Tuition: N1,200 / Levy: N300"
-              and "Last recorded: Never" breakdowns have no source in
-              FinanceDashboardDto and are NOT invented here. */}
-          {/* One column on a phone, matching the admin dashboard. Two columns of
-              full naira figures at 430px is what clipped the numerals. */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <StatCard
-              label="Total invoiced"
-              value={formatKobo(dashboard.totalInvoiced)}
-              icon={<FileText className="h-4 w-4" />}
-              footer="Issued, non-cancelled invoices"
-            />
-            <StatCard
-              label="Total collected"
-              value={formatKobo(dashboard.totalCollected)}
-              icon={<Wallet className="h-4 w-4" />}
-              footer={`${dashboard.collectionRatePercent}% of invoiced`}
-            />
-            <StatCard
-              label="Outstanding balance"
-              value={formatKobo(dashboard.outstandingBalance)}
-              icon={<AlertTriangle className="h-4 w-4" />}
-              tone={dashboard.outstandingBalance > 0 ? "warning" : "default"}
-              footer={`${dashboard.debtorCount} unpaid invoice${dashboard.debtorCount === 1 ? "" : "s"}`}
-            />
-            <StatCard
-              label="Debtor count"
-              value={String(dashboard.debtorCount)}
-              icon={<Users className="h-4 w-4" />}
-              footer="One per student, per term"
-            />
-            <StatCard
-              label="Total expenses"
-              value={formatKobo(dashboard.totalExpenses)}
-              icon={<Receipt className="h-4 w-4" />}
-              footer="Recorded within this term's dates"
-            />
-            <StatCard
-              label="Net position"
-              value={formatKobo(dashboard.netPosition)}
-              icon={<Scale className="h-4 w-4" />}
-              tone={dashboard.netPosition >= 0 ? "positive" : "negative"}
-              footer="Collected minus expenses"
-            />
-          </div>
+          {trajectory?.unappliedCashCollected !== undefined && trajectory.unappliedCashCollected > 0 && (
+            <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-sm">
+              <div><p className="font-semibold">Unapplied funds</p><p className="text-muted-foreground">Received funds awaiting allocation for invoices in the selected term.</p></div>
+              <strong className="tabular-nums" data-finance-balance="outstanding">{formatKobo(trajectory.unappliedCashCollected)}</strong>
+            </div>
+          )}
 
-          {/* Revenue trajectory — how the term's collections built over
-              time. Weeks that have not happened yet render as a shaded
-              "not yet" region, never as zero.
+          <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] 2xl:items-start">
+            {/* Revenue trajectory — how the term's collections built over
+                time. Weeks that have not happened yet render as a shaded
+                "not yet" region, never as zero.
 
-              The Card is rendered UNCONDITIONALLY and switches on its own
-              three states. Previously the whole section was behind
-              `{trajectory && ...}`, so a failed fetch removed it from the page
-              with no message — indistinguishable from a feature that was never
-              built. The heading stays put; only its contents change. */}
-          <Card>
-            <CardContent className="pt-6">
-              <h2 className="mb-4 font-serif text-lg font-medium text-foreground">
-                Revenue trajectory
-              </h2>
-              {trajectoryError ? (
-                <InlineAlert
-                  title="Could not load the revenue trajectory"
-                  action={{ label: "Retry", onClick: () => loadTrajectory(termId) }}
-                >
-                  {trajectoryError}
-                </InlineAlert>
-              ) : trajectory ? (
-                <RevenueTrajectoryChart data={trajectory} />
-              ) : (
-                <p className="text-sm text-muted-foreground">Loading the trajectory for this term…</p>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Collection by class level — the SAME component and the same
-              server-side builder the admin dashboard uses, including the
-              "Unassigned" bucket that makes these rows sum to the totals.
-              Its own endpoint, not a wider FinanceDashboardDto: that DTO's
-              key set is pinned because staff mobile consumes it. */}
-          <Card>
-            <CardContent className="pt-6">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-serif text-lg font-medium text-foreground">
-                  Collection by class level
+                The Card is rendered UNCONDITIONALLY and switches on its own
+                three states. Previously the whole section was behind
+                `{trajectory && ...}`, so a failed fetch removed it from the page
+                with no message — indistinguishable from a feature that was never
+                built. The heading stays put; only its contents change. */}
+            <Card>
+              <CardContent className="pt-6">
+                <h2 className="mb-4 font-serif text-lg font-medium text-foreground">
+                  Revenue trajectory
                 </h2>
-                {byLevel && byLevel.groups.length > 0 && (
-                  <div className="print:hidden">
-                    <ListExportMenu
-                      title="Collection by class level"
-                      csvFilename="collection-by-class-level.csv"
-                      columns={BY_LEVEL_EXPORT_COLUMNS}
-                      getRows={() => byLevel.groups}
-                    />
-                  </div>
+                {trajectoryError ? (
+                  <InlineAlert
+                    title="Could not load the revenue trajectory"
+                    action={{ label: "Retry", onClick: () => loadTrajectory(termId) }}
+                  >
+                    {trajectoryError}
+                  </InlineAlert>
+                ) : trajectory ? (
+                  <RevenueTrajectoryChart data={trajectory} />
+                ) : (
+                  <p className="text-sm text-muted-foreground">Loading the trajectory for this term…</p>
                 )}
-              </div>
-              {byLevelError ? (
-                <InlineAlert
-                  title="Could not load collection by class level"
-                  action={{ label: "Retry", onClick: () => loadByLevel(termId) }}
-                >
-                  {byLevelError}
-                </InlineAlert>
-              ) : byLevel ? (
-                <CollectionByLevel groups={byLevel.groups} />
-              ) : (
-                <p className="text-sm text-muted-foreground">Loading the class-level breakdown…</p>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+
+            {/* Collection by class level — the SAME component and the same
+                server-side builder the admin dashboard uses, including the
+                "Unassigned" bucket that makes these rows sum to the totals.
+                Its own endpoint, not a wider FinanceDashboardDto: that DTO's
+                key set is pinned because staff mobile consumes it. */}
+            <Card>
+              <CardContent className="pt-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-serif text-lg font-medium text-foreground">
+                    Collection by class level
+                  </h2>
+                  {byLevel && byLevel.groups.length > 0 && (
+                    <div className="print:hidden">
+                      <ListExportMenu
+                        title="Collection by class level"
+                        csvFilename="collection-by-class-level.csv"
+                        columns={BY_LEVEL_EXPORT_COLUMNS}
+                        getRows={() => byLevel.groups}
+                      />
+                    </div>
+                  )}
+                </div>
+                {byLevelError ? (
+                  <InlineAlert
+                    title="Could not load collection by class level"
+                    action={{ label: "Retry", onClick: () => loadByLevel(termId) }}
+                  >
+                    {byLevelError}
+                  </InlineAlert>
+                ) : byLevel ? (
+                  <CollectionByLevel groups={byLevel.groups} />
+                ) : (
+                  <p className="text-sm text-muted-foreground">Loading the class-level breakdown…</p>
+                )}
+              </CardContent>
+            </Card>
+          </div>
 
         </div>
       )}

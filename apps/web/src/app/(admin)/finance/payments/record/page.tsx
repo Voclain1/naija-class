@@ -121,7 +121,9 @@ export default function RecordPaymentPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <PageHeader title="Record payment" subtitle="Find the student, then record what they paid." />
+      <div className="finance-page-heading">
+        <PageHeader title="Record payment" subtitle="Find the student, then record what they paid." />
+      </div>
 
       {recorded ? (
         <Done recorded={recorded} onAnother={startAgain} />
@@ -314,7 +316,7 @@ function PayForm({
               </span>
               <span className="text-right">
                 <span className="block text-xs text-muted-foreground">Balance</span>
-                <span className="font-semibold tabular-nums">{formatKobo(balanceOf(b))}</span>
+                <span className="tabular-nums" data-finance-balance={b.status === "OVERDUE" ? "overdue" : "outstanding"}>{formatKobo(balanceOf(b))} outstanding</span>
               </span>
             </label>
           ))}

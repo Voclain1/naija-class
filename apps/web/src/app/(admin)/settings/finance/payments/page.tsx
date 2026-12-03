@@ -144,9 +144,9 @@ export default function PaymentsSettingsPage() {
     !savedCode && (request === null || request.status === "REJECTED");
 
   return (
-    <div className="flex w-full max-w-2xl flex-col gap-8">
-      <header className="flex flex-col gap-2">
-        <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Payments</h1>
+    <div className="flex w-full max-w-3xl flex-col gap-5">
+      <header className="flex flex-col gap-2 rounded-2xl border bg-card p-4 sm:p-5">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">Payment settings</h1>
         <p className="text-sm text-muted-foreground">
           Connect your school&apos;s Paystack subaccount to accept card and bank payments from
           parents directly into your own bank account. Manual payment methods (cash, POS, bank

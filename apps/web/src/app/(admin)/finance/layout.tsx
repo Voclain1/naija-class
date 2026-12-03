@@ -15,7 +15,7 @@ export default function FinanceLayout({
   const isDashboard = pathname === "/finance/dashboard";
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-3 sm:space-y-4">
       <div className="print:hidden">
         <FinanceSubNav />
       </div>

@@ -181,7 +181,7 @@ test("one school completes the daily owner, teacher, bursar and parent journey",
     bursarContext = bursar.context;
     await bursar.page.goto("/finance/dashboard");
     await expect(
-      bursar.page.getByRole("heading", { name: "Finance dashboard", level: 1 }),
+      bursar.page.getByRole("heading", { name: "Finance overview", level: 1 }),
     ).toBeVisible();
     await expect(bursar.page.getByRole("link", { name: "Gradebook" })).toHaveCount(0);
 
