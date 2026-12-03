@@ -611,7 +611,7 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
                 <span className="tabular-nums">
                   {item.outstanding === 0 ? "Paid" : canPay ? (
                     <button type="button" className="rounded-md border px-3 py-1.5 font-medium"
-                      disabled={payState.kind === "starting" || methodsLoading || noMethod} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
+                      disabled={payState.kind === "starting" || methodsLoading || noMethod || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
                       Pay {formatNaira(item.outstanding)}
                     </button>
                   ) : "Closed"}
