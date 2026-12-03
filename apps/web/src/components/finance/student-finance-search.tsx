@@ -26,9 +26,14 @@ function InvoiceRows({ title, invoices }: { title: string; invoices: StudentFina
           </Link>
           <span data-finance-balance={invoice.status === "PAID" ? "paid" : invoice.status === "OVERDUE" ? "overdue" : invoice.balanceKobo > 0 ? "outstanding" : undefined}>
             {invoiceStatusLabel[invoice.status as InvoiceStatus] ?? invoice.status}
-            {invoice.balanceKobo > 0 && <> · <strong className="tabular-nums">{formatKobo(invoice.balanceKobo)}</strong> outstanding</>}
+
           </span>
         </div>
+        <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-x-4 gap-y-2 tabular-nums">
+          <div><dt className="text-xs text-muted-foreground">Billed</dt><dd>{formatKobo(invoice.totalDueKobo)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Paid</dt><dd>{formatKobo(invoice.totalPaidKobo)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Outstanding</dt><dd data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.balanceKobo > 0 ? "outstanding" : undefined}>{formatKobo(invoice.balanceKobo)}</dd></div>
+        </dl>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {canReadPayments && <Link href={`/finance/invoices/${invoice.invoiceId}#payment-history`} className="font-medium text-primary underline-offset-4 hover:underline">Payment history</Link>}
           {canRecord && invoice.balanceKobo > 0 && ["ISSUED", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status) &&
@@ -88,7 +93,7 @@ export function StudentFinanceSearch() {
       <InvoiceRows title="Current term" invoices={student.currentInvoices} />
       <InvoiceRows title="Earlier outstanding invoices" invoices={student.arrears} />
     </article>)}
-    {result && result.total > result.limit && <div className="flex items-center gap-3 text-sm">
+    {result && result.total > result.limit && <div className="flex flex-wrap items-center gap-3 text-sm">
       <Button variant="outline" disabled={page === 1 || loading} onClick={() => setPage(page - 1)}>Previous</Button>
       <span>Page {result.page} of {Math.ceil(result.total / result.limit)}</span>
       <Button variant="outline" disabled={page * result.limit >= result.total || loading} onClick={() => setPage(page + 1)}>Next</Button>

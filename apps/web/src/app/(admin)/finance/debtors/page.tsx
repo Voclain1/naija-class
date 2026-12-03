@@ -240,7 +240,7 @@ function DebtorsWorkspace() {
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
       {campaign && hasPermission(permissions, "finance.debtors.remind") && <CampaignReview key={`${school?.id}:${user?.id}`} request={campaign} onClose={() => { setCampaign(null); setSelected(new Set()); }} />}
-      <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Debtor list</h1>
+      <h1 className="finance-page-heading font-serif text-2xl font-medium tracking-tight text-foreground">Debtor list</h1>
 
       {/* Term selector */}
       <div className="flex flex-wrap items-end gap-4 print:hidden">

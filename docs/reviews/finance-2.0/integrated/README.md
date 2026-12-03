@@ -29,3 +29,15 @@ The screenshots come from the running Next.js application with a fictional local
 Start the web app in isolation on port 3001 with `NEXT_PUBLIC_API_URL=http://127.0.0.1:4100/api/v1`. The browser intercepts the fixture API. Run `python3 docs/reviews/finance-2.0/integrated/check.py --output /tmp/finance-integrated` with Playwright and system Chromium installed.
 
 Acceptance still requires exact-head CI and a seeded integrated run of the preservation matrix, including payment mutations, receipts, tenant isolation, dark mode, the secondary operational pages and the guardian portal.
+
+## PostgreSQL-backed acceptance
+
+The Finance workspace Playwright spec exercises the production-built staff app against the seeded PostgreSQL 18 CI service. It generates two terms of fictional invoices, records payments through the existing API and checks current paid, partially paid and unpaid results, no-invoice students, historical outstanding and settled-history exclusion. The overview is checked at all eight widths in both themes. Intended artifact coverage also includes billing, charges, discounts, reminders, record payment, expenses, payroll and payment settings at phone and desktop widths. The CI artifact is named `finance-workspace-previews-<shard>` and is retained for fourteen days on successful or failed runs.
+
+| Preservation area | Evidence added in this revision | Remaining verification |
+| --- | --- | --- |
+| Billing, charges and discounts | Compact shared headings and existing operation surfaces | Seeded browser capture and fee assignment workflow |
+| Reminders and record payment | Shared headers, retained selectors and existing permissions | Seeded capture, individual and bulk reminder actions |
+| Expenses, payroll and payment settings | Existing cohesive layout captured by the added spec | Seeded capture and protected write flows |
+| Search and financial prominence | Invoice-level billed, paid and outstanding fields by period, with exact server values | New seeded Playwright acceptance run |
+| Financial operations | Existing server and database modules untouched | API and Playwright financial regressions, receipts, reconciliation and cross-school access |

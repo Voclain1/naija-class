@@ -362,8 +362,10 @@ export default function BankTransfersPage() {
   const reload = () => setRevision((value) => value + 1);
 
   return <div className="grid gap-5">
-    <PageHeader title="Payment verification" subtitle="Review parent bank transfer submissions against the school’s bank statement."
-      actions={pending !== undefined && <span className="rounded-full bg-accent px-3 py-1 text-sm font-semibold">{pending} awaiting verification</span>} />
+    <div className="finance-page-heading">
+      <PageHeader title="Payment verification" subtitle="Review parent bank transfer submissions against the school’s bank statement."
+        actions={pending !== undefined && <span className="rounded-full bg-accent px-3 py-1 text-sm font-semibold">{pending} awaiting verification</span>} />
+    </div>
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] xl:items-start">
       <section className={`grid min-w-0 gap-3 rounded-xl border bg-card p-4 ${selected ? "max-xl:hidden" : ""}`} aria-label="Transfer queue">
         <div className="grid gap-3 sm:grid-cols-2">

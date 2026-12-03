@@ -121,7 +121,9 @@ export default function RecordPaymentPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <PageHeader title="Record payment" subtitle="Find the student, then record what they paid." />
+      <div className="finance-page-heading">
+        <PageHeader title="Record payment" subtitle="Find the student, then record what they paid." />
+      </div>
 
       {recorded ? (
         <Done recorded={recorded} onAnother={startAgain} />

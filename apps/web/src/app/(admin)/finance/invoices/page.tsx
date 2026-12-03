@@ -364,7 +364,7 @@ export default function InvoicesPage() {
 
   return (
     <div className="schoolkit-workspace mx-auto max-w-7xl space-y-6 py-3 sm:py-5">
-      <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Invoices</h1>
+      <h1 className="finance-page-heading font-serif text-2xl font-medium tracking-tight text-foreground">Invoices</h1>
       <BillingAssistant onIssued={() => setListReloadKey((k) => k + 1)} />
 
       {/* The two ways a fee run here silently produces nothing. With no fees

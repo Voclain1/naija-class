@@ -192,6 +192,8 @@ those; it doesn't replace them.
 
 ### Finance 2.0 implementation
 
+Draft #588 now includes a PostgreSQL-backed Playwright acceptance spec and a dedicated CI screenshot artifact. Confirm that run before relying on seeded coverage.
+
 Owner approved Round 2 in draft #587 with student search first. Application changes live on `feat/finance-2-workspace`. See the [implementation review](reviews/finance-2.0/integrated/README.md) for scope, review evidence and pending acceptance. The separate #586 overflow fix must retain its shared-component behavior.
 
 ### Prior handoff (2026-12-01)
