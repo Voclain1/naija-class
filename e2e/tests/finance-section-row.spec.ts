@@ -32,6 +32,20 @@ test("Record payment never squeezes the finance tabs", async ({ browser }) => {
     // measurement below would pass for the wrong reason.
     await expect(button, `button visible at ${width}px`).toBeVisible();
 
+    // Visibility alone does not detect a partly clipped item (PR #586's
+    // finding). Measure each finance action against the viewport.
+    for (const action of [
+      admin.page.getByRole("link", { name: "Payment verification", exact: true }),
+      admin.page.getByRole("button", { name: /More finance/ }),
+      button,
+    ]) {
+      await expect(action, `action visible at ${width}px`).toBeVisible();
+      const box = await action.boundingBox();
+      expect(box, `action measured at ${width}px`).not.toBeNull();
+      expect(box!.x, `action left edge at ${width}px`).toBeGreaterThanOrEqual(-1);
+      expect(box!.x + box!.width, `action right edge at ${width}px`).toBeLessThanOrEqual(width + 1);
+    }
+
     const m = await admin.page.evaluate(() => {
       const nav = document.querySelector<HTMLElement>('nav[aria-label="Finance sections"]');
       const btn = Array.from(document.querySelectorAll<HTMLElement>("a")).find(
