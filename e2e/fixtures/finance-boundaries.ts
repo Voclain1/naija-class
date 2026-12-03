@@ -6,9 +6,9 @@ export async function expectFinanceBounds(component: Locator, label: string) {
   const failures = await component.evaluate((root) => {
     const viewport = document.documentElement.clientWidth;
     const errors: string[] = [];
-    const candidates = [root, ...root.querySelectorAll(
+    const candidates = [root, ...Array.from(root.querySelectorAll(
       "svg[role=img], [data-finance-measure], button, a[href], input, select, [role=progressbar]",
-    )];
+    ))];
     for (const element of candidates) {
       const rect = element.getBoundingClientRect();
       if (!rect.width || !rect.height) continue;

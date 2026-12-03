@@ -12,7 +12,7 @@ Production baseline and branch base `a971af16c04b48d3447848f28a6a4a9b2a524dee`. 
 | Individual invoice | Medium. At 320px the link refresh button crossed its card by 12.7px and the bank-transfer review link crossed its parent by 9.6px. | Wrap the first action group and allow the standalone review button to grow vertically. |
 | Guardian instalment checkout | High. The populated transfer form crossed its 320px checkout region by 10.6px. Native inputs increased the implicit grid minimum. | Shrinkable checkout and label tracks, bounded fields and compact padding below 360px. The checkout design and payment behavior are preserved. |
 | Reminder scheduling | Medium. At 320px the native date-time input extended 6.4px beyond its containing track. | Constrain the grid item and date-time input. |
-| Invoice and debtor registers | Medium. Far-right row actions required scrolling at tablet widths. | Single named, keyboard-focusable scrollports. Phone layouts keep stacked rows. The report retains offscreen row observations prior to scrolling. |
+| Invoice and debtor registers | Medium. Far-right row actions required scrolling at tablet widths. Hosted Playwright also exposed document overflow in the populated debtor table at 768px. A visually hidden, absolutely positioned Share header escaped the static scrollport. Local Chromium measured document/client widths of 1235/768px before and 768/768px after. | Single named, positioned, keyboard-focusable scrollports. Phone layouts keep stacked rows. The report retains offscreen row observations prior to scrolling. |
 
 ## Chromium results
 
@@ -58,3 +58,5 @@ python3 docs/reviews/finance-mobile/capture.py /tmp/finance-mobile-short --heigh
 ```
 
 For a running baseline checkout use `--baseline` to exercise its mouse-only tooltip and retain failing measurements. The seeded Playwright suite keeps the existing search and billing assertions, adds component-level bounds, checks both themes and ten widths, and uploads screenshots and JSON evidence even when a test fails. Transfer tests exercise the narrow review and rejection form and the existing guardian instalment checkout. Financial APIs, accounting, authorization, payment handlers, migration history and guardian checkout submission logic remain untouched.
+
+The local Direct Bank Transfer Playwright suite passed all 18 scenarios after the checkout correction. That run included the guardian 320px transfer, public checkout and the staffed long-reference review and rejection. The hosted package typecheck identified a NodeList iteration incompatibility in the audit helper, corrected to use Array.from.

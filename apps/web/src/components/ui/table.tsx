@@ -47,7 +47,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(({ className, stack
       aria-label={scrollLabel}
       tabIndex={scrollLabel ? 0 : undefined}
       className={cn("w-full min-w-0 overflow-auto", stackOnMobile && "max-sm:overflow-visible",
-        scrollLabel && "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
+        scrollLabel && "relative focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
     >
       <table
         ref={setRef}
