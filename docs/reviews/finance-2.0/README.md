@@ -14,7 +14,15 @@ The [interactive prototype](prototype/index.html) uses fictional student, invoic
 | Debtors | [Desktop](screenshots/debtors-1440-light.webp) | [Mobile](screenshots/debtors-390-light.webp) |
 | Payment verification | [Desktop](screenshots/verification-1440-light.webp) | [Mobile](screenshots/verification-390-light.webp) |
 
-[Dark overview · 1440px](screenshots/overview-1440-dark.webp)
+**Dark mode · 1440px** [Overview](screenshots/overview-1440-dark.webp) · [Invoices](screenshots/invoices-1440-dark.webp) · [Individual invoice](screenshots/invoice-1440-dark.webp) · [Debtors](screenshots/debtors-1440-dark.webp) · [Verification](screenshots/verification-1440-dark.webp)
+
+| Interaction | Desktop | Mobile |
+| --- | --- | --- |
+| Expanded finance navigation | [Desktop](screenshots/expanded-navigation-1440-light.webp) | [Mobile](screenshots/expanded-navigation-390-light.webp) |
+| Selected debtor scope | [Desktop](screenshots/debtor-scope-1440-light.webp) | [Mobile](screenshots/debtor-scope-390-light.webp) |
+| Generate invoices | [Desktop](screenshots/generate-dialog-1440-light.webp) | [Mobile](screenshots/generate-dialog-390-light.webp) |
+| Reject transfer | [Desktop](screenshots/reject-dialog-1440-light.webp) | [Mobile](screenshots/reject-dialog-390-light.webp) |
+| Transfer queue | [Desktop](screenshots/transfer-queue-1440-light.webp) | [Mobile](screenshots/transfer-queue-390-light.webp) |
 
 To open the prototype locally, serve this directory over HTTP and visit `prototype/index.html#overview`. The capture script starts its own loopback server.
 
@@ -22,14 +30,15 @@ To open the prototype locally, serve this directory over HTTP and visit `prototy
 python3 docs/reviews/finance-2.0/prototype/check.py --chromium /usr/bin/chromium
 ```
 
-## Navigation proposal
+## Round 2 navigation
 
-- **Overview** shows the reporting period, billed, collected and outstanding balances, student lookup, verification and existing collection reports. Lead with the operational questions. Move expenses and net position into a clearly labelled financial position group.
-- **Collections** contains Invoices, Payment verification, Debtors, Payment reminders and Record payment. Keep the first actionable transfer alert as a direct shortcut. Put Record payment at the top of Overview and in the collection navigation. Elsewhere, place the action next to the applicable invoice or student. These links lead to one existing mutation flow.
-- **Billing** contains Fees, Extra charges and Discounts. Keep the existing distinction between scheduled fees, one-off charges and prospective discounts.
-- **Expenditure** contains Expenses and Payroll. Keep expense categories beside Expenses. Keep approval, payslip and money transfer actions separately permission-gated.
-- **Configuration** links to the existing Payment settings route for eligible staff. Keep Paystack setup, school account settings and Direct Bank Transfer opt-in together by purpose.
-- On desktop use grouped destinations with an active route. The prototype rail represents finance navigation inside the host workspace. During integration, reuse the existing admin shell so desktop does not acquire two permanent rails. On compact screens use the Finance menu with the current place and task actions in document flow.
+The SchoolKit application sidebar stays on desktop and opens from Workspace menu on small screens. Rounded finance buttons appear across the top of the workspace. Overview, Fees, Invoices, Debtors and Payment verification are visible by default. More finance groups Payment reminders, Extra charges, Discounts, Expenses, Payroll and Payment settings. Each destination uses its existing access rule during integration. Record payment stays with the page and invoice actions. The prototype represents the bursar view, and unrelated modules and unbuilt destinations are illustrative.
+
+On phones, buttons wrap in reading order and the expanded group opens inline. Selecting a transfer opens the claim review with a queue return link. The desktop queue and review stay side by side. Invoice and debtor rows retain field labels and amounts when stacked.
+
+## Financial scope
+
+The overview design maps to `FinanceDashboardDto`, `RevenueTrajectoryDto` and the existing class collections response. Term dashboard collections are the issued invoices’ posted allocations, and net position subtracts term-scoped expenses. Production trajectory uses the contract’s existing period buckets and accounting scope. The static chart uses six fictional buckets. The unapplied amount is shown separately using the trajectory contract’s unapplied cash field. The pending transfer alert is school-wide, subject to the current finance role gate, and excluded from collected amounts. Keep totals, printing and exports wired to their authoritative sources during integration.
 
 ## Workflow changes proposed for approval
 
@@ -50,7 +59,7 @@ python3 docs/reviews/finance-2.0/prototype/check.py --chromium /usr/bin/chromium
 
 ## Review and implementation risks
 
-- Two navigation systems could compete for width on desktop. Validate the final integration in the existing admin shell, including module visibility.
+- Finance buttons must wrap within the host shell without clipping at intermediate widths. Verify the real shell, translated or enlarged labels and role-dependent destination counts at integration.
 - A list card needs every authorised action available at narrow widths. Keep amounts and statuses available in context, preserve table/export semantics, and prioritize stable focus after filtering, validation and dialogue close.
 - Term-specific billing metrics, earlier arrears, posted funds, unapplied funds and pending claims represent distinct facts. Dashboard sections must keep their source and scope explicit.
 - Verification claims and payment receipts can change while being viewed. Server reconciliation, authorization and fresh review are still required after conflicts, replays or receipt generation delays.

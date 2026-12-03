@@ -22,17 +22,36 @@ WIDTHS = (320, 360, 390, 430, 768, 1024, 1280, 1440)
 
 def check_layout(page, width, name):
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth"), (width, name)
-    offenders = page.locator("main :is(button, a[href], input, select)").evaluate_all(
+    offenders = page.locator("button, a[href], input, select, summary").evaluate_all(
         """elements => elements.filter(e => {
           const r = e.getBoundingClientRect();
-          return r.width > 0 && (r.left < -1 || r.right > innerWidth + 1);
+          if (r.width <= 1 || r.height <= 1) return false;
+          if (r.left < -1 || r.right > innerWidth + 1) return true;
+          if (e instanceof HTMLSelectElement) {
+            const style = getComputedStyle(e);
+            const canvas = document.createElement("canvas").getContext("2d");
+            canvas.font = [style.fontWeight, style.fontSize, style.fontFamily].join(" ");
+            const textWidth = canvas.measureText(e.selectedOptions[0]?.text ?? "").width;
+            return textWidth > e.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 18;
+          }
+          if (e.matches("button, a, summary")) {
+            const range = document.createRange();
+            for (const node of e.childNodes) {
+              if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+              range.selectNodeContents(node);
+              if ([...range.getClientRects()].some(t => t.left < r.left - 1 || t.right > r.right + 1 || t.bottom > r.bottom + 1)) return true;
+            }
+          }
+          return e.scrollWidth > e.clientWidth + 1 && e.matches("button, summary");
         }).map(e => e.textContent.trim() || e.id)"""
     )
     assert not offenders, (width, name, offenders)
 
 
 def functional_checks(page, url):
+    page.set_viewport_size({"width": 1440, "height": 1000})
     page.goto(f"{url}#overview")
+    page.reload()
     page.get_by_role("searchbox").fill("VF-0283")
     assert page.get_by_text("No open invoice", exact=True).is_visible()
     page.get_by_role("searchbox").fill("not-a-student")
@@ -49,7 +68,12 @@ def functional_checks(page, url):
     page.go_back()
     expect(page.get_by_role("heading", name="Invoices", exact=True)).to_be_visible()
 
+    page.get_by_role("button", name="Next invoices page").click()
+    expect(page.get_by_text("4–4 of 4")).to_be_visible()
     page.goto(f"{url}#debtors")
+    page.get_by_label("Scope", exact=True).select_option("term")
+    assert page.get_by_text("Tobi Adeyemi").count() == 0
+    page.get_by_label("Scope", exact=True).select_option("all")
     prepare = page.get_by_role("button", name="Prepare reminders")
     assert prepare.is_disabled()
     page.get_by_role("checkbox", name="Select Chidinma Adeleke").check()
@@ -75,11 +99,23 @@ def functional_checks(page, url):
     assert page.get_by_text("3 awaiting verification").is_visible()
 
     page.set_viewport_size({"width": 320, "height": 800})
-    menu = page.get_by_role("button", name="Finance menu")
-    menu.click()
-    assert menu.get_attribute("aria-expanded") == "true"
-    page.get_by_role("navigation", name="Finance sections").get_by_role("link", name="Overview").click()
-    expect(menu).to_have_attribute("aria-expanded", "false")
+    page.goto(f"{url}#verification")
+    assert not page.locator("#claim-review").is_visible()
+    page.get_by_role("link", name="Kemi Bello", exact=False).click()
+    expect(page.locator("#claim-review")).to_be_focused()
+    assert not page.locator("#claim-queue").is_visible()
+    page.get_by_role("link", name="Transfer queue").click()
+    page.get_by_label("Transfer status").select_option("Approved")
+    page.get_by_role("link", name="Tobi Adeyemi", exact=False).click()
+    expect(page.get_by_role("button", name="Recover receipt")).to_be_visible()
+    assert not page.get_by_role("button", name="Approve payment").is_visible()
+    page.get_by_text("More finance", exact=True).click()
+    expect(page.get_by_role("button", name="Payment settings")).to_be_visible()
+    check_layout(page, 320, "expanded navigation")
+    page.get_by_text("More finance", exact=True).click()
+    page.goto(f"{url}#debtors")
+    page.get_by_label("Scope", exact=True).select_option("term")
+    check_layout(page, 320, "selected debtor scope")
 
 
 def run(chromium, output):
@@ -104,7 +140,7 @@ def run(chromium, output):
                     page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
                     check_layout(page, width, name)
                     layouts.append({"view": name, "width": width, "theme": theme})
-                    if (theme == "light" and width in (390, 1440)) or (theme == "dark" and width == 1440 and name == "overview"):
+                    if (theme == "light" and width in (390, 1440)) or (theme == "dark" and width == 1440):
                         path = output / f"{name}-{width}-{theme}.webp"
                         # Chromium screenshots always use PNG for this path, so encode
                         # the browser capture as WebP using Pillow.
@@ -114,6 +150,22 @@ def run(chromium, output):
                         image = Image.open(BytesIO(page.screenshot(full_page=True)))
                         image.save(path, quality=87)
                         screenshots.append(path.name)
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            for name, route, open_state in (
+                ("expanded-navigation", "overview", lambda: page.get_by_text("More finance", exact=True).click()),
+                ("debtor-scope", "debtors", lambda: page.get_by_label("Scope", exact=True).select_option("term")),
+                ("generate-dialog", "invoices", lambda: page.get_by_role("button", name="Generate invoices").click()),
+                ("reject-dialog", "verification/VF-T0142", lambda: page.get_by_role("button", name="Reject submission").click()),
+                ("transfer-queue", "verification", lambda: None),
+            ):
+                page.goto(f"{url}#{route}")
+                page.reload()
+                open_state()
+                check_layout(page, width, name)
+                path = output / f"{name}-{width}-light.webp"
+                Image.open(BytesIO(page.screenshot(full_page=True))).save(path, quality=87)
+                screenshots.append(path.name)
         functional_checks(page, url)
         assert not errors, errors
         browser.close()

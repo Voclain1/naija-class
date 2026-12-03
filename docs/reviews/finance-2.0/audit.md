@@ -67,3 +67,14 @@ All rows are baseline items. The last column defines **future integrated accepta
 - **Bursar:** verify ordinary billing, collection, payment verification, receipt recovery, debtor reminders and permitted expenditure. Ensure refund, restricted transfer, sensitive settings and unrelated reads remain denied.
 - **Restricted staff and custom grants:** verify every visible route and control against its own permission. Staff who may read an expense, billing or payroll area should see it even when they cannot record payments. Verify direct URL denial and cross-school results.
 - **Guardian and public payer:** verify records and downloads are scoped to the student/link. Compare current approved checkout before and after the narrow cleanup.
+
+
+## Round 2 preservation evidence
+
+| Area | Prototype design evidence | Integration still required |
+| --- | --- | --- |
+| Navigation | Single application sidebar, five prioritized finance buttons and grouped disclosure. Operational actions are separate. | Apply existing module and destination permissions independently. Preserve routes and counts at all widths. |
+| Overview | Six existing dashboard figures, term trajectory, class performance, transfer alert, scoped unapplied amount and student search. | Verify the source DTO, term scope and export dataset for each card or report. Paystack and posted totals remain authoritative. |
+| Invoices and debtors | Class, status and period filters, admission search, paging, historical scope, row and bulk reminders, print and export entry points. | Preserve existing server pagination, all persisted statuses, generation rules, deductions, eligibility and export contents. |
+| Invoice workspace | Statement balance, linked pending claim, posted payments, receipt, instalment schedule and link actions. Restricted actions have a separate entry point. | Preserve role and status gates, refunds, cancellation, audit, reconciliation, quote and actual receipts, and payment-plan requests. |
+| Verification | Queue filters and paging, mobile claim focus, scan-gated evidence, possible-match entry, independent confirmation, rejection and receipt recovery entry points. | Preserve authorized evidence downloads, duplicate resolution, unapplied consent, rechecks, receipt PDF generation and durable audit records. All dialogs are fixture previews. |
