@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en-NG">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="icon" href="schoolkit-icon.png">
+  <title>SchoolKit Finance · Design prototype</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="prototype.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="workspace">
+    <aside class="rail" id="navigation" aria-label="SchoolKit application sidebar">
+      <a href="#overview" class="brand"><img src="schoolkit-icon.png" alt=""><span>school<span class="emerald">kit</span></span></a>
+      <div class="school"><span class="school-mark" aria-hidden="true">V</span><div><strong>Virgo Fidelis</strong><small>Montessori School</small></div></div>
+      <nav id="app-links" aria-label="SchoolKit modules"></nav>
+      <div class="rail-footer"><button id="theme" class="button quiet" type="button">◐ &nbsp; Switch theme</button></div>
+    </aside>
+    <div class="body">
+      <header class="topbar">
+        <button id="menu" aria-expanded="false" aria-controls="navigation" class="button menu" type="button">☰ &nbsp; Workspace menu</button>
+        <span class="trail">Workspace <span aria-hidden="true">/</span> <strong>Finance</strong></span>
+        <span class="fixture">Fictional data</span>
+        <span class="avatar" aria-label="Amaka Okoro, bursar">AO</span>
+      </header>
+      <div class="finance-header"><nav id="nav-links" aria-label="Finance sections"></nav></div>
+      <main id="content" tabindex="-1"></main>
+    </div>
+  </div>
+  <dialog id="action-dialog" aria-labelledby="dialog-title">
+    <form method="dialog">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-content"></p><div id="dialog-fields"></div>
+      <button class="button primary">Close</button>
+    </form>
+  </dialog>
+  <div id="live" class="sr" aria-live="polite"></div>
+</body>
+</html>
