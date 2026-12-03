@@ -657,8 +657,8 @@ export default function InvoicesPage() {
             </p>
           )}
 
-          <div className="overflow-x-auto rounded-lg border">
-            <Table stackOnMobile>
+          <div className="min-w-0 rounded-lg border">
+            <Table stackOnMobile scrollLabel="Invoice register table">
               <TableHeader>
                 <TableRow>
                   <TableHead>Student</TableHead>

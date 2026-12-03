@@ -348,8 +348,8 @@ function DebtorsWorkspace() {
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border">
-            <Table stackOnMobile>
+          <div className="min-w-0 rounded-lg border">
+            <Table stackOnMobile scrollLabel="Outstanding invoices table">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-10 print:hidden">

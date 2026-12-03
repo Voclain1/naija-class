@@ -15,9 +15,11 @@ interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
    * where the columns ARE the point.
    */
   stackOnMobile?: boolean;
+  /** Names intentional horizontal scrolling and makes it keyboard reachable. */
+  scrollLabel?: string;
 }
 
-const Table = React.forwardRef<HTMLTableElement, TableProps>(({ className, stackOnMobile, ...props }, ref) => {
+const Table = React.forwardRef<HTMLTableElement, TableProps>(({ className, stackOnMobile, scrollLabel, ...props }, ref) => {
   const innerRef = React.useRef<HTMLTableElement | null>(null);
   const setRef = React.useCallback(
     (node: HTMLTableElement | null) => {
@@ -40,7 +42,13 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(({ className, stack
   }, [stackOnMobile]);
 
   return (
-    <div className={cn("w-full overflow-auto", stackOnMobile && "max-sm:overflow-visible")}>
+    <div
+      role={scrollLabel ? "region" : undefined}
+      aria-label={scrollLabel}
+      tabIndex={scrollLabel ? 0 : undefined}
+      className={cn("w-full min-w-0 overflow-auto", stackOnMobile && "max-sm:overflow-visible",
+        scrollLabel && "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
+    >
       <table
         ref={setRef}
         data-stack={stackOnMobile ? "" : undefined}

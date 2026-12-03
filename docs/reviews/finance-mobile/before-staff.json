@@ -1,0 +1,1661 @@
+[
+  {
+    "page": "register",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 768,
+    "issues": [
+      {
+        "label": "View",
+        "boundary": "viewport",
+        "left": 1119.75,
+        "right": 1148.375
+      },
+      {
+        "label": "View",
+        "boundary": "DIV",
+        "right": 1148.375,
+        "parentRight": 741.5
+      }
+    ]
+  },
+  {
+    "page": "register",
+    "width": 1024,
+    "issues": [
+      {
+        "label": "View",
+        "boundary": "viewport",
+        "left": 1119.75,
+        "right": 1148.375
+      },
+      {
+        "label": "View",
+        "boundary": "DIV",
+        "right": 1148.375,
+        "parentRight": 997.5
+      }
+    ]
+  },
+  {
+    "page": "register",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 320,
+    "issues": [
+      {
+        "label": "Refresh",
+        "boundary": "DIV",
+        "right": 280.671875,
+        "parentRight": 268
+      },
+      {
+        "label": "Review bank transfer submissions",
+        "boundary": "DIV",
+        "right": 312.609375,
+        "parentRight": 303
+      }
+    ]
+  },
+  {
+    "page": "invoice",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 320,
+    "issues": [
+      {
+        "label": "Select all visible students",
+        "boundary": "TABLE",
+        "right": 0,
+        "parentRight": 285
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 360,
+    "issues": [
+      {
+        "label": "Select all visible students",
+        "boundary": "TABLE",
+        "right": 0,
+        "parentRight": 325
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 375,
+    "issues": [
+      {
+        "label": "Select all visible students",
+        "boundary": "TABLE",
+        "right": 0,
+        "parentRight": 340
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 390,
+    "issues": [
+      {
+        "label": "Select all visible students",
+        "boundary": "TABLE",
+        "right": 0,
+        "parentRight": 355
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 412,
+    "issues": [
+      {
+        "label": "Select all visible students",
+        "boundary": "TABLE",
+        "right": 0,
+        "parentRight": 377
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 430,
+    "issues": [
+      {
+        "label": "Select all visible students",
+        "boundary": "TABLE",
+        "right": 0,
+        "parentRight": 395
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 768,
+    "issues": [
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "viewport",
+        "left": 1219.453125,
+        "right": 1302.109375
+      },
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "DIV",
+        "right": 1302.109375,
+        "parentRight": 724.5
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 1024,
+    "issues": [
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "viewport",
+        "left": 1219.453125,
+        "right": 1302.109375
+      },
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "DIV",
+        "right": 1302.109375,
+        "parentRight": 980.5
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 1280,
+    "issues": [
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "viewport",
+        "left": 1219.453125,
+        "right": 1302.109375
+      },
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "DIV",
+        "right": 1302.109375,
+        "parentRight": 1236.5
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 320,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 303
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 303
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 303
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 501.890625,
+        "right": 631.9375
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 631.9375,
+        "parentRight": 303
+      },
+      {
+        "label": "Reject claim",
+        "boundary": "viewport",
+        "left": 226.953125,
+        "right": 350.734375
+      },
+      {
+        "label": "Reject claim",
+        "boundary": "ARTICLE",
+        "right": 350.734375,
+        "parentRight": 303
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 303
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 303
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 303
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 303
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 303
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 360,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 343
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 343
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 343
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 501.890625,
+        "right": 631.9375
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 631.9375,
+        "parentRight": 343
+      },
+      {
+        "label": "Reject claim",
+        "boundary": "ARTICLE",
+        "right": 350.734375,
+        "parentRight": 343
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 343
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 343
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 343
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 343
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 343
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 375,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 358
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 358
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 358
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 501.890625,
+        "right": 631.9375
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 631.9375,
+        "parentRight": 358
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 358
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 358
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 358
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 358
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 358
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 390,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 373
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 373
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 373
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 501.890625,
+        "right": 631.9375
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 631.9375,
+        "parentRight": 373
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 373
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 373
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 373
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 373
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 373
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 412,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 395
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 395
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 395
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 501.890625,
+        "right": 631.9375
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 631.9375,
+        "parentRight": 395
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 395
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 395
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 395
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 395
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 395
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 430,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 413
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 413
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 413
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 501.890625,
+        "right": 631.9375
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 631.9375,
+        "parentRight": 413
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 413
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 413
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 413
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 413
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 39.25,
+        "right": 1326.4375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1326.4375,
+        "parentRight": 413
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 768,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 742.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 742.5
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 742.5
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 782.390625,
+        "right": 912.4375
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 912.4375,
+        "parentRight": 742.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 319.75,
+        "right": 956.96875
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 956.96875,
+        "parentRight": 742.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 969.71875,
+        "right": 1606.9375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1606.9375,
+        "parentRight": 742.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 319.75,
+        "right": 956.96875
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 956.96875,
+        "parentRight": 742.5
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 319.75,
+        "right": 1606.9375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1606.9375,
+        "parentRight": 742.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 319.75,
+        "right": 1606.9375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1606.9375,
+        "parentRight": 742.5
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 1024,
+    "issues": [
+      {
+        "label": "Awaiting verificationConfirmedRejectedAll submissions",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 998.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 998.5
+      },
+      {
+        "label": "Chidinma Adeleke \u20a650,000.00VF-TRANSFER \u00b7 15 Nov 2026, 09:00 WATAwaitin",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 998.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 969.71875,
+        "right": 1606.9375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1606.9375,
+        "parentRight": 998.5
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 319.75,
+        "right": 1606.9375
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 1606.9375,
+        "parentRight": 998.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 319.75,
+        "right": 1606.9375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1606.9375,
+        "parentRight": 998.5
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 1280,
+    "issues": [
+      {
+        "label": "Back to transfer queue",
+        "boundary": "SECTION",
+        "right": 0,
+        "parentRight": 1254.5
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "viewport",
+        "left": 1217.15625,
+        "right": 1347.203125
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 1347.203125,
+        "parentRight": 1254.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 754.515625,
+        "right": 1391.734375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1391.734375,
+        "parentRight": 1254.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 1404.484375,
+        "right": 2041.703125
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 2041.703125,
+        "parentRight": 1254.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 754.515625,
+        "right": 1391.734375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1391.734375,
+        "parentRight": 1254.5
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 754.515625,
+        "right": 2041.703125
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 2041.703125,
+        "parentRight": 1254.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 754.515625,
+        "right": 2041.703125
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 2041.703125,
+        "parentRight": 1254.5
+      }
+    ]
+  },
+  {
+    "page": "verification",
+    "width": 1440,
+    "issues": [
+      {
+        "label": "Back to transfer queue",
+        "boundary": "SECTION",
+        "right": 0,
+        "parentRight": 1414.5
+      },
+      {
+        "label": "Rescan proof",
+        "boundary": "ARTICLE",
+        "right": 1418.3125,
+        "parentRight": 1414.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 825.625,
+        "right": 1462.84375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1462.84375,
+        "parentRight": 1414.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 1475.59375,
+        "right": 2112.8125
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 2112.8125,
+        "parentRight": 1414.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 825.625,
+        "right": 1462.84375
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 1462.84375,
+        "parentRight": 1414.5
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "viewport",
+        "left": 825.625,
+        "right": 2112.8125
+      },
+      {
+        "label": "Review statement matches",
+        "boundary": "ARTICLE",
+        "right": 2112.8125,
+        "parentRight": 1414.5
+      },
+      {
+        "label": "INPUT",
+        "boundary": "viewport",
+        "left": 825.625,
+        "right": 2112.8125
+      },
+      {
+        "label": "INPUT",
+        "boundary": "ARTICLE",
+        "right": 2112.8125,
+        "parentRight": 1414.5
+      }
+    ]
+  },
+  {
+    "page": "record",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 320,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 291.375,
+        "parentRight": 285
+      }
+    ]
+  },
+  {
+    "page": "reminders",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 320,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 303
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 360,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 343
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 375,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 358
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 390,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 373
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 412,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 395
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 430,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 413
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 768,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 742.5
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 1024,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 998.5
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 1280,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 1252
+      }
+    ]
+  },
+  {
+    "page": "expenses",
+    "width": 1440,
+    "issues": [
+      {
+        "label": "INPUT",
+        "boundary": "DIV",
+        "right": 0,
+        "parentRight": 1332
+      }
+    ]
+  },
+  {
+    "page": "payroll",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 1440,
+    "issues": []
+  }
+]

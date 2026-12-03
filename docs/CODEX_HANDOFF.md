@@ -189,6 +189,10 @@ those; it doesn't replace them.
   (derived from the folder name). Don't rename either mid-session.
 
 ## Latest state (updated 2026-12-03)
+### Finance mobile follow-up
+
+See the [mobile boundary audit](reviews/finance-mobile/README.md) for the correction branch, Chromium results and unverified workflow states.
+
 
 ### Finance 2.0 implementation
 

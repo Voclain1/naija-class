@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectFinanceBounds } from "../fixtures/finance-boundaries.js";
 import type {
   ParentBankTransferAvailabilityDto,
   ParentBankTransferCheckoutDto,
@@ -99,7 +100,7 @@ test("disabled guardian method leaves the existing Paystack request and redirect
   expect(requests.map((row) => JSON.parse(row.body))).toEqual([{ returnTo: "portal" }]);
 });
 
-for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 }]) {
+for (const viewport of [{ width: 320, height: 844 }, { width: 390, height: 844 }, { width: 1280, height: 960 }]) {
   test(`guardian checkout and partial instalment submission at ${viewport.width}px`, async ({ page }, info) => {
     await page.setViewportSize(viewport);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: portal });
@@ -111,6 +112,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
     await expect(surface.getByText(invoice, { exact: false })).toHaveCount(0);
     await expect(surface.getByText("₦22,500.00")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expectFinanceBounds(surface, "guardian transfer checkout and instalment controls");
     await info.attach("checkout", { body: await surface.screenshot({ path: info.outputPath(`transfer-${viewport.width}-preview.png`) }), contentType: "image/png" });
     await surface.getByRole("button", { name: "Copy account number" }).click();
     await expect(surface.getByText("Account number copied.")).toBeVisible();
@@ -208,10 +210,11 @@ const staffClaim: StaffBankTransferClaimDto = {
   targetBalanceKobo: 2250000, possibleDuplicate: false, submittedAt: now(), resubmissionOf: null, decision: null,
 };
 
-async function staff(page: Page, permissions: string[], settingsPage = false, quarantine = false) {
+async function staff(page: Page, permissions: string[], settingsPage = false, quarantine = false, reference?: string) {
   await page.context().addCookies([{ name: "sk_session", value: "fixture-only", url: web }]);
   const decisions: Record<string, unknown>[] = [];
   let claim: StaffBankTransferClaimDto = quarantine ? { ...staffClaim, proofStatus: "QUARANTINED" } : staffClaim;
+  if (reference) claim = { ...claim, bankReference: reference };
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/auth/me") return route.fulfill({ json: {
@@ -298,6 +301,21 @@ test("staff review requires independent and unapplied confirmations", async ({ p
   expect(decisions).toHaveLength(2);
   await page.getByRole("button", { name: "Request receipt link" }).click();
   await expect(page.getByRole("link", { name: "Open receipt" })).toHaveAttribute("href", "https://example.test/fictional-receipt.pdf");
+});
+
+test("staff transfer review fits a narrow phone with a long bank reference", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 850 });
+  await staff(page, ["payment.read", "payment.record"], false, false, "STMT".repeat(16));
+  await page.getByRole("button", { name: /Ada Fixture/ }).click();
+  const review = page.getByRole("article", { name: "Ada Fixture" });
+  await expect(review.getByLabel(/Use the parent’s reference/)).toBeVisible();
+  await expectFinanceBounds(review, "320px claim evidence and credit confirmation");
+  await review.getByRole("button", { name: "Reject claim" }).click();
+  await expect(review.getByRole("button", { name: "Reject transfer submission" })).toBeVisible();
+  await expectFinanceBounds(review, "320px claim rejection form");
+  await page.screenshot({ path: info.outputPath("finance-claim-rejection-preview.png"), fullPage: true });
+  await page.getByRole("button", { name: "Back to transfer queue" }).click();
+  await expect(page.getByRole("region", { name: "Transfer queue" })).toBeVisible();
 });
 
 test("read-only finance staff can view the queue and cannot post or reject", async ({ page }) => {

@@ -765,7 +765,7 @@ export default function InvoiceDetailPage() {
       {/* Durable shareable payment link — never reads or pre-fills guardian contact data. */}
       {PAYABLE.has(invoice.status) && (
         <section className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900 dark:bg-emerald-950/20">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
             <div>
               <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                 <Link2 className="h-4 w-4" /> Share payment link
@@ -1293,7 +1293,7 @@ export default function InvoiceDetailPage() {
       )}
 
       {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") && (
-        <Button asChild variant="outline">
+        <Button asChild variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal py-2 text-center">
           <Link href={`/finance/bank-transfers?invoiceId=${encodeURIComponent(invoice.id)}`}>Review bank transfer submissions</Link>
         </Button>
       )}

@@ -1,0 +1,1523 @@
+[
+  {
+    "width": 320,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 320,
+      "client": 320,
+      "inner": 320
+    },
+    "issues": [
+      {
+        "label": "Revenue trajectory",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Not yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 317.953125,
+        "parentRight": 259
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 302.828125,
+        "parentRight": 259
+      },
+      {
+        "label": "\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 293.328125,
+        "parentRight": 259
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Week 3",
+        "boundary": "viewport",
+        "left": 620.265625,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Export",
+        "boundary": "viewport",
+        "left": 538.125,
+        "right": 664.140625
+      },
+      {
+        "label": "Export",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "\u20a69,456,789,123.00 of \u20a69,987,654,321.00 95%",
+        "boundary": "DIV",
+        "right": 308.546875,
+        "parentRight": 259
+      },
+      {
+        "label": "95%",
+        "boundary": "DIV",
+        "right": 308.546875,
+        "parentRight": 259
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 259
+      },
+      {
+        "label": "DIV",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 630.90625
+      },
+      {
+        "label": "DIV",
+        "boundary": "DIV",
+        "right": 630.90625,
+        "parentRight": 259
+      }
+    ]
+  },
+  {
+    "width": 360,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 360,
+      "client": 360,
+      "inner": 360
+    },
+    "issues": [
+      {
+        "label": "Revenue trajectory",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Not yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 317.953125,
+        "parentRight": 299
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 302.828125,
+        "parentRight": 299
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Week 3",
+        "boundary": "viewport",
+        "left": 620.265625,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Export",
+        "boundary": "viewport",
+        "left": 538.125,
+        "right": 664.140625
+      },
+      {
+        "label": "Export",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "\u20a69,456,789,123.00 of \u20a69,987,654,321.00 95%",
+        "boundary": "DIV",
+        "right": 308.546875,
+        "parentRight": 299
+      },
+      {
+        "label": "95%",
+        "boundary": "DIV",
+        "right": 308.546875,
+        "parentRight": 299
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 299
+      },
+      {
+        "label": "DIV",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 630.90625
+      },
+      {
+        "label": "DIV",
+        "boundary": "DIV",
+        "right": 630.90625,
+        "parentRight": 299
+      }
+    ]
+  },
+  {
+    "width": 375,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 375,
+      "client": 375,
+      "inner": 375
+    },
+    "issues": [
+      {
+        "label": "Revenue trajectory",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Not yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 317.953125,
+        "parentRight": 314
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Week 3",
+        "boundary": "viewport",
+        "left": 620.265625,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Export",
+        "boundary": "viewport",
+        "left": 538.125,
+        "right": 664.140625
+      },
+      {
+        "label": "Export",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 314
+      },
+      {
+        "label": "DIV",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 630.90625
+      },
+      {
+        "label": "DIV",
+        "boundary": "DIV",
+        "right": 630.90625,
+        "parentRight": 314
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 390,
+      "client": 390,
+      "inner": 390
+    },
+    "issues": [
+      {
+        "label": "Revenue trajectory",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Week 3",
+        "boundary": "viewport",
+        "left": 620.265625,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Export",
+        "boundary": "viewport",
+        "left": 538.125,
+        "right": 664.140625
+      },
+      {
+        "label": "Export",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 329
+      },
+      {
+        "label": "DIV",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 630.90625
+      },
+      {
+        "label": "DIV",
+        "boundary": "DIV",
+        "right": 630.90625,
+        "parentRight": 329
+      }
+    ]
+  },
+  {
+    "width": 412,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 412,
+      "client": 412,
+      "inner": 412
+    },
+    "issues": [
+      {
+        "label": "Revenue trajectory",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Week 3",
+        "boundary": "viewport",
+        "left": 620.265625,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Export",
+        "boundary": "viewport",
+        "left": 538.125,
+        "right": 664.140625
+      },
+      {
+        "label": "Export",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 351
+      },
+      {
+        "label": "DIV",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 630.90625
+      },
+      {
+        "label": "DIV",
+        "boundary": "DIV",
+        "right": 630.90625,
+        "parentRight": 351
+      }
+    ]
+  },
+  {
+    "width": 430,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 430,
+      "client": 430,
+      "inner": 430
+    },
+    "issues": [
+      {
+        "label": "Revenue trajectory",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Week 3",
+        "boundary": "viewport",
+        "left": 620.265625,
+        "right": 664.140625
+      },
+      {
+        "label": "Week 3",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Export",
+        "boundary": "viewport",
+        "left": 538.125,
+        "right": 664.140625
+      },
+      {
+        "label": "Export",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 664.140625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "DIV",
+        "right": 664.140625,
+        "parentRight": 369
+      },
+      {
+        "label": "DIV",
+        "boundary": "viewport",
+        "left": -0.5,
+        "right": 630.90625
+      },
+      {
+        "label": "DIV",
+        "boundary": "DIV",
+        "right": 630.90625,
+        "parentRight": 369
+      }
+    ]
+  },
+  {
+    "width": 768,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 768,
+      "client": 768,
+      "inner": 768
+    },
+    "issues": [
+      {
+        "label": "Revenue trajectory",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Revenue trajectory",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no dataWeek 2\u20a69,456,789,123.00 of \u20a69,987,65",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "InvoicedCollectedNot yet \u2014 no data",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Week 2\u20a69,456,789,123.00 of \u20a69,987,654,321.00",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Revenue trajectory: cumulative invoiced and collected, by week",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Before termWeek 3",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Week 3",
+        "boundary": "viewport",
+        "left": 892.765625,
+        "right": 936.640625
+      },
+      {
+        "label": "Week 3",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Cumulative across 2 week(s) of First term, including fees billed or pa",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Collection by class levelExport",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Export",
+        "boundary": "viewport",
+        "left": 810.625,
+        "right": 936.640625
+      },
+      {
+        "label": "Export",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInter",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 936.640625
+      },
+      {
+        "label": "Junior Secondary \u2014 InternationalCurriculumInternationalCurriculumInternationalCurriculumInternationalCurriculum fee collection",
+        "boundary": "DIV",
+        "right": 936.640625,
+        "parentRight": 690.5
+      },
+      {
+        "label": "DIV",
+        "boundary": "viewport",
+        "left": 272,
+        "right": 903.40625
+      },
+      {
+        "label": "DIV",
+        "boundary": "DIV",
+        "right": 903.40625,
+        "parentRight": 690.5
+      }
+    ]
+  },
+  {
+    "width": 1024,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 1024,
+      "client": 1024,
+      "inner": 1024
+    },
+    "issues": []
+  },
+  {
+    "width": 1280,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 1280,
+      "client": 1280,
+      "inner": 1280
+    },
+    "issues": []
+  },
+  {
+    "width": 1440,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 1440,
+      "client": 1440,
+      "inner": 1440
+    },
+    "issues": []
+  }
+]
