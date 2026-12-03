@@ -462,10 +462,10 @@ export default function FinanceDashboardPage() {
               footer={`${dashboard.debtorCount} unpaid invoice${dashboard.debtorCount === 1 ? "" : "s"}`}
             />
             <StatCard
-              label="Collection rate"
-              value={`${dashboard.collectionRatePercent}%`}
+              label="Debtor count"
+              value={String(dashboard.debtorCount)}
               icon={<Users className="h-4 w-4" />}
-              footer="Posted allocations as a share of billed amounts"
+              footer="Invoices with an outstanding balance"
             />
             <StatCard
               label="Total expenses"

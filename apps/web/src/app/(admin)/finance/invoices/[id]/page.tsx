@@ -589,12 +589,13 @@ export default function InvoiceDetailPage() {
           <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">
             {studentLabel}
           </h1>
+          <h2 className="mt-1 text-sm font-semibold">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : "Term invoice"}</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">{termLabel}</p>
           {invoice.kind === "SUPPLEMENTARY" && (
             <p className="mt-1 text-sm text-muted-foreground">
               For charges raised after this term&apos;s invoice was issued.
             </p>
           )}
-          <p className="mt-0.5 text-sm text-muted-foreground">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : "Term invoice"} · {termLabel}</p>
         </div>
         <Badge variant={STATUS_VARIANTS[invoice.status]} className="px-3 py-1 text-sm">
           {invoiceStatusLabel[invoice.status]}
