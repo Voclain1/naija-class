@@ -24,9 +24,19 @@ The screenshots come from the running Next.js application with a fictional local
 | Debtors | [1440](screenshots/debtors-1440.webp) | [390](screenshots/debtors-390.webp) |
 | Payment verification | [1440](screenshots/verification-1440.webp) | [390](screenshots/verification-390.webp) |
 
+The running app was also captured in dark mode. Each link opens an actual browser capture with the same fictional API setup.
+
+| Screen | Desktop dark | Mobile dark |
+| --- | --- | --- |
+| Overview | [1440](screenshots/overview-1440-dark.webp) | [390](screenshots/overview-390-dark.webp) |
+| Invoice register | [1440](screenshots/invoices-1440-dark.webp) | [390](screenshots/invoices-390-dark.webp) |
+| Individual invoice | [1440](screenshots/invoice-1440-dark.webp) | [390](screenshots/invoice-390-dark.webp) |
+| Debtors | [1440](screenshots/debtors-1440-dark.webp) | [390](screenshots/debtors-390-dark.webp) |
+| Payment verification | [1440](screenshots/verification-1440-dark.webp) | [390](screenshots/verification-390-dark.webp) |
+
 ## Reproduce
 
-Start the web app in isolation on port 3001 with `NEXT_PUBLIC_API_URL=http://127.0.0.1:4100/api/v1`. The browser intercepts the fixture API. Run `python3 docs/reviews/finance-2.0/integrated/check.py --output /tmp/finance-integrated` with Playwright and system Chromium installed.
+Start the web app in isolation on port 3001 with `NEXT_PUBLIC_API_URL=http://127.0.0.1:4100/api/v1`. The browser intercepts the fixture API. Run `python3 docs/reviews/finance-2.0/integrated/check.py --output /tmp/finance-integrated` with Playwright and system Chromium installed. Pass `--theme dark` for dark mode.
 
 Acceptance still requires exact-head CI and a seeded integrated run of the preservation matrix, including payment mutations, receipts, tenant isolation, dark mode, the secondary operational pages and the guardian portal.
 

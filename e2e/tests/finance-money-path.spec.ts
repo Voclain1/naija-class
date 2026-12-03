@@ -88,7 +88,7 @@ test("a recorded payment moves the invoice's balance and the term's collection r
 
     // ---- Before: three invoices, nothing collected -------------------------
     await openDashboard(page);
-    await expect(figure(page, "Total invoiced")).toContainText("₦135,000.00");
+    await expect(figure(page, "Total billed")).toContainText("₦135,000.00");
     await expect(figure(page, "Total collected")).toContainText("₦0.00");
     await expect(collectionRate(page)).toHaveText("0%");
 
@@ -103,7 +103,7 @@ test("a recorded payment moves the invoice's balance and the term's collection r
     await expect(page.getByText("Payment recorded.")).toBeVisible();
     // Paid and Balance are the API's totalPaid and totalDue − totalPaid.
     await expect(figure(page, "Paid")).toContainText("₦20,000.00");
-    await expect(figure(page, "Balance")).toContainText("₦25,000.00");
+    await expect(figure(page, "Outstanding balance")).toContainText("₦25,000.00");
     await expect(page.getByRole("cell", { name: "₦20,000.00" })).toBeVisible();
 
     // One payment row, in kobo, and its audit row (CLAUDE.md: every

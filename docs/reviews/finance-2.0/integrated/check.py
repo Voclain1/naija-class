@@ -123,10 +123,11 @@ def mock(route, permissions):
     return route.fulfill(json=body)
 
 
-def run(base, output):
+def run(base, output, theme):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path="/usr/bin/chromium", args=["--no-sandbox"])
         context = browser.new_context()
+        context.add_init_script(f"localStorage.setItem('theme', '{theme}')")
         context.add_cookies([dict(name="sk_session", value="fictional-only", url=base)])
         context.route("**/api/auth/session", lambda route: route.fulfill(json={"authenticated": True}))
         context.route("**/api/v1/**", lambda route: mock(route, PERMISSIONS))
@@ -206,7 +207,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:3001")
     parser.add_argument("--output", type=Path, default=Path("/dev/shm/finance-integrated"))
+    parser.add_argument("--theme", choices=("light", "dark"), default="light")
     args = parser.parse_args()
     if not re.match(r"^http://127\.0\.0\.1:\d+$", args.url):
         parser.error("The fixture requires a loopback app URL")
-    run(args.url, args.output)
+    run(args.url, args.output, args.theme)

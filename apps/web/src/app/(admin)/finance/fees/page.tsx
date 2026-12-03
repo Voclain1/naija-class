@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ChevronDown, Loader2, PlusCircle, Trash2, Pencil, X, Check } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -19,6 +20,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { listAcademicYears, listTerms } from "@/lib/academic-years/academic-years-api";
 import { ApiError } from "@/lib/api-client";
+import { hasPermission } from "@/lib/auth/has-permission";
+import { useAuth } from "@/lib/auth/use-auth";
 import { listArmsForLevel } from "@/lib/class-arms/class-arms-api";
 import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
@@ -66,6 +69,7 @@ const EMPTY_ITEM_FORM: ItemFormState = {
 };
 
 export default function FeesPage() {
+  const { permissions } = useAuth();
   // ── scope reference data ─────────────────────────────────────────────────
   const [levels, setLevels] = useState<ClassLevelDto[]>([]);
   const [years, setYears] = useState<AcademicYearDto[]>([]);
@@ -417,10 +421,15 @@ export default function FeesPage() {
             Add what students pay, choose who pays it, and SchoolKit will use it when creating invoices.
           </p>
         </div>
-        <Button onClick={() => void openSimpleFeeCreate()} disabled={preparingFee || catsLoading}>
-          {preparingFee ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlusCircle className="h-4 w-4" />}
-          Add fee
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {hasPermission(permissions, "invoice.read") && hasPermission(permissions, "invoice.issue") && (
+            <Button asChild variant="outline"><Link href="/finance/invoices">Generate invoices</Link></Button>
+          )}
+          <Button onClick={() => void openSimpleFeeCreate()} disabled={preparingFee || catsLoading}>
+            {preparingFee ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlusCircle className="h-4 w-4" />}
+            Add fee
+          </Button>
+        </div>
       </header>
 
       {referenceError && (
