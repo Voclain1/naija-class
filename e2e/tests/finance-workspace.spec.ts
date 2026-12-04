@@ -159,6 +159,16 @@ test("finance workspace keeps student search and balances visible across themes"
             await expectFinanceBounds(action, `${name}/${theme}/${width} reachable row action`);
           }
           if (name === "invoice") {
+            await expectFinanceBounds(page.getByRole("navigation", { name: "Invoice actions" }), "invoice primary actions");
+            await expectFinanceBounds(page.getByRole("navigation", { name: "Invoice sections" }), "invoice sections");
+            if (width === 390) {
+              await page.getByRole("link", { name: "Payment history" }).click();
+              await expect(page.locator("#payment-history")).toBeVisible();
+              await page.getByRole("link", { name: "Record this payment" }).click();
+              await expect(page.locator("#record-payment")).toBeVisible();
+            }
+          }
+          if (name === "invoice") {
             await expectFinanceBounds(page.getByRole("button", { name: "Refresh", exact: true }).first(), "invoice link refresh");
             await expectFinanceBounds(page.getByRole("link", { name: "Review bank transfer submissions" }), "invoice transfer review");
           }

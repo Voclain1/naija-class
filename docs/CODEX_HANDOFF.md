@@ -188,7 +188,9 @@ those; it doesn't replace them.
   (`c:\Users\acer\Desktop\Naija-class\`) and Claude Code's memory directory
   (derived from the folder name). Don't rename either mid-session.
 
-## Latest state (updated 2026-12-03)
+## Latest state (updated 2026-12-04)
+The individual invoice redesign continues in draft #589. See the [preservation matrix and browser evidence](reviews/finance-invoice/README.md).
+
 ### Finance mobile follow-up
 
 See the [mobile boundary audit](reviews/finance-mobile/README.md) for the correction branch, Chromium results and unverified workflow states.

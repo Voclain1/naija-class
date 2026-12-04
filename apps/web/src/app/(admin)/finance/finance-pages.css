@@ -85,12 +85,13 @@
   }
 
   .finance-plan-form {
-    overflow: hidden;
+    min-width: 0;
   }
 
   .finance-plan-form [role="group"] > button {
     width: 100%;
-    overflow: hidden;
+    min-height: 2.75rem;
+    height: auto;
   }
 
   .finance-installment-row > div {
@@ -141,4 +142,31 @@
 @media (max-width: 639.98px) {
   .finance-pages select { width: 100%; max-width: 100%; padding-right: 1.5rem; }
   .finance-pages :is(button, [role="button"]) { white-space: normal; }
+}
+
+.invoice-section {
+  min-width: 0;
+  scroll-margin-top: 6rem;
+  border-block-start: 1px solid hsl(var(--border));
+  padding-block-start: 1rem;
+}
+
+.invoice-section-nav a {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  font-size: .875rem;
+  font-weight: 600;
+  color: hsl(var(--primary));
+}
+
+.invoice-section-nav a:hover {
+  text-decoration: underline;
+}
+
+.invoice-actions :is(a, button) {
+  height: auto;
+  min-height: 2.75rem;
+  max-width: 100%;
+  white-space: normal;
 }
