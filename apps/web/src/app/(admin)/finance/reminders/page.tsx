@@ -24,6 +24,8 @@ export default function ReminderCampaignPage() {
   return <Workspace key={`${school?.id}:${user?.id}`} canReadChannels={hasPermission(permissions, "notification-preferences.read")} canReadGuardians={hasPermission(permissions, "guardian.read")} />;
 }
 function Workspace({ canReadChannels, canReadGuardians }: { canReadChannels: boolean; canReadGuardians: boolean }) {
+  const [linkedStudent, setLinkedStudent] = useState("");
+  const [linkedPeriod, setLinkedPeriod] = useState<{ year: string; term: string }>();
   const [years, setYears] = useState<AcademicYearDto[]>([]);
   const [yearId, setYearId] = useState("");
   const [terms, setTerms] = useState<TermDto[]>([]);
@@ -43,20 +45,29 @@ function Workspace({ canReadChannels, canReadGuardians }: { canReadChannels: boo
   const invalidSchedule = scheduledDate !== null && (!Number.isFinite(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now());
   useEffect(() => {
     let cancelled = false;
-    listAcademicYears().then((y) => { if (!cancelled) { setYears(y); setYearId(y.find((v) => v.isCurrent)?.id ?? ""); } }).catch((e) => { if (!cancelled) setReferenceError(financeErrorMessage(e)); });
+    const query = new URLSearchParams(window.location.search);
+    const year = query.get("yearId") ?? "";
+    const term = query.get("termId") ?? "";
+    setLinkedStudent(query.get("studentId") ?? "");
+    setLinkedPeriod({ year, term });
+    listAcademicYears().then((rows) => {
+      if (cancelled) return;
+      setYears(rows);
+      setYearId(rows.find((row) => row.id === year)?.id ?? rows.find((row) => row.isCurrent)?.id ?? "");
+    }).catch((e) => { if (!cancelled) setReferenceError(financeErrorMessage(e)); });
     return () => { cancelled = true; };
   }, []);
   useEffect(() => {
     let cancelled = false; setTerms([]); setTermId(""); setSelected(new Set()); setRows([]);
-    if (yearId) void listTerms(yearId).then((t) => { if (!cancelled) { setTerms(t); setTermId(t.find((v) => v.isCurrent)?.id ?? ""); } }).catch((e) => { if (!cancelled) setReferenceError(financeErrorMessage(e)); });
+    if (yearId) void listTerms(yearId).then((t) => { if (!cancelled) { setTerms(t); setTermId(t.find((v) => yearId === linkedPeriod?.year && v.id === linkedPeriod.term)?.id ?? t.find((v) => v.isCurrent)?.id ?? ""); } }).catch((e) => { if (!cancelled) setReferenceError(financeErrorMessage(e)); });
     return () => { cancelled = true; };
-  }, [yearId]);
+  }, [yearId, linkedPeriod]);
   useEffect(() => {
     let cancelled = false; setRows([]); setSelected(new Set()); setError(null); setLoading(!!termId);
     if (termId) void listDebtors(termId).then((d) => { if (!cancelled) setRows(d); }).catch((e) => { if (!cancelled) setError(financeErrorMessage(e)); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [termId, attempt]);
-  const shown = useMemo(() => reminderAudience(rows, filters), [rows, filters]);
+  const shown = useMemo(() => reminderAudience(linkedStudent ? rows.filter((row) => row.studentId === linkedStudent) : rows, filters), [rows, filters, linkedStudent]);
   const selectedVisible = shown.filter((s) => selected.has(s.studentId));
   function filter(patch: Partial<ReminderFilters>) { setFilters((f) => ({ ...f, ...patch })); setSelected(new Set()); }
   function toggle(id: string) { setSelected((old) => { const next = new Set(old); if (next.has(id)) next.delete(id); else next.add(id); return next; }); }
@@ -71,6 +82,13 @@ function Workspace({ canReadChannels, canReadGuardians }: { canReadChannels: boo
     <ol className="grid gap-2 text-sm sm:grid-cols-3" aria-label="Reminder run steps">{["Choose a term and audience", "Review students and channels", "Confirm and check results"].map((label, i) => <li key={label} className="rounded-lg bg-muted/50 p-3"><strong>{i + 1}.</strong> {label}</li>)}</ol>
     {referenceError && <InlineAlert title="Could not load the academic calendar" action={{ label: "Reload calendar", onClick: () => window.location.reload() }}>{referenceError}</InlineAlert>}
     <section aria-label="Reminder audience" className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+      {linkedStudent && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3 text-sm">
+        <p>Showing the student from this invoice.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => {
+          setLinkedStudent("");
+          setSelected(new Set());
+        }}>Show all students</Button>
+      </div>}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-1 text-sm"><span>Academic year</span><select aria-label="Academic year" className={selectClass} value={yearId} onChange={(e) => { setReferenceError(null); setYearId(e.target.value); }}><option value="">Choose a year…</option>{years.map((y) => <option key={y.id} value={y.id}>{y.label}</option>)}</select></label>
         <label className="space-y-1 text-sm"><span>Term</span><select aria-label="Term" className={selectClass} value={termId} disabled={!yearId || !terms.length} onChange={(e) => setTermId(e.target.value)}><option value="">Choose a term…</option>{terms.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
@@ -84,7 +102,7 @@ function Workspace({ canReadChannels, canReadGuardians }: { canReadChannels: boo
     <section aria-label="Delivery options" className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
       <div><h2 className="text-lg font-semibold">Delivery options</h2><p className="mt-1 text-sm text-muted-foreground">Optional settings for saved campaigns. The server checks availability, eligibility and cost before confirmation.</p></div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="space-y-1 text-sm"><span>Schedule for later (Lagos time)</span><input className={selectClass} type="datetime-local" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)} /><span className="block text-xs text-muted-foreground">Leave blank for the next available send window. Quiet hours can delay delivery.</span></label>
+        <label className="min-w-0 space-y-1 text-sm"><span>Schedule for later (Lagos time)</span><input className={`${selectClass} min-w-0 max-w-full`} type="datetime-local" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)} /><span className="block text-xs text-muted-foreground">Leave blank for the next available send window. Quiet hours can delay delivery.</span></label>
         <div className="space-y-3 text-sm"><label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={includeInvoiceLink} onChange={(e) => setIncludeInvoiceLink(e.target.checked)} /><span>Include an existing payment link where one valid matching invoice is available</span></label><label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={useWhatsApp} onChange={(e) => setUseWhatsApp(e.target.checked)} /><span>Request WhatsApp instead of the mobile push/SMS slot. Requires an eligible, consented guardian and an approved school connection.</span></label></div>
       </div>
       {invalidSchedule && <p role="alert" className="text-sm text-destructive">Choose a future date and time in Lagos.</p>}

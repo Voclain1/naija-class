@@ -289,7 +289,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: finance-workspace-previews-${{ matrix.shard }}
-          path: e2e/test-results/**/finance-*-preview.png
+          path: |
+            e2e/test-results/**/finance-*-preview.png
+            e2e/test-results/**/finance-*-audit.json
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload fictional instalment previews

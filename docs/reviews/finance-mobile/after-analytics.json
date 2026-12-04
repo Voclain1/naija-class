@@ -1,0 +1,112 @@
+[
+  {
+    "width": 320,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 320,
+      "client": 320,
+      "inner": 320
+    },
+    "issues": []
+  },
+  {
+    "width": 360,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 360,
+      "client": 360,
+      "inner": 360
+    },
+    "issues": []
+  },
+  {
+    "width": 375,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 375,
+      "client": 375,
+      "inner": 375
+    },
+    "issues": []
+  },
+  {
+    "width": 390,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 390,
+      "client": 390,
+      "inner": 390
+    },
+    "issues": []
+  },
+  {
+    "width": 412,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 412,
+      "client": 412,
+      "inner": 412
+    },
+    "issues": []
+  },
+  {
+    "width": 430,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 430,
+      "client": 430,
+      "inner": 430
+    },
+    "issues": []
+  },
+  {
+    "width": 768,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 768,
+      "client": 768,
+      "inner": 768
+    },
+    "issues": []
+  },
+  {
+    "width": 1024,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 1024,
+      "client": 1024,
+      "inner": 1024
+    },
+    "issues": []
+  },
+  {
+    "width": 1280,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 1280,
+      "client": 1280,
+      "inner": 1280
+    },
+    "issues": []
+  },
+  {
+    "width": 1440,
+    "theme": "light",
+    "enlarged": false,
+    "document": {
+      "scroll": 1440,
+      "client": 1440,
+      "inner": 1440
+    },
+    "issues": []
+  }
+]

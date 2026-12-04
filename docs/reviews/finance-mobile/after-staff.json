@@ -1,0 +1,667 @@
+[
+  {
+    "page": "register",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 768,
+    "issues": [
+      {
+        "label": "View",
+        "boundary": "viewport",
+        "left": 1119.75,
+        "right": 1148.375
+      },
+      {
+        "label": "View",
+        "boundary": "DIV",
+        "right": 1148.375,
+        "parentRight": 741.5
+      }
+    ]
+  },
+  {
+    "page": "register",
+    "width": 1024,
+    "issues": [
+      {
+        "label": "View",
+        "boundary": "viewport",
+        "left": 1119.75,
+        "right": 1148.375
+      },
+      {
+        "label": "View",
+        "boundary": "DIV",
+        "right": 1148.375,
+        "parentRight": 997.5
+      }
+    ]
+  },
+  {
+    "page": "register",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "register",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "invoice",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "debtors",
+    "width": 768,
+    "issues": [
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "viewport",
+        "left": 1219.453125,
+        "right": 1302.109375
+      },
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "DIV",
+        "right": 1302.109375,
+        "parentRight": 724.5
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 1024,
+    "issues": [
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "viewport",
+        "left": 1219.453125,
+        "right": 1302.109375
+      },
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "DIV",
+        "right": 1302.109375,
+        "parentRight": 980.5
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 1280,
+    "issues": [
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "viewport",
+        "left": 1219.453125,
+        "right": 1302.109375
+      },
+      {
+        "label": "Share Chidinma Adeleke's balance on WhatsApp",
+        "boundary": "DIV",
+        "right": 1302.109375,
+        "parentRight": 1236.5
+      }
+    ]
+  },
+  {
+    "page": "debtors",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "verification",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "record",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "fees",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "charges",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "discounts",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "reminders",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "expenses",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "payroll",
+    "width": 1440,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 320,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 360,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 375,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 390,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 412,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 430,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 768,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 1024,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 1280,
+    "issues": []
+  },
+  {
+    "page": "settings",
+    "width": 1440,
+    "issues": []
+  }
+]
