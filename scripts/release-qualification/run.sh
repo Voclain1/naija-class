@@ -47,7 +47,7 @@ scenario() { # id title function
   if [ "$SC_FAILED" != 0 ]; then { echo "---- release run.log (last 70 lines) ----"; tail -n 70 "$SK/deployments/run.log" 2>/dev/null; echo "---- state ----"; cat "$SK/deployments/state.json" 2>/dev/null; } >> "$CUR_LOG"; fi
   local secs=$((SECONDS - t0))
   if [ "$SC_FAILED" = 0 ]; then PASS=$((PASS + 1)); RESULTS+=("| $id | $title | PASS | ${secs}s |"); echo "   PASS (${secs}s)"
-  else FAIL=$((FAIL + 1)); RESULTS+=("| $id | $title | **FAIL** | ${secs}s |"); echo "   FAILED (${secs}s): see $CUR_LOG"; fi
+  else FAIL=$((FAIL + 1)); RESULTS+=("| $id | $title | **FAIL** | ${secs}s |"); echo "   FAILED (${secs}s): see $CUR_LOG"; echo "   ---- last 90 lines of the scenario log ----"; tail -n 90 "$CUR_LOG" | cut -c1-300 | sed 's/^/   | /'; fi
 }
 
 # --------------------------------------------------------------------------- images and registry
