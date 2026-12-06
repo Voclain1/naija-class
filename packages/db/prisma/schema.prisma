@@ -288,6 +288,9 @@ model School {
   //                          Always read through parseFeatureSwitches, never
   //                          trusted as typed.
   featureSwitches              Json            @default("{}") @map("feature_switches")
+  // True while some voice session at this school has a provider hang-up still to do (assistant_voice_sessions.hangup_state).
+  // The recovery sweep reads only schools where it is true, since the session table is under RLS. No student or staff data.
+  voiceHangupPending           Boolean         @default(false) @map("voice_hangup_pending")
   // Direct Bank Transfer (docs/direct-bank-transfer-api.md): the school's own
   // opt-in. Default off. Also needs the platform switch `direct-bank-transfer`
   // and a complete bank_name / bank_account_name / bank_account_number.
@@ -5958,8 +5961,17 @@ model AssistantVoiceSession {
   billedSeconds         Int       @default(0) @map("billed_seconds")
   estimatedCostMicroUsd Int       @default(0) @map("estimated_cost_micro_usd")
   recentTurnIds         String[]  @default([]) @map("recent_turn_ids")
-  // The provider's own id for this session's call, reported by the browser; used only to ask the provider to end it.
+  // The provider's own id for this session's call, taken by the SERVER from the provider's response (never from the
+  // browser); used only to ask the provider to end it.
   providerCallId        String?   @map("provider_call_id")
+  // The durable end-of-call queue: NONE, PENDING, DONE or FAILED. Row-level so it survives a restart.
+  hangupState           String    @default("NONE") @map("hangup_state")
+  hangupAttempts        Int       @default(0) @map("hangup_attempts")
+  hangupNextAt          DateTime? @map("hangup_next_at")
+  hangupLastStatus      Int?      @map("hangup_last_status")
+  hangupFinishedAt      DateTime? @map("hangup_finished_at")
+  // Set when the server begins creating this session's one provider call, so two connects cannot both create one.
+  connectingAt          DateTime? @map("connecting_at")
 
   @@index([schoolId, status])
   @@index([schoolId, startedAt(sort: Desc)])

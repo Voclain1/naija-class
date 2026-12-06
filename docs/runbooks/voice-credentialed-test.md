@@ -8,7 +8,7 @@ set to `on`. It changes nothing in governance: `ASSISTANT_VOICE_APPROVAL` stays 
 no LIVE release is authorised, and the test uses a FICTIONAL school and **synthetic audio only**
 (a generated or recorded phrase with no real person's voice or data).
 
-Prerequisites: a non-production API, a FICTIONAL test school holding no student or guardian
+Prerequisites (the ephemeral-key path needs none of the mediated flags and claims no hang-up): a non-production API, a FICTIONAL test school holding no student or guardian
 records, a provider key set as `VOICE_OPENAI_API_KEY` (never pasted in chat), `VOICE_PROVIDER=openai`,
 the platform admin has switched `assistant-voice` on for that school and the school owner has
 accepted the current AI terms. Production refuses voice regardless.
@@ -22,13 +22,16 @@ accepted the current AI terms. Production refuses voice regardless.
 3. **Connect with synthetic audio.** Use a browser with a fake audio device
    (`chromium --use-fake-device-for-media-stream --use-file-for-fake-audio-capture=phrase.wav`)
    and the web app's voice panel. Confirm a final transcript arrives and runs one orchestrator turn.
-4. **Find the call id.** Check where the provider returns it (usually the `Location` header of the
-   SDP answer). The browser must report it with `POST …/sessions/:id/call { callId }`. Confirm the
-   row's `provider_call_id` is set (`assistant_voice_sessions`, no audio stored).
-5. **Test hangup.** With `VOICE_PROVIDER_HANGUP=on`, end the session (stop, idle timeout and
-   maximum length, each once). Confirm the provider drops the call within seconds (the data
-   channel closes, no more billed audio in the provider's usage view). If the endpoint is
-   different, correct `endCall` and its spec; 404/410 count as already ended.
+4. **Server-mediated call.** Set `VOICE_PROVIDER_HANGUP=on` and `VOICE_SERVER_MEDIATED=on` on the NON-PRODUCTION
+   API. Start a session (expect `credential: null`), then have the browser POST its SDP offer to `…/connect`. Confirm:
+   (a) the provider accepted a multipart `sdp` + `session` and returned an SDP answer; (b) a `Location` header carried
+   the call id, which is now in `assistant_voice_sessions.provider_call_id`; (c) the call really is transcription-only
+   (try a `session.update` from the browser and show it cannot widen anything, and that no key reached the browser).
+   If the provider's shape differs, correct `createCall` and its spec first.
+5. **Test hangup.** End the session by each route (stop, idle, expiry, platform end-all). Confirm the row goes
+   `PENDING` then `DONE`, the provider drops the call within seconds, and the provider's usage shows no further billed
+   audio. Then block the provider's hang-up path (wrong base URL) and confirm retries, then `FAILED` after 5 attempts
+   with a Sentry message; kill the API process between claim and record and confirm the next process finishes it.
 6. **Test a kill.** Withdraw the school's AI terms (or revoke the release) mid-session; the next
    turn must stop and the call must hang up.
 7. **Check nothing leaked.** No transcript, reply or credential in logs, Sentry, or the database.

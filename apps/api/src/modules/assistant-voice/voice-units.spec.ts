@@ -209,3 +209,40 @@ describe("OpenAiVoiceProvider.endCall (request shape UNVERIFIED against the live
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("OpenAiVoiceProvider.createCall (request shape UNVERIFIED against the live reference; see assistant-voice.md)", () => {
+  const mk = (respond: () => Response) => {
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    return {
+      seen,
+      fetch: (async (url: string, init: RequestInit) => {
+        seen.push({ url, init });
+        return respond();
+      }) as unknown as typeof fetch,
+    };
+  };
+  const req = { sdpOffer: "v=0\r\no=browser", transcriptionModel: "gpt-4o-transcribe", language: "en", vocabularyPrompt: "school words", turnDetection: { type: "server_vad" as const, silenceMs: 700 } };
+
+  it("sends the offer and OUR transcription-only session with the server key, and takes the call id from the provider's Location", async () => {
+    const { OpenAiVoiceProvider } = await import("./openai-voice.provider.js");
+    const t = mk(() => new Response("v=0\r\no=answer", { status: 201, headers: { Location: "/v1/realtime/calls/rtc_provider_77" } }));
+    const call = await new OpenAiVoiceProvider("sk-test", "https://voice.test/v1", t.fetch).createCall(req);
+    expect(call).toEqual({ sdpAnswer: "v=0\r\no=answer", callId: "rtc_provider_77", dataChannel: "oai-events" });
+    expect(t.seen[0]!.url).toBe("https://voice.test/v1/realtime/calls");
+    expect((t.seen[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer sk-test");
+    const form = t.seen[0]!.init.body as FormData;
+    expect(form.get("sdp")).toBe(req.sdpOffer);
+    expect(JSON.parse(String(form.get("session")))).toMatchObject({ type: "transcription", audio: { input: { transcription: { model: "gpt-4o-transcribe" } } } });
+  });
+
+  it("refuses, and tries to end, a call whose id cannot be read safely; and a refusal binds nothing", async () => {
+    const { OpenAiVoiceProvider } = await import("./openai-voice.provider.js");
+    const noLocation = mk(() => new Response("v=0\r\no=answer", { status: 201 }));
+    await expect(new OpenAiVoiceProvider("sk-test", "https://voice.test/v1", noLocation.fetch).createCall(req)).rejects.toThrow();
+    const unsafe = mk(() => new Response("v=0\r\no=answer", { status: 201, headers: { Location: "/v1/realtime/calls/..%2F..%2Ffiles" } }));
+    await expect(new OpenAiVoiceProvider("sk-test", "https://voice.test/v1", unsafe.fetch).createCall(req)).rejects.toThrow();
+    expect(unsafe.seen).toHaveLength(1); // no request was built from the unsafe id
+    const refused = mk(() => new Response("no", { status: 400 }));
+    await expect(new OpenAiVoiceProvider("sk-test", "https://voice.test/v1", refused.fetch).createCall(req)).rejects.toThrow();
+  });
+});

@@ -2,14 +2,15 @@ import { Body, Controller, Get, HttpCode, Param, Post, Req, Res, UseGuards } fro
 import { Throttle } from "@nestjs/throttler";
 import {
   voiceEndSchema,
-  voiceCallSchema,
+  voiceConnectSchema,
   voiceInterruptSchema,
   voiceSessionCreateSchema,
   voiceSpeechSchema,
   voiceTurnSchema,
   type VoiceCapabilitiesDto,
   type VoiceCredentialDto,
-  type VoiceCallInput,
+  type VoiceConnectDto,
+  type VoiceConnectInput,
   type VoiceInterruptInput,
   type VoiceSessionCreateInput,
   type VoiceSessionDto,
@@ -59,12 +60,15 @@ export class AssistantVoiceController {
     return this.voice.credentials(auth, sessionId);
   }
 
-  /** The provider's id for the call the browser opened (opaque), so the server can end that call when the session ends. */
-  @Post("sessions/:sessionId/call")
+  /**
+   * Server-mediated connection (VOICE_SERVER_MEDIATED=on): the browser sends its SDP offer, the server creates the provider
+   * call and answers with the SDP answer. The provider's call id never passes through the browser.
+   */
+  @Post("sessions/:sessionId/connect")
   @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  call(@CurrentUser() auth: AuthContext, @Param("sessionId") sessionId: string, @Body(new ZodValidationPipe(voiceCallSchema)) body: VoiceCallInput): Promise<VoiceSessionDto> {
-    return this.voice.recordCall(auth, sessionId, body);
+  connect(@CurrentUser() auth: AuthContext, @Param("sessionId") sessionId: string, @Body(new ZodValidationPipe(voiceConnectSchema)) body: VoiceConnectInput): Promise<VoiceConnectDto> {
+    return this.voice.connect(auth, sessionId, body);
   }
 
   @Post("sessions/:sessionId/heartbeat")

@@ -100,7 +100,7 @@ travel in POST bodies only, never in URLs.
 | `POST /assistant/voice/sessions` | `{ activation: "user-gesture" }` | 201 `VoiceSessionStartDto` | 6/min |
 | `GET /assistant/voice/sessions/:id` | — | `VoiceSessionDto` | default |
 | `POST /assistant/voice/sessions/:id/credentials` | `{}` | `{ session, credential }` (reconnect) | 10/min |
-| `POST /assistant/voice/sessions/:id/call` | `{ callId }` (opaque provider id; once) | `VoiceSessionDto` | 10/min |
+| `POST /assistant/voice/sessions/:id/connect` | `{ sdp }` (the browser's SDP offer; server-mediated mode only) | `{ sdp, session, dataChannel }` | 10/min |
 | `POST /assistant/voice/sessions/:id/heartbeat` | `{}` | `VoiceSessionDto` | 30/min |
 | `POST /assistant/voice/sessions/:id/turns` | `VoiceTurnInput` | `VoiceTurnDto` | 20/min (same as chat) |
 | `POST /assistant/voice/sessions/:id/speech` | `{ turnId, token, text }` | streamed `audio/mpeg` | 30/min |
@@ -326,7 +326,7 @@ be checked against the live reference and a real key:
 6. Prices for the configured models, to replace the cost placeholders.
 7. Nigerian English accuracy bake-off (§2).
 
-### 8.1 Provider-side hangup (built 2026-12-06, `VOICE_PROVIDER_HANGUP=off` by default)
+### 8.1 Call ownership and provider-side hangup (rebuilt 2026-12-06; everything OFF by default, UNVERIFIED)
 
 What is enforced **today without any provider feature** (all tested, mocked): the browser holds only a
 transcription-only credential that expires in ≤120 s; every transcript is treated as untrusted typed text and goes
@@ -335,20 +335,43 @@ ledger bounds seconds, concurrency and reconnects. A browser that widens its own
 `session.update` therefore gains **no SchoolKit capability** (no tool, no data, no approval): at worst it spends the
 school's own provider minutes inside the ledger's window.
 
-What hangup adds: when a session ends **for any reason** (user, idle, expiry, deactivation, switch off, terms
-withdrawn, platform kill: every one passes `VoiceLedger.finalise`) the server asks the provider to end that
-session's call, so a client that ignores `End` cannot keep a provider call open.
+**What this section does NOT claim.** It does not claim that an expired credential ends an established call (not
+known; not relied on), nor that the provider's endpoints below exist as written. Both are tested only against a
+mock until `docs/runbooks/voice-credentialed-test.md` passes.
 
-- Browser reports the provider's call id once: `POST /assistant/voice/sessions/:id/call { callId }` (opaque,
-  `^[A-Za-z0-9_-]{8,128}$`, stored in `assistant_voice_sessions.provider_call_id`; no audio, no transcript).
-- Server: `OpenAiVoiceProvider.endCall(callId)` → `POST {base}/realtime/calls/{callId}/hangup`, fire-and-forget,
-  failure logged by status only, never delays or changes the session's own end. 404/410 count as success.
-- **UNVERIFIED:** (a) that this is the provider's hangup path, (b) which header/event carries the call id to the
-  browser, (c) whether a sideband server connection to the same call can re-assert session config. The OpenAI
-  reference pages named for this sprint could not be fetched from the build environment (network policy), so none
-  of this was taken from memory as fact. `docs/runbooks/voice-credentialed-test.md` is the exact test that verifies
-  or refutes each, with synthetic audio.
-- To enable only after that test passes: set `VOICE_PROVIDER_HANGUP=on` on the API.
+**Why the browser's call id is not trusted (changed from the first draft).** An id a browser reports can name
+someone else's call, and matching a pattern proves nothing. The `POST …/call { callId }` endpoint is therefore
+**removed**. A session binds only a call id that the SERVER obtained from the provider's own response.
+
+**Server-mediated connection** (`VOICE_PROVIDER_HANGUP=on` and `VOICE_SERVER_MEDIATED=on`; needs both, otherwise
+the ephemeral-key path below stays in force and no hang-up is claimed):
+
+1. `POST /assistant/voice/sessions` returns `credential: null` (and capabilities say `connection: "server-mediated"`).
+2. The browser creates its WebRTC offer and sends only `POST …/sessions/:id/connect { sdp }` (strict schema:
+   `v=0…`, ≤ 60 kB; any other field, such as a call id, is refused).
+3. The server claims the session's single call slot (`connecting_at`), then calls `OpenAiVoiceProvider.createCall`:
+   `POST {base}/realtime/calls`, multipart `sdp` + `session` (our transcription-only settings), with the server key.
+   The provider's `Location` header gives the call id; a response without a well-formed id is refused and any id
+   that can be read is hung up. The browser never holds a key it could use to widen the session.
+4. The server stores the id on THIS session (`provider_call_id`) and returns the provider's SDP answer. One call per
+   session; reconnecting means ending the session and starting another. A session that ended while the provider was
+   creating the call still records the id and queues its hang-up, so nothing is orphaned.
+
+**Durable hang-up queue.** Every way a session ends passes `VoiceLedger.finalise`, which, in the same transaction,
+moves a session that has a server-recorded call id from `hangup_state NONE` to `PENDING` and sets
+`schools.voice_hangup_pending`. `VoiceHangupService` (nudged two seconds after, and swept every minute through that
+school flag, so the RLS-protected session table is never read across tenants and no SECURITY DEFINER function is
+needed) then: claims a row with a 60-second lease (a process that dies mid-attempt simply lets the lease lapse),
+asks `POST {base}/realtime/calls/{id}/hangup` outside any transaction, and records DONE, or a retry after 15 s, 1 min,
+5 min and 30 min. After **5** attempts the row is `FAILED`, logged at error level with the provider status, sent to
+Sentry (`component: voice-hangup`) and left for an operator; nothing retries for ever and nothing is silent.
+Operator query: `select id, school_id, hangup_state, hangup_attempts, hangup_last_status from assistant_voice_sessions
+where hangup_state in ('PENDING','FAILED')`. 404/410 from the provider count as "already gone". The session's own
+end, settlement and billing never depend on any of this.
+
+**Unverified (by the credentialed test, not by reasoning):** the `/realtime/calls` multipart shape and `Location`
+header, the hang-up path, whether the provider ends the call when asked, and whether a sideband connection can
+re-assert session settings.
 
 ## 9. Activation gates (all required)
 

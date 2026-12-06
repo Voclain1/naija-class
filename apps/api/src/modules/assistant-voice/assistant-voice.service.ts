@@ -15,7 +15,8 @@ import {
   type VoiceBlocker,
   type VoiceCapabilitiesDto,
   type VoiceCredentialDto,
-  type VoiceCallInput,
+  type VoiceConnectDto,
+  type VoiceConnectInput,
   type VoiceEndReason,
   type VoiceInterruptInput,
   type VoiceSessionCreateInput,
@@ -78,13 +79,11 @@ export class AssistantVoiceService {
     private readonly workspace: AssistantWorkspaceService,
     private readonly orchestrator: AssistantOrchestratorService,
     @Optional() @Inject(VOICE_PROVIDER) private readonly provider: VoiceProviderPort | null = null,
-  ) {
-    const end = provider?.endCall?.bind(provider);
-    if (config.providerHangup && end) {
-      ledger.hangup = (callId) => {
-        void end(callId).catch(() => this.logger.warn("Voice provider call could not be ended; the credential expiry and the session ledger still bound it."));
-      };
-    }
+  ) {}
+
+  /** The server creates the call itself only when it can also end it: both switches on and a provider that supports both. */
+  private get mediated(): boolean {
+    return this.config.serverMediated && !!this.provider?.createCall && !!this.provider?.endCall;
   }
 
   private nowDate(): Date {
@@ -101,6 +100,7 @@ export class AssistantVoiceService {
       blockers,
       transports: ["webrtc"],
       provider: this.provider ? this.provider.name : null,
+      connection: this.mediated ? "server-mediated" : "ephemeral-key",
       limits: this.ledger.limits(),
       usage: {
         monthlySecondsBudget: usage.budgetSeconds,
@@ -179,9 +179,10 @@ export class AssistantVoiceService {
       });
     }, { label: "assistant-voice-start" });
 
-    let credential: VoiceCredentialDto;
+    // Server-mediated: no key is ever given to the browser; it connects through POST …/connect.
+    let credential: VoiceCredentialDto | null;
     try {
-      credential = await this.mint(row);
+      credential = this.mediated ? null : await this.mint(row);
     } catch (e) {
       await withTenant(auth.schoolId, (db) => this.ledger.finalise(db, row, "PROVIDER_FAILED"));
       throw e;
@@ -290,6 +291,7 @@ export class AssistantVoiceService {
   /** A fresh provider credential for reconnecting (network change, ICE failure). Capped per session. */
   async credentials(auth: AuthContext, sessionId: string): Promise<{ session: VoiceSessionDto; credential: VoiceCredentialDto }> {
     const row = await this.guard(auth, sessionId);
+    if (this.mediated) throw new ConflictError(VOICE_ERROR_CODES.CALL_EXISTS, "This deployment connects voice through the server. Use POST …/connect, or start a new session to reconnect.");
     const claimed = await withTenant(auth.schoolId, (db) =>
       db.assistantVoiceSession.updateMany({
         where: { id: row.id, schoolId: auth.schoolId, status: "ACTIVE", credentialCount: { lt: this.config.maxCredentialsPerSession } },
@@ -303,13 +305,54 @@ export class AssistantVoiceService {
     return { session: await this.reload(auth, sessionId), credential };
   }
 
-  /** The browser reports the provider's id for its call, once, so the call can be ended from here when the session ends. */
-  async recordCall(auth: AuthContext, sessionId: string, input: VoiceCallInput): Promise<VoiceSessionDto> {
+  /**
+   * Server-mediated connection. The browser's SDP offer goes to the provider FROM HERE, with the server's key and our
+   * transcription-only settings; the provider's own call id comes back in the provider's response and is recorded against
+   * THIS session. Nothing the browser sends is ever used as a call id, so one session cannot claim, or cause the
+   * hang-up of, another session's call. One call per session: to reconnect, end it and start a new session.
+   */
+  async connect(auth: AuthContext, sessionId: string, input: VoiceConnectInput): Promise<VoiceConnectDto> {
     const row = await this.guard(auth, sessionId);
-    await withTenant(auth.schoolId, (db) =>
-      db.assistantVoiceSession.updateMany({ where: { id: row.id, schoolId: auth.schoolId, status: "ACTIVE", providerCallId: null }, data: { providerCallId: input.callId, lastActivityAt: this.nowDate() } }),
+    const provider = this.provider;
+    if (!this.mediated || !provider?.createCall) {
+      throw new ForbiddenError(VOICE_ERROR_CODES.UNAVAILABLE, "This deployment does not connect voice through the server.", { blockers: [] });
+    }
+    // Claim the single call slot BEFORE contacting the provider, so two connects cannot both create a call.
+    const claimed = await withTenant(auth.schoolId, (db) =>
+      db.assistantVoiceSession.updateMany({
+        where: { id: row.id, schoolId: auth.schoolId, userId: auth.userId, status: "ACTIVE", providerCallId: null, hangupState: "NONE", connectingAt: null },
+        data: { connectingAt: this.nowDate(), lastActivityAt: this.nowDate() },
+      }),
     );
-    return this.reload(auth, sessionId);
+    if (claimed.count !== 1) throw new ConflictError(VOICE_ERROR_CODES.CALL_EXISTS, "This voice session already has its call. End it and start a new session to reconnect.");
+    let call;
+    try {
+      call = await provider.createCall({
+        sdpOffer: input.sdp,
+        transcriptionModel: this.config.transcriptionModel,
+        language: this.config.language,
+        vocabularyPrompt: VOICE_VOCABULARY_PROMPT,
+        turnDetection: { type: this.config.turnDetection, silenceMs: this.config.silenceMs },
+      });
+    } catch (e) {
+      // Nothing was bound; free the slot so the person can retry within the session's own limits.
+      await withTenant(auth.schoolId, (db) => db.assistantVoiceSession.updateMany({ where: { id: row.id, schoolId: auth.schoolId, providerCallId: null }, data: { connectingAt: null } }));
+      if (e instanceof VoiceProviderError) {
+        this.logger.warn(`Voice call failed: session=${row.id} status=${e.status ?? "none"}`);
+        throw new UpstreamError(VOICE_ERROR_CODES.PROVIDER_FAILED, "The voice service is unavailable right now. You can keep typing.");
+      }
+      throw e;
+    }
+    // Bind it. If the session ended while we were talking to the provider, the call still exists provider-side:
+    // record the id on the ended row and queue its hang-up, so it is not orphaned.
+    const bound = await withTenant(auth.schoolId, async (db) => {
+      await db.assistantVoiceSession.updateMany({ where: { id: row.id, schoolId: auth.schoolId, providerCallId: null }, data: { providerCallId: call.callId } });
+      const fresh = await db.assistantVoiceSession.findFirst({ where: { id: row.id, schoolId: auth.schoolId } });
+      if (fresh && fresh.status !== "ACTIVE") await this.ledger.queueHangup(db, auth.schoolId, row.id);
+      return fresh;
+    });
+    if (!bound || bound.status !== "ACTIVE") throw this.ended((bound?.endReason as VoiceEndReason | null) ?? null);
+    return { sdp: call.sdpAnswer, session: this.ledger.toDto(bound), dataChannel: call.dataChannel };
   }
 
   async heartbeat(auth: AuthContext, sessionId: string): Promise<VoiceSessionDto> {

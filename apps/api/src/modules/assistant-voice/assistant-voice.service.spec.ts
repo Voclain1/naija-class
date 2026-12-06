@@ -4,7 +4,7 @@ import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { AiAssistantTurn, AiCallRequest, AiCallResult, AiConversationRequest, AiConversationResult, AiToolCall, AnthropicPort } from "@school-kit/ai";
 import { basePrisma, withTenant } from "@school-kit/db";
-import type { AssistantTurnInput, VoiceTurnInput } from "@school-kit/types";
+import { voiceConnectSchema, type AssistantTurnInput, type VoiceTurnInput } from "@school-kit/types";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
@@ -26,8 +26,9 @@ import { StudentsService } from "../students/students.service.js";
 import { TeacherScopeService } from "../teacher-scope/teacher-scope.service.js";
 import { AssistantVoiceService } from "./assistant-voice.service.js";
 import { readVoiceConfig, type VoiceConfig } from "./voice.config.js";
+import { HANGUP_MAX_ATTEMPTS, VoiceHangupService } from "./voice-hangup.service.js";
 import { VoiceLedger } from "./voice-ledger.js";
-import { VoiceProviderError, type VoiceCredentialRequest, type VoiceProviderPort, type VoiceSpeechRequest, type VoiceSpeechStream } from "./voice-provider.port.js";
+import { VoiceProviderError, type VoiceCallRequest, type VoiceCredentialRequest, type VoiceProviderPort, type VoiceSpeechRequest, type VoiceSpeechStream } from "./voice-provider.port.js";
 import { SPOKEN_APPROVAL_REPLY } from "./voice-speech.js";
 
 // SchoolKit Assistant voice against real PostgreSQL (RLS as app_user), the
@@ -70,10 +71,26 @@ class FakeVoiceProvider implements VoiceProviderPort {
   failCredential = false;
   failSpeech = false;
   readonly hungUp: string[] = [];
-  failHangup = false;
+  /** How many of the next hang-up requests fail (Infinity = all). */
+  failHangups = 0;
+  hangupRequests = 0;
+  readonly offers: VoiceCallRequest[] = [];
+  failCreate = false;
+  /** Runs while the provider is "creating" the call, to model the session ending in the meantime. */
+  duringCreate: (() => Promise<void>) | null = null;
   async endCall(callId: string) {
-    if (this.failHangup) throw new VoiceProviderError("credential", 500);
+    this.hangupRequests += 1;
+    if (this.failHangups > 0) {
+      this.failHangups -= 1;
+      throw new VoiceProviderError("credential", 500);
+    }
     this.hungUp.push(callId);
+  }
+  async createCall(req: VoiceCallRequest) {
+    if (this.failCreate) throw new VoiceProviderError("credential", 503);
+    this.offers.push(req);
+    await this.duringCreate?.();
+    return { sdpAnswer: "v=0\r\no=- provider answer", callId: `rtc_call_${this.offers.length}_provider`, dataChannel: "oai-events" };
   }
   /** Stream one chunk and then wait until aborted (to observe barge-in). */
   holdSpeech = false;
@@ -164,7 +181,8 @@ function build(port: AnthropicPort, provider: VoiceProviderPort | null, override
   const base = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 15, 12);
   ledger.now = () => base + clock.offset;
   const voice = new AssistantVoiceService(config, ledger, features, workspace, orchestrator, provider);
-  return { voice, billing, features, clock, ledger };
+  const hangup = new VoiceHangupService(config, ledger, provider);
+  return { voice, billing, features, clock, ledger, hangup, config };
 }
 
 const say = (text: string, earlier: AssistantTurnInput["messages"] = []): AssistantTurnInput => ({ messages: [...earlier, { role: "user", text }], tasks: [], students: [] });
@@ -556,59 +574,188 @@ describe("SchoolKit Assistant voice (PostgreSQL, real orchestrator, scripted mod
     await expect(code(voice.turn(fx.staff[1]!, b.session.sessionId, voiceTurn("hi")))).resolves.toBe("VOICE_SESSION_ENDED");
   });
 
-  // ---- Provider-side hangup (VOICE_PROVIDER_HANGUP=on) ----------------------------------
+  // ---- Server-mediated connection and the durable hang-up (VOICE_SERVER_MEDIATED=on + VOICE_PROVIDER_HANGUP=on) ----
 
-  const flush = () => new Promise((r) => setTimeout(r, 20));
+  const MEDIATED = { providerHangup: true, serverMediated: true } as const;
+  const OFFER = { sdp: "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=browser offer" };
+  const hangupRows = () => withTenant(fx.schoolId, (db) => db.assistantVoiceSession.findMany({ where: { schoolId: fx.schoolId }, orderBy: { startedAt: "asc" } }));
+  const schoolFlag = async () => (await basePrisma.school.findUniqueOrThrow({ where: { id: fx.schoolId }, select: { voiceHangupPending: true } })).voiceHangupPending;
 
-  it("hangup is OFF by default: nothing is sent to the provider even when a call id was reported", async () => {
+  it("everything is OFF by default: ephemeral key, no connect, nothing queued, no hang-up claimed", async () => {
     const provider = new FakeVoiceProvider();
-    const { voice } = build(new ScriptedPort([]), provider);
+    const { voice, hangup } = build(new ScriptedPort([]), provider);
+    expect((await voice.capabilities(fx.auth)).connection).toBe("ephemeral-key");
     const a = await voice.start(fx.auth, { activation: "user-gesture" });
-    await voice.recordCall(fx.auth, a.session.sessionId, { callId: "rtc_abc12345" });
+    expect(a.credential).not.toBeNull();
+    await expect(code(voice.connect(fx.auth, a.session.sessionId, OFFER))).resolves.toBe("VOICE_UNAVAILABLE");
     await voice.end(fx.auth, a.session.sessionId);
-    await flush();
+    expect(await hangup.processSchool(fx.schoolId)).toBe(0);
     expect(provider.hungUp).toEqual([]);
+    expect((await hangupRows())[0]).toMatchObject({ providerCallId: null, hangupState: "NONE" });
   });
 
-  it("with hangup on, every way a session ends asks the provider to end ITS call, once: user end, idle, platform kill, deactivation", async () => {
+  it("the switches alone are not enough: server mediation needs hangup on as well", async () => {
+    const { voice } = build(new ScriptedPort([]), new FakeVoiceProvider(), { providerHangup: false, serverMediated: false });
+    expect((await voice.capabilities(fx.auth)).connection).toBe("ephemeral-key");
+    expect(readVoiceConfig({ VOICE_SERVER_MEDIATED: "on" }).serverMediated).toBe(false);
+    expect(readVoiceConfig({ VOICE_SERVER_MEDIATED: "on", VOICE_PROVIDER_HANGUP: "on" }).serverMediated).toBe(true);
+  });
+
+  it("the server creates the call: no key goes to the browser, the id is the PROVIDER's, and the browser cannot name one", async () => {
     const provider = new FakeVoiceProvider();
-    const { voice, ledger, clock } = build(new ScriptedPort([]), provider, { providerHangup: true });
-    const start = async (who: (typeof fx.staff)[number], id: string) => {
+    const { voice } = build(new ScriptedPort([]), provider, MEDIATED);
+    expect((await voice.capabilities(fx.auth)).connection).toBe("server-mediated");
+    const a = await voice.start(fx.auth, { activation: "user-gesture" });
+    expect(a.credential).toBeNull();
+    expect(provider.mints).toHaveLength(0);
+    const c = await voice.connect(fx.auth, a.session.sessionId, OFFER);
+    expect(c.sdp.startsWith("v=0")).toBe(true);
+    expect(provider.offers).toHaveLength(1);
+    expect(provider.offers[0]).toMatchObject({ sdpOffer: OFFER.sdp, transcriptionModel: "gpt-4o-transcribe" });
+    expect((await row(fx.schoolId, a.session.sessionId)).providerCallId).toBe("rtc_call_1_provider");
+    // A body that tries to supply an id, or anything but an SDP offer, is refused by the schema.
+    expect(voiceConnectSchema.safeParse({ ...OFFER, callId: "rtc_victim_call_1" }).success).toBe(false);
+    expect(voiceConnectSchema.safeParse({ sdp: "not sdp at all, long enough to pass length" }).success).toBe(false);
+    expect(voiceConnectSchema.safeParse({ sdp: "v=0" + "x".repeat(60_001) }).success).toBe(false);
+    // The credentials endpoint cannot be used to get a key around the server.
+    await expect(code(voice.credentials(fx.auth, a.session.sessionId))).resolves.toBe("VOICE_CALL_EXISTS");
+  });
+
+  it("one call per session, concurrent connects create one, and only the session's own person can connect it", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice } = build(new ScriptedPort([]), provider, MEDIATED);
+    const a = await voice.start(fx.staff[0]!, { activation: "user-gesture" });
+    const results = await Promise.allSettled([voice.connect(fx.staff[0]!, a.session.sessionId, OFFER), voice.connect(fx.staff[0]!, a.session.sessionId, OFFER)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(provider.offers).toHaveLength(1);
+    await expect(code(voice.connect(fx.staff[0]!, a.session.sessionId, OFFER))).resolves.toBe("VOICE_CALL_EXISTS");
+    await expect(code(voice.connect(fx.staff[1]!, a.session.sessionId, OFFER))).resolves.toBe("NOT_FOUND");
+    const other = await fixture({ staff: 1 });
+    await expect(code(voice.connect(other.staff[0]!, a.session.sessionId, OFFER))).resolves.toBe("NOT_FOUND");
+    expect(provider.offers).toHaveLength(1);
+    await voice.end(fx.staff[0]!, a.session.sessionId);
+    await expect(code(voice.connect(fx.staff[0]!, a.session.sessionId, OFFER))).resolves.toBe("VOICE_SESSION_ENDED");
+  });
+
+  it("a provider refusal binds nothing and frees the slot to try again", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice } = build(new ScriptedPort([]), provider, MEDIATED);
+    const a = await voice.start(fx.auth, { activation: "user-gesture" });
+    provider.failCreate = true;
+    await expect(code(voice.connect(fx.auth, a.session.sessionId, OFFER))).resolves.toBe("VOICE_PROVIDER_FAILED");
+    expect((await row(fx.schoolId, a.session.sessionId)).providerCallId).toBeNull();
+    provider.failCreate = false;
+    await expect(voice.connect(fx.auth, a.session.sessionId, OFFER)).resolves.toMatchObject({ dataChannel: "oai-events" });
+  });
+
+  it("every way a session ends queues the provider hang-up in the database, and the worker ends each call once", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice, ledger, clock, hangup } = build(new ScriptedPort([]), provider, MEDIATED);
+    const start = async (who: (typeof fx.staff)[number]) => {
       const s = await voice.start(who, { activation: "user-gesture" });
-      await voice.recordCall(who, s.session.sessionId, { callId: id });
+      await voice.connect(who, s.session.sessionId, OFFER);
       return s.session.sessionId;
     };
-    const user = await start(fx.staff[0]!, "rtc_user_end1");
+    const user = await start(fx.staff[0]!);
     await voice.end(fx.staff[0]!, user);
-    await voice.end(fx.staff[0]!, user); // idempotent: no second hangup
-    const idle = await start(fx.staff[0]!, "rtc_idle_end1");
+    await voice.end(fx.staff[0]!, user); // idempotent: queued once
+    const idle = await start(fx.staff[0]!);
     clock.offset += 10 * 60_000;
     await voice.get(fx.staff[0]!, idle);
-    const killed = await start(fx.staff[1]!, "rtc_kill_end1");
+    const killed = await start(fx.staff[1]!);
     expect(await ledger.endAll(fx.schoolId, "ADMIN_ENDED")).toBe(1);
-    await flush();
-    expect(provider.hungUp.sort()).toEqual(["rtc_idle_end1", "rtc_kill_end1", "rtc_user_end1"]);
-    expect(await row(fx.schoolId, killed)).toMatchObject({ status: "ENDED", providerCallId: "rtc_kill_end1" });
+    // Queued durably, before anything is sent.
+    expect((await hangupRows()).map((r) => r.hangupState)).toEqual(["PENDING", "PENDING", "PENDING"]);
+    expect(await schoolFlag()).toBe(true);
+    expect(provider.hungUp).toEqual([]);
+    expect(await hangup.processSchool(fx.schoolId)).toBe(3);
+    expect(provider.hungUp.sort()).toEqual(["rtc_call_1_provider", "rtc_call_2_provider", "rtc_call_3_provider"]);
+    expect((await hangupRows()).map((r) => r.hangupState)).toEqual(["DONE", "DONE", "DONE"]);
+    expect(await schoolFlag()).toBe(false);
+    expect(await row(fx.schoolId, killed)).toMatchObject({ status: "ENDED", hangupAttempts: 1 });
+    expect(await hangup.processSchool(fx.schoolId)).toBe(0); // nothing left; no repeat
   });
 
-  it("a failed hangup never changes the session's own end, and the call id can be reported once only", async () => {
+  it("failed attempts back off, are bounded, and end FAILED for an operator instead of retrying for ever", async () => {
     const provider = new FakeVoiceProvider();
-    provider.failHangup = true;
-    const { voice } = build(new ScriptedPort([]), provider, { providerHangup: true });
-    const a = await voice.start(fx.auth, { activation: "user-gesture" });
-    await voice.recordCall(fx.auth, a.session.sessionId, { callId: "rtc_first_id1" });
-    await voice.recordCall(fx.auth, a.session.sessionId, { callId: "rtc_other_id2" }); // ignored: already set
-    expect((await row(fx.schoolId, a.session.sessionId)).providerCallId).toBe("rtc_first_id1");
-    const ended = await voice.end(fx.auth, a.session.sessionId);
-    await flush();
-    expect(ended).toMatchObject({ status: "ENDED", endReason: "USER_ENDED" });
+    const { voice, clock, hangup } = build(new ScriptedPort([]), provider, MEDIATED);
+    const s = await voice.start(fx.auth, { activation: "user-gesture" });
+    await voice.connect(fx.auth, s.session.sessionId, OFFER);
+    await voice.end(fx.auth, s.session.sessionId);
+    provider.failHangups = 2;
+    await hangup.processSchool(fx.schoolId);
+    expect(await row(fx.schoolId, s.session.sessionId)).toMatchObject({ hangupState: "PENDING", hangupAttempts: 1, hangupLastStatus: 500 });
+    await hangup.processSchool(fx.schoolId); // not due yet: no request
+    expect(provider.hangupRequests).toBe(1);
+    clock.offset += 20_000;
+    await hangup.processSchool(fx.schoolId);
+    clock.offset += 120_000;
+    await hangup.processSchool(fx.schoolId); // third attempt succeeds
+    expect(provider.hungUp).toEqual(["rtc_call_1_provider"]);
+    expect(await row(fx.schoolId, s.session.sessionId)).toMatchObject({ hangupState: "DONE", hangupAttempts: 3 });
+
+    const t = await voice.start(fx.auth, { activation: "user-gesture" });
+    await voice.connect(fx.auth, t.session.sessionId, OFFER);
+    await voice.end(fx.auth, t.session.sessionId);
+    provider.failHangups = Infinity;
+    const before = provider.hangupRequests;
+    for (let i = 0; i < 10; i++) {
+      clock.offset += 2 * 3_600_000;
+      await hangup.processSchool(fx.schoolId);
+    }
+    expect(provider.hangupRequests - before).toBe(HANGUP_MAX_ATTEMPTS);
+    expect(await row(fx.schoolId, t.session.sessionId)).toMatchObject({ hangupState: "FAILED", hangupAttempts: HANGUP_MAX_ATTEMPTS, hangupLastStatus: 500 });
+    expect(await schoolFlag()).toBe(false);
+    // The session's own end was never affected.
+    expect(await row(fx.schoolId, t.session.sessionId)).toMatchObject({ status: "ENDED", endReason: "USER_ENDED" });
   });
 
-  it("only the session's own person can report a call id, and an ended session takes none", async () => {
-    const { voice } = build(new ScriptedPort([]), new FakeVoiceProvider(), { providerHangup: true });
-    const a = await voice.start(fx.staff[0]!, { activation: "user-gesture" });
-    await expect(code(voice.recordCall(fx.staff[1]!, a.session.sessionId, { callId: "rtc_someone_else" }))).resolves.toBe("NOT_FOUND");
-    await voice.end(fx.staff[0]!, a.session.sessionId);
-    await expect(code(voice.recordCall(fx.staff[0]!, a.session.sessionId, { callId: "rtc_after_end_1" }))).resolves.toBe("VOICE_SESSION_ENDED");
+  it("recovers after the process died mid-attempt: the lease lapses, a fresh worker finishes, and a live lease is respected", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice, clock, ledger, config } = build(new ScriptedPort([]), provider, MEDIATED);
+    const s = await voice.start(fx.auth, { activation: "user-gesture" });
+    await voice.connect(fx.auth, s.session.sessionId, OFFER);
+    await voice.end(fx.auth, s.session.sessionId);
+    // A worker claimed it (attempt 1, 60 s lease) and then the process was killed before it recorded anything.
+    const now = new Date(ledger.now());
+    await withTenant(fx.schoolId, (db) =>
+      db.assistantVoiceSession.updateMany({ where: { id: s.session.sessionId }, data: { hangupAttempts: 1, hangupNextAt: new Date(now.getTime() + 60_000) } }),
+    );
+    const restarted = new VoiceHangupService(config, ledger, provider); // a new process
+    expect(await restarted.processSchool(fx.schoolId)).toBe(0); // lease still held by the (dead) worker: leave it
+    expect(provider.hangupRequests).toBe(0);
+    clock.offset += 61_000;
+    // The per-minute sweep finds the school through its flag (other schools in a shared test database may be swept too).
+    expect(await restarted.sweep()).toBeGreaterThanOrEqual(1);
+    expect(provider.hungUp).toContain("rtc_call_1_provider");
+    expect(await row(fx.schoolId, s.session.sessionId)).toMatchObject({ hangupState: "DONE", hangupAttempts: 2 });
+  });
+
+  it("a session that ends while the provider is creating its call does not orphan that call", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice, hangup } = build(new ScriptedPort([]), provider, MEDIATED);
+    const s = await voice.start(fx.auth, { activation: "user-gesture" });
+    provider.duringCreate = async () => {
+      await voice.end(fx.auth, s.session.sessionId);
+    };
+    await expect(code(voice.connect(fx.auth, s.session.sessionId, OFFER))).resolves.toBe("VOICE_SESSION_ENDED");
+    expect(await row(fx.schoolId, s.session.sessionId)).toMatchObject({ status: "ENDED", providerCallId: "rtc_call_1_provider", hangupState: "PENDING" });
+    await hangup.processSchool(fx.schoolId);
+    expect(provider.hungUp).toEqual(["rtc_call_1_provider"]);
+  });
+
+  it("another school's queue is never touched by this school's worker run", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice, hangup } = build(new ScriptedPort([]), provider, MEDIATED);
+    const mine = await voice.start(fx.auth, { activation: "user-gesture" });
+    await voice.connect(fx.auth, mine.session.sessionId, OFFER);
+    await voice.end(fx.auth, mine.session.sessionId);
+    const other = await fixture({ staff: 1 });
+    const theirs = await voice.start(other.auth, { activation: "user-gesture" });
+    await voice.connect(other.auth, theirs.session.sessionId, OFFER);
+    await voice.end(other.auth, theirs.session.sessionId);
+    await hangup.processSchool(fx.schoolId);
+    expect(provider.hungUp).toEqual(["rtc_call_1_provider"]);
+    expect(await row(other.schoolId, theirs.session.sessionId)).toMatchObject({ hangupState: "PENDING", hangupAttempts: 0 });
   });
 });

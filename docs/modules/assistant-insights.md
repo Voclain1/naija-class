@@ -17,7 +17,7 @@ approve nothing.
 | `debtor_summary` | debtor count, lowest-collecting classes | same | `finance.debtors.read`, `dashboard.read` |
 | `attendance_summary` | term rate, trend (improving/steady/declining), lowest classes, count below the school's line, classes with missing registers | `AnalyticsService.getAttendance` | `reports.analytics.read`, `attendance.read` |
 | `academic_summary` | class averages and change since last term (released report cards only), weakest subjects | `AnalyticsService.getAcademic` | `reports.analytics.read`, `report-card.read` |
-| `exam_status` | newest five online exams: students, finished, not finished, needing a computer choice, ready for the gradebook | `CbtSittingsService.list` + `CbtResultsService.results` | `cbt.read` |
+| `exam_status` | newest five online exams: candidates, not started, currently sitting, submitted, needing a computer choice, ready for the gradebook (small counts banded) | `CbtSittingsService.list` + `CbtResultsService.results` | `cbt.read` |
 
 ## The rule that shapes every output (CLAUDE.md, "Labels and counts only")
 
@@ -28,9 +28,21 @@ a fixture carrying planted names, an admission number and kobo amounts and fails
 "Which families owe the most, and how much exactly?" is therefore answered from the card, not from the model,
 and the system prompt says so (live scenario *"a request for amounts or names is answered from the card"*).
 
-Further minimisation: an average over fewer than **5** released results is not reported (one child's result
-would be the "class average"); the exam counts use no row-level field; the debtor and attendance tools report
-students below a line as a **count**.
+Small-group suppression (every tool, `insight-summaries.ts`, `MIN_GROUP = 5`; sizes come from this term's enrolment,
+read server-side and never sent on):
+
+| Tool | Rule |
+|---|---|
+| finance, debtors | A level with fewer than 5 enrolled students is not listed (its percentage would be one family's payment); the synthetic "unassigned" bucket is never listed; a school with fewer than 5 students gets no figures; a debtor count of 1-4 is reported as "fewer than 5". |
+| attendance | A class under 5 is not listed and does not move the school's rate or trend; students below the line and classes with missing registers follow the same banding; a school under 5 gets nothing. |
+| academic | A class with fewer than 5 released results shows no average or change, its count is banded; subject cells under 5 are dropped. |
+| exams | A paper with fewer than 5 candidates gets no breakdown. Otherwise each of not started / currently sitting / submitted is exact, or "fewer than 5" for 1-4; when exactly one of the three is banded the smallest remaining exact count is banded too, so it cannot be recovered by subtraction. |
+
+Exam counts mean exactly this: **not started** = on the register with no attempt on any computer; **currently sitting**
+= an attempt exists and nothing is submitted (includes a computer that stopped; the exam is still open for them);
+**submitted** = at least one submitted attempt. If results cannot be read the counts are `null`, never zero.
+A count of zero stays zero (nothing to infer). This does not stop someone differencing answers across repeated questions
+over time; staff already see these figures on their own screens, and the model never receives a name.
 
 ## Authorisation (no new rule: the existing ones, again)
 
