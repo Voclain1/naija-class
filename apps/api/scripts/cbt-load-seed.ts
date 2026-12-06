@@ -10,13 +10,15 @@
 // It prints the slug and both codes as JSON for `pnpm cbt:load-test`.
 //
 // Safety:
-//   * It only ever creates; the one delete is `--cleanup`, which refuses any
-//     slug that does not start with `cbtload-`.
+//   * It only ever creates; the one delete is `--cleanup <slug> --token <t>`, which needs
+//     proof this script made the school (see `cleanup`), and on a remote database also
+//     `--allow-remote --confirm-remote <slug>`.
 //   * Nothing here touches an existing school, and no real name, phone or
 //     email is used (fictional-data rule, docs/modules/assistant-ai-governance.md).
 //   * Against a database that is not local it refuses to run without
 //     `--allow-remote`, so a stray DATABASE_URL cannot seed production by accident.
 
+import { createHash, randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
 
 // A one-off operator tool for a school it creates itself: `schools` has no RLS and the delete is the
@@ -39,7 +41,9 @@ const { values } = parseArgs({
     versions: { type: "string", default: "4" },
     minutes: { type: "string", default: "60" },
     cleanup: { type: "string" },
+    token: { type: "string" },
     "allow-remote": { type: "boolean", default: false },
+    "confirm-remote": { type: "string" },
   },
 });
 
@@ -48,17 +52,55 @@ const meta = { ipAddress: "127.0.0.1" };
 const configStub = { get: () => undefined } as never;
 
 function assertLocalOrAllowed(): void {
-  const url = process.env.DATABASE_URL ?? "";
-  const local = /@(localhost|127\.0\.0\.1|postgres)(:|\/)/.test(url);
-  if (!local && !values["allow-remote"]) {
+  if (isRemote() && !values["allow-remote"]) {
     throw new Error("DATABASE_URL is not a local database. Repeat with --allow-remote only for the approved isolated test tenant.");
   }
 }
 
+const PROVENANCE_ACTION = "cbt-load-seed.created";
+const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
+const isRemote = () => !/@(localhost|127\.0\.0\.1|postgres)(:|\/)/.test(process.env.DATABASE_URL ?? "");
+
+/**
+ * A slug prefix proves nothing: anyone can name a real school `cbtload-…`. Cleanup deletes a whole
+ * school, so it needs PROOF this script made it and that nothing real has since been added:
+ *   1. the school's own audit log holds this script's creation row, whose stored hash matches the
+ *      secret token printed at seed time (only the person who ran the seed has it);
+ *   2. its only user is the throwaway owner on the reserved example.test domain;
+ *   3. every student is one of the invented LOAD/ candidates;
+ *   4. no invoice, payment or guardian exists;
+ *   5. against a remote database, the operator also repeats the exact slug with --confirm-remote.
+ * Any failure deletes nothing and says which check failed.
+ */
 async function cleanup(slug: string): Promise<void> {
-  if (!slug.startsWith(PREFIX)) throw new Error(`Refusing to delete "${slug}": only ${PREFIX}* schools made by this script.`);
+  const fail = (why: string): never => {
+    throw new Error(`Refusing to delete "${slug}": ${why}`);
+  };
+  if (!slug.startsWith(PREFIX)) fail(`only ${PREFIX}* schools.`);
+  if (!values.token) fail("--token (printed when the school was seeded) is required.");
+  if (isRemote() && values["confirm-remote"] !== slug) fail("this is not a local database: repeat the exact slug as --confirm-remote <slug>.");
   const school = await basePrisma.school.findUnique({ where: { slug }, select: { id: true } });
   if (!school) throw new Error(`No school with slug ${slug}.`);
+
+  const proof = await withTenant(school.id, async (db) => {
+    const created = await db.auditLog.findFirst({ where: { action: PROVENANCE_ACTION, entityId: school.id }, select: { metadata: true } });
+    const users = await db.user.findMany({ select: { email: true } });
+    const students = await db.student.findMany({ select: { admissionNumber: true } });
+    return {
+      created: (created?.metadata ?? null) as { tokenSha256?: string } | null,
+      users,
+      students,
+      invoices: await db.invoice.count(),
+      payments: await db.payment.count(),
+      guardians: await db.guardian.count(),
+    };
+  });
+  if (!proof.created) fail("this school has no creation record from the seed script.");
+  if (proof.created?.tokenSha256 !== sha256(values.token!)) fail("the token does not match this school's creation record.");
+  if (proof.users.length !== 1 || proof.users[0]!.email !== `${slug}@example.test`) fail("it has users other than the seeded example.test owner.");
+  if (proof.students.some((s) => !s.admissionNumber.startsWith("LOAD/"))) fail("it holds students that are not the invented LOAD/ candidates.");
+  if (proof.invoices > 0 || proof.payments > 0 || proof.guardians > 0) fail("it holds invoices, payments or guardians, which a load school never has.");
+
   await basePrisma.school.update({ where: { id: school.id }, data: { deletionStartedAt: new Date() } });
   // cbt_attempts → cbt_candidates is RESTRICT; clear attempts before the cascade.
   await withTenant(school.id, (db) => db.cbtAttempt.deleteMany({}));
@@ -82,6 +124,8 @@ async function seed(): Promise<void> {
   const papers = new ExamPapersService(bank);
   const sittings = new CbtSittingsService(bank);
 
+  const ownerPassword = `Lt-${randomBytes(9).toString("base64url")}-9Xz`;
+  const cleanupToken = randomBytes(24).toString("base64url");
   const signed = await new AuthService().signupOwner(
     {
       schoolName: `Fictional CBT load school ${runId}`,
@@ -90,7 +134,7 @@ async function seed(): Promise<void> {
       ownerLastName: "Tester",
       ownerEmail: `${slug}@example.test`,
       ownerPhone: `+23497${Math.floor(Math.random() * 100_000_000).toString().padStart(8, "0")}`,
-      password: `Lt-${Math.random().toString(36).slice(2)}-9Xz`,
+      password: ownerPassword,
       ndprConsent: true,
     },
     { ipAddress: "127.0.0.1", userAgent: "cbt-load-seed" },
@@ -98,6 +142,12 @@ async function seed(): Promise<void> {
   const schoolId = signed.school.id;
   await basePrisma.school.update({ where: { id: schoolId }, data: { status: "ACTIVE", onboardingStep: 5 } });
   const owner = { sessionId: `seed-${runId}`, schoolId, userId: signed.user.id };
+  // Provenance: only the hash is stored; the token is shown once, to whoever ran the seed.
+  await withTenant(schoolId, (db) =>
+    db.auditLog.create({
+      data: { schoolId, userId: owner.userId, action: PROVENANCE_ACTION, entityType: "school", entityId: schoolId, metadata: { tool: "cbt-load-seed/1", tokenSha256: sha256(cleanupToken) } },
+    }),
+  );
 
   const base = await withTenant(
     schoolId,
@@ -175,7 +225,18 @@ async function seed(): Promise<void> {
   await sittings.publish(owner, draft.id, meta);
   const sheet = await sittings.invigilatorSheet(owner, draft.id, meta);
   console.info(
-    JSON.stringify({ slug, schoolId, sittingId: draft.id, accessCode: sheet.accessCode, unlockCode: sheet.unlockCode, students: studentCount, questions: questionCount }),
+    JSON.stringify({
+      slug,
+      schoolId,
+      sittingId: draft.id,
+      accessCode: sheet.accessCode,
+      unlockCode: sheet.unlockCode,
+      students: studentCount,
+      questions: questionCount,
+      ownerEmail: `${slug}@example.test`,
+      ownerPassword,
+      cleanupToken,
+    }),
   );
 }
 

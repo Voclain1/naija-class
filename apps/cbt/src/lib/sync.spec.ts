@@ -7,7 +7,8 @@ import { CBT_SIGNATURE_HEADER, deriveSyncKey, signSyncBody, type CbtSyncBatch } 
 
 import { choose, startAttempt } from "./attempt";
 import { resetStoreConnection, saveAttempt, saveSyncKey } from "./store";
-import { batchesOf, describeSync, syncSitting } from "./sync";
+import { clearRejection } from "./store";
+import { batchesOf, describeSync, rejectedAnswersFile, retryRejected, syncSitting } from "./sync";
 
 // The machine's side of answer sync, on fake-indexeddb with fetch stubbed:
 // only unconfirmed copies are sent, they are signed over the exact body, a
@@ -29,6 +30,8 @@ const storeAll = (batch: CbtSyncBatch) => ({
   status: 200,
   body: { results: batch.attempts.map((a) => ({ studentId: a.studentId, seq: a.seq, outcome: "STORED", reason: null })) },
 });
+
+const clearRejectionFor = (sittingId: string) => clearRejection(`${sittingId}:ghost`);
 
 describe("syncSitting", () => {
   let key: Awaited<ReturnType<typeof deriveSyncKey>>;
@@ -75,19 +78,46 @@ describe("syncSitting", () => {
     expect(await syncSitting("school", "sit-1", key)).toEqual({ kind: "SENT", pending: 0 });
   });
 
-  it("a rejected attempt is not sent again; a refused batch is kept with the server's reason", async () => {
-    await saveAttempt(startAttempt("sit-1", "ghost", "A", t0));
+  it("a rejected attempt is never reported as sent, is kept, is not resent by itself, and can be retried or saved", async () => {
+    const ghost = choose(startAttempt("sit-1", "ghost", "A", t0), "i1", "o1");
+    await saveAttempt(ghost);
     vi.stubGlobal(
       "fetch",
       serverThat((b) => ({ status: 200, body: { results: b.attempts.map((a) => ({ studentId: a.studentId, seq: a.seq, outcome: "REJECTED", reason: "NOT_ON_REGISTER" })) } })),
     );
-    expect(await syncSitting("school", "sit-1", key)).toEqual({ kind: "SENT", pending: 0 });
-    expect(await syncSitting("school", "sit-1", key)).toEqual({ kind: "SENT", pending: 0 });
-    expect(sent).toHaveLength(1);
+    // The old behaviour was { kind: "SENT" } here — "All answers sent" over answers the school refused.
+    const state = await syncSitting("school", "sit-1", key);
+    expect(state).toEqual({ kind: "REJECTED", pending: 0, rejected: 1, reasons: ["NOT_ON_REGISTER"] });
+    expect(describeSync(state)).toMatch(/NOT accepted.*not on this exam's register.*safe on this computer/);
+    expect(await syncSitting("school", "sit-1", key)).toMatchObject({ kind: "REJECTED" });
+    expect(sent).toHaveLength(1); // not resent by itself
 
+    // The answers are untouched, and a copy can be saved for the school.
+    const file = JSON.parse(await rejectedAnswersFile("sit-1"));
+    expect(file.attempts).toHaveLength(1);
+    expect(file.attempts[0]).toMatchObject({ studentId: "ghost", reason: "NOT_ON_REGISTER", answers: { i1: "o1" } });
+
+    // The invigilator fixes the cause and sends again: it goes, and this time the school takes it.
+    expect(await retryRejected("sit-1")).toBe(1);
+    vi.stubGlobal("fetch", serverThat(storeAll));
+    expect(await syncSitting("school", "sit-1", key)).toEqual({ kind: "SENT", pending: 0 });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.attempts[0]!.answers).toEqual({ i1: "o1" });
+  });
+
+  it("a refused batch is kept with the server's reason, and a rejection outranks other pending answers", async () => {
+    await saveAttempt(startAttempt("sit-1", "ghost", "A", t0));
+    vi.stubGlobal(
+      "fetch",
+      serverThat((b) => ({ status: 200, body: { results: b.attempts.map((a) => ({ studentId: a.studentId, seq: a.seq, outcome: "REJECTED", reason: "UNKNOWN_ANSWER" })) } })),
+    );
+    await syncSitting("school", "sit-1", key);
     await saveAttempt(startAttempt("sit-1", "ada", "A", t0));
     vi.stubGlobal("fetch", serverThat(() => ({ status: 401, body: { error: { code: "CBT_BAD_SIGNATURE", message: "Not unlocked." } } })));
-    expect(await syncSitting("school", "sit-1", key)).toMatchObject({ kind: "PENDING", pending: 1, reason: "ERROR", message: "Not unlocked." });
+    expect(await syncSitting("school", "sit-1", key)).toMatchObject({ kind: "REJECTED", pending: 1, rejected: 1 });
+    // Without a refusal on record, the same failure is just pending.
+    await clearRejectionFor("sit-1");
+    expect(await syncSitting("school", "sit-1", key)).toMatchObject({ kind: "PENDING", pending: 2, reason: "ERROR", message: "Not unlocked." });
   });
 
   it("after a restart it signs with the key it kept, and without one it waits for the unlock code", async () => {

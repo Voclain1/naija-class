@@ -169,7 +169,11 @@ function DoneScreen({
       <h1 className="font-serif text-3xl">{timeUp ? "Time is up" : "Exam finished"}</h1>
       <Card className="flex flex-col gap-2">
         <p className="text-lg">{candidate.displayName}, your answers have been saved.</p>
-        <p className={sync?.kind === "SENT" ? "font-medium text-emerald-800" : "text-muted-foreground"} aria-live="polite">
+        <p
+          className={sync?.kind === "SENT" ? "font-medium text-emerald-800" : sync?.kind === "REJECTED" ? "font-medium text-red-900" : "text-muted-foreground"}
+          role={sync?.kind === "REJECTED" ? "alert" : undefined}
+          aria-live="polite"
+        >
           {sync ? describeSync(sync) : "Sending your answers…"}
         </p>
       </Card>

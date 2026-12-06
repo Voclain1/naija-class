@@ -115,6 +115,13 @@ export async function markSent(key: string, sittingId: string, seq: number, reje
   await done(s.put({ ...prev, sentSeq: Math.max(prev.sentSeq, seq), rejected: rejected ?? prev.rejected }));
 }
 
+/** Forget a refusal so the attempt is sent again from scratch. Its answers were never touched. */
+export async function clearRejection(key: string): Promise<void> {
+  const s = await store("sent", "readwrite");
+  const prev = (await done(s.get(key))) as SentState | undefined;
+  if (prev) await done(s.put({ ...prev, sentSeq: 0, rejected: null }));
+}
+
 // ---- meta -----------------------------------------------------------------
 
 async function getMeta<T>(key: string): Promise<T | null> {

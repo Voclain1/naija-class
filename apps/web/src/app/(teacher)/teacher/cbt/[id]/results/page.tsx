@@ -337,7 +337,7 @@ function ResultRow({
                     {a.extraMinutes ? ` (+${a.extraMinutes} min allowed)` : ""}
                   </span>
                   {a.flags.length ? (
-                    <span className="text-xs text-amber-900">{a.flags.map((f) => cbtFlagLabel(f, a.focusLosses)).join(" · ")}</span>
+                    <span className="text-xs text-amber-900">{a.flags.map((f) => cbtFlagLabel(f, a.focusLosses, a.extraMinutes)).join(" · ")}</span>
                   ) : null}
                   {many ? (
                     counts ? (
