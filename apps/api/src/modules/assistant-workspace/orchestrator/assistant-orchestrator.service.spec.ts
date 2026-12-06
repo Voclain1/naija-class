@@ -14,7 +14,7 @@ import {
 } from "@school-kit/ai";
 import { basePrisma, withTenant } from "@school-kit/db";
 import type { AssistantTaskState, AssistantTurnInput } from "@school-kit/types";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AiGenerationService } from "../../../common/ai/ai-generation.service.js";
 import { APPROVAL_LIKE_NAME } from "../../../common/ai/tools/tool-registry.js";
@@ -122,14 +122,14 @@ async function fixture(opts: { budget?: number; aiEnabled?: boolean; switches?: 
   }, { timeoutMs: 30_000 });
 }
 
-function build(port: AnthropicPort, env: Record<string, string> = {}) {
+function build(port: AnthropicPort, env: Record<string, string> = {}, insight: { dashboard?: unknown; analytics?: unknown } = {}) {
   const features = new FeatureSwitchesService(new ConfigService(env));
   const ai = new AiGenerationService(new ConfigService(env), port);
   const workspace = new AssistantWorkspaceService(features, new ModelRoutingGate(ai, features));
   const billing = new BillingRunsService(new InvoiceGenerationService(), features, ai);
   const lookup = new StudentLookupService(new StudentsService(), new TeacherScopeService());
   const service = new AssistantOrchestratorService(
-    ai, workspace, billing, new ReminderCampaignsService(features, sendPort), new StudentIntakeService(features), new StudentCorrectionsService(features), lookup, {} as never, {} as never, {} as never,
+    ai, workspace, billing, new ReminderCampaignsService(features, sendPort), new StudentIntakeService(features), new StudentCorrectionsService(features), lookup, (insight.dashboard ?? {}) as never, (insight.analytics ?? {}) as never, {} as never,
   );
   return { service, billing, workspace };
 }
@@ -298,6 +298,45 @@ describe("SchoolKit Assistant model orchestration (PostgreSQL, scripted model)",
     expect(r.actions).toEqual([]);
     await withTenant(fx.schoolId, (db) => db.user.update({ where: { id: fx.auth.userId }, data: { isActive: false } }));
     await expect(build(new ScriptedPort([])).service.turn(fx.auth, turn("hello"))).rejects.toMatchObject({ code: "USER_INACTIVE" });
+  });
+
+  it("the insight tools need the SAME permissions as the screens: without them nothing is read and nothing reaches the model", async () => {
+    // The fixture role holds attendance.read and finance.debtors.read but none of dashboard.read, finance.dashboard.read,
+    // reports.analytics.read, report-card.read or cbt.read.
+    const dashboard = { getAdminDashboard: vi.fn(async () => ({})) };
+    const analytics = { getAttendance: vi.fn(async () => ({})), getAcademic: vi.fn(async () => ({})) };
+    const port = new ScriptedPort([
+      calls(tool("finance_summary", {}), tool("debtor_summary", {}), tool("attendance_summary", {}), tool("academic_summary", {}), tool("exam_status", {})),
+      answer("You can't see those."),
+    ]);
+    const r = await build(port, {}, { dashboard, analytics }).service.turn(fx.auth, turn("How are fees, attendance, results and exams?"));
+    expect((port.seen().match(/Not permitted/g) ?? []).length).toBe(5);
+    expect(dashboard.getAdminDashboard).not.toHaveBeenCalled();
+    expect(analytics.getAttendance).not.toHaveBeenCalled();
+    expect(analytics.getAcademic).not.toHaveBeenCalled();
+    expect(r.actions).toEqual([]);
+  });
+
+  it("with the permissions, a school of fewer than five students gets no figures, and another school's enrolments are never counted", async () => {
+    await withTenant(fx.schoolId, (db) =>
+      db.role.update({ where: { id: fx.role.id }, data: { permissions: ["dashboard.read", "finance.dashboard.read", "finance.debtors.read", "reports.analytics.read", "attendance.read"] } }),
+    );
+    // Another school with plenty of enrolled students: it must not count towards this school's total.
+    await fixture();
+    const dashboard = {
+      getAdminDashboard: vi.fn(async () => ({
+        fees: { percent: 12.4, billed: 99_000_000, collected: 12_000_000 }, outstanding: { amount: 87_000_000, debtorCount: 2 },
+        collectionByGroup: [{ groupId: Object.values(fx.arms)[0], label: "JSS 2", billed: 5, collected: 0, percent: 0 }],
+      })),
+    };
+    const port = new ScriptedPort([calls(tool("finance_summary", {}), tool("debtor_summary", {})), answer("Done.")]);
+    await build(port, {}, { dashboard }).service.turn(fx.auth, turn("How are fees going?"));
+    const seen = port.seen();
+    expect(dashboard.getAdminDashboard).toHaveBeenCalledTimes(2);
+    expect(seen).toContain('"collectionPercent":null');
+    expect(seen).toContain('"debtorCount":null');
+    expect(seen).toContain("fewer than 5 students");
+    expect(seen).not.toMatch(/99000000|12000000|87000000|12\.4/);
   });
 
   it("an ambiguous or unknown class or term becomes a question, not a guess", async () => {

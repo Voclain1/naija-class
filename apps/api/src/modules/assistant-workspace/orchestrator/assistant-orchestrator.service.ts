@@ -100,6 +100,17 @@ export class AssistantOrchestratorService {
       dashboard: (auth, termId) => dashboard.getAdminDashboard(auth, termId),
       attendanceReport: (auth, termId) => analytics.getAttendance(auth, termId),
       academicReport: (auth, termId) => analytics.getAcademic(auth, termId),
+      groupSizes: (auth, termId) =>
+        withTenant(auth.schoolId, async (db) => {
+          const rows = await db.enrollment.findMany({ where: { termId, status: "ENROLLED" }, select: { classArm: { select: { id: true, classLevelId: true } } } });
+          const levels = new Map<string, number>();
+          const arms = new Map<string, number>();
+          for (const r of rows) {
+            levels.set(r.classArm.classLevelId, (levels.get(r.classArm.classLevelId) ?? 0) + 1);
+            arms.set(r.classArm.id, (arms.get(r.classArm.id) ?? 0) + 1);
+          }
+          return { total: rows.length, levels, arms };
+        }),
       // The exam service applies a teacher's scope (their classes and subjects) itself.
       // Resolved when used, not injected: the exam services reach the question bank and its queues, which a caller of
       // this module should not have to load. The application always has them; a lightweight test module does not need them.

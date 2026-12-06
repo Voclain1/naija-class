@@ -395,6 +395,7 @@ describe("assistant tool conformance gate (FD-3b)", () => {
           outstanding: { amount: Number(kobo), debtorCount: 7 },
           collectionByGroup: [{ groupId: arm.id, label: "JSS 2A", billed: Number(kobo), collected: Number(kobo) - 1, percent: 41 }],
         }) as never,
+      groupSizes: async () => ({ total: 60, levels: new Map([[arm.id, 30]]), arms: new Map([[arm.id, 30]]) }),
       attendanceReport: async () =>
         ({
           weeks: ["2027-01-04", "2027-01-11", "2027-01-18"], thresholdPercent: 80,

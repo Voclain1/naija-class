@@ -4,7 +4,7 @@ import type { AcademicReportDto, AdminDashboardDto, AttendanceReportDto, Assista
 
 import type { AuthContext } from "../../../common/auth/auth-context.js";
 import type { ReadToolDefinition } from "../../../common/ai/tools/tool-registry.js";
-import { academicSummary, attendanceSummary, examStatus, financeSummary } from "./insight-summaries.js";
+import { academicSummary, attendanceSummary, examStatus, financeSummary, type GroupSizes } from "./insight-summaries.js";
 import { resolveTerm, termLabel, type SchoolStructure } from "./resolve.js";
 
 // ---------------------------------------------------------------------------
@@ -29,6 +29,8 @@ export interface InsightDeps {
   dashboard(auth: AuthContext, termId: string): Promise<AdminDashboardDto>;
   attendanceReport(auth: AuthContext, termId: string): Promise<AttendanceReportDto>;
   academicReport(auth: AuthContext, termId: string): Promise<AcademicReportDto>;
+  /** Students enrolled per level and class this term. Only ever used to leave small groups out. */
+  groupSizes(auth: AuthContext, termId: string): Promise<GroupSizes>;
   /** Exams the caller may see (teacher scope applied by the exam service), newest first, drafts left out. */
   recentExams(auth: AuthContext): Promise<Array<{ summary: CbtSittingSummaryDto; results: CbtResultsDto | null }>>;
 }
@@ -58,11 +60,11 @@ export function insightTools(deps: InsightDeps, structure: SchoolStructure, show
     access: { kind: "permissions", permissions: ["dashboard.read", "finance.dashboard.read"] },
     effect: "read",
     args: termArgs,
-    outputFields: ["status", "term", "collectionPercent", "debtorCount", "lowestCollectingClasses", "note"],
+    outputFields: ["status", "term", "collectionPercent", "debtorCount", "lowestCollectingClasses", "privacy", "note"],
     conformanceCalls: [{}, { term: "current" }],
     run: ({ authCtx }, a) => withTerm(a.term, "finance", async (id) => {
-      const { collectionPercent, debtorCount, lowestCollectingClasses } = financeSummary(await deps.dashboard(authCtx, id));
-      return { collectionPercent, debtorCount, lowestCollectingClasses };
+      const { collectionPercent, debtorCount, lowestCollectingClasses, note: privacy } = financeSummary(await deps.dashboard(authCtx, id), await deps.groupSizes(authCtx, id));
+      return { collectionPercent, debtorCount, lowestCollectingClasses, privacy };
     }),
   };
 
@@ -72,11 +74,11 @@ export function insightTools(deps: InsightDeps, structure: SchoolStructure, show
     access: { kind: "permissions", permissions: ["finance.debtors.read", "dashboard.read"] },
     effect: "read",
     args: termArgs,
-    outputFields: ["status", "term", "debtorCount", "lowestCollectingClasses", "note"],
+    outputFields: ["status", "term", "debtorCount", "lowestCollectingClasses", "privacy", "note"],
     conformanceCalls: [{}],
     run: ({ authCtx }, a) => withTerm(a.term, "debtors", async (id) => {
-      const { debtorCount, lowestCollectingClasses } = financeSummary(await deps.dashboard(authCtx, id));
-      return { debtorCount, lowestCollectingClasses };
+      const { debtorCount, lowestCollectingClasses, note: privacy } = financeSummary(await deps.dashboard(authCtx, id), await deps.groupSizes(authCtx, id));
+      return { debtorCount, lowestCollectingClasses, privacy };
     }),
   };
 
@@ -88,7 +90,7 @@ export function insightTools(deps: InsightDeps, structure: SchoolStructure, show
     args: termArgs,
     outputFields: ["status", "term", "termRatePercent", "trend", "lowestClasses", "studentsBelowThreshold", "thresholdPercent", "classesWithMissingRegisters", "note"],
     conformanceCalls: [{}],
-    run: ({ authCtx }, a) => withTerm(a.term, "attendance", async (id) => ({ ...attendanceSummary(await deps.attendanceReport(authCtx, id)) })),
+    run: ({ authCtx }, a) => withTerm(a.term, "attendance", async (id) => ({ ...attendanceSummary(await deps.attendanceReport(authCtx, id), await deps.groupSizes(authCtx, id)) })),
   };
 
   const academic: ReadToolDefinition<typeof termArgs> = {

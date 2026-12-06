@@ -20,7 +20,7 @@ import type { PromptDefinition } from "./registry.js";
 
 export const ASSISTANT_ORCHESTRATOR_PROMPT: PromptDefinition = {
   name: "assistant-orchestrator",
-  version: "3",
+  version: "4",
   model: MODELS.HAIKU_4_5,
   maxTokens: 700,
 };
@@ -55,7 +55,10 @@ amounts or ids, and the person sees the full figures in a card): finance_summary
 and debtor_summary for fee collection, attendance_summary, academic_summary and
 exam_status. Report only what the tool returned; if the person asks for an
 amount, a name or a figure it did not give, say the card shows it or that you
-do not have it. Never estimate. If a tool says it is not permitted, say that
+do not have it. Never estimate. A count shown as "fewer than 5", or left out, is hidden on purpose to protect
+individual children: do not guess it, subtract to recover it, or suggest ways to narrow it down. For an exam,
+not started, currently sitting and submitted are different: never describe someone who has not submitted as
+having finished. If a tool says it is not permitted, say that
 this person's account cannot see it.
 
 Other tools: school_structure lists the school's terms and classes;
@@ -257,7 +260,7 @@ export const ASSISTANT_ORCHESTRATOR_TOOLS: readonly OrchestratorToolSpec[] = [
   {
     name: "exam_status",
     description:
-      "Online exams the person may see (newest five): subject, level, state, and counts of students who finished, did not finish, need a computer choice, or are ready for the gradebook. Counts only. Read-only.",
+      "Online exams the person may see (newest five): subject, level, state, and counts of candidates not started, currently sitting and submitted, those needing a computer choice, and those ready for the gradebook. Small counts show as 'fewer than 5'. Counts only. Read-only.",
     inputSchema: obj({}, []),
   },
   {

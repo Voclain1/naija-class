@@ -456,6 +456,8 @@ export class AssistantStore {
         this.say({ id: this.nextId(), role: "assistant", kind: "task", taskId: id, text: "Here is what the server has now:" });
         continue;
       }
+      // Read-only insight cards are rendered by the panel from the server's own endpoints, not tracked as tasks.
+      if (a.kind === "insight") continue;
       if (!caps?.workflows[a.kind]?.available) continue;
       const plan: TaskPlan = a.kind === "invoices"
         ? { kind: "invoices", termId: a.termId, classArmIds: a.classArmIds, runId: a.runId, problem: a.problem }
