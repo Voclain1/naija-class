@@ -96,7 +96,7 @@ fictional; if there is any doubt, create a fresh fictional school instead (the p
 6. Spending: confirm the school's monthly token budget and the Anthropic key's own spend limit.
 7. Voice: only after §3 items 3–4 are verified with a real key on synthetic audio; then Nigerian English
    accuracy from invented scripts read by several speakers; barge-in/reconnect/caps/kill switch in a browser.
-8. Frontend (Codex): Playwright for chat, task cards, approval buttons, captions, barge-in, failure/fallback,
+8. Frontend (Codex; one-page contract: `docs/modules/assistant-frontend-contract.md`): Playwright for chat, task cards, approval buttons, captions, barge-in, failure/fallback,
    keyboard and mobile; confirm whether #559 is superseded by the #560 activation panel.
 
 ## 6. What this PR changes
