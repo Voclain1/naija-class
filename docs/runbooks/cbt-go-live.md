@@ -164,6 +164,14 @@ in step 3 matches. Capacity above what the host proves is *not* assumed: report 
 stage as the verified ceiling. Per-address throttles default to 1,200 downloads and 3,000 syncs a minute
 (`CBT_DOWNLOADS_PER_MINUTE`, `CBT_SYNCS_PER_MINUTE` in `api.env`); a `429` fails the run.
 
+Flags (round 2): the seeder records provenance (`cbt:load-seed` marks every row it creates with its run id; `--cleanup <slug>`
+refuses a school it did not create and needs `--confirm <slug>` against a remote database). The load test first samples the
+ordinary API for a baseline, then runs downloads, a sustained phase (`--schools 2` runs two fictional schools' sittings
+concurrently, `--sync-rounds` syncs each) and reports API latency *during* load plus host load and free memory.
+**Evidence from the build sandbox (not the VPS, so not capacity):** 500 computers = 2 schools × 250, 6 min, 12 syncs each:
+downloads p95 1,125 ms; 6,000 syncs p95 12 ms; API p95 23 ms idle / 16 ms under load; 500/500 accounted; host max load 1.12
+on 4 cores, min free memory 12.8 GB. Repeat on the real host to set the ceiling.
+
 **Rung 3 reached** when the production-like run (this host, through Caddy/Cloudflare) passes.
 
 ## 7. Lab dry run (physical; required before any real exam)
@@ -187,7 +195,7 @@ With the school's staff, on their computers, the fictional or a practice paper:
 | Situation | Action | Data impact |
 |---|---|---|
 | Exam app misbehaves, nothing else wrong | `docker compose stop cbt` (profile service; never `down`). Optionally remove `sites/cbt.caddy` and reload Caddy. | None. Computers that already unlocked **keep sitting offline** and sync later |
-| Whole activation to be undone | Reverse §5 in reverse order: `CBT_ENABLED=false` (restore `deploy.env.pre-cbt`), delete `sites/cbt.caddy` + reload, delete the `accept-live` line, remove `CORS_ORIGIN_CBT` (recreate `api` only), DNS record last | Attempts already stored stay in the database |
+| Whole activation to be undone (note: releasing a manifest **without** `cbt` while `CBT_ENABLED=true` leaves the exam app running but unpinned; acceptance says so and still checks the exam host. Set `CBT_ENABLED=false` first) | Reverse §5 in reverse order: `CBT_ENABLED=false` (restore `deploy.env.pre-cbt`), delete `sites/cbt.caddy` + reload, delete the `accept-live` line, remove `CORS_ORIGIN_CBT` (recreate `api` only), DNS record last | Attempts already stored stay in the database |
 | A bad API release | `release.sh rollback` (local, images already on the server; refused after a breaking migration) | The two delivery routes are schema-stable; stored answers untouched |
 | Exam-day API outage | Nothing to do for unlocked computers (offline). Do not point the exam app anywhere else mid-exam | Late sync later |
 
@@ -225,5 +233,24 @@ Backups: the nightly dump and WAL archive already cover `cbt_*` tables; take a m
   in results. Server-side time enforcement would be a scope change.
 - The unlock code is stored in plaintext in `cbt_sittings` (the server must derive the sync key). Access
   is `cbt.manage` + audited view; encrypting it at rest would need a key-management decision.
-- A `REJECTED` snapshot (not on register / unknown answer) is permanent and silent to the student.
+- A `REJECTED` snapshot (not on register / unknown answer) is never dropped silently any more (§11): the exam app
+  keeps it on the computer, shows the invigilator, and offers save-a-copy and retry. The school still refuses it until
+  the cause is fixed.
 - Dev-box numbers are not production capacity. Only §6 on the real host sets the verified ceiling.
+
+## 11. Round 2 additions (2026-12-06)
+
+- **Rejected answers.** The exam app never shows "sent" over answers the school refused. State `REJECTED` keeps the
+  copy in IndexedDB, shows a red alert on the finish screen and the invigilator panel with the reason, and offers
+  *Save a copy* (a JSON file of the answers) and *Send again* after the cause is fixed (e.g. add the student to the register).
+- **Extra time.** The results sheet now flags `EXTRA_TIME` and shows the minutes granted (earlier text that said extra time was
+  not surfaced was wrong). Still a client-reported value, see Known limits.
+- **Theory marks.** One transaction and one UPDATE, tested at the 2,000-row input cap with validation and audit.
+- **First-time activation and routine releases.** `scripts/release-qualification` scenarios s38 (activate from a no-CBT release,
+  with Caddy site, route decision and exam host answering 200), s39 (the configuration survives two routine releases and a
+  rollback to the previous exam release) and s40 (manifest without `cbt` while enabled: left running, "NOT pinned" reported).
+  These run on the real-stack workflow, not on a developer machine.
+- **End-to-end lifecycle.** `e2e/tests/cbt-lifecycle.spec.ts`: two paper versions, wrong unlock code and admission number,
+  offline, power-cut reload, two computers for one student, invigilator extra time, auto-submit on the clock, late sync,
+  theory marks, gradebook preview and save twice (exactly one score per student), a second school refused everywhere, and no
+  answer key in any delivered response or local store.
