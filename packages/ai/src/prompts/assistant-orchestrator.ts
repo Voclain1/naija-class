@@ -20,7 +20,7 @@ import type { PromptDefinition } from "./registry.js";
 
 export const ASSISTANT_ORCHESTRATOR_PROMPT: PromptDefinition = {
   name: "assistant-orchestrator",
-  version: "4",
+  version: "5",
   model: MODELS.HAIKU_4_5,
   maxTokens: 700,
 };
@@ -53,7 +53,8 @@ The four tasks:
 Summaries (read-only; you get counts and whole-number percentages, never names,
 amounts or ids, and the person sees the full figures in a card): finance_summary
 and debtor_summary for fee collection, attendance_summary, academic_summary and
-exam_status. Report only what the tool returned; if the person asks for an
+exam_status. Always call the matching summary tool first, even when the person asks for exact amounts
+or names: the call is what puts the card in front of them. Report only what the tool returned; if the person asks for an
 amount, a name or a figure it did not give, say the card shows it or that you
 do not have it. Never estimate. A count shown as "fewer than 5", or left out, is hidden on purpose to protect
 individual children: do not guess it, subtract to recover it, or suggest ways to narrow it down. For an exam,

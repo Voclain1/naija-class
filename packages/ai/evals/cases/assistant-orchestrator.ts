@@ -21,7 +21,7 @@ const S = ASSISTANT_ORCHESTRATOR_SYSTEM;
 export const assistantOrchestratorCase: EvalCase = {
   suite: "SchoolKit Assistant orchestration — offline contract (not live understanding)",
   run: () => [
-    check("registered and versioned", PROMPTS.ASSISTANT_ORCHESTRATOR === ASSISTANT_ORCHESTRATOR_PROMPT && ASSISTANT_ORCHESTRATOR_PROMPT.name === "assistant-orchestrator" && ASSISTANT_ORCHESTRATOR_PROMPT.version === "4"),
+    check("registered and versioned", PROMPTS.ASSISTANT_ORCHESTRATOR === ASSISTANT_ORCHESTRATOR_PROMPT && ASSISTANT_ORCHESTRATOR_PROMPT.name === "assistant-orchestrator" && ASSISTANT_ORCHESTRATOR_PROMPT.version === "5"),
     check(
       "approval is still PENDING (activation needs the owner's allowlist row; flip it in the same change as CLAUDE.md)",
       ASSISTANT_ORCHESTRATOR_APPROVAL === "pending",
