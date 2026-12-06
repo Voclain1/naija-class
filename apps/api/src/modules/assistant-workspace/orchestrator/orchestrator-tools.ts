@@ -19,6 +19,7 @@ import { ConflictError, ForbiddenError, NotFoundError, STUDENT_RECORD_SECTIONS }
 
 import type { AuthContext } from "../../../common/auth/auth-context.js";
 import { ToolRegistry, type ReadToolDefinition } from "../../../common/ai/tools/tool-registry.js";
+import { insightTools, type InsightDeps } from "./insight-tools.js";
 import { distinctArmLabel, resolveClasses, resolveTerm, safeLabel, termLabel, type SchoolStructure, type StructureArm } from "./resolve.js";
 
 // ---------------------------------------------------------------------------
@@ -40,7 +41,7 @@ import { distinctArmLabel, resolveClasses, resolveTerm, safeLabel, termLabel, ty
 // ---------------------------------------------------------------------------
 
 /** Everything a tool reaches outside itself. Supplied by the service, or by the conformance spec. */
-export interface OrchestratorDeps {
+export interface OrchestratorDeps extends InsightDeps {
   structure(auth: AuthContext): Promise<SchoolStructure>;
   capabilities(auth: AuthContext): Promise<AssistantCapabilitiesDto>;
   prepareInvoices(auth: AuthContext, scope: { termId: string; classArmIds: string[] }): Promise<BillingRunDto>;
@@ -559,10 +560,16 @@ export function orchestratorTools(deps: OrchestratorDeps, state: TurnState): Def
     },
   };
 
-  return [schoolStructure, prepareInvoices, planReminders, planIntake, planCorrections, taskStatus, recentCampaigns, guide, findStudent, selectStudent, studentRecord] as unknown as Def[];
+  const insights = insightTools(deps, s, (insight, termId) => state.act({ kind: "insight", insight, termId }));
+  return [schoolStructure, prepareInvoices, planReminders, planIntake, planCorrections, taskStatus, recentCampaigns, guide, findStudent, selectStudent, studentRecord, ...insights] as unknown as Def[];
 }
 
 export const ORCHESTRATOR_TOOL_NAMES = [
+  "academic_summary",
+  "attendance_summary",
+  "debtor_summary",
+  "exam_status",
+  "finance_summary",
   "find_student",
   "plan_corrections",
   "plan_reminders",

@@ -129,7 +129,7 @@ function build(port: AnthropicPort, env: Record<string, string> = {}) {
   const billing = new BillingRunsService(new InvoiceGenerationService(), features, ai);
   const lookup = new StudentLookupService(new StudentsService(), new TeacherScopeService());
   const service = new AssistantOrchestratorService(
-    ai, workspace, billing, new ReminderCampaignsService(features, sendPort), new StudentIntakeService(features), new StudentCorrectionsService(features), lookup,
+    ai, workspace, billing, new ReminderCampaignsService(features, sendPort), new StudentIntakeService(features), new StudentCorrectionsService(features), lookup, {} as never, {} as never, {} as never,
   );
   return { service, billing, workspace };
 }

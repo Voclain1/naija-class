@@ -2,12 +2,14 @@ import { Body, Controller, Get, HttpCode, Param, Post, Req, Res, UseGuards } fro
 import { Throttle } from "@nestjs/throttler";
 import {
   voiceEndSchema,
+  voiceCallSchema,
   voiceInterruptSchema,
   voiceSessionCreateSchema,
   voiceSpeechSchema,
   voiceTurnSchema,
   type VoiceCapabilitiesDto,
   type VoiceCredentialDto,
+  type VoiceCallInput,
   type VoiceInterruptInput,
   type VoiceSessionCreateInput,
   type VoiceSessionDto,
@@ -55,6 +57,14 @@ export class AssistantVoiceController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   credentials(@CurrentUser() auth: AuthContext, @Param("sessionId") sessionId: string): Promise<{ session: VoiceSessionDto; credential: VoiceCredentialDto }> {
     return this.voice.credentials(auth, sessionId);
+  }
+
+  /** The provider's id for the call the browser opened (opaque), so the server can end that call when the session ends. */
+  @Post("sessions/:sessionId/call")
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  call(@CurrentUser() auth: AuthContext, @Param("sessionId") sessionId: string, @Body(new ZodValidationPipe(voiceCallSchema)) body: VoiceCallInput): Promise<VoiceSessionDto> {
+    return this.voice.recordCall(auth, sessionId, body);
   }
 
   @Post("sessions/:sessionId/heartbeat")

@@ -186,3 +186,26 @@ describe("browser-side event normaliser", () => {
     expect(normaliseVoiceProviderEvent("junk")).toEqual({ type: "ignored" });
   });
 });
+
+describe("OpenAiVoiceProvider.endCall (request shape UNVERIFIED against the live reference; see assistant-voice.md)", () => {
+  it("POSTs to the call's own hangup path with the server key, accepts 404/410 as already gone, and refuses an unsafe id before any request", async () => {
+    const { OpenAiVoiceProvider } = await import("./openai-voice.provider.js");
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    let status = 200;
+    const provider = new OpenAiVoiceProvider("sk-test", "https://voice.test/v1", (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(null, { status });
+    }) as unknown as typeof fetch);
+    await provider.endCall("rtc_abc12345");
+    expect(calls[0]!.url).toBe("https://voice.test/v1/realtime/calls/rtc_abc12345/hangup");
+    expect(calls[0]!.init.method).toBe("POST");
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer sk-test");
+    status = 404;
+    await expect(provider.endCall("rtc_abc12345")).resolves.toBeUndefined();
+    status = 500;
+    await expect(provider.endCall("rtc_abc12345")).rejects.toThrow();
+    calls.length = 0;
+    await expect(provider.endCall("../../v1/files")).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+});

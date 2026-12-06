@@ -5958,6 +5958,8 @@ model AssistantVoiceSession {
   billedSeconds         Int       @default(0) @map("billed_seconds")
   estimatedCostMicroUsd Int       @default(0) @map("estimated_cost_micro_usd")
   recentTurnIds         String[]  @default([]) @map("recent_turn_ids")
+  // The provider's own id for this session's call, reported by the browser; used only to ask the provider to end it.
+  providerCallId        String?   @map("provider_call_id")
 
   @@index([schoolId, status])
   @@index([schoolId, startedAt(sort: Desc)])

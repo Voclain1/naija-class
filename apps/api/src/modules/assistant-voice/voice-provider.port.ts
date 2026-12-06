@@ -49,6 +49,11 @@ export class VoiceProviderError extends Error {
 export interface VoiceProviderPort {
   readonly name: "openai";
   mintCredential(req: VoiceCredentialRequest): Promise<VoiceCredential>;
+  /**
+   * Ask the provider to end a call. Best effort and never required for safety (the credential is short-lived and
+   * the session ledger bounds billing); a provider without it omits the method.
+   */
+  endCall?(callId: string): Promise<void>;
   synthesise(req: VoiceSpeechRequest): Promise<VoiceSpeechStream>;
 }
 

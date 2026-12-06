@@ -388,6 +388,32 @@ describe("assistant tool conformance gate (FD-3b)", () => {
         matches: [0, 1].map((i) => ({ studentId: `00000000-0000-4000-8000-00000000000${i}`, name: named.join(" "), admissionNumber: named[6]!, classArmId: arm.id, classLabel: "JSS 2 · JSS 2A", termId: term.id, status: "ACTIVE", match: "exact" as const })),
       }),
       permissions: async () => new Set(["*"]),
+      // The insight reports carry the planted names, admission number and kobo amounts; the summaries must drop them all.
+      dashboard: async () =>
+        ({
+          fees: { percent: 62.4, billed: Number(kobo), collected: Number(kobo) },
+          outstanding: { amount: Number(kobo), debtorCount: 7 },
+          collectionByGroup: [{ groupId: arm.id, label: "JSS 2A", billed: Number(kobo), collected: Number(kobo) - 1, percent: 41 }],
+        }) as never,
+      attendanceReport: async () =>
+        ({
+          weeks: ["2027-01-04", "2027-01-11", "2027-01-18"], thresholdPercent: 80,
+          classes: [{ groupId: arm.id, label: "JSS 2A", classLevelName: "JSS 2", termRateHundredths: 8650, weeks: [{ weekStart: "2027-01-04", rateHundredths: 9000, recordsMarked: 50 }, { weekStart: "2027-01-11", rateHundredths: 8800, recordsMarked: 50 }, { weekStart: "2027-01-18", rateHundredths: 8000, recordsMarked: 50 }] }],
+          chronicAbsence: [{ studentId: "s", name: named.join(" "), admissionNumber: named[6], classLabel: "JSS 2A", daysMarked: 20, daysAbsent: 9, rateHundredths: 5500 }],
+          missingRegisters: [],
+        }) as never,
+      academicReport: async () =>
+        ({
+          classes: [{ groupId: arm.id, label: "JSS 2A", classLevelName: "JSS 2", releasedCount: 12, averageHundredths: 6400, previousAverageHundredths: 6000, changeHundredths: 400 }],
+          subjects: [{ subjectId: "sub", subjectName: "Maths" }], cells: [{ groupId: arm.id, subjectId: "sub", averageHundredths: 5100, studentCount: 12 }],
+          rankings: [{ groupId: arm.id, label: "JSS 2A", top: [{ studentId: "s", name: named.join(" "), admissionNumber: named[6], averageHundredths: 9900 }], bottom: [] }],
+        }) as never,
+      recentExams: async () => [
+        {
+          summary: { id: "e", title: named.join(" "), status: "PUBLISHED", subjectName: "Maths", classLevelName: "JSS 2", candidateCount: 30 } as never,
+          results: { rows: [{ studentId: "s", admissionNumber: named[6], firstName: named[0], lastName: named[1], attempts: [{ submittedAt: "2027-01-01T00:00:00Z" }], needsChoice: false, total: 7 }] } as never,
+        },
+      ],
     };
     const state = new TurnState(
       await deps.structure(fx.owner),

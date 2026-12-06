@@ -159,7 +159,15 @@ export type AssistantTurnAction =
   | { kind: "students"; asked: string; status: StudentLookupResultDto["status"]; matches: Array<StudentMatchDto & { handle: string }> }
   | { kind: "select-student"; handle: string; studentId: string }
   /** Show a section of a selected student's record, read by the browser from existing authorised endpoints. */
-  | { kind: "student-record"; handle: string; studentId: string; section: StudentRecordSection };
+  | { kind: "student-record"; handle: string; studentId: string; section: StudentRecordSection }
+  /**
+   * Show a read-only school summary card (finance, debtors, attendance, academic, exams). The model saw only
+   * counts and percentages; the browser reads the full figures from its own permission-checked endpoints.
+   */
+  | { kind: "insight"; insight: AssistantInsightKind; termId: string | null };
+
+export const ASSISTANT_INSIGHT_KINDS = ["finance", "debtors", "attendance", "academic", "exams"] as const;
+export type AssistantInsightKind = (typeof ASSISTANT_INSIGHT_KINDS)[number];
 
 export const ASSISTANT_TURN_OUTCOMES = [
   "answered",

@@ -100,6 +100,7 @@ travel in POST bodies only, never in URLs.
 | `POST /assistant/voice/sessions` | `{ activation: "user-gesture" }` | 201 `VoiceSessionStartDto` | 6/min |
 | `GET /assistant/voice/sessions/:id` | — | `VoiceSessionDto` | default |
 | `POST /assistant/voice/sessions/:id/credentials` | `{}` | `{ session, credential }` (reconnect) | 10/min |
+| `POST /assistant/voice/sessions/:id/call` | `{ callId }` (opaque provider id; once) | `VoiceSessionDto` | 10/min |
 | `POST /assistant/voice/sessions/:id/heartbeat` | `{}` | `VoiceSessionDto` | 30/min |
 | `POST /assistant/voice/sessions/:id/turns` | `VoiceTurnInput` | `VoiceTurnDto` | 20/min (same as chat) |
 | `POST /assistant/voice/sessions/:id/speech` | `{ turnId, token, text }` | streamed `audio/mpeg` | 30/min |
@@ -315,15 +316,39 @@ be checked against the live reference and a real key:
    (e.g. switch to a speech-to-speech model). If it can, add a server-side
    sideband monitor or move to a server-relayed audio path.
 4. Whether the provider ends the WebRTC call when the ephemeral secret
-   expires, and its own maximum session length. Today the server ends *its*
-   session (turns and speech are refused), but an already-connected provider
-   call could keep transcribing until the browser closes it or the provider's
-   limit is reached. A server-side hang-up via the provider's call id would
-   close this gap.
+   expires, and its own maximum session length. The server ends *its* session
+   (turns and speech are refused), but an already-connected provider call
+   could keep transcribing until the browser closes it or the provider's limit
+   is reached. **Provider-side hangup is now built, OFF and unverified** (§8.1
+   below): confirm its path with the credentialed test.
 5. `/v1/audio/speech` with `gpt-4o-mini-tts`, `response_format: "mp3"`,
    `instructions`, streamed.
 6. Prices for the configured models, to replace the cost placeholders.
 7. Nigerian English accuracy bake-off (§2).
+
+### 8.1 Provider-side hangup (built 2026-12-06, `VOICE_PROVIDER_HANGUP=off` by default)
+
+What is enforced **today without any provider feature** (all tested, mocked): the browser holds only a
+transcription-only credential that expires in ≤120 s; every transcript is treated as untrusted typed text and goes
+through the full orchestrator gate; the speech endpoint speaks only server-written, HMAC-bound text; the server
+ledger bounds seconds, concurrency and reconnects. A browser that widens its own session with a provider-side
+`session.update` therefore gains **no SchoolKit capability** (no tool, no data, no approval): at worst it spends the
+school's own provider minutes inside the ledger's window.
+
+What hangup adds: when a session ends **for any reason** (user, idle, expiry, deactivation, switch off, terms
+withdrawn, platform kill: every one passes `VoiceLedger.finalise`) the server asks the provider to end that
+session's call, so a client that ignores `End` cannot keep a provider call open.
+
+- Browser reports the provider's call id once: `POST /assistant/voice/sessions/:id/call { callId }` (opaque,
+  `^[A-Za-z0-9_-]{8,128}$`, stored in `assistant_voice_sessions.provider_call_id`; no audio, no transcript).
+- Server: `OpenAiVoiceProvider.endCall(callId)` → `POST {base}/realtime/calls/{callId}/hangup`, fire-and-forget,
+  failure logged by status only, never delays or changes the session's own end. 404/410 count as success.
+- **UNVERIFIED:** (a) that this is the provider's hangup path, (b) which header/event carries the call id to the
+  browser, (c) whether a sideband server connection to the same call can re-assert session config. The OpenAI
+  reference pages named for this sprint could not be fetched from the build environment (network policy), so none
+  of this was taken from memory as fact. `docs/runbooks/voice-credentialed-test.md` is the exact test that verifies
+  or refutes each, with synthetic audio.
+- To enable only after that test passes: set `VOICE_PROVIDER_HANGUP=on` on the API.
 
 ## 9. Activation gates (all required)
 

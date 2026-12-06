@@ -236,6 +236,13 @@ export const voiceInterruptSchema = z
   .strict();
 export type VoiceInterruptInput = z.infer<typeof voiceInterruptSchema>;
 
+/**
+ * The provider's id for the call the browser just opened, if the browser can read it (UNVERIFIED which header or
+ * event carries it: docs/modules/assistant-voice.md). Opaque; used only to ask the provider to end the call.
+ */
+export const voiceCallSchema = z.object({ callId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/) }).strict();
+export type VoiceCallInput = z.infer<typeof voiceCallSchema>;
+
 export const voiceEndSchema = z.object({ reason: z.literal("USER_ENDED").default("USER_ENDED") }).strict();
 export type VoiceEndInput = z.infer<typeof voiceEndSchema>;
 

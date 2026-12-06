@@ -15,6 +15,7 @@ import {
   type VoiceBlocker,
   type VoiceCapabilitiesDto,
   type VoiceCredentialDto,
+  type VoiceCallInput,
   type VoiceEndReason,
   type VoiceInterruptInput,
   type VoiceSessionCreateInput,
@@ -77,7 +78,14 @@ export class AssistantVoiceService {
     private readonly workspace: AssistantWorkspaceService,
     private readonly orchestrator: AssistantOrchestratorService,
     @Optional() @Inject(VOICE_PROVIDER) private readonly provider: VoiceProviderPort | null = null,
-  ) {}
+  ) {
+    const end = provider?.endCall?.bind(provider);
+    if (config.providerHangup && end) {
+      ledger.hangup = (callId) => {
+        void end(callId).catch(() => this.logger.warn("Voice provider call could not be ended; the credential expiry and the session ledger still bound it."));
+      };
+    }
+  }
 
   private nowDate(): Date {
     return new Date(this.ledger.now());
@@ -293,6 +301,15 @@ export class AssistantVoiceService {
     }
     const credential = await this.mint(row);
     return { session: await this.reload(auth, sessionId), credential };
+  }
+
+  /** The browser reports the provider's id for its call, once, so the call can be ended from here when the session ends. */
+  async recordCall(auth: AuthContext, sessionId: string, input: VoiceCallInput): Promise<VoiceSessionDto> {
+    const row = await this.guard(auth, sessionId);
+    await withTenant(auth.schoolId, (db) =>
+      db.assistantVoiceSession.updateMany({ where: { id: row.id, schoolId: auth.schoolId, status: "ACTIVE", providerCallId: null }, data: { providerCallId: input.callId, lastActivityAt: this.nowDate() } }),
+    );
+    return this.reload(auth, sessionId);
   }
 
   async heartbeat(auth: AuthContext, sessionId: string): Promise<VoiceSessionDto> {

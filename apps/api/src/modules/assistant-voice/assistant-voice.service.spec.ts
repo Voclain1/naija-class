@@ -69,6 +69,12 @@ class FakeVoiceProvider implements VoiceProviderPort {
   readonly spoken: string[] = [];
   failCredential = false;
   failSpeech = false;
+  readonly hungUp: string[] = [];
+  failHangup = false;
+  async endCall(callId: string) {
+    if (this.failHangup) throw new VoiceProviderError("credential", 500);
+    this.hungUp.push(callId);
+  }
   /** Stream one chunk and then wait until aborted (to observe barge-in). */
   holdSpeech = false;
   async mintCredential(req: VoiceCredentialRequest) {
@@ -144,7 +150,7 @@ function build(port: AnthropicPort, provider: VoiceProviderPort | null, override
   const billing = new BillingRunsService(new InvoiceGenerationService(), features, ai);
   const lookup = new StudentLookupService(new StudentsService(), new TeacherScopeService());
   const orchestrator = new AssistantOrchestratorService(
-    ai, workspace, billing, new ReminderCampaignsService(features, sendPort), new StudentIntakeService(features), new StudentCorrectionsService(features), lookup,
+    ai, workspace, billing, new ReminderCampaignsService(features, sendPort), new StudentIntakeService(features), new StudentCorrectionsService(features), lookup, {} as never, {} as never, {} as never,
   );
   const config: VoiceConfig = { ...readVoiceConfig({}), provider: "openai", apiKey: "sk-test", ...overrides };
   const ledger = new VoiceLedger(config);
@@ -548,5 +554,61 @@ describe("SchoolKit Assistant voice (PostgreSQL, real orchestrator, scripted mod
     expect(await ledger.endAll(fx.schoolId, "ADMIN_ENDED")).toBe(1);
     expect(await row(fx.schoolId, b.session.sessionId)).toMatchObject({ status: "ENDED", endReason: "ADMIN_ENDED" });
     await expect(code(voice.turn(fx.staff[1]!, b.session.sessionId, voiceTurn("hi")))).resolves.toBe("VOICE_SESSION_ENDED");
+  });
+
+  // ---- Provider-side hangup (VOICE_PROVIDER_HANGUP=on) ----------------------------------
+
+  const flush = () => new Promise((r) => setTimeout(r, 20));
+
+  it("hangup is OFF by default: nothing is sent to the provider even when a call id was reported", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice } = build(new ScriptedPort([]), provider);
+    const a = await voice.start(fx.auth, { activation: "user-gesture" });
+    await voice.recordCall(fx.auth, a.session.sessionId, { callId: "rtc_abc12345" });
+    await voice.end(fx.auth, a.session.sessionId);
+    await flush();
+    expect(provider.hungUp).toEqual([]);
+  });
+
+  it("with hangup on, every way a session ends asks the provider to end ITS call, once: user end, idle, platform kill, deactivation", async () => {
+    const provider = new FakeVoiceProvider();
+    const { voice, ledger, clock } = build(new ScriptedPort([]), provider, { providerHangup: true });
+    const start = async (who: (typeof fx.staff)[number], id: string) => {
+      const s = await voice.start(who, { activation: "user-gesture" });
+      await voice.recordCall(who, s.session.sessionId, { callId: id });
+      return s.session.sessionId;
+    };
+    const user = await start(fx.staff[0]!, "rtc_user_end1");
+    await voice.end(fx.staff[0]!, user);
+    await voice.end(fx.staff[0]!, user); // idempotent: no second hangup
+    const idle = await start(fx.staff[0]!, "rtc_idle_end1");
+    clock.offset += 10 * 60_000;
+    await voice.get(fx.staff[0]!, idle);
+    const killed = await start(fx.staff[1]!, "rtc_kill_end1");
+    expect(await ledger.endAll(fx.schoolId, "ADMIN_ENDED")).toBe(1);
+    await flush();
+    expect(provider.hungUp.sort()).toEqual(["rtc_idle_end1", "rtc_kill_end1", "rtc_user_end1"]);
+    expect(await row(fx.schoolId, killed)).toMatchObject({ status: "ENDED", providerCallId: "rtc_kill_end1" });
+  });
+
+  it("a failed hangup never changes the session's own end, and the call id can be reported once only", async () => {
+    const provider = new FakeVoiceProvider();
+    provider.failHangup = true;
+    const { voice } = build(new ScriptedPort([]), provider, { providerHangup: true });
+    const a = await voice.start(fx.auth, { activation: "user-gesture" });
+    await voice.recordCall(fx.auth, a.session.sessionId, { callId: "rtc_first_id1" });
+    await voice.recordCall(fx.auth, a.session.sessionId, { callId: "rtc_other_id2" }); // ignored: already set
+    expect((await row(fx.schoolId, a.session.sessionId)).providerCallId).toBe("rtc_first_id1");
+    const ended = await voice.end(fx.auth, a.session.sessionId);
+    await flush();
+    expect(ended).toMatchObject({ status: "ENDED", endReason: "USER_ENDED" });
+  });
+
+  it("only the session's own person can report a call id, and an ended session takes none", async () => {
+    const { voice } = build(new ScriptedPort([]), new FakeVoiceProvider(), { providerHangup: true });
+    const a = await voice.start(fx.staff[0]!, { activation: "user-gesture" });
+    await expect(code(voice.recordCall(fx.staff[1]!, a.session.sessionId, { callId: "rtc_someone_else" }))).resolves.toBe("NOT_FOUND");
+    await voice.end(fx.staff[0]!, a.session.sessionId);
+    await expect(code(voice.recordCall(fx.staff[0]!, a.session.sessionId, { callId: "rtc_after_end_1" }))).resolves.toBe("VOICE_SESSION_ENDED");
   });
 });

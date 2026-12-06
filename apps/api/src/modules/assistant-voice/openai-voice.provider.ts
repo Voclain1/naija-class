@@ -79,6 +79,31 @@ export class OpenAiVoiceProvider implements VoiceProviderPort {
     return { clientSecret: secret, expiresAt: expires, connectUrl: `${this.baseUrl}/realtime/calls`, dataChannel: "oai-events" };
   }
 
+  /**
+   * UNVERIFIED against the live reference (docs could not be reached from the build environment; see "Provider-side
+   * hangup" in docs/modules/assistant-voice.md). Believed: POST {base}/realtime/calls/{call_id}/hangup. Only called
+   * when VOICE_PROVIDER_HANGUP=on, and only with an id that matches the safe pattern, so nothing user-supplied
+   * can alter the path. A failure is logged by status and never changes the session's own end.
+   */
+  async endCall(callId: string): Promise<void> {
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(callId)) throw new VoiceProviderError("credential", null);
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}/realtime/calls/${callId}/hangup`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.apiKey}` },
+        signal: AbortSignal.timeout(CREDENTIAL_TIMEOUT_MS),
+      });
+    } catch {
+      throw new VoiceProviderError("credential", null);
+    }
+    // 404/410: the call is already gone, which is what was wanted.
+    if (!res.ok && res.status !== 404 && res.status !== 410) {
+      this.logger.warn(`Voice hangup refused by provider: status=${res.status}`);
+      throw new VoiceProviderError("credential", res.status);
+    }
+  }
+
   async synthesise(req: VoiceSpeechRequest): Promise<VoiceSpeechStream> {
     // The connect timeout covers waiting for the response headers only; once
     // audio is flowing, only the caller's signal (barge-in, disconnect) ends it.

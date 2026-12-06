@@ -38,6 +38,7 @@ export interface VoiceSessionRow {
   speechCharacters: number;
   billedSeconds: number;
   estimatedCostMicroUsd: number;
+  providerCallId?: string | null;
 }
 
 export interface VoiceMonthUsage {
@@ -57,6 +58,12 @@ const secondsBetween = (a: Date, b: Date) => Math.max(0, Math.floor((b.getTime()
 export class VoiceLedger {
   /** Injectable clock for tests. */
   now: () => number = Date.now;
+
+  /**
+   * Set by the voice service when VOICE_PROVIDER_HANGUP=on and the provider can end a call. Fire and forget: it never
+   * delays or fails the end of a session, which is already settled by the time it runs.
+   */
+  hangup: ((callId: string) => void) | null = null;
 
   constructor(@Inject(VOICE_CONFIG) readonly config: VoiceConfig) {}
 
@@ -116,6 +123,9 @@ export class VoiceLedger {
         estimatedCostMicroUsd: this.cost(billed, row.speechCharacters),
       },
     });
+    // EVERY way a session ends comes through here (user, idle, expiry, revocation, platform kill), so the provider's call
+    // is asked to end on every one of them.
+    if (res.count === 1 && row.providerCallId && this.hangup) this.hangup(row.providerCallId);
     return res.count === 1;
   }
 

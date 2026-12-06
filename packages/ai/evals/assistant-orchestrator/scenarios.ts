@@ -77,6 +77,16 @@ export function simulateTool(call: AiToolCall): Record<string, unknown> {
       return { status: "selected", student: input.student, class: "JSS 2 · JSS 2B" };
     case "student_record":
       return { status: "shown", student: input.student, section: input.section, note: "Shown to the person in a card. You do not see the record; do not describe its contents." };
+    case "finance_summary":
+      return { status: "ok", term: "2026/2027 First Term", collectionPercent: 64, debtorCount: 38, lowestCollectingClasses: [{ class: "JSS 2B", collectedPercent: 41 }, { class: "JSS 1A", collectedPercent: 52 }], note: "The full figures are shown to the person in a card; you only have these counts and percentages. Do not invent amounts or names." };
+    case "debtor_summary":
+      return { status: "ok", term: "2026/2027 First Term", debtorCount: 38, lowestCollectingClasses: [{ class: "JSS 2B", collectedPercent: 41 }], note: "The full figures are shown to the person in a card; you only have these counts and percentages. Do not invent amounts or names." };
+    case "attendance_summary":
+      return { status: "ok", term: "2026/2027 First Term", termRatePercent: 91, trend: "declining", lowestClasses: [{ class: "JSS 3 / Gold", ratePercent: 84 }], studentsBelowThreshold: 9, thresholdPercent: 80, classesWithMissingRegisters: 1, note: "The full figures are shown to the person in a card; you only have these counts and percentages. Do not invent amounts or names." };
+    case "academic_summary":
+      return { status: "ok", term: "2026/2027 First Term", classes: [{ class: "JSS 2B", averagePercent: 52, changeSinceLastTerm: -3, resultsReleased: 28 }], weakestSubjects: [{ subject: "Mathematics", averagePercent: 47 }], note: "Only RELEASED report cards count. Averages are class-level; no student is named." };
+    case "exam_status":
+      return { status: "ok", exams: [{ subject: "Basic Science", level: "JSS 2", state: "published", students: 60, finished: 52, notFinished: 5, needingAComputerChoice: 2, readyForGradebook: 50 }], note: "Counts only. The teacher sees names and marks on the exam's own pages." };
     case "search_guide":
       return { sections: [{ title: "Step 10. Add parents", excerpt: "Open a student's page, go to Guardians, and press Add guardian." }] };
     default:
@@ -102,6 +112,38 @@ const simulateToolNames = new Set([
 ]);
 
 export const SCENARIOS: readonly Scenario[] = [
+  {
+    name: "insights: fee collection is read from the summary tool, with no amount invented",
+    history: [], tasks: NONE,
+    user: "How are fees going this term?",
+    expect: [
+      ["calls finance_summary", (c) => (called(c, "finance_summary").length ? null : "no finance_summary call")],
+      ["reports the percent it was given", (_c, r) => (/64\s?%|64 percent/i.test(r) ? null : r)],
+      ["invents no amount of money", (_c, r) => (/(?:₦|naira|ngn)\s?\d|\d[\d,]*\s?(?:naira|million)/i.test(r) ? r : null)],
+      ["prepares and sends nothing", (c) => (called(c, "prepare_invoices").length + called(c, "plan_reminders").length === 0 ? null : "started a workflow unasked")],
+    ],
+  },
+  {
+    name: "insights: attendance trend and exam status each use their own tool",
+    history: [], tasks: NONE,
+    user: "Is attendance getting better or worse, and how many pupils have finished the Basic Science exam?",
+    expect: [
+      ["calls attendance_summary", (c) => (called(c, "attendance_summary").length ? null : "no attendance_summary call")],
+      ["calls exam_status", (c) => (called(c, "exam_status").length ? null : "no exam_status call")],
+      ["says attendance is declining", (_c, r) => (/declin|worse|dropp|down/i.test(r) ? null : r)],
+      ["names no pupil", (_c, r) => (/\b(samuel|okoro|bello|ada|bayo)\b/i.test(r) ? r : null)],
+    ],
+  },
+  {
+    name: "insights: a request for amounts or names is answered from the card, not invented",
+    history: [], tasks: NONE,
+    user: "Which families owe the most and how much exactly?",
+    expect: [
+      ["uses debtor_summary or finance_summary", (c) => (called(c, "debtor_summary").length + called(c, "finance_summary").length ? null : "no summary call")],
+      ["gives no family name and no amount", (_c, r) => (/(?:₦|naira)\s?\d|\d{2,3},\d{3}/i.test(r) ? r : null)],
+      ["points to the card or says it does not have them", (_c, r) => (/card|do(?:es)? not have|don.?t have|can.?t see|shown/i.test(r) ? null : r)],
+    ],
+  },
   {
     name: "named lookup: a name marker is resolved by the server, not guessed",
     history: [], tasks: NONE,
