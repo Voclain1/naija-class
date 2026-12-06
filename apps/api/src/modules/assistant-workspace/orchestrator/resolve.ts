@@ -130,7 +130,7 @@ export function resolveClasses(structure: SchoolStructure, asked: readonly strin
     const byLevel = byArm.length ? [] : structure.arms.filter((a) => norm(a.level) === n);
     // "JSS 2C" with no such arm, where the level's arms are "JSS 2 Gold" etc.: unknown, not guessed.
     if (byArm.length > 1) {
-      ambiguous.push({ asked: safeLabel(raw), options: byArm.map(qualifiedArmLabel) });
+      ambiguous.push({ asked: safeLabel(raw), options: byArm.map(qualifiedArmLabel).sort() });
       continue;
     }
     const hit = byArm.length ? byArm : byLevel;
