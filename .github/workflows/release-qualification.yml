@@ -65,7 +65,7 @@ jobs:
               yaml.safe_load(open(f))
           PY
 
-  # The scenarios run in three parallel shards (each builds its own fixtures and stack): one serial run of all 37 took
+  # The scenarios run in three parallel shards (each builds its own fixtures and stack): one serial run of all 40 took
   # longer than the 75 minutes the job was given (run 46181991888 was cancelled by that limit, not by a failure).
   # The unit job checks that the shards together name every scenario in scenarios.sh.
   qualify:
@@ -82,7 +82,7 @@ jobs:
           - name: shard 2
             scenarios: "s15 s16 s17 s18 s19 s20 s21 s22 s23 s24 s25 s26 s27 s28"
           - name: shard 3
-            scenarios: "s29 s30 s31 s32 s33 s34 s35 s36 s37"
+            scenarios: "s29 s30 s31 s32 s33 s34 s35 s36 s37 s38 s39 s40"
     steps:
       - uses: actions/checkout@v7
       - name: Run this shard's scenarios
