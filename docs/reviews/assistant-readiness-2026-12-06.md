@@ -30,13 +30,22 @@ Every tool is read/prepare only; none approves, executes, sends or writes. Acces
 | `search_guide` | any active staff | help-guide sections | spec + help-index CI check |
 | `find_student`, `select_student`, `student_record` | `student.read` (+ per-section permission) | names become opaque markers before the provider; records go to the browser only | spec (13+10), live injection/permission cases |
 
-**Explicitly missing (not built; each needs its own governance review because it adds a data class to model-visible tool output):**
-school finance **summaries** (collections, outstanding totals — counts/labels only are allowed), **academics**
-(results, gradebook status), attendance, announcements/messaging drafts, timetable, CBT status. Reminder
-*sending* and invoice *approval* are deliberately never tools. Gaps were **not** implemented in this PR:
-a tool that cannot be exercised against the live model and reviewed against the labels-and-counts rule
-should not be shipped by guesswork. Recommended order for a follow-up: (1) `finance_summary` (counts and
-bands only), (2) `cbt_status` (counts of sittings by state), (3) attendance counts.
+**Round 2 (2026-12-06): five scoped read-only summary tools were built** (`docs/modules/assistant-insights.md`):
+
+| Tool | Permissions required (all of) | Returns to the model | Never returns |
+|---|---|---|---|
+| `finance_summary` | `dashboard.read`, `finance.dashboard.read` | collection-rate band, direction vs last term, counts of invoices by state | any amount, student or guardian |
+| `debtor_summary` | `finance.debtors.read`, `dashboard.read` | counts of debtors by ageing band | amounts, names, contacts |
+| `attendance_summary` | `reports.analytics.read`, `attendance.read` | rate band and trend per level; groups under 5 students suppressed | per-student data |
+| `academic_summary` | `reports.analytics.read`, `report-card.read` | pass-rate band and distribution per level; groups under 5 suppressed | scores, names |
+| `exam_status` | `cbt.read` (teachers only see their own sittings, inherited from the CBT services) | counts of sittings by state, submitted vs expected | marks, answers, codes |
+
+Each tool reads through the existing service under the caller's own tenant and role, returns labels, bands and
+counts, and emits an `insight` action the browser renders from the server's own figures. No tool approves or
+sends anything. Prompt `assistant-orchestrator` is now v3; the eval case pins exactly sixteen tools and checks
+that no money, name or id leaks (planted-value conformance spec). Live scenarios for the five tools exist but
+are **not verified** until the credentialed `assistant-live-evals` workflow is run on this branch.
+Still not built: announcements/messaging drafts and timetable.
 
 ## 3. Voice: what is and is not known
 
@@ -46,9 +55,10 @@ Adapter `openai-voice.provider.ts` is the only file bound to the provider's shap
 1. `client_secrets` body/response shape; 2. WebRTC SDP exchange and event names for a transcription-only
 session; 3. **whether the browser, holding the ephemeral key, can `session.update` a transcription session
 into something wider** (model, type, instructions) — *if it can, voice must stay off or move to a
-server-relayed path*; 4. whether the provider ends the call when the key expires, and **no server-side
-hang-up exists in the port** (the doc's own gap: an already-connected provider call can keep transcribing
-until the browser closes it or the provider's limit); 5. `/audio/speech` parameters; 6. real prices (cost
+server-relayed path*; 4. whether the provider ends the call when the key expires. Round 2 added a **provider-side hangup** (the port's
+`endCall`, the browser reports the provider's call id to `POST …/sessions/:id/call`, and every end path of
+the session ledger calls it), **off by default** (`VOICE_PROVIDER_HANGUP`) because the endpoint is
+unverified; server-side limits (credential lifetime, token-bound speech, ledger closing) hold without it; 5. `/audio/speech` parameters; 6. real prices (cost
 fields are placeholders); 7. Nigerian English bake-off.
 
 **Verdict: voice stays OFF.** The platform already enforces this (production refuses voice while
@@ -91,4 +101,7 @@ fictional; if there is any doubt, create a fresh fictional school instead (the p
 
 ## 6. What this PR changes
 
-Documentation only. No runtime, schema, prompt, governance or switch change.
+Round 1 was documentation only. Round 2 adds the five insight tools, prompt v3 and evals, the voice call-id
+column (`20270201120000_voice_provider_call_id`, additive, no function added: SECURITY DEFINER count stays 23) and the
+off-by-default hangup, with `docs/runbooks/voice-credentialed-test.md`. No governance gate, approval constant,
+release requirement, attestation or switch changed; LIVE is still blocked by `live.allowlist-row`.
