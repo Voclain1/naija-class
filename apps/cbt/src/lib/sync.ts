@@ -1,4 +1,4 @@
-import { CBT_SYNC_MAX_ATTEMPTS, signSyncBody, type CbtCryptoKey } from "@school-kit/types";
+import { CBT_RECOVERY_FILE_KIND, CBT_SYNC_MAX_ATTEMPTS, signSyncBody, type CbtCryptoKey } from "@school-kit/types";
 
 import { DeliveryError, OfflineError, sendAnswers } from "./api";
 import { toSnapshot, type LocalAttempt } from "./attempt";
@@ -137,18 +137,37 @@ export async function retryRejected(sittingId: string): Promise<number> {
   return rejected.length;
 }
 
-/** The refused answers as a file the school can keep, so nothing depends on this computer alone. */
-export async function rejectedAnswersFile(sittingId: string): Promise<string> {
+export class NoSigningKeyError extends Error {
+  constructor() {
+    super("This computer no longer holds the exam's unlock key, so it cannot make a file the school will accept. Unlock the exam again with the unlock code, then save the copy.");
+    this.name = "NoSigningKeyError";
+  }
+}
+
+/**
+ * The refused answers as SIGNED files the school can import (docs/runbooks/cbt-go-live.md
+ * section 12), so nothing depends on this computer alone. Signed with the same key that
+ * signs a sync (derived from the unlock code): the school only accepts a file made by a
+ * computer unlocked for that exam, and any edit breaks it. Without the key there is NO
+ * unsigned fallback: it refuses, and the answers stay on this computer. One file per
+ * request-sized chunk (the school's request limit), each with its own export id.
+ */
+export async function rejectedAnswersFiles(sittingId: string): Promise<string[]> {
+  const key = await getSyncKey(sittingId);
+  if (!key) throw new NoSigningKeyError();
   const sent = await sentFor(sittingId);
   const rejected = rejectedOf(await attemptsFor(sittingId), sent);
-  return JSON.stringify(
-    {
-      kind: "school-kit-cbt-rejected-answers/1",
+  const device = await deviceId();
+  const files: string[] = [];
+  for (const chunk of batchesOf(rejected, CBT_SYNC_MAX_ATTEMPTS, 40_000)) {
+    const payload = JSON.stringify({
+      exportId: crypto.randomUUID(),
       sittingId,
+      deviceId: device,
       savedAt: new Date().toISOString(),
-      attempts: rejected.map((a) => ({ ...toSnapshot(a), reason: sent.get(a.key)!.rejected })),
-    },
-    null,
-    2,
-  );
+      attempts: chunk.map((a) => ({ ...toSnapshot(a), reason: sent.get(a.key)!.rejected })),
+    });
+    files.push(JSON.stringify({ kind: CBT_RECOVERY_FILE_KIND, payload, signature: await signSyncBody(key, payload) }));
+  }
+  return files;
 }

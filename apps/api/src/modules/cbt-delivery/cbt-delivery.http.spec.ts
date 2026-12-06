@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import type { ConfigService } from "@nestjs/config";
 import { ConfigModule } from "@nestjs/config";
 import { APP_FILTER } from "@nestjs/core";
@@ -8,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
 import {
+  CBT_RECOVERY_FILE_KIND,
   CBT_SIGNATURE_HEADER,
   WrongUnlockCodeError,
   deriveSyncKey,
@@ -16,6 +18,7 @@ import {
   type CbtAttemptSnapshot,
   type CbtPackEnvelope,
   type CbtPackPayload,
+  type CbtRecoveryFile,
   type CbtSyncResultDto,
 } from "@school-kit/types";
 
@@ -317,6 +320,114 @@ describe("CBT delivery — pack download and answer sync over HTTP", () => {
     await sittings.close(S.owner, p.id, meta);
     const late = await send(p.id, p.key, DEVICE_2, [snapshot(p.payload, student, 1, [1])]);
     expect(outcomes(late)).toEqual(["STORED"]);
+  });
+
+  // ---- Recovery of exported rejected answers (runbook section 12) -----------
+
+  async function recoveryFile(
+    key: Awaited<ReturnType<typeof deriveSyncKey>>,
+    sittingId: string,
+    deviceId: string,
+    snaps: (CbtAttemptSnapshot & { reason?: string | null })[],
+    over: Record<string, unknown> = {},
+  ): Promise<CbtRecoveryFile> {
+    const payload = JSON.stringify({
+      exportId: crypto.randomUUID(),
+      sittingId,
+      deviceId,
+      savedAt: new Date().toISOString(),
+      attempts: snaps.map((a) => ({ reason: "UNKNOWN_ANSWER", ...a })),
+      ...over,
+    });
+    return { kind: CBT_RECOVERY_FILE_KIND, payload, signature: await signSyncBody(key, payload) };
+  }
+  const auditRows = (sittingId: string, action: string) =>
+    withTenant(S.schoolId, (db) => db.auditLog.findMany({ where: { entityId: sittingId, action } }));
+
+  it("recovery: a signed export is stored once, however often or however concurrently it is sent, and alongside a normal sync", async () => {
+    const { id, key, payload } = await published();
+    const student = payload.candidates[0]!.studentId;
+    const snap = snapshot(payload, student, 4, [0, 1]);
+    const file = await recoveryFile(key, id, DEVICE_1, [snap]);
+
+    const first = await sittings.recoverRejectedAnswers(S.owner, id, file, meta);
+    expect([first.stored, first.alreadyStored, first.rejected]).toEqual([1, 0, 0]);
+    // repeated retries
+    for (let i = 0; i < 4; i++) {
+      const again = await sittings.recoverRejectedAnswers(S.owner, id, file, meta);
+      expect([again.stored, again.alreadyStored]).toEqual([0, 1]);
+    }
+    // concurrent sends of a NEW, higher snapshot, plus the computer's own normal sync of the same one
+    const higher = snapshot(payload, student, 9, [1, 1]);
+    const file2 = await recoveryFile(key, id, DEVICE_1, [higher]);
+    const settled = await Promise.all([
+      ...Array.from({ length: 6 }, () => sittings.recoverRejectedAnswers(S.owner, id, file2, meta)),
+      send(id, key, DEVICE_1, [higher]).then((r) => r.body.results[0]!.outcome),
+    ]);
+    const stored = settled.filter((r) => (typeof r === "string" ? r === "STORED" : r.stored === 1)).length;
+    expect(stored).toBe(1);
+    const rows = await attempts(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.seq).toBe(9);
+    // an OLDER export imported later never goes backwards
+    const older = await sittings.recoverRejectedAnswers(S.owner, id, file, meta);
+    expect([older.stored, older.alreadyStored]).toEqual([0, 1]);
+    expect((await attempts(id))[0]!.seq).toBe(9);
+    // each accepted import is audited with counts and the export id, never an answer
+    const audits = await auditRows(id, "cbt-sitting.recover-answers");
+    expect(audits.length).toBeGreaterThanOrEqual(5);
+    for (const a of audits) {
+      expect(Object.keys(a.metadata as object).sort()).toEqual(["alreadyStored", "deviceId", "exportId", "rejected", "savedAt", "stored"]);
+      expect(a.userId).toBe(S.owner.userId);
+    }
+  });
+
+  it("recovery: unsigned, edited, wrongly-keyed, wrong-sitting and not-on-the-register files store nothing", async () => {
+    const a = await published();
+    const b = await published(48);
+    const student = a.payload.candidates[0]!.studentId;
+    const snap = snapshot(a.payload, student, 1, [0, 0]);
+
+    const good = await recoveryFile(a.key, a.id, DEVICE_1, [snap]);
+    // edited after signing
+    const edited = { ...good, payload: good.payload.replace(`"seq":1`, `"seq":500`) };
+    await expect(sittings.recoverRejectedAnswers(S.owner, a.id, edited, meta)).rejects.toMatchObject({ code: "CBT_BAD_SIGNATURE" });
+    // signed with another sitting's key (a machine unlocked for a different exam)
+    const wrongKey = await recoveryFile(b.key, a.id, DEVICE_1, [snap]);
+    await expect(sittings.recoverRejectedAnswers(S.owner, a.id, wrongKey, meta)).rejects.toMatchObject({ code: "CBT_BAD_SIGNATURE" });
+    // a genuine file for sitting A submitted against sitting B: B's key does not verify it
+    await expect(sittings.recoverRejectedAnswers(S.owner, b.id, good, meta)).rejects.toMatchObject({ code: "CBT_BAD_SIGNATURE" });
+    // correctly signed, but it names a different sitting inside
+    const named = await recoveryFile(a.key, a.id, DEVICE_1, [snap], { sittingId: b.id });
+    await expect(sittings.recoverRejectedAnswers(S.owner, a.id, named, meta)).rejects.toMatchObject({ code: "RECOVERY_WRONG_SITTING" });
+    // correctly signed garbage
+    const junk = await recoveryFile(a.key, a.id, DEVICE_1, [snap], { attempts: [] });
+    await expect(sittings.recoverRejectedAnswers(S.owner, a.id, junk, meta)).rejects.toMatchObject({ code: "RECOVERY_FILE_INVALID" });
+    expect(await attempts(a.id)).toHaveLength(0);
+    expect(await attempts(b.id)).toHaveLength(0);
+    // refusals are audited (and survive, because they are committed before the error is raised)
+    expect((await auditRows(a.id, "cbt-sitting.recover-answers-refused")).length).toBe(4);
+    expect((await auditRows(b.id, "cbt-sitting.recover-answers-refused")).length).toBe(1);
+
+    // a student who is not on this sitting's register, and an answer not on the paper: refused row by row, the rest stored
+    const outsider = { ...snapshot(a.payload, student, 1, [0, 0]), studentId: S.outsiderId };
+    const foreign = { ...snapshot(a.payload, student, 2, [0, 0]), answers: { "not-an-item": "not-an-option" } };
+    const mixed = await sittings.recoverRejectedAnswers(S.owner, a.id, await recoveryFile(a.key, a.id, DEVICE_2, [outsider, foreign, snap]), meta);
+    expect(mixed.results.map((r) => `${r.outcome}:${r.reason ?? ""}`)).toEqual(["REJECTED:NOT_ON_REGISTER", "REJECTED:UNKNOWN_ANSWER", "STORED:"]);
+    expect(await attempts(a.id)).toHaveLength(1);
+  });
+
+  it("recovery: only live staff of the school that owns the sitting can import", async () => {
+    const { id, key, payload } = await published();
+    const file = await recoveryFile(key, id, DEVICE_1, [snapshot(payload, payload.candidates[0]!.studentId, 1, [0, 0])]);
+    // another school's staff member (or an unknown user) cannot reach this sitting at all
+    await expect(
+      sittings.recoverRejectedAnswers({ sessionId: "x", schoolId: S.schoolId, userId: "no-such-user" }, id, file, meta),
+    ).rejects.toBeTruthy();
+    await expect(
+      sittings.recoverRejectedAnswers({ sessionId: "x", schoolId: "no-such-school", userId: S.owner.userId }, id, file, meta),
+    ).rejects.toBeTruthy();
+    expect(await attempts(id)).toHaveLength(0);
   });
 
   it("refuses a malformed batch before anything is stored", async () => {

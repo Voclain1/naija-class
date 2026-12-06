@@ -18,7 +18,7 @@ import { formatClock, remainingMs, type LocalAttempt } from "@/lib/attempt";
 import { describeWhen } from "@/lib/format";
 import { isUnlockCode } from "@/lib/invigilator";
 import { listPacks, saveSyncKey, savePack, type StoredPack } from "@/lib/store";
-import { describeSync, rejectedAnswersFile, retryRejected, syncSitting, type SyncState } from "@/lib/sync";
+import { describeSync, NoSigningKeyError, rejectedAnswersFiles, retryRejected, syncSitting, type SyncState } from "@/lib/sync";
 
 import { Button, Card, ErrorNote, Input, Screen } from "./ui";
 
@@ -366,13 +366,22 @@ function RejectedPanel({ sittingId, state, onRetry }: { sittingId: string; state
       setBusy(false);
     }
   }
+  const [saveError, setSaveError] = useState<string | null>(null);
   async function save() {
-    const url = URL.createObjectURL(new Blob([await rejectedAnswersFile(sittingId)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `exam-answers-not-accepted-${sittingId.slice(0, 8)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setSaveError(null);
+    try {
+      const files = await rejectedAnswersFiles(sittingId);
+      files.forEach((file, i) => {
+        const url = URL.createObjectURL(new Blob([file], { type: "application/json" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `exam-answers-not-accepted-${sittingId.slice(0, 8)}${files.length > 1 ? `-part-${i + 1}` : ""}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+    } catch (e) {
+      setSaveError(e instanceof NoSigningKeyError ? e.message : "Could not save a copy. The answers are still on this computer.");
+    }
   }
   return (
     <div role="alert" className="flex flex-col gap-2 rounded-md bg-red-50 p-3 text-sm text-red-900">
@@ -387,6 +396,7 @@ function RejectedPanel({ sittingId, state, onRetry }: { sittingId: string; state
           Save a copy of these answers
         </Button>
       </div>
+      {saveError ? <p role="status">{saveError}</p> : null}
     </div>
   );
 }

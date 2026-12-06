@@ -8,7 +8,7 @@ import { CBT_SIGNATURE_HEADER, deriveSyncKey, signSyncBody, type CbtSyncBatch } 
 import { choose, startAttempt } from "./attempt";
 import { resetStoreConnection, saveAttempt, saveSyncKey } from "./store";
 import { clearRejection } from "./store";
-import { batchesOf, describeSync, rejectedAnswersFile, retryRejected, syncSitting } from "./sync";
+import { batchesOf, describeSync, NoSigningKeyError, rejectedAnswersFiles, retryRejected, syncSitting } from "./sync";
 
 // The machine's side of answer sync, on fake-indexeddb with fetch stubbed:
 // only unconfirmed copies are sent, they are signed over the exact body, a
@@ -93,9 +93,22 @@ describe("syncSitting", () => {
     expect(sent).toHaveLength(1); // not resent by itself
 
     // The answers are untouched, and a copy can be saved for the school.
-    const file = JSON.parse(await rejectedAnswersFile("sit-1"));
-    expect(file.attempts).toHaveLength(1);
-    expect(file.attempts[0]).toMatchObject({ studentId: "ghost", reason: "NOT_ON_REGISTER", answers: { i1: "o1" } });
+    await saveSyncKey("sit-1", key);
+    const files = await rejectedAnswersFiles("sit-1");
+    expect(files).toHaveLength(1);
+    const file = JSON.parse(files[0]!);
+    expect(file.kind).toBe("school-kit-cbt-rejected-answers/2");
+    // signed over the exact payload string, with the key that signs a sync
+    expect(file.signature).toBe(await signSyncBody(key, file.payload));
+    const payload = JSON.parse(file.payload);
+    expect(payload.attempts).toHaveLength(1);
+    expect(payload.attempts[0]).toMatchObject({ studentId: "ghost", reason: "NOT_ON_REGISTER", answers: { i1: "o1" } });
+    // saving again (a repeat, or after a reload) is the same answers under a fresh export id; nothing is consumed
+    resetStoreConnection(); // a browser reload: the connection is gone, the stored answers and key are not
+    const again = JSON.parse((await rejectedAnswersFiles("sit-1"))[0]!);
+    expect(JSON.parse(again.payload).attempts).toEqual(payload.attempts);
+    expect(JSON.parse(again.payload).exportId).not.toBe(payload.exportId);
+    expect(JSON.parse(again.payload).deviceId).toBe(payload.deviceId);
 
     // The invigilator fixes the cause and sends again: it goes, and this time the school takes it.
     expect(await retryRejected("sit-1")).toBe(1);
@@ -103,6 +116,42 @@ describe("syncSitting", () => {
     expect(await syncSitting("school", "sit-1", key)).toEqual({ kind: "SENT", pending: 0 });
     expect(sent).toHaveLength(2);
     expect(sent[1]!.attempts[0]!.answers).toEqual({ i1: "o1" });
+  });
+
+  it("export without the unlock key refuses (never an unsigned file) and loses nothing; many answers split into signed parts", async () => {
+    await saveAttempt(choose(startAttempt("sit-1", "ghost", "A", t0), "i1", "o1"));
+    vi.stubGlobal(
+      "fetch",
+      serverThat((b) => ({ status: 200, body: { results: b.attempts.map((a) => ({ studentId: a.studentId, seq: a.seq, outcome: "REJECTED", reason: "UNKNOWN_ANSWER" })) } })),
+    );
+    await syncSitting("school", "sit-1", key);
+    await expect(rejectedAnswersFiles("sit-1")).rejects.toBeInstanceOf(NoSigningKeyError);
+    expect(await retryRejected("sit-1")).toBe(1); // still there, still retryable
+    // many students: parts stay under the request limit, each signed and with its own export id
+    await saveSyncKey("sit-1", key);
+    const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`item-${i}`, `opt-${i}`]));
+    for (let i = 0; i < 30; i++) {
+      await saveAttempt({ ...startAttempt("sit-1", `kid-${i}`, "A", t0), answers: many(300) });
+    }
+    vi.stubGlobal(
+      "fetch",
+      serverThat((b) => ({ status: 200, body: { results: b.attempts.map((a) => ({ studentId: a.studentId, seq: a.seq, outcome: "REJECTED", reason: "UNKNOWN_ANSWER" })) } })),
+    );
+    await syncSitting("school", "sit-1", key);
+    const parts = await rejectedAnswersFiles("sit-1");
+    expect(parts.length).toBeGreaterThan(1);
+    const ids = new Set<string>();
+    let total = 0;
+    for (const part of parts) {
+      const f = JSON.parse(part);
+      expect(f.payload.length).toBeLessThan(90_000);
+      expect(f.signature).toBe(await signSyncBody(key, f.payload));
+      const p = JSON.parse(f.payload);
+      ids.add(p.exportId);
+      total += p.attempts.length;
+    }
+    expect(ids.size).toBe(parts.length);
+    expect(total).toBe(31);
   });
 
   it("a refused batch is kept with the server's reason, and a rejection outranks other pending answers", async () => {

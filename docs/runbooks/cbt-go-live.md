@@ -244,15 +244,45 @@ Backups: the nightly dump and WAL archive already cover `cbt_*` tables; take a m
 
 - **Rejected answers.** The exam app never shows "sent" over answers the school refused. State `REJECTED` keeps the
   copy in IndexedDB, shows a red alert on the finish screen and the invigilator panel with the reason, and offers
-  *Save a copy* (a JSON file of the answers) and *Send again* after the cause is fixed (e.g. add the student to the register).
+  *Save a copy* (a signed file, §12) and *Send again* after the cause is fixed (e.g. add the student to the register).
 - **Extra time.** The results sheet now flags `EXTRA_TIME` and shows the minutes granted (earlier text that said extra time was
   not surfaced was wrong). Still a client-reported value, see Known limits.
 - **Theory marks.** One transaction and one UPDATE, tested at the 2,000-row input cap with validation and audit.
 - **First-time activation and routine releases.** `scripts/release-qualification` scenarios s38 (activate from a no-CBT release,
   with Caddy site, route decision and exam host answering 200), s39 (the configuration survives two routine releases and a
-  rollback to the previous exam release) and s40 (manifest without `cbt` while enabled: left running, "NOT pinned" reported).
+  rollback to the previous exam release) and s40 (a manifest without `cbt` while it is enabled: acceptance FAILS, apply and rollback are refused with nothing changed, and rollback works only after the §8 reversal; a failed first activation release stops, never removes, the exam app).
   These run on the real-stack workflow, not on a developer machine.
 - **End-to-end lifecycle.** `e2e/tests/cbt-lifecycle.spec.ts`: two paper versions, wrong unlock code and admission number,
   offline, power-cut reload, two computers for one student, invigilator extra time, auto-submit on the clock, late sync,
   theory marks, gradebook preview and save twice (exactly one score per student), a second school refused everywhere, and no
   answer key in any delivered response or local store.
+
+## 12. Recovering answers the school refused (round 3)
+
+When a computer's answers were refused (red alert, reason shown), they are never lost: they stay on that computer. Order of
+preference: fix the cause (e.g. a late addition to the register cannot be made after publish, so use the file), press **Send
+again** if the cause is fixed, otherwise recover from the file.
+
+1. **Save a copy** on the computer that holds the answers, while it still has the exam unlocked. The file is **signed** with the
+   same key that signs every sync (derived from the unlock code), one file per ~40 kB, each with its own export id. A computer
+   that has lost its key **refuses** to make a file (no unsigned fallback); the answers stay on it, so unlock the exam again
+   with the code and save. The file holds opaque student and answer ids only, no names, but treat it as examination data: move
+   it by the school's usual secure route, do not post it in a chat group, delete copies after import.
+2. **Import** (staff with `cbt.manage`, signed in): `POST /api/v1/cbt/sittings/<sittingId>/recover-answers` with the file as the
+   JSON body (`curl -H "Authorization: Bearer <session>" -H "Content-Type: application/json" --data @file.json …`).
+   The reply lists, per student, `STORED`, `ALREADY_STORED` or `REJECTED` with the reason.
+3. What the server checks, in order: the caller is live staff of this school and may manage this sitting (another school's
+   sitting does not exist for them); the file is signed by a computer unlocked for **this** sitting (an edited file, a file from
+   another exam and a file with no valid signature are refused, 401, and the refusal is audited); the signed payload names this
+   sitting; then **every row** passes the same register and paper checks as a normal sync (a student not on this sitting's
+   register, or an answer not on the paper, is refused row by row and nothing is invented).
+4. **Duplicates and races.** Rows go through the same single-statement "highest seq wins" store as a normal sync, keyed by
+   (student, computer). Importing a file twice, importing it while the computer syncs, or importing an older file after a newer
+   one changes nothing (`ALREADY_STORED`). A submitted attempt stays final. Two computers for one student keep two attempts,
+   as ever; choose between them on the results page.
+5. **Audit.** Each import writes `cbt-sitting.recover-answers` (who, when, export id, computer id, counts) and each refusal
+   `cbt-sitting.recover-answers-refused` (the reason only). No answer or name is written to the audit log.
+6. There is no screen for the import yet (API only; the frontend contract is the request/response above).
+
+Limits: a file is at most 90,000 characters and 100 attempts (the exam app splits larger exports itself). Recovery is for rows
+the school refused; it cannot add a student to the register.
