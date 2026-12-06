@@ -189,7 +189,7 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
       await expect(page.getByRole("button", { name: "Question 2, answered" })).toBeVisible();
       // The snapshot taken before the network dropped (the start, or question 1) may legitimately already be at the school;
       // what must NOT be there is the answer given while offline (question 2).
-      if (offlineCapable) expect((await attemptsOf("Ada")).map((r) => r.answeredCount), "the answer given while the network was down did not reach the school").toSatisfy((c: number[]) => c.every((n) => n < 2));
+      if (offlineCapable) expect(Math.max(0, ...(await attemptsOf("Ada")).map((r) => r.answeredCount)), "the answer given while the network was down did not reach the school").toBeLessThan(2);
     });
 
     await test.step("the network returns: the answers go, and the finish is sent", async () => {
