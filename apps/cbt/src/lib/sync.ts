@@ -21,15 +21,47 @@ export function unsent(attempts: LocalAttempt[], sent: Map<string, { sentSeq: nu
   });
 }
 
+/**
+ * Largest request body the exam service is sent. The API's JSON body limit is
+ * Express's default 100 kB, and the count cap alone (100 attempts) does not
+ * keep a batch under it: 40 saved attempts of a 100-question paper is ~300 kB,
+ * which would be refused (413) on every try, for ever, because the same first
+ * batch is rebuilt each round. So batches are cut by size as well as count.
+ */
+export const MAX_BATCH_BYTES = 64_000;
+
+/** Splits attempts into batches that stay under both the count and the byte cap (a single over-large attempt still goes alone). */
+export function batchesOf<A extends { answers: Record<string, string> }>(
+  attempts: A[],
+  maxCount: number = CBT_SYNC_MAX_ATTEMPTS,
+  maxBytes: number = MAX_BATCH_BYTES,
+): A[][] {
+  const batches: A[][] = [];
+  let current: A[] = [];
+  let bytes = 0;
+  for (const a of attempts) {
+    // Each answer is `"<uuid>":"<uuid>",` = 77 bytes; plus the fixed fields.
+    const size = Object.keys(a.answers).length * 77 + 300;
+    if (current.length > 0 && (current.length >= maxCount || bytes + size > maxBytes)) {
+      batches.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(a);
+    bytes += size;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
 export async function syncSitting(slug: string, sittingId: string, key?: CbtCryptoKey | null): Promise<SyncState> {
-  let waiting = unsent(await attemptsFor(sittingId), await sentFor(sittingId));
+  const waiting = unsent(await attemptsFor(sittingId), await sentFor(sittingId));
   if (waiting.length === 0) return { kind: "SENT", pending: 0 };
   const signingKey = key ?? (await getSyncKey(sittingId));
   if (!signingKey) return { kind: "PENDING", pending: waiting.length, reason: "NO_KEY", message: null };
   const device = await deviceId();
 
-  while (waiting.length > 0) {
-    const batch = waiting.slice(0, CBT_SYNC_MAX_ATTEMPTS);
+  for (const batch of batchesOf(waiting)) {
     try {
       const { results } = await sendAnswers(
         slug,
@@ -46,7 +78,6 @@ export async function syncSitting(slug: string, sittingId: string, key?: CbtCryp
       if (e instanceof OfflineError) return { kind: "PENDING", pending, reason: "OFFLINE", message: null };
       return { kind: "PENDING", pending, reason: "ERROR", message: e instanceof DeliveryError ? e.message : "Could not send." };
     }
-    waiting = waiting.slice(CBT_SYNC_MAX_ATTEMPTS);
   }
   const left = unsent(await attemptsFor(sittingId), await sentFor(sittingId)).length;
   // Anything left was chosen while the batch was in flight; the next round takes it.

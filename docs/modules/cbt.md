@@ -397,3 +397,14 @@ the order of work, starting about four weeks before the first exam period.
 - **Exam-day steps**, and what to do if the service is down: computers that
   already unlocked carry on offline, and the exam app can be pointed at
   `school-kit-api`, which serves the same two routes.
+
+## Production readiness update (2026-12-06, issue #590)
+
+The Fly/Vercel/Neon parts of D9/D10 and CBT4 are superseded: the exam app runs on the VPS
+(`docs/runbooks/cbt-go-live.md`), the delivery routes stay on the main `api` container (isolation measured,
+not needed at ≤500 on the dev box; `API_MODE=cbt-delivery` remains the option). Fixed with specs: cold-start
+key derivation holding DB connections, per-download JSONB re-parse, whole-register read per sync, 500 on
+oversize batches (now 413) with size-aware client batching, per-student theory-mark UPDATEs (now one
+statement), a tighter throttle (now 1,200 / 3,000 per minute, env-overridable), and `release.yml` having no
+way to build the first `cbt` image (`with_cbt`). The load test is a staged, outcome-checking, accounting
+ramp with a normal-API probe, and `pnpm --filter @school-kit/api cbt:load-seed` makes the fictional tenant.

@@ -60,9 +60,18 @@ export class CbtResultsService {
           throw new ValidationError(`A theory mark can be at most ${onPaperTotal}, the marks for the questions sat on paper.`);
         }
       }
-      for (const m of input.marks) {
-        await db.cbtCandidate.update({ where: { id: candidates.get(m.studentId)! }, data: { theoryMark: m.theoryMark } });
-      }
+      // ONE statement, not one UPDATE per student: a 500-student sitting was 500
+      // round trips inside a transaction with Prisma's 5 s budget (the input
+      // allows 2,000), so a remote database turned "save theory marks" into a
+      // P2028 timeout. Duplicates in the list are collapsed, last one wins, as
+      // the old loop did.
+      const latest = new Map(input.marks.map((m) => [candidates.get(m.studentId)!, m.theoryMark]));
+      await db.$executeRaw`
+        UPDATE cbt_candidates AS c
+           SET theory_mark = v.mark
+          FROM unnest(${[...latest.keys()]}::text[], ${[...latest.values()]}::int[]) AS v(id, mark)
+         WHERE c.id = v.id AND c.sitting_id = ${id}
+      `;
       await this.audit(db, authCtx, AUDIT.theoryMarks, id, meta, { count: input.marks.length });
       return this.build(db, row);
     });

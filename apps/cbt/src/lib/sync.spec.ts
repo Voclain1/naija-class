@@ -7,7 +7,7 @@ import { CBT_SIGNATURE_HEADER, deriveSyncKey, signSyncBody, type CbtSyncBatch } 
 
 import { choose, startAttempt } from "./attempt";
 import { resetStoreConnection, saveAttempt, saveSyncKey } from "./store";
-import { describeSync, syncSitting } from "./sync";
+import { batchesOf, describeSync, syncSitting } from "./sync";
 
 // The machine's side of answer sync, on fake-indexeddb with fetch stubbed:
 // only unconfirmed copies are sent, they are signed over the exact body, a
@@ -118,5 +118,32 @@ describe("deviceId", () => {
     expect(a).toBe(b);
     resetStoreConnection(); // a fresh page load on the same machine
     expect(await deviceId()).toBe(a);
+  });
+});
+
+describe("batchesOf", () => {
+  const uuid = (n: number) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
+  const attempt = (n: number) => ({ answers: Object.fromEntries(Array.from({ length: n }, (_, i) => [uuid(i), uuid(i + 1000)])) });
+  const EXPRESS_JSON_LIMIT = 100 * 1024;
+
+  it("keeps every request under the API's body limit, however many unsent attempts a machine holds", () => {
+    // 40 saved attempts of a 100-question paper is ~310 kB in one request,
+    // which Express (100 kB default) refuses on every try.
+    const all = Array.from({ length: 40 }, () => attempt(100));
+    const batches = batchesOf(all);
+    expect(batches.length).toBeGreaterThan(1);
+    for (const b of batches) {
+      const body = JSON.stringify({
+        deviceId: uuid(1),
+        attempts: b.map((a) => ({ studentId: uuid(2), seq: 1, startedAt: t0.toISOString(), submittedAt: null, extraMinutes: 0, focusLosses: 0, ...a })),
+      });
+      expect(body.length).toBeLessThan(EXPRESS_JSON_LIMIT);
+    }
+    expect(batches.flat()).toHaveLength(40); // nothing dropped
+  });
+
+  it("still honours the count cap and sends one over-large attempt alone", () => {
+    expect(batchesOf(Array.from({ length: 5 }, () => attempt(1)), 2).map((b) => b.length)).toEqual([2, 2, 1]);
+    expect(batchesOf([attempt(2000), attempt(1)]).map((b) => b.length)).toEqual([1, 1]);
   });
 });

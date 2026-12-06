@@ -64,7 +64,17 @@ function remember<V>(cache: Map<string, V>, key: string, value: V): V {
 export class CbtDeliveryService {
   // PBKDF2 at 210,000 rounds costs tens of milliseconds; a lab syncs every
   // 30 seconds per machine, so the key is derived once per sitting.
-  private readonly syncKeys = new Map<string, Buffer>();
+  // The in-flight derivation is what is cached (a Promise), not just the result:
+  // when a lab unlocks, hundreds of first syncs arrive in the same second, and
+  // each used to derive the key itself while holding one of the pool's three
+  // database connections (measured 2026-12-06: 500 cold first syncs p95 1.4 s
+  // against 14 ms warm). Now the first derives and the rest wait for it.
+  private readonly syncKeys = new Map<string, Promise<Buffer>>();
+  // The encrypted envelope of each published pack, by sitting and build time.
+  // It is immutable once built (republishing changes `packBuiltAt`, so the key
+  // changes), and re-reading and re-parsing ~200 KB of JSONB for every machine
+  // in a lab is what made 500 simultaneous downloads p95 1.8 s.
+  private readonly packs = new Map<string, CbtPackEnvelope>();
   // A sitting is always on a FINAL paper, and FINAL papers are frozen, so the
   // options a student may pick never change for a given paper.
   private readonly sheets = new Map<string, AnswerSheet>();
@@ -75,15 +85,23 @@ export class CbtDeliveryService {
     const accessCode = normaliseCbtCode(rawAccessCode);
     if (!/^[A-Z2-9]{6}$/.test(accessCode)) throw new NotFoundError(NO_PACK);
     return withTenant(school.id, async (db) => {
+      // Status and build time first (a few bytes); the pack itself only on a
+      // cache miss. Status is read on every request, so unpublishing or
+      // closing takes effect at once.
       const sitting = await db.cbtSitting.findUnique({
         where: { schoolId_accessCode: { schoolId: school.id, accessCode } },
-        select: { status: true, pack: true },
+        select: { id: true, status: true, packBuiltAt: true },
       });
-      if (!sitting || sitting.status === "DRAFT" || !sitting.pack) throw new NotFoundError(NO_PACK);
+      if (!sitting || sitting.status === "DRAFT" || !sitting.packBuiltAt) throw new NotFoundError(NO_PACK);
       if (sitting.status === "CLOSED") {
         throw new ConflictError("SITTING_CLOSED", "This exam has been closed by the school.");
       }
-      return { envelope: sitting.pack as unknown as CbtPackEnvelope };
+      const cacheKey = `${sitting.id}:${sitting.packBuiltAt.getTime()}`;
+      const hit = this.packs.get(cacheKey);
+      if (hit) return { envelope: hit };
+      const row = await db.cbtSitting.findUnique({ where: { id: sitting.id }, select: { pack: true } });
+      if (!row?.pack) throw new NotFoundError(NO_PACK);
+      return { envelope: remember(this.packs, cacheKey, row.pack as unknown as CbtPackEnvelope) };
     });
   }
 
@@ -120,11 +138,15 @@ export class CbtDeliveryService {
       // its answers, and the late arrival is plain from `last_received_at`
       // against the close time (D6 — flag, don't reject; CBT3 shows it).
 
+      // Only this batch's students, not the whole register (500 rows per
+      // request in a big lab, for a batch that names one or two).
       const candidates = new Map(
-        (await db.cbtCandidate.findMany({ where: { sittingId }, select: { id: true, studentId: true } })).map((c) => [
-          c.studentId,
-          c.id,
-        ]),
+        (
+          await db.cbtCandidate.findMany({
+            where: { sittingId, studentId: { in: batch.attempts.map((a) => a.studentId) } },
+            select: { id: true, studentId: true },
+          })
+        ).map((c) => [c.studentId, c.id]),
       );
       const sheet = await this.answerSheet(db, sitting.paperId);
 
@@ -189,18 +211,20 @@ export class CbtDeliveryService {
     return rows.length > 0;
   }
 
-  private async syncKey(sittingId: string, unlockCode: string): Promise<Buffer> {
+  private syncKey(sittingId: string, unlockCode: string): Promise<Buffer> {
     const cacheKey = `${sittingId}:${unlockCode}`;
     const hit = this.syncKeys.get(cacheKey);
     if (hit) return hit;
-    const key = await pbkdf2(
+    const pending = pbkdf2(
       normaliseCbtCode(unlockCode),
       cbtSyncSalt(sittingId),
       CBT_PACK_KDF.iterations,
       CBT_PACK_KDF.keyLengthBits / 8,
       "sha256",
     );
-    return remember(this.syncKeys, cacheKey, key);
+    // A failed derivation must not stay cached.
+    pending.catch(() => this.syncKeys.delete(cacheKey));
+    return remember(this.syncKeys, cacheKey, pending);
   }
 
   private async answerSheet(db: Db, paperId: string): Promise<AnswerSheet> {

@@ -22,6 +22,10 @@ on:
         type: choice
         options: [plan, deploy]
         default: plan
+      with_cbt:
+        description: "FIRST-TIME exam app only: also build the cbt image (a routine release never ships a unit the server has not run before). docs/runbooks/cbt-go-live.md. Leave off afterwards."
+        type: boolean
+        default: false
       allow_destructive:
         description: "Approve destructive migrations in this release (only meaningful for a schema release)"
         type: boolean
@@ -95,7 +99,8 @@ jobs:
           cat "$RUNNER_TEMP/inputs.txt"
           args=(); while IFS='=' read -r k v; do args+=(--input "$k=$v"); done < "$RUNNER_TEMP/inputs.txt"
           prev=(); [ ! -f "$RUNNER_TEMP/prev/manifest.json" ] || prev=(--previous "$RUNNER_TEMP/prev/manifest.json")
-          units=$(python3 infra/vps/release/release_tool.py need-build "${prev[@]}" "${args[@]}")
+          cbt=(); [ "${{ inputs.with_cbt }}" != true ] || cbt=(--with-cbt)
+          units=$(python3 infra/vps/release/release_tool.py need-build "${prev[@]}" "${args[@]}" "${cbt[@]}")
           echo "units=$units" >> "$GITHUB_OUTPUT"
           echo "### Units to build: \`$units\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7

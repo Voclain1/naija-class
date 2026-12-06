@@ -1,215 +1,229 @@
-# Online exams — go-live runbook
+# Online exams (CBT) — VPS activation, qualification and rollback
 
-How to take online exams (CBT, `docs/modules/cbt.md`) from "built" to a
-school's first live exam. The **go-live gate** (D10) is the three things in
-§3–§5. No school sits a real exam online until all three have passed.
+Replaces the Fly.io / Vercel / Neon runbook (retired with the VPS move,
+`docs/runbooks/vps-migration.md`). Spec: `docs/modules/cbt.md`. Tracking issue: #590.
 
-**Start about four weeks before the first exam period.** That leaves time
-for a failed load test or dry run to be fixed and repeated. Nothing in this
-runbook is paid for before then (owner's decision Q3, 2026-10-05).
-
-> **No laptop needed.** `flyctl` is blocked on the maintainer's Windows
-> machine, and most of this is done from a tablet. Everything below is either
-> the Fly, Vercel or Neon web dashboard, or a GitHub Actions workflow run
-> from the GitHub app ("Deploy exam service", `.github/workflows/deploy-cbt.yml`).
-> The load test (§4) is the one step that needs a computer with Node 22. Any
-> lab computer at the test school will do.
+> **Status ladder — never skip a rung, never report a higher one than the evidence.**
+> 1. **Built** — code is in `main`, CI green.
+> 2. **Deployed** — `cbt.schoolkit.ng` serves the exam app over HTTPS and the API answers its two routes.
+> 3. **Synthetic-qualified** — §5 load stages passed against the real server with a fictional school.
+> 4. **Lab-qualified** — §6 dry run passed on a school's real computers.
+> 5. **Ready for real exams** — 1–4 plus the owner's sign-off (§9).
+>
+> No real exam is sat online below rung 5.
 
 ---
 
-## What runs where
+## 1. What runs where (today, VPS)
 
-| Piece | Where | Until go-live |
+| Piece | Where | State before activation |
 |---|---|---|
-| Exam app (`apps/cbt`) | Vercel project `school-kit-cbt`, `cbt.schoolkit.ng` | Not created. Locally on port 3003. |
-| Exam service (the API with `API_MODE=cbt-delivery`) | Fly app `school-kit-cbt` (`apps/api/fly-cbt.toml`) | Not created. `school-kit-api` serves the same two routes. |
-| Staff screens (scheduling, invigilator sheet, results) | `school-kit-web`, as today | Live once merged. |
-| Database | The same Neon database as everything else | No change. |
+| Exam app (`apps/cbt`, static Next.js) | compose service `cbt`, profile `cbt`, host port `127.0.0.1:3003`, Caddy site `cbt.schoolkit.ng` → `cbt:3000` | **Off.** Profile off, no `sites/cbt.caddy`, no image in any manifest |
+| Delivery API (`GET …/cbt-delivery/:slug/packs/:code`, `POST …/sittings/:id/answers`) | the **ordinary `api` container** at `api.schoolkit.ng` | Already deployed with every release. Needs `CORS_ORIGIN_CBT` |
+| Staff screens (schedule, invigilator sheet, results) | `web` | Live |
+| Database / Redis | the same PostgreSQL 18 and Redis as everything else | No change |
 
-Each lab computer **downloads its exam once**, ahead of time, then sends a
-small batch of answers about every 30 seconds. A 200-computer lab is
-therefore about 200 downloads, then about 400 small requests a minute. The
-load test (§4) checks exactly that pattern.
+There is **no separate exam-service container** on the VPS and this runbook does not add one (§4).
+`apps/api/fly-cbt.toml`, `.github/workflows/deploy-cbt.yml` and `API_MODE=cbt-delivery` are Fly-era;
+`API_MODE=cbt-delivery` still works and is the isolation option if §4's triggers are met.
 
----
+A lab computer **downloads its exam once**, ahead of time (~190 kB for 500 candidates × 40 questions × 4
+versions), then sends a small signed snapshot about every 30 s. 500 computers ≈ 1,000 syncs a minute.
 
-## 1. Turn on what costs money (about week −4)
+## 2. Why first-time activation is NOT a routine release
 
-1. **Neon.** Move `school-kit-prod` to a paid plan. Its compute must stay up
-   through the exam morning: no scale-to-zero during exam hours, and enough
-   connections for both Fly apps. Use the **pooled** connection string for
-   `DATABASE_URL` (`app_user`), as `school-kit-api` already does.
-2. **Fly — create the app.**
-   - Dashboard → Apps → Create app.
-   - Name: `school-kit-cbt`. Region: `jnb`. Same organisation as
-     `school-kit-api`.
-   - Under the app's Secrets, set the following. These are the same values
-     `school-kit-api` uses, except the CORS origin.
+`release.yml` ships only units the server has already run, preserves Caddy, and refuses to touch
+topology (`docs/runbooks/automated-release.md`). Activating the exam app changes topology three ways:
 
-     | Secret | Value |
-     |---|---|
-     | `DATABASE_URL` | same as `school-kit-api` (`app_user`, pooled) |
-     | `REDIS_URL` | same as `school-kit-api` |
-     | `CORS_ORIGIN_CBT` | `https://cbt.schoolkit.ng` |
-     | `SENTRY_DSN_API` | optional, same as `school-kit-api` |
+1. a **new container** (`cbt`) — a routine release never builds a unit absent from the previous manifest.
+   Finding (this PR): `release.yml` had no way to ask for it, so the first image could never be built.
+   It now has a `with_cbt` input (default off) that passes `--with-cbt` to `need-build`;
+2. a **new Caddy site** (`sites/cbt.caddy`) — the release tool never writes Caddy, and its route
+   accounting **rejects an undecided route to a front end** before any maintenance window can start;
+3. **new settings** (`CBT_ENABLED=true`, `CBT_HOST`, `cbt.env`, and `CORS_ORIGIN_CBT` on the API).
 
-     It needs **nothing else**: no auth secret, storage, email or AI key. The
-     service only reads packs and stores answers.
-3. **Fly — deploy.**
-   - GitHub app → Actions → "Deploy exam service" → Run workflow, with
-     action `deploy`.
-   - The run ends by checking that the service answers. Its last step must
-     be green.
-4. **Vercel — the exam app.**
-   - New project `school-kit-cbt` from this repository.
-   - Root Directory: `apps/cbt`. Framework: Next.js.
-   - Environment variable: `NEXT_PUBLIC_API_URL` = `https://school-kit-cbt.fly.dev/api/v1`.
-   - Domain: `cbt.schoolkit.ng`.
-   - Then run `vercel env ls`, or check the project's Settings →
-     Environment Variables. CLAUDE.md records why: a recreated project once
-     started with no variables, and nothing caught it for five days.
-5. **Staff web app.** Nothing to set. The invigilator sheet already prints
-   `https://cbt.schoolkit.ng` in production. Set `NEXT_PUBLIC_CBT_URL` on
-   `school-kit-web` only if the exam app ever moves to another address.
-6. **Check from a phone.**
-   - `https://cbt.schoolkit.ng` shows "SchoolKit Exams".
-   - `https://cbt.schoolkit.ng/<any-slug>` shows "Exams on this computer".
+Do **not** use `deploy.sh`/`deploy-vps.yml` for this: they are rehearsal-only and refuse a live server.
 
----
+## 3. Pre-flight (read-only; nothing here changes the server)
 
-## 2. A test school
-
-Use the platform-admin dashboard (Schools → New school) to provision a school
-named e.g. "Exam load test". Then, signed in as its owner:
-- one class with a handful of students (the load test cycles through the
-  register, so 5–10 students is enough);
-- a subject, a few multiple-choice questions and one theory question,
-  approved;
-- an exam paper, finalised;
-- an online exam scheduled to have just started, then published;
-- the invigilator sheet open, for the slug, access code and unlock code.
-
-This school is deleted at the end (§6). It never records a payment, so the
-dashboard's delete is allowed.
-
----
-
-## 3. Gate 1 — the service is deployed and answers (§1, step 3)
-
-Passed when the "Deploy exam service" run is green and the exam app loads.
-
----
-
-## 4. Gate 2 — the load test
-
-From any computer with Node 22, in a checkout of this repository:
+Run on the VPS as the operator. Record outputs in the evidence report; **never paste secrets**.
 
 ```bash
-pnpm install
-pnpm --filter @school-kit/types build
-pnpm cbt:load-test \
-  --api https://school-kit-cbt.fly.dev/api/v1 \
-  --slug <test-school-slug> --access <ACCESS> --unlock <XXXX-XXXX-XXXX> \
-  --machines <TARGET> --minutes 5 --interval 30
+cd /opt/school-kit
+release-tools/release.sh status                  # a baseline is adopted; state COMPLETE
+release-tools/monitor.sh                         # exit 0
+docker compose ps --format '{{.Service}} {{.State}} {{.Health}}'
+grep -E '^(CBT_ENABLED|CBT_HOST|API_HOST|PG_MAJOR)=' deploy.env      # values only, no passwords
+ls sites/; cat deployments/caddy-route-decisions.conf 2>/dev/null
+dig +short cbt.schoolkit.ng; curl -sI https://cbt.schoolkit.ng | head -3          # expect: not yet served
+curl -s https://api.schoolkit.ng/api/v1/health
+free -m; df -h /; nproc; docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}'
+docker compose exec -T postgres psql -U postgres -d school_kit -c "select count(*) from pg_stat_activity" \
+  -c "show max_connections"
 ```
 
-Set `<TARGET>`:
-- **≥ the largest lab** of any school going live;
-- **×2 if two schools may sit at the same hour.**
+Proceed only if: baseline COMPLETE; `monitor.sh` clean; last nightly backup verified (`monitor.sh`
+reports age); `api` is healthy; **free memory ≥ 1 GB and idle CPU** (the `cbt` container is a static Next
+server, ~150–250 MB).
 
-**Pass:** the last line reads `PASS — no failures, p95 … ms`.
-- `--p95-ms` defaults to 1500. Both downloads and syncs must be under it.
-- **Any non-200 fails the run.** In particular, a `sync 429` means the
-  per-address throttle (600 downloads and 1,200 syncs a minute) is too low
-  for that lab size. That is a code change to
-  `apps/api/src/modules/cbt-delivery/cbt-delivery.controller.ts`, not
-  something to ignore.
+> Production state could not be inspected from the engineering session (no server access). These
+> commands are the inspection; the answers are the owner's/operator's to record.
 
-Run it **from the school's own network** if you can. The throttle counts per
-address, and a whole lab shares one. Running from that network measures the
-real path, including the school's uplink.
+## 4. Isolation decision (measured, not guessed)
 
-**Measured locally (2026-10-10):**
-- setup: 100 computers × 4 syncs against the compiled service, Postgres and
-  Redis on one machine;
-- downloads: p95 305 ms;
-- syncs: p95 15 ms;
-- no failures.
+Dev-box measurement, 2026-12-06 (4 vCPU shared by Postgres, Redis, API and the load generator;
+PostgreSQL 16 locally, so **indicative only** — the real numbers are §5's). One school, 500 candidates,
+40 questions, 4 versions, stagger over 30 s, 3 syncs each, normal-API probe (`GET /health/db`, a real
+query through the same connection pool) once a second:
 
-That is a floor, not the gate: the gate is the deployed service, from a real
-network.
+| Stage | Topology | download p95 | sync p95 | probe p95 | lost / failed |
+|---|---|---|---|---|---|
+| 100 | shared `api` | 414 ms | 15 ms | 5 ms | 0 |
+| 200 | shared `api` | 536 ms | 12 ms | 4 ms | 0 |
+| 500 | shared `api` | 1,047 ms | 11 ms | 4 ms | 0 |
+| 500 | separate `cbt-delivery` process | 1,247 ms | 10 ms | 4 ms | 0 |
 
----
+No measurable contention at ≤500, so **keep the delivery routes on the main `api`** — no paid capacity,
+no new service, no release-tool change. Add isolation (start a second `api` container with
+`API_MODE=cbt-delivery`, own host, `NEXT_PUBLIC_API_URL` on the exam app pointing at it — a topology
+change needing its own review, because the release tool's service list is fixed) **only if** during §5 or a
+real exam: probe p95 on the normal API rises > 3× its idle value, or `pg_stat_activity` waiting > 5 for
+> 10 s, or API CPU > 80 % sustained.
 
-## 5. Gate 3 — a dry run in one school's lab
+What the audit found and fixed (all with specs): see §10.
 
-With the school's own staff, on their computers, using the test exam from §2
-(or a real class's practice paper):
+## 5. Activation (first time) — operator, in a quiet hour, outside any exam period
 
-1. **The day before:**
-   - on every computer, open `cbt.schoolkit.ng/<slug>` while online;
-   - download the exam with the access code;
-   - confirm each one shows "Start this exam".
-2. **Unlock:** type the unlock code on each computer, then let students sign
-   in with their admission numbers.
-3. **Mid-exam, on purpose:**
-   - **pull the network cable** on one computer for a few minutes, then plug
-     it back in. Answers must keep saving, then show as sent;
-   - **switch one computer off** at the wall, back on, and open the same
-     address. Type the unlock code, sign the student in, and check "Welcome
-     back" with their answers kept;
-   - **add extra time** on one computer from the Invigilator link.
-4. **Finish:** every computer says "All answers sent to the school".
-5. **The teacher's side:**
-   - on the sitting page, Progress shows every student as Submitted;
-   - close the exam;
-   - on Results, choose a computer for anyone flagged with two, type theory
-     marks, preview, and save to the gradebook;
-   - check the gradebook column.
+Each step is reversible by the matching step in §8. **Take no step until §3 is clean.**
 
-Write down anything confusing on the day. Fix it before the first live exam.
+1. **DNS.** In Cloudflare add `cbt.schoolkit.ng` (proxied; SSL "Full (strict)"; "Always Use HTTPS" OFF as
+   for the other hosts). Do not add a wildcard.
+2. **GitHub secret `CBT_ENV_FILE`** (if absent) containing exactly:
+   `NEXT_PUBLIC_API_URL=https://api.schoolkit.ng/api/v1`. It is baked into the image at build; check the
+   value, because a wrong one needs a rebuild (CLAUDE.md: recreated projects lose env silently).
+3. **API CORS.** Add `CORS_ORIGIN_CBT=https://cbt.schoolkit.ng` to the server's `api.env`, then recreate
+   **only `api`** (`docker compose up -d --no-deps --no-build --pull never api`). Exam syncs from the
+   browser fail with a CORS error without it. Verify:
+   `curl -si -H 'Origin: https://cbt.schoolkit.ng' -X OPTIONS https://api.schoolkit.ng/api/v1/cbt-delivery/x/packs/AAAAAA | grep -i access-control`.
+4. **Build the image.** GitHub → Actions → `release` → Run workflow → `action: plan`, **`with_cbt: true`**.
+   The plan must list `cbt` among units to build and change nothing else you did not expect. Read it.
+5. **Caddy decision** (data on the server, never in code): append
+   `cbt.schoolkit.ng accept-live Exam app: static front end, reaches the public API only` to
+   `deployments/caddy-route-decisions.conf`. Without it any release needing maintenance is refused.
+6. **Settings on the server.** In `deploy.env` set `CBT_ENABLED=true` and `CBT_HOST=cbt.schoolkit.ng`.
+   Create `cbt.env` from `CBT_ENV_FILE` the way `web.env` is made. Back up each file first
+   (`cp -a deploy.env deploy.env.pre-cbt`).
+7. **Caddy site.** Create `sites/cbt.caddy` **in place** (keep the inode; editor-replace breaks the bind
+   mount check):
+   ```
+   cbt.schoolkit.ng {
+   	import upstream cbt:3000
+   }
+   ```
+   then `docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile` and, only if valid,
+   `… caddy reload`. Every other site must still answer (`curl -sI` api./app./portal./landing).
+8. **Ship the image.** `release` → `action: deploy`, `with_cbt: true` (the manifest now carries `cbt`).
+   Watch it to `COMPLETE`. Protected services (postgres, redis, ops-pinned) must be unchanged; the tool
+   checks and fails otherwise.
+9. **Acceptance.** `release-tools/release.sh status`; `monitor.sh`; `acceptance.sh <manifest> all`;
+   `curl -sI https://cbt.schoolkit.ng` (200) and `https://cbt.schoolkit.ng/<slug>` renders
+   "Exams on this computer". Open once on a lab-class PC, not only a phone. **Rung 2 reached.**
+10. Re-run the baseline requalification the pipeline expects (`release.sh status` green, record the new
+    manifest as the baseline). Subsequent routine releases keep `cbt` current automatically; set
+    `with_cbt` back to off.
 
----
+## 6. Load qualification — fictional tenant only
 
-## 6. Clean up the test school
+Needs a computer with Node 22 and this repo (`pnpm install && pnpm --filter @school-kit/types build`).
+Preferably run from **outside** the server and, for the final run, from the school's own network.
 
-Platform-admin dashboard → the test school → Delete (type the slug). Its
-sittings, attempts and gradebook rows go with it.
+```bash
+# 1. A fictional school: "Candidate0001 Loadtest", invented questions. Prints slug + both codes.
+#    Against production this needs DATABASE_URL on a trusted host AND --allow-remote; do it only after the
+#    owner approves the isolated test tenant. Never reuse a real school.
+pnpm --filter @school-kit/api cbt:load-seed -- --students 500 --questions 40 --versions 4 [--allow-remote]
 
----
+# 2. Staged ramp. Stops at the first failing stage. --burst = every first sync and submit together.
+pnpm cbt:load-test --api https://api.schoolkit.ng/api/v1 --slug <slug> --access <A> --unlock <U> \
+  --stages 100,200,500 --minutes 1.5 --interval 30 \
+  --probe https://api.schoolkit.ng/api/v1/health/db
+pnpm cbt:load-test … --stages 500 --burst --minutes 0.25 --interval 15      # worst-second test
 
-## Exam days
+# 3. Accounting in the database (expected: submitted = Σ stage sizes; no duplicates per device)
+select count(*) total, count(submitted_at) submitted, count(distinct (candidate_id, device_id)) uniq
+  from cbt_attempts where sitting_id = '<sittingId>';
 
-- **The day before:**
-  - "Deploy exam service" with action `exam-day`;
-  - machines: 2 for one school, more if several sit at once. This keeps
-    machines running, so the first lab is not a cold start.
-- **The morning:**
-  - invigilators carry the printed invigilator sheet. It is audited every
-    time it is opened;
-  - computers download the exam beforehand (the sheet's step 1).
-- **During:** the sitting page's Progress column, with Refresh, shows who is
-  sitting and who has submitted.
-- **After the exam period:** "Deploy exam service" with action `quiet`.
+# 4. Clean up
+pnpm --filter @school-kit/api cbt:load-seed -- --cleanup <slug>
+```
 
-## If the exam service is down on the day
+**Stop immediately** (Ctrl-C, then investigate) if at any time: the probe p95 > 1,500 ms, host free
+memory < 500 MB, load average > 2× vCPUs for a minute, or any non-200. **Pass** = every stage prints PASS:
+no failures, `Accounted for: N of N`, download and sync p95 ≤ 1,500 ms, probe within limit, and the SQL
+in step 3 matches. Capacity above what the host proves is *not* assumed: report the highest passing
+stage as the verified ceiling. Per-address throttles default to 1,200 downloads and 3,000 syncs a minute
+(`CBT_DOWNLOADS_PER_MINUTE`, `CBT_SYNCS_PER_MINUTE` in `api.env`); a `429` fails the run.
 
-- **Computers that already downloaded and unlocked the exam carry on.** The
-  exam works offline (D6). Answers stay on each computer and send themselves
-  when the service is back.
-- **To move the lab to the main API:**
-  1. Set `NEXT_PUBLIC_API_URL` on the `school-kit-cbt` Vercel project to
-     `https://school-kit-api.fly.dev/api/v1`.
-  2. Redeploy. It takes about two minutes.
-  3. Add `CORS_ORIGIN_CBT=https://cbt.schoolkit.ng` to `school-kit-api`'s
-     secrets if it is not there yet.
-  The full API serves the same two routes, and it uses the same database.
-- **Undo it afterwards.** The point of the separate service is that a busy
-  exam morning cannot slow fees or report cards.
+**Rung 3 reached** when the production-like run (this host, through Caddy/Cloudflare) passes.
 
-## Between exam periods
+## 7. Lab dry run (physical; required before any real exam)
 
-- Keep the Fly app at `quiet`; it stops when idle. Delete it only if online
-  exams are dropped.
-- Neon can return to its normal plan once the period's results are in the
-  gradebook.
+With the school's staff, on their computers, the fictional or a practice paper:
+
+1. Day before: on every computer open `https://cbt.schoolkit.ng/<slug>`, download with the access code;
+   each shows "Start this exam". Use the browsers the lab really has (note versions).
+2. Unlock with the unlock code, sign students in by admission number; confirm "Is this you?".
+3. On purpose, mid-exam: **pull a network cable** a few minutes then restore (answers keep saving, then
+   "sent"); **switch a computer off at the wall**, power on, reopen, unlock, sign in → "Welcome back" with
+   answers kept; **add extra time** on one; sign one student in on **two computers** (teacher chooses);
+   let one timer expire (auto-submit); close the exam while one computer is offline, then reconnect
+   (late answers kept, flagged "after close").
+4. Teacher side: Progress shows everyone; Results: choose a computer, type theory marks, preview, save to
+   gradebook; check the gradebook column and that re-saving does not duplicate.
+5. Record: devices, browsers, uplink speed, every problem, screenshots. **Rung 4** only if nothing blocks.
+
+## 8. Rollback
+
+| Situation | Action | Data impact |
+|---|---|---|
+| Exam app misbehaves, nothing else wrong | `docker compose stop cbt` (profile service; never `down`). Optionally remove `sites/cbt.caddy` and reload Caddy. | None. Computers that already unlocked **keep sitting offline** and sync later |
+| Whole activation to be undone | Reverse §5 in reverse order: `CBT_ENABLED=false` (restore `deploy.env.pre-cbt`), delete `sites/cbt.caddy` + reload, delete the `accept-live` line, remove `CORS_ORIGIN_CBT` (recreate `api` only), DNS record last | Attempts already stored stay in the database |
+| A bad API release | `release.sh rollback` (local, images already on the server; refused after a breaking migration) | The two delivery routes are schema-stable; stored answers untouched |
+| Exam-day API outage | Nothing to do for unlocked computers (offline). Do not point the exam app anywhere else mid-exam | Late sync later |
+
+Never run `docker compose down`, `--remove-orphans`, a prune or a volume command, and never touch
+PostgreSQL/Redis/Caddy containers: the release tool asserts they are unchanged and will fail the release.
+Backups: the nightly dump and WAL archive already cover `cbt_*` tables; take a manual verified dump
+(`monitor.sh` shows the last) immediately before each exam period.
+
+## 9. Owner-only items and sign-off
+
+- Approve: the production fictional test tenant and when load runs (affects a shared server).
+- Approve: any added capacity (none is currently assumed or provisioned) or the §4 isolation change.
+- Provide: the school and date for the §7 dry run; a lab PC for the evidence.
+- Confirm the scope boundary: objective online, theory on paper, no proctoring (`docs/modules/cbt.md` D7).
+- Sign: "Ready for real exams" after rungs 1–4, recorded in the evidence report with the commit, CI run,
+  load numbers and dry-run notes.
+
+## 10. Audit findings fixed in code (2026-12-06) — reproducible in `apps/api` and `apps/cbt` specs
+
+| # | Defect found | Evidence | Fix |
+|---|---|---|---|
+| 1 | Every sync derived the PBKDF2 key itself **while holding one of the pool's 3 DB connections**; a lab's first syncs at unlock serialised | 500 cold first syncs p95 1,442 ms vs 14 ms warm | In-flight derivation cached (one derivation, rest wait) |
+| 2 | Every download re-read and re-parsed ~200 kB JSONB | 500 downloads p95 1,917 ms (> gate) | Envelope cached per sitting+`packBuiltAt`; status still read every request so close/unpublish apply at once |
+| 3 | Sync loaded the whole register (500 rows) per request | code | Query only the batch's students |
+| 4 | A batch > 100 kB got **HTTP 500** (body parser error fell through the error filter) and the client resent the same oversize batch for ever | curl of 327 kB batch → 500 | Filter returns 413/400 and no longer pages Sentry; client cuts batches by size (64 kB) as well as count |
+| 5 | "Save theory marks" ran one UPDATE per student in a 5 s transaction (input allows 2,000) | code | One `UPDATE … FROM unnest(…)` |
+| 6 | Throttle 1,200 syncs/min per address left no headroom at 500 computers (1,000 steady + final-submit burst) | arithmetic | 1,200 downloads / 3,000 syncs per minute, env-overridable |
+| 7 | `release.yml` could never build the first `cbt` image | `need_build` skips a unit the previous manifest lacks; workflow never passed `--with-cbt` | `with_cbt` input |
+| 8 | Load test checked only HTTP status, one size, no isolation probe, no accounting | script | Staged ramp, burst, response outcomes, probe, accounting, stop-on-fail; seeder for 500 fictional students |
+
+### Known limits, deliberately not changed (need an owner decision)
+
+- `startedAt`, `submittedAt` and `extraMinutes` come from the student's machine; flags are advisory (D6).
+  A student with developer tools can alter their own clock/extra time; the teacher sees `extraMinutes`
+  in results. Server-side time enforcement would be a scope change.
+- The unlock code is stored in plaintext in `cbt_sittings` (the server must derive the sync key). Access
+  is `cbt.manage` + audited view; encrypting it at rest would need a key-management decision.
+- A `REJECTED` snapshot (not on register / unknown answer) is permanent and silent to the student.
+- Dev-box numbers are not production capacity. Only §6 on the real host sets the verified ceiling.

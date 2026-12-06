@@ -82,3 +82,24 @@ describe("HttpExceptionFilter — Sentry capture branching", () => {
     expect(captureException).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("HttpExceptionFilter — body-parser rejections", () => {
+  beforeEach(() => captureException.mockClear());
+
+  it("answers an oversize body with 413 and does not report it as a server fault", () => {
+    const { host, status, json } = makeHost();
+    const tooLarge = Object.assign(new Error("request entity too large"), { type: "entity.too.large", status: 413 });
+    new HttpExceptionFilter().catch(tooLarge, host as never);
+    expect(status).toHaveBeenCalledWith(413);
+    expect(json).toHaveBeenCalledWith({ error: { code: "PAYLOAD_TOO_LARGE", message: "That request is too large." } });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("answers unparsable JSON with 400", () => {
+    const { host, status } = makeHost();
+    const bad = Object.assign(new SyntaxError("Unexpected token"), { type: "entity.parse.failed", status: 400 });
+    new HttpExceptionFilter().catch(bad, host as never);
+    expect(status).toHaveBeenCalledWith(400);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+});

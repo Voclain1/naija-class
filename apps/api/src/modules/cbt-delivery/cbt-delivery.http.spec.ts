@@ -28,6 +28,7 @@ import { CurriculumRetrievalService } from "../curriculum/curriculum-retrieval.s
 import { ExamPapersService } from "../exam-papers/exam-papers.service.js";
 import { QuestionBankService } from "../question-bank/question-bank.service.js";
 import { CbtDeliveryModule } from "./cbt-delivery.module.js";
+import { CbtDeliveryService } from "./cbt-delivery.service.js";
 
 // Online exams (CBT2) — the lab machine's two public calls, over real HTTP and
 // real Postgres, with the BROWSER's crypto (`@school-kit/types`
@@ -327,5 +328,36 @@ describe("CBT delivery — pack download and answer sync over HTTP", () => {
       .set(CBT_SIGNATURE_HEADER, await signSyncBody(p.key, body))
       .send(body)
       .expect(400);
+  });
+
+  it("a lab's first syncs share ONE key derivation, and a cached pack never outlives a close or a republish", async () => {
+    // 1. Hundreds of machines sync the moment the invigilator says start. Each
+    //    used to derive the PBKDF2 key itself while holding a database
+    //    connection; now the first derives and the rest wait on the same promise.
+    const service = new CbtDeliveryService();
+    const derive = (service as unknown as { syncKey(id: string, code: string): Promise<Buffer> }).syncKey.bind(service);
+    const first = derive("sitting-x", "ABCDEFGHJKMN");
+    expect(derive("sitting-x", "ABCDEFGHJKMN")).toBe(first);
+    expect((await first).length).toBe(32);
+
+    // 2. The pack is cached per build, but status is read on every request.
+    const p = await published();
+    const url = `/api/v1/cbt-delivery/${slug}/packs/${p.sheet.accessCode}`;
+    const one = await http.get(url).expect(200);
+    const two = await http.get(url).expect(200); // from the cache
+    expect(two.body).toEqual(one.body);
+    await sittings.close(S.owner, p.id, meta);
+    const closed = await http.get(url).expect(409);
+    expect(closed.body.error.code).toBe("SITTING_CLOSED");
+
+    // Unpublish → publish builds a new pack (new IV), and the machine gets it, not the cached old one.
+    const q = await published();
+    const qUrl = `/api/v1/cbt-delivery/${slug}/packs/${q.sheet.accessCode}`;
+    const before = await http.get(qUrl).expect(200);
+    await sittings.unpublish(S.owner, q.id, meta);
+    await http.get(qUrl).expect(404);
+    await sittings.publish(S.owner, q.id, meta);
+    const after = await http.get(qUrl).expect(200);
+    expect(after.body.envelope.ciphertext).not.toEqual(before.body.envelope.ciphertext);
   });
 });
