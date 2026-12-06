@@ -21,6 +21,7 @@ PATHS = {
     "web": {"/staff/login"},
     "portal": {"/api/health"},
     "render": {"/health"},
+    "cbt": {"/"},
 }[ROLE]
 
 

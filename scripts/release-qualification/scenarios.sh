@@ -1053,6 +1053,82 @@ PY
   check "(e) an internal-only record does not complete a release" contains "$(R status --json)" "not internal+edge"
 }
 
+
+# =========================================================================================================================
+# Online exams (CBT): first-time activation, configuration that survives routine releases, rollback past the activation.
+# The runbook is docs/runbooks/cbt-go-live.md §5 and §8; these are the same steps, on real Caddy and real containers.
+# =========================================================================================================================
+cbt_activate() { # the operator's side of §5 steps 5–7: decision, deploy.env, Caddy site (in place), reload
+  printf '%s accept-live fictional: exam app is a static front end that reaches the public API only\n' "$CBTH" >> "$SK/deployments/caddy-route-decisions.conf"
+  sed -i 's/^CBT_ENABLED=.*/CBT_ENABLED=true/' "$SK/deploy.env"; printf 'CBT_HOST=http://%s:8080\n' "$CBTH" >> "$SK/deploy.env"
+  printf 'http://%s:8080 {\n\timport upstream cbt:3000\n}\n' "$CBTH" > "$SK/sites/cbt.caddy"
+  caddy_reload
+}
+cbt_config_sum() { (cd "$SK" && sha256sum deploy.env sites/cbt.caddy deployments/caddy-route-decisions.conf | cut -d' ' -f1 | tr '\n' ' '); }
+cbt_img() { docker inspect -f '{{.Config.Image}}' "$(dc ps -q cbt 2>/dev/null)" 2>/dev/null; }
+
+s38() { # first-time activation: a manifest may carry the exam app while it is off; activation is the operator's, then a normal release ships it
+  stack_reset || return 1
+  snapshot_protected > "$W/prot"
+  local plan; plan=$(R plan "$W/m/cbt1.json"); local rc=$?
+  check "plan of the first manifest that carries the exam app exits 0" eq "$rc" 0
+  check "  ...it is an application-only release (no maintenance, no approval)" contains "$plan" '"class": "APP_ONLY"'
+  R apply "$W/m/cbt1.json"; rc=$?
+  check "applying it while CBT_ENABLED=false completes" eq "$rc:$(state phase)" "0:COMPLETE"
+  check "  ...no exam app container exists (the profile is off)" eq "$(cid_all cbt)" ""
+  check "  ...the rest runs the new digests" eq "$(running_image api)" "$(img cbt1 api)"
+  check "  ...the exam host answers nothing yet" neq "$(edge "$CBTH" /)" 200
+  cbt_activate
+  accounting; check "route accounting accepts the exam site with the operator's written decision" eq "$?" 0
+  check "  ...and says one route was operator-accepted" contains "$ACC_OUT" "operator-accepted"
+  R apply "$W/m/cbt2.json"; rc=$?
+  check "the next release, with the exam app enabled, completes" eq "$rc:$(state phase)" "0:COMPLETE"
+  check "the exam app runs the manifest's digest" eq "$(cbt_img)" "$(img cbt2 cbt)"
+  check "  ...and answers 200 through Caddy on its own host" eq "$(edge "$CBTH" /)" 200
+  check "PostgreSQL, Redis and the pinned scheduler were not restarted" protected_same "$W/prot" hard
+  check "Caddy was not restarted by the release" protected_same "$W/prot"
+  ACC "$SK/deployments/releases/$(current)/manifest.json" all > "$W/acc.out" 2>&1; rc=$?
+  check "acceptance (all scopes) passes" eq "$rc" 0
+  check "  ...and verified the exam app image" grep -q 'cbt runs the manifest image' "$W/acc.out"
+  check "  ...and its host through Caddy" grep -q 'exam app answers 200' "$W/acc.out"
+  # the activation itself must be reversible by the matching step: switch it off and the next release leaves it alone
+}
+s39() { # configuration changes survive routine releases and a rollback to the previous exam release
+  stack_reset || return 1
+  cbt_activate
+  R apply "$W/m/cbt1.json" >/dev/null 2>&1; check "activation release applies" eq "$(state phase)" COMPLETE
+  local sum; sum=$(cbt_config_sum)
+  local n; for n in cbt2 cbt3; do
+    R apply "$W/m/$n.json" >/dev/null 2>&1; local rc=$?
+    check "routine release $n completes" eq "$rc:$(state phase)" "0:COMPLETE"
+    check "  ...deploy.env, the exam site file and the route decision are byte-for-byte as the operator left them" eq "$(cbt_config_sum)" "$sum"
+    check "  ...CBT_ENABLED is still true and CBT_HOST still set" bash -c "grep -qx 'CBT_ENABLED=true' '$SK/deploy.env' && grep -q '^CBT_HOST=' '$SK/deploy.env'"
+    check "  ...the exam app runs $n's digest and answers 200" eq "$(cbt_img):$(edge "$CBTH" /)" "$(img $n cbt):200"
+  done
+  R rollback >/dev/null 2>&1; local rc=$?
+  check "rollback to the previous exam release succeeds" eq "$rc" 0
+  check "  ...the exam app runs the previous digest" eq "$(cbt_img)" "$(img cbt2 cbt)"
+  check "  ...configuration unchanged by the rollback" eq "$(cbt_config_sum)" "$sum"
+  check "  ...the exam host still answers 200" eq "$(edge "$CBTH" /)" 200
+  check "acceptance passes after the rollback" all_good_acceptance
+}
+s40() { # rollback, or a release, whose manifest carries no exam app while it is enabled: stated, never silent
+  stack_reset || return 1
+  cbt_activate
+  R apply "$W/m/cbt1.json" >/dev/null 2>&1; check "activation release applies" eq "$(state phase)" COMPLETE
+  local before; before=$(cbt_img)
+  R rollback >/dev/null 2>&1; check "rolling back past the activation to the baseline manifest (no exam app) succeeds" eq "$?:$(current)" "0:$(rid r0)"
+  check "  ...the exam app is left running exactly as it was, not stopped or replaced" eq "$(cbt_img)" "$before"
+  check "  ...the exam host still answers 200" eq "$(edge "$CBTH" /)" 200
+  check "  ...deploy.env still enables it" grep -qx 'CBT_ENABLED=true' "$SK/deploy.env"
+  ACC "$SK/deployments/releases/$(current)/manifest.json" all > "$W/acc.out" 2>&1; local rc=$?
+  check "acceptance passes on that manifest" eq "$rc" 0
+  check "  ...and SAYS the running exam app is not pinned by it" grep -q 'NOT pinned' "$W/acc.out"
+  R apply "$W/m/app.json" >/dev/null 2>&1; rc=$?
+  check "a later release built without the exam app completes" eq "$rc:$(state phase)" "0:COMPLETE"
+  check "  ...and leaves the running exam app as it was" eq "$(cbt_img)" "$before"
+}
+
 run_scenarios() {
   scenario s01 "application-only release: scoped, maintenance-free, no protected restarts" s01
   scenario s02 "additive schema release: approval gate, no maintenance, checksum recorded" s02
@@ -1090,5 +1166,8 @@ run_scenarios() {
   scenario s35 "REVIEW 1 route accounting resolves services, aliases and addresses; unknown and dynamic upstreams fail closed; a decision never covers a writer" s35
   scenario s36 "REVIEW 2 Caddy bind-mount source, device, inode and content verified in every state; an unverifiable mount blocks mutation" s36
   scenario s37 "REVIEW 3 adopt and NOOP records reflect the checks performed; retained manifest must exist and match" s37
+  scenario s38 "CBT first-time activation: a manifest may carry the exam app while off; activation is the operator's, then a normal release ships it" s38
+  scenario s39 "CBT configuration survives routine releases and a rollback to the previous exam release" s39
+  scenario s40 "CBT enabled but the manifest has no exam app (release or rollback): left as is, stated, never silent" s40
   scenario s23 "tool installer: verified, atomic, never under a running release" s23
 }

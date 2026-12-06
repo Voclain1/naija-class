@@ -20,7 +20,7 @@ W=${QUAL_WORK:-$(mktemp -d /tmp/skq.XXXXXX)}
 SK=$W/sk
 OUT=${QUAL_OUT:-$PWD/qualification-evidence}
 REG=localhost:5000
-export P_API=14000 P_WEB=13001 P_PORTAL=13002 P_EDGE=18080
+export P_API=14000 P_WEB=13001 P_PORTAL=13002 P_CBT=13003 P_EDGE=18080
 export RELEASE_REGISTRY_ALLOW=$REG/
 mkdir -p "$W/m" "$OUT"
 PASS=0; FAIL=0; RESULTS=()
@@ -81,11 +81,16 @@ mk_release() {
   render=$(build_push "render-good-$sha" skq-render "$Q/stub/Dockerfile.app" "$Q/stub" --build-arg MODE=good --build-arg "REV=$sha") || return 1
   web=$(build_push "web-$web_mode-$sha" skq-web "$Q/stub/Dockerfile.app" "$Q/stub" --build-arg "MODE=$web_mode" --build-arg "REV=$sha") || return 1
   portal=$(build_push "portal-good-$sha" skq-portal "$Q/stub/Dockerfile.app" "$Q/stub" --build-arg MODE=good --build-arg "REV=$sha") || return 1
+  local cbt_args=()
+  if [ "${WITH_CBT:-0}" = 1 ]; then
+    local cbt; cbt=$(build_push "cbt-good-$sha" skq-cbt "$Q/stub/Dockerfile.app" "$Q/stub" --build-arg MODE=good --build-arg "REV=$sha") || return 1
+    cbt_args=(--image "cbt=$cbt" --input "cbt=$(unit_hash "$name" cbt)")
+  fi
   mig=$(build_push "migrate-$name-$sha" skq-migrate "$mdir/Dockerfile.migrate" "$mdir" --build-arg "REV=$sha") || return 1
   python3 "$TOOLS/release_tool.py" build-manifest --git-sha "$sha" --pg-major 18 --migrations-dir "$mdir/migrations" --migrate-image "$mig" \
     --image "api=$api" --image "render-worker=$render" --image "web=$web" --image "portal=$portal" \
     --input "api=$(unit_hash "$name" api)" --input "render-worker=$(unit_hash "$name" render-worker)" --input "web=$(unit_hash "$name" web)" \
-    --input "portal=$(unit_hash "$name" portal)" --input "migrate=$(unit_hash "$name" migrate)" \
+    --input "portal=$(unit_hash "$name" portal)" "${cbt_args[@]}" --input "migrate=$(unit_hash "$name" migrate)" \
     --built-at "2026-11-27T12:$(printf '%02d' $((++REL_N))):00Z" --out "$W/m/$name.json" >/dev/null || return 1
 }
 REL_N=0
@@ -97,7 +102,7 @@ img() { python3 "$TOOLS/release_tool.py" jget "$W/m/$1.json" "images.$2"; }
 rel() { # release.sh with the isolated environment
   (cd "$SK" && SK_DIR="$SK" RELEASE_QUALIFICATION=1 RELEASE_PROBE_API="http://127.0.0.1:$P_API/api/v1/health" \
     RELEASE_PROBE_API_DB="http://127.0.0.1:$P_API/api/v1/health/db" RELEASE_PROBE_WEB="http://127.0.0.1:$P_WEB/staff/login" \
-    RELEASE_PROBE_PORTAL="http://127.0.0.1:$P_PORTAL/api/health" RELEASE_EDGE_SCHEME=http RELEASE_EDGE_PORT=$P_EDGE \
+    RELEASE_PROBE_PORTAL="http://127.0.0.1:$P_PORTAL/api/health" RELEASE_PROBE_CBT="http://127.0.0.1:$P_CBT/" RELEASE_EDGE_SCHEME=http RELEASE_EDGE_PORT=$P_EDGE \
     RELEASE_NOW_HHMM=${RELEASE_NOW_HHMM:-1200} RELEASE_HEALTH_SLEEP=1 RELEASE_HEALTH_TRIES=${RELEASE_HEALTH_TRIES:-30} RELEASE_DRAIN_TRIES=${RELEASE_DRAIN_TRIES:-2} RELEASE_DRAIN_SLEEP=1 \
     RELEASE_DRAIN_SECONDS=1 RELEASE_STOP_GRACE=3 RELEASE_ACCEPT_WINDOW=${RELEASE_ACCEPT_WINDOW:-20} RELEASE_ACCEPT_SLEEP=1 RELEASE_DISK_PATH="$W" \
     RELEASE_MIN_FREE_KIB=${RELEASE_MIN_FREE_KIB:-1000} RELEASE_REGISTRY_ALLOW="$REG/" "$@")
@@ -117,7 +122,7 @@ edge() { # host path [curl args] -> status code
   local host=$1 path=$2; shift 2
   curl -sS -o /dev/null -m 5 -w '%{http_code}' --resolve "$host:$P_EDGE:127.0.0.1" "$@" "http://$host:$P_EDGE$path" 2>/dev/null || echo 000
 }
-APIH=api.skq.test; WEBH=app.skq.test; PORTALH=portal.skq.test; BGH=betgenius.test; SCHOOLH=custom.school.test
+APIH=api.skq.test; CBTH=cbt.skq.test; WEBH=app.skq.test; PORTALH=portal.skq.test; BGH=betgenius.test; SCHOOLH=custom.school.test
 run_log() { cat "$SK/deployments/run.log" 2>/dev/null; }
 hist() { cat "$SK/deployments/history.jsonl" 2>/dev/null; }
 
@@ -145,6 +150,7 @@ CBT_ENABLED=false
 P_API=$P_API
 P_WEB=$P_WEB
 P_PORTAL=$P_PORTAL
+P_CBT=$P_CBT
 P_EDGE=$P_EDGE
 OPS_IMAGE=$ops
 VPS_MODE=qualification
@@ -211,6 +217,9 @@ make_all_releases() {
   mk_release brkfix good good 20270101000000_baseline:m1_baseline 20270401000000_drop_legacy_ref:m4_drop_column || return 1
   mk_release data2 good good 20270101000000_baseline:m1_baseline 20270301000000_backfill_legacy_ref:m3_data_backfill || return 1
   mk_release datacrash crash good 20270101000000_baseline:m1_baseline 20270301000000_backfill_legacy_ref:m3_data_backfill || return 1
+  WITH_CBT=1 mk_release cbt1 good good 20270101000000_baseline:m1_baseline || return 1       # first release that carries the exam app
+  WITH_CBT=1 mk_release cbt2 good good 20270101000000_baseline:m1_baseline || return 1       # a routine release after activation
+  WITH_CBT=1 mk_release cbt3 good good 20270101000000_baseline:m1_baseline || return 1
   mk_release data3 good good 20270101000000_baseline:m1_baseline 20270301000000_backfill_legacy_ref:m3_data_backfill || return 1
 }
 
