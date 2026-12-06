@@ -1112,21 +1112,43 @@ s39() { # configuration changes survive routine releases and a rollback to the p
   check "  ...the exam host still answers 200" eq "$(edge "$CBTH" /)" 200
   check "acceptance passes after the rollback" all_good_acceptance
 }
-s40() { # rollback, or a release, whose manifest carries no exam app while it is enabled: stated, never silent
+s40() { # an enabled exam app that a manifest does not pin: refused up front, never accepted, rolled back only by an explicit reversal
   stack_reset || return 1
   cbt_activate
   R apply "$W/m/cbt1.json" >/dev/null 2>&1; check "activation release applies" eq "$(state phase)" COMPLETE
-  local before; before=$(cbt_img)
-  R rollback >/dev/null 2>&1; check "rolling back past the activation to the baseline manifest (no exam app) succeeds" eq "$?:$(current)" "0:$(rid r0)"
-  check "  ...the exam app is left running exactly as it was, not stopped or replaced" eq "$(cbt_img)" "$before"
-  check "  ...the exam host still answers 200" eq "$(edge "$CBTH" /)" 200
-  check "  ...deploy.env still enables it" grep -qx 'CBT_ENABLED=true' "$SK/deploy.env"
-  ACC "$SK/deployments/releases/$(current)/manifest.json" all > "$W/acc.out" 2>&1; local rc=$?
-  check "acceptance passes on that manifest" eq "$rc" 0
-  check "  ...and SAYS the running exam app is not pinned by it" grep -q 'NOT pinned' "$W/acc.out"
+  psql_q -c "CREATE TABLE IF NOT EXISTS skq_attempt_marker (id int PRIMARY KEY, note text); INSERT INTO skq_attempt_marker VALUES (1,'stored attempt') ON CONFLICT DO NOTHING" >/dev/null
+  local before sum rc; before=$(cbt_img); snapshot_protected > "$W/prot"; sum=$(cbt_config_sum)
+  R rollback >/dev/null 2>&1; rc=$?
+  check "rolling back past the activation while the exam app is enabled is REFUSED (exit 3)" eq "$rc" 3
+  check "  ...and says why, naming the reversal" contains "$(run_log)" "carries no exam app image while CBT_ENABLED=true"
+  check "  ...nothing changed: still the activation release, the exam app untouched, configuration byte-identical" eq "$(current):$(cbt_img):$(cbt_config_sum)" "$(rid cbt1):$before:$sum"
   R apply "$W/m/app.json" >/dev/null 2>&1; rc=$?
-  check "a later release built without the exam app completes" eq "$rc:$(state phase)" "0:COMPLETE"
-  check "  ...and leaves the running exam app as it was" eq "$(cbt_img)" "$before"
+  check "a release whose manifest has no exam app is REFUSED while it is enabled (exit 3)" eq "$rc" 3
+  check "  ...nothing changed" eq "$(current):$(state phase):$(cbt_img)" "$(rid cbt1):COMPLETE:$before"
+  ACC "$SK/deployments/releases/$(rid r0)/manifest.json" all > "$W/acc.out" 2>&1; rc=$?
+  check "acceptance of a manifest that does not pin the enabled exam app FAILS" neq "$rc" 0
+  check "  ...and says the container is unmanaged" grep -q 'does not pin it' "$W/acc.out"
+  # the explicit reversal (docs/runbooks/cbt-go-live.md section 8): stop, switch off, remove the site and the decision, reload
+  dc stop cbt >/dev/null 2>&1; sed -i 's/^CBT_ENABLED=.*/CBT_ENABLED=false/' "$SK/deploy.env"
+  : > "$SK/sites/cbt.caddy"; sed -i "/^$CBTH /d" "$SK/deployments/caddy-route-decisions.conf"; rm -f "$SK/sites/cbt.caddy"; caddy_reload
+  R rollback >/dev/null 2>&1; rc=$?
+  check "after the reversal the rollback to the baseline succeeds" eq "$rc:$(current)" "0:$(rid r0)"
+  check "  ...stored attempts are preserved" eq "$(psql_q -c "SELECT count(*) FROM skq_attempt_marker")" 1
+  check "  ...PostgreSQL, Redis and the pinned scheduler were not restarted" protected_same "$W/prot" hard
+  check "  ...Caddy was not restarted" protected_same "$W/prot"
+  check "  ...acceptance now passes on the baseline" all_good_acceptance
+  # a FAILED first activation release rolls back automatically: the exam app is stopped, never left on code nothing pins
+  stack_reset || return 1
+  cbt_activate; snapshot_protected > "$W/prot"
+  psql_q -c "CREATE TABLE IF NOT EXISTS skq_attempt_marker (id int PRIMARY KEY, note text); INSERT INTO skq_attempt_marker VALUES (1,'stored attempt') ON CONFLICT DO NOTHING" >/dev/null
+  R apply "$W/m/cbtcrash.json" >/dev/null 2>&1; rc=$?
+  check "a first activation release that fails is rolled back automatically (exit 1)" eq "$rc:$(state phase):$(current)" "1:ROLLED_BACK:$(rid r0)"
+  check "  ...the exam app is STOPPED, not removed" eq "$(docker inspect -f '{{.State.Running}}' "$(cid_all cbt)" 2>/dev/null)" false
+  check "  ...the rest runs the baseline digests" eq "$(running_image api)" "$(img r0 api)"
+  check "  ...stored attempts are preserved" eq "$(psql_q -c "SELECT count(*) FROM skq_attempt_marker")" 1
+  check "  ...PostgreSQL, Redis and the pinned scheduler were not restarted" protected_same "$W/prot" hard
+  ACC "$SK/deployments/releases/$(current)/manifest.json" all > "$W/acc.out" 2>&1; rc=$?
+  check "acceptance afterwards is NOT silently green while the exam app is enabled but unpinned" neq "$rc" 0
 }
 
 run_scenarios() {

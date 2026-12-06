@@ -88,7 +88,10 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
 
   const candidates = await withTenant(admin.schoolId, (db) => db.cbtCandidate.findMany({ where: { sittingId: sitting.id } }));
   expect(candidates).toHaveLength(3);
-  expect(new Set(candidates.map((c) => c.version)).size, "the three students are spread over both versions").toBe(2);
+  // Which version a student gets is a hash of the sitting and the student (random ids here), so how the three spread
+  // over the two versions is not fixed: only that the paper has two and that every candidate holds one of them.
+  expect((await withTenant(admin.schoolId, (db) => db.examPaper.findUniqueOrThrow({ where: { id: paper.id } }))).versionCount).toBe(2);
+  expect(candidates.every((c) => ["A", "B"].includes(c.version))).toBe(true);
 
   // Everything either computer ever received from the school, to be searched for the answer key at the end.
   const received: string[] = [];

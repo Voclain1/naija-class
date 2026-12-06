@@ -47,7 +47,8 @@ check_images() {
   local s ref c img id want pass=0 restarts
   for s in $(enabled_services); do
     ref=$(manifest_ref "$s" 2>/dev/null || true)
-    [ -n "$ref" ] || { [ "$s" = cbt ] && { info "cbt is enabled but this manifest carries no exam app image: the running cbt container is NOT pinned by it (docs/runbooks/cbt-go-live.md §8)"; continue; }; bad "image $s: the manifest has none"; pass=1; continue; }
+    if [ -z "$ref" ] && [ "$s" = cbt ] && [ "${ACCEPT_CBT_STOPPED:-0}" = 1 ]; then info "cbt: stopped by the rollback across the activation boundary (not removed); reverse the activation before the next release"; continue; fi
+    [ -n "$ref" ] || { if [ "$s" = cbt ]; then bad "image cbt: the exam app is enabled but this manifest does not pin it, so the running container is unmanaged (docs/runbooks/cbt-go-live.md section 8)"; else bad "image $s: the manifest has none"; fi; pass=1; continue; }
     c=$(cid "$s" || true)
     if [ -z "$c" ]; then bad "$s is not running"; pass=1; continue; fi
     img=$(docker inspect -f '{{.Config.Image}}' "$c"); id=$(docker inspect -f '{{.Image}}' "$c")
@@ -207,7 +208,7 @@ check_edge() { # mode
   ph=$(dvar PORTAL_HOST); ph=${ph#http://}; ph=${ph#https://}; ph=${ph%%:*}
   web=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' --resolve "$wh:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$wh:${RELEASE_EDGE_PORT:-443}/staff/login" 2>/dev/null || echo 000)
   portal=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' --resolve "$ph:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$ph:${RELEASE_EDGE_PORT:-443}/api/health" 2>/dev/null || echo 000)
-  if service_enabled cbt; then
+  if service_enabled cbt && [ "${ACCEPT_CBT_STOPPED:-0}" != 1 ]; then
     local ch cbt; ch=$(dvar CBT_HOST); ch=${ch#http://}; ch=${ch#https://}; ch=${ch%%:*}
     if [ -n "$ch" ]; then
       cbt=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' --resolve "$ch:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$ch:${RELEASE_EDGE_PORT:-443}/" 2>/dev/null || echo 000)

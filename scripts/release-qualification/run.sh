@@ -221,6 +221,7 @@ make_all_releases() {
   WITH_CBT=1 mk_release cbt1 good good 20270101000000_baseline:m1_baseline || return 1       # first release that carries the exam app
   WITH_CBT=1 mk_release cbt2 good good 20270101000000_baseline:m1_baseline || return 1       # a routine release after activation
   WITH_CBT=1 mk_release cbt3 good good 20270101000000_baseline:m1_baseline || return 1
+  WITH_CBT=1 mk_release cbtcrash crash good 20270101000000_baseline:m1_baseline || return 1   # a first activation release that fails
   mk_release data3 good good 20270101000000_baseline:m1_baseline 20270301000000_backfill_legacy_ref:m3_data_backfill || return 1
 }
 
