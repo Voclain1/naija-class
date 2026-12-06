@@ -164,10 +164,11 @@ in step 3 matches. Capacity above what the host proves is *not* assumed: report 
 stage as the verified ceiling. Per-address throttles default to 1,200 downloads and 3,000 syncs a minute
 (`CBT_DOWNLOADS_PER_MINUTE`, `CBT_SYNCS_PER_MINUTE` in `api.env`); a `429` fails the run.
 
-Flags (round 2): the seeder records provenance (`cbt:load-seed` marks every row it creates with its run id; `--cleanup <slug>`
-refuses a school it did not create and needs `--confirm <slug>` against a remote database). The load test first samples the
-ordinary API for a baseline, then runs downloads, a sustained phase (`--schools 2` runs two fictional schools' sittings
-concurrently, `--sync-rounds` syncs each) and reports API latency *during* load plus host load and free memory.
+Flags (round 2): the seeder records provenance on every row it creates and `--cleanup <slug>` refuses a school it did not
+create; against a remote database both seeding and cleanup also need `--allow-remote --confirm-remote <slug>`. The load test
+samples a baseline of the ordinary API before the first download (`--baseline-seconds`), can make authenticated read-only school
+requests during the run (`--login`, or env `CBT_PROBE_LOGIN`, for a *fictional* owner; `--ops`), runs several fictional schools at
+once (`--school slug:access:unlock`, repeatable) and samples host load and free memory (`--sample-host`, run on the server).
 **Evidence from the build sandbox (not the VPS, so not capacity):** 500 computers = 2 schools × 250, 6 min, 12 syncs each:
 downloads p95 1,125 ms; 6,000 syncs p95 12 ms; API p95 23 ms idle / 16 ms under load; 500/500 accounted; host max load 1.12
 on 4 cores, min free memory 12.8 GB. Repeat on the real host to set the ceiling.
