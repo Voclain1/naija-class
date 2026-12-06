@@ -122,6 +122,7 @@ edge() { # host path [curl args] -> status code
   local host=$1 path=$2; shift 2
   curl -sS -o /dev/null -m 5 -w '%{http_code}' --resolve "$host:$P_EDGE:127.0.0.1" "$@" "http://$host:$P_EDGE$path" 2>/dev/null || echo 000
 }
+# shellcheck disable=SC2034 # CBTH is read by scenarios.sh, sourced after this
 APIH=api.skq.test; CBTH=cbt.skq.test; WEBH=app.skq.test; PORTALH=portal.skq.test; BGH=betgenius.test; SCHOOLH=custom.school.test
 run_log() { cat "$SK/deployments/run.log" 2>/dev/null; }
 hist() { cat "$SK/deployments/history.jsonl" 2>/dev/null; }
