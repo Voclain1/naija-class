@@ -44,6 +44,17 @@ const COOKIE_MAX_AGE = 2_592_000; // 30 days — matches GUARDIAN_SESSION_TTL_MS
 const PRODUCTION_HOST = "portal.schoolkit.ng";
 const MULTIPART_PATH = "messages/images";
 const TRANSFER_UPLOAD = /^bank-transfer\/(?:checkouts\/[a-f0-9-]+\/claims|claims\/[a-f0-9-]+\/resubmit)$/i;
+
+// The only sub-paths the proxy streams back as a file rather than JSON: a
+// receipt PDF, an invoice PDF, and a child's invoices as one zip. Anything else
+// is read as text below, and the content type must match what the path promises.
+// Not exported: a Next route file may only export its handlers.
+function binaryDownloadKind(subPath: string): { contentType: string; fallbackName: string } | null {
+  if (/^students\/[\da-f-]{36}\/payments\/[\da-f-]{36}\/receipt\.pdf$/i.test(subPath)) return { contentType: "application/pdf", fallbackName: "receipt.pdf" };
+  if (/^students\/[\da-f-]{36}\/invoices\/[\da-f-]{36}\/invoice\.pdf$/i.test(subPath)) return { contentType: "application/pdf", fallbackName: "invoice.pdf" };
+  if (/^students\/[\da-f-]{36}\/invoices\.zip$/i.test(subPath)) return { contentType: "application/zip", fallbackName: "invoices.zip" };
+  return null;
+}
 // Bug found 2026-07-17 during the guardian-invite manual test: a
 // misconfigured NEXT_PUBLIC_API_URL made this route's fetch() fail with
 // ECONNREFUSED, which was uncaught here, so Next.js returned its own
@@ -86,11 +97,11 @@ async function forward(
       },
       ...(body !== undefined ? { body } : {}),
     });
-    if (method === "GET" && /^students\/[\da-f-]{36}\/payments\/[\da-f-]{36}\/receipt\.pdf$/i.test(subPath)
-      && resp.ok && resp.headers.get("content-type")?.split(";")[0] === "application/pdf") {
+    const fileKind = method === "GET" && resp.ok ? binaryDownloadKind(subPath) : null;
+    if (fileKind && resp.headers.get("content-type")?.split(";")[0] === fileKind.contentType) {
       return new NextResponse(resp.body, { headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": resp.headers.get("content-disposition") ?? 'attachment; filename="receipt.pdf"',
+        "Content-Type": fileKind.contentType,
+        "Content-Disposition": resp.headers.get("content-disposition") ?? `attachment; filename="${fileKind.fallbackName}"`,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
       } });

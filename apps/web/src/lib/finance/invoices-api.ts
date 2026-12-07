@@ -8,7 +8,8 @@ import type {
   PreviewLineDto,
 } from "@school-kit/types";
 
-import { apiFetch } from "../api-client";
+import { apiFetch, apiFetchResponse } from "../api-client";
+import { saveResponseAsFile } from "../file-download";
 
 export function previewInvoices(params: {
   termId: string;
@@ -77,3 +78,19 @@ export function archivePaymentLink(id: string, installmentId?: string): Promise<
     method: "POST",
   });
 }
+
+/** One invoice as a PDF, saved through the browser. */
+export async function downloadInvoicePdf(id: string): Promise<void> {
+  await saveResponseAsFile(await apiFetchResponse(`/invoices/${encodeURIComponent(id)}/pdf`, { method: "GET" }), "invoice.pdf");
+}
+
+/** The named invoices (at most 500) as one zip of PDFs. */
+export async function downloadInvoicesZip(invoiceIds: string[]): Promise<void> {
+  await saveResponseAsFile(
+    await apiFetchResponse("/invoices/bulk-pdf", { method: "POST", body: { invoiceIds } }),
+    "invoices.zip",
+  );
+}
+
+/** The most invoices one zip can carry; the API refuses more. */
+export const MAX_BULK_INVOICE_DOWNLOAD = 500;

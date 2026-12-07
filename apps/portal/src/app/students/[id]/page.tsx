@@ -377,6 +377,12 @@ export default function StudentDetailPage() {
               />
             )}
 
+            {state.invoices.filter((invoice) => invoice.status !== "DRAFT").length > 1 && (
+              <p className="text-sm">
+                <ReceiptDownload kind="invoices-zip" path={`/api/portal/students/${encodeURIComponent(params.id)}/invoices.zip`} />
+              </p>
+            )}
+
             {state.invoices.map((invoice) => (
               <InvoiceCard key={invoice.id} invoice={invoice} methodsLoading={options?.studentId !== params.id}
                 legacyMethods={options?.legacy === true} methodsFailed={optionsFailed} onRetryMethods={() => { setOptionsFailed(false); setOptionsRetry((n) => n + 1); }}
@@ -559,6 +565,11 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
           {invoiceStatusLabel[invoice.status]}
         </span>
       </div>
+      {invoice.status !== "DRAFT" && (
+        <p className="text-sm">
+          <ReceiptDownload kind="invoice" path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/invoices/${encodeURIComponent(invoice.id)}/invoice.pdf`} />
+        </p>
+      )}
 
       <ul className="flex flex-col gap-1 text-sm">
         {invoice.items.map((item, idx) => (

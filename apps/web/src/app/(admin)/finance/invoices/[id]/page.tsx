@@ -35,7 +35,7 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { formatKobo } from "@/lib/finance/format";
 import { canCancelInvoice, hasPermission } from "@/lib/finance/invoice-cancel";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
-import { archivePaymentLink, createPaymentLink, getInvoice, getPaymentLink } from "@/lib/finance/invoices-api";
+import { archivePaymentLink, createPaymentLink, downloadInvoicePdf, getInvoice, getPaymentLink } from "@/lib/finance/invoices-api";
 import {
   createPaymentPlan,
   deletePaymentPlan,
@@ -120,6 +120,8 @@ export default function InvoiceDetailPage() {
   // signed-in user's grant too, via the same shared helper the invoice list
   // uses — this page previously kept its own duplicate status set.
   const { permissions, roles } = useAuth();
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   const [invoice, setInvoice] = useState<InvoiceDto | null>(null);
   const [student, setStudent] = useState<StudentDetailDto | null>(null);
@@ -637,6 +639,16 @@ export default function InvoiceDetailPage() {
 
 
       <nav aria-label="Invoice actions" className="flex flex-wrap gap-2 print:hidden">
+        {hasPermission(permissions, "invoice.read") && <Button variant="outline" size="sm" disabled={pdfBusy}
+          onClick={() => {
+            setPdfBusy(true);
+            setPdfError(null);
+            downloadInvoicePdf(invoice.id)
+              .catch((e) => { logFinanceError("downloadInvoicePdf", e); setPdfError(financeErrorMessage(e)); })
+              .finally(() => setPdfBusy(false));
+          }}>
+          {pdfBusy ? "Preparing…" : "Download PDF"}
+        </Button>}
         {hasPermission(permissions, "payment.read") && <Button variant="outline" size="sm" asChild>
           <Link href="#payment-history">Payment history</Link>
         </Button>}
@@ -644,6 +656,8 @@ export default function InvoiceDetailPage() {
           <Link href="#record-payment">Record this payment</Link>
         </Button>}
       </nav>
+
+      {pdfError && <p role="alert" className="text-sm text-destructive print:hidden">{pdfError}</p>}
 
       {/* Snapshot banner */}
       {invoice.issuedAt && (
