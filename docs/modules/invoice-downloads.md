@@ -31,8 +31,11 @@ zip rather than silently dropping a file. Above 500 invoices the API answers 413
 - **Money.** The PDF formats kobo the API already computed; nothing is
   calculated in the browser. The balance is `totalDue - totalPaid` at download.
 - **Student portal** (the child's own login) has no invoice download yet.
-- **Mobile app** has no invoice download yet; the portal proxy and API are ready
-  for it.
+- **Mobile app** (parents): each non-draft invoice card has **Download or share invoice PDF**,
+  and a child with more than one invoice has **Download all invoices (zip)**. Both use the
+  same guardian endpoints as the portal, fetched to the private cache with the guardian's
+  bearer token and handed to the share sheet (`mobile/src/lib/payments/guardian-file.ts`,
+  shared with receipts). Staff mobile has no invoice download.
 
 ## Tests
 
