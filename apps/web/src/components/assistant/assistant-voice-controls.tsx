@@ -129,7 +129,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       const pc = new RTCPeerConnection();
       peer.current = pc;
       pc.addTrack(audioTrack, mic);
-      const dc = pc.createDataChannel(started.credential.dataChannel);
+      const dc = pc.createDataChannel(started.credential?.dataChannel ?? "oai-events");
       dc.onmessage = (message) => {
         try {
           const event = normaliseVoiceProviderEvent(JSON.parse(message.data));
@@ -166,13 +166,19 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
         }
       };
       await pc.setLocalDescription(await pc.createOffer());
-      const response = await fetch(started.credential.connectUrl, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${started.credential.clientSecret}`, "Content-Type": "application/sdp" },
-        body: pc.localDescription?.sdp ?? "",
-      });
-      if (!response.ok) throw new Error("Could not establish voice connection");
-      const answer = await response.text();
+      let answer: string;
+      if (started.credential) {
+        const response = await fetch(started.credential.connectUrl, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${started.credential.clientSecret}`, "Content-Type": "application/sdp" },
+          body: pc.localDescription?.sdp ?? "",
+        });
+        if (!response.ok) throw new Error("Could not establish voice connection");
+        answer = await response.text();
+      } else {
+        // Server-mediated: the server creates the provider call; the browser never holds a provider key.
+        answer = (await assistantVoiceApi.connect(started.session.sessionId, pc.localDescription?.sdp ?? "")).sdp;
+      }
       if (generation !== connectingGeneration.current) return;
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
       heartbeat.current = setInterval(() => {

@@ -21,7 +21,7 @@ const S = ASSISTANT_ORCHESTRATOR_SYSTEM;
 export const assistantOrchestratorCase: EvalCase = {
   suite: "SchoolKit Assistant orchestration — offline contract (not live understanding)",
   run: () => [
-    check("registered and versioned", PROMPTS.ASSISTANT_ORCHESTRATOR === ASSISTANT_ORCHESTRATOR_PROMPT && ASSISTANT_ORCHESTRATOR_PROMPT.name === "assistant-orchestrator" && ASSISTANT_ORCHESTRATOR_PROMPT.version === "2"),
+    check("registered and versioned", PROMPTS.ASSISTANT_ORCHESTRATOR === ASSISTANT_ORCHESTRATOR_PROMPT && ASSISTANT_ORCHESTRATOR_PROMPT.name === "assistant-orchestrator" && ASSISTANT_ORCHESTRATOR_PROMPT.version === "5"),
     check(
       "approval is still PENDING (activation needs the owner's allowlist row; flip it in the same change as CLAUDE.md)",
       ASSISTANT_ORCHESTRATOR_APPROVAL === "pending",
@@ -39,9 +39,9 @@ export const assistantOrchestratorCase: EvalCase = {
       ASSISTANT_VOICE_APPROVAL === "pending",
     ),
     check(
-      "exactly the eleven tools, none named like an approval or an execution",
+      "exactly the sixteen tools (eleven for tasks, students and the guide; five read-only summaries), none named like an approval or an execution",
       JSON.stringify(ASSISTANT_ORCHESTRATOR_TOOLS.map((t) => t.name).sort()) ===
-        JSON.stringify(["find_student", "plan_corrections", "plan_reminders", "plan_student_intake", "prepare_invoices", "recent_campaigns", "school_structure", "search_guide", "select_student", "student_record", "task_status"]) &&
+        JSON.stringify(["academic_summary", "attendance_summary", "debtor_summary", "exam_status", "finance_summary", "find_student", "plan_corrections", "plan_reminders", "plan_student_intake", "prepare_invoices", "recent_campaigns", "school_structure", "search_guide", "select_student", "student_record", "task_status"]) &&
         ASSISTANT_ORCHESTRATOR_TOOLS.every((t) => !APPROVAL_LIKE.test(t.name)),
     ),
     check(
@@ -51,6 +51,14 @@ export const assistantOrchestratorCase: EvalCase = {
         return t.inputSchema.type === "object" && t.inputSchema.additionalProperties === false &&
           props.every((p) => !/(^id$|_id$|Id$|name|email|phone|birth|amount|kobo|naira|school|tenant)/i.test(p));
       }),
+    ),
+    check(
+      "summaries are read-only counts and percentages: the five tools take only a term, and the prompt forbids estimating amounts or names",
+      ["finance_summary", "debtor_summary", "attendance_summary", "academic_summary", "exam_status"].every((n) => {
+        const t = ASSISTANT_ORCHESTRATOR_TOOLS.find((x) => x.name === n);
+        const props = Object.keys((t?.inputSchema.properties as Record<string, unknown>) ?? {});
+        return !!t && props.every((p) => p === "term");
+      }) && /counts and whole-number percentages, never names,\s+amounts or ids/i.test(S) && /Never estimate/i.test(S),
     ),
     check("the model cannot approve, and says so", /never approve/i.test(S) && /there is no tool for it/i.test(S)),
     check("'yes'/'go ahead' is not approval", /"yes", "approve", "go ahead"/i.test(S) && /do not treat it as\s+approval/i.test(S)),

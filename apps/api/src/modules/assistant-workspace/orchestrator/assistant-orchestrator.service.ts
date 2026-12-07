@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Injectable, Logger } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
 import { ASSISTANT_ORCHESTRATOR_PROMPT, ASSISTANT_ORCHESTRATOR_SYSTEM, searchGuide, type AiConversationMessage, type AiToolCall, type AiToolResult } from "@school-kit/ai";
 import { withTenant } from "@school-kit/db";
 import { ForbiddenError, type AssistantTurnDto, type AssistantTurnInput, type AssistantTurnOutcome } from "@school-kit/types";
@@ -9,6 +10,10 @@ import { AiGenerationService, type TurnOutcome } from "../../../common/ai/ai-gen
 import { WITHHELD, loadProviderEgressGuard } from "../../../common/ai/pii/provider-egress-guard.js";
 import { PersonRefs, checkConversation, loadQuestionRoster, redactRosterNames, withholdRosterNames } from "../../../common/ai/pii/question-check.js";
 import type { AuthContext } from "../../../common/auth/auth-context.js";
+import { AnalyticsService } from "../../reports/analytics.service.js";
+import { CbtResultsService } from "../../cbt/cbt-results.service.js";
+import { CbtSittingsService } from "../../cbt/cbt-sittings.service.js";
+import { DashboardService } from "../../dashboard/dashboard.service.js";
 import { BillingRunsService } from "../../invoices/billing-runs.service.js";
 import { ReminderCampaignsService } from "../../reminder-campaigns/reminder-campaigns.service.js";
 import { StudentCorrectionsService } from "../../student-corrections/student-corrections.service.js";
@@ -69,6 +74,9 @@ export class AssistantOrchestratorService {
     intake: StudentIntakeService,
     corrections: StudentCorrectionsService,
     private readonly lookup: StudentLookupService,
+    dashboard: DashboardService,
+    analytics: AnalyticsService,
+    moduleRef: ModuleRef,
   ) {
     this.deps = {
       structure: (auth) => loadStructure(auth),
@@ -89,6 +97,29 @@ export class AssistantOrchestratorService {
             select: { id: true },
           })).map((c) => c.id),
         ),
+      dashboard: (auth, termId) => dashboard.getAdminDashboard(auth, termId),
+      attendanceReport: (auth, termId) => analytics.getAttendance(auth, termId),
+      academicReport: (auth, termId) => analytics.getAcademic(auth, termId),
+      groupSizes: (auth, termId) =>
+        withTenant(auth.schoolId, async (db) => {
+          const rows = await db.enrollment.findMany({ where: { termId, status: "ENROLLED" }, select: { classArm: { select: { id: true, classLevelId: true } } } });
+          const levels = new Map<string, number>();
+          const arms = new Map<string, number>();
+          for (const r of rows) {
+            levels.set(r.classArm.classLevelId, (levels.get(r.classArm.classLevelId) ?? 0) + 1);
+            arms.set(r.classArm.id, (arms.get(r.classArm.id) ?? 0) + 1);
+          }
+          return { total: rows.length, levels, arms };
+        }),
+      // The exam service applies a teacher's scope (their classes and subjects) itself.
+      // Resolved when used, not injected: the exam services reach the question bank and its queues, which a caller of
+      // this module should not have to load. The application always has them; a lightweight test module does not need them.
+      recentExams: async (auth) => {
+        const examSittings = moduleRef.get(CbtSittingsService, { strict: false });
+        const examResults = moduleRef.get(CbtResultsService, { strict: false });
+        const all = (await examSittings.list(auth, {})).filter((x) => x.status !== "DRAFT").slice(0, 5);
+        return Promise.all(all.map(async (summary) => ({ summary, results: await examResults.results(auth, summary.id).catch(() => null) })));
+      },
       findStudents: (auth, query) => lookup.find(auth, query, "conversation"),
       permissions: (auth) => loadPermissions(auth),
       searchGuide: (question) =>
