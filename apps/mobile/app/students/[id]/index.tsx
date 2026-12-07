@@ -33,6 +33,7 @@ import { HostelCard } from "../../../src/components/hostel-card";
 import { LibraryCard } from "../../../src/components/library-card";
 import { TransportCard } from "../../../src/components/transport-card";
 import { GuardianBankTransfer } from "../../../src/components/guardian-bank-transfer";
+import { GuardianInvoiceDownload } from "../../../src/components/guardian-invoice-download";
 import { GuardianReceipt } from "../../../src/components/guardian-receipt";
 import { StudentPortalAccess } from "../../../src/components/student-portal-access";
 import {
@@ -256,7 +257,9 @@ export default function StudentDetailScreen() {
         ) : invoices.length === 0 ? (
           <Body muted>No invoices have been issued yet.</Body>
         ) : (
-          invoices.map((invoice) => {
+          <>
+          {invoices.filter((invoice) => invoice.status !== "DRAFT").length > 1 ? <GuardianInvoiceDownload studentId={studentId} /> : null}
+          {invoices.map((invoice) => {
             const owed = invoiceBalance(invoice);
             const payable = canPay(invoice);
             const option = options.data?.invoices.find((item) => item.invoiceId === invoice.id);
@@ -281,6 +284,7 @@ export default function StudentDetailScreen() {
                   {formatKobo(invoice.totalPaid)} paid
                   {payable ? ` · ${formatKobo(owed)} outstanding` : " · settled"}
                 </Body>
+                {invoice.status !== "DRAFT" ? <GuardianInvoiceDownload studentId={studentId} invoiceId={invoice.id} /> : null}
                 {(hasPending || transferNotice === invoice.id) && <Card style={{ backgroundColor: colors.tileGold, gap: 6, borderRadius: 14 }}><Heading>Awaiting school confirmation</Heading><Body>Bank transfer submitted. The school will verify the credit before updating your invoice.</Body><Caption>Do not send the same transfer again.</Caption></Card>}
                 {payable && (invoice.installments ?? []).filter((item) => item.outstanding > 0).map((item) => <Button key={item.id}
                   title={`Pay instalment · ${formatKobo(item.outstanding)}`} variant="secondary"
@@ -332,7 +336,8 @@ export default function StudentDetailScreen() {
                 </View>)}
               </Card>
             );
-          })
+          })}
+          </>
         )}
 
         {transfer ? (

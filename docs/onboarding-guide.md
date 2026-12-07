@@ -396,7 +396,7 @@ To see all invoices, press the **Invoice list** tab. Click any invoice to open i
 
 **Downloading invoices as PDF.** To keep or print an invoice, open it and press **Download PDF**, or press **PDF** at the end of its row in the **Invoice list**. To download many at once, tick the invoices you want and press **Download selected as zip**, or press **Download all matching as zip** to take everything the current term, class and status filters show. You get a zip with one PDF per invoice. One zip carries at most 500 invoices; if you have more, narrow the filters. The PDF shows the figures frozen when the invoice was issued, with the balance at the time you download it. Each zip download is recorded in the audit log (how many, and by whom).
 
-Parents can download the same PDF from the parents' page: each invoice has a **Download PDF** link, and a child with more than one invoice also has **Download all invoices (zip)**. Parents never see draft invoices.
+Parents can download the same PDF from the parents' page and from the SchoolKit app (the app opens the phone's share sheet, so they can save it or send it on): each invoice has a **Download PDF** link, and a child with more than one invoice also has **Download all invoices (zip)**. Parents never see draft invoices.
 
 **Invoice assistant (limited pilot, normally hidden):** if SchoolKit has enabled
 it for your school, the **Prepare a billing run** button can prepare several
