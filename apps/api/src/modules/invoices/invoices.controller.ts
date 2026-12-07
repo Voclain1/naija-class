@@ -7,8 +7,11 @@ import {
   Param,
   Post,
   Query,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { Response } from "express";
+import { z } from "zod";
 import {
   billWaitingChargesSchema,
   generateInvoicesSchema,
@@ -36,7 +39,14 @@ import { Permissions } from "../../common/auth/permissions.decorator.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { InvoiceGenerationService } from "./invoice-generation.service.js";
+import { sendInvoiceFile } from "./invoice-file-response.js";
+import { InvoicePdfService, MAX_BULK_INVOICES } from "./invoice-pdf.service.js";
 import { PaymentLinksService } from "./payment-links.service.js";
+
+const bulkInvoicePdfSchema = z.object({
+  invoiceIds: z.array(z.string().uuid()).min(1).max(MAX_BULK_INVOICES),
+});
+type BulkInvoicePdfInput = z.infer<typeof bulkInvoicePdfSchema>;
 
 @Controller("invoices")
 @UseGuards(AuthGuard, PermissionsGuard)
@@ -44,6 +54,7 @@ export class InvoicesController {
   constructor(
     private readonly service: InvoiceGenerationService,
     private readonly paymentLinks: PaymentLinksService,
+    private readonly pdfs: InvoicePdfService,
   ) {}
 
   // ─── Static sub-paths first (before /:id) ─────────────────────────────────
@@ -93,6 +104,21 @@ export class InvoicesController {
     return this.service.billWaitingCharges(authCtx, dto, { ipAddress: ip });
   }
 
+  // Bulk download: the named invoices as one zip of PDFs. A POST because the ids
+  // are a body, not a URL. Audited as one row (a count, no names or amounts).
+  @Post("bulk-pdf")
+  @HttpCode(200)
+  @Permissions("invoice.read")
+  async bulkPdf(
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(bulkInvoicePdfSchema)) dto: BulkInvoicePdfInput,
+    @Ip() ip: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { filename, zip } = await this.pdfs.renderZip(authCtx, dto.invoiceIds, { ipAddress: ip });
+    sendInvoiceFile(res, "zip", filename, zip);
+  }
+
   // ─── Dynamic routes ────────────────────────────────────────────────────────
 
   @Get()
@@ -111,6 +137,17 @@ export class InvoicesController {
     @Param("id") id: string,
   ): Promise<InvoiceDto> {
     return this.service.findById(authCtx, id);
+  }
+
+  @Get(":id/pdf")
+  @Permissions("invoice.read")
+  async downloadPdf(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { filename, pdf } = await this.pdfs.render(authCtx.schoolId, id);
+    sendInvoiceFile(res, "pdf", filename, pdf);
   }
 
   @Get(":id/payment-link")

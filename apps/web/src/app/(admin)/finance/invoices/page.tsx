@@ -44,7 +44,7 @@ import {
 } from "@/lib/finance/invoice-identity";
 import { resolveInvoiceListView } from "@/lib/finance/invoice-list-state";
 import { knownId, parseLedgerDeepLink } from "@/lib/finance/ledger-deep-link";
-import { listInvoices, previewInvoices } from "@/lib/finance/invoices-api";
+import { downloadInvoicePdf, downloadInvoicesZip, listInvoices, MAX_BULK_INVOICE_DOWNLOAD, previewInvoices } from "@/lib/finance/invoices-api";
 
 // Export reuses GET /invoices with the same filters currently applied to the
 // list tab, looping the page number (limit 200/page) until every page is
@@ -156,6 +156,11 @@ export default function InvoicesPage() {
   // Bumped by the retry button to re-run the list effect with identical filters.
   const [listReloadKey, setListReloadKey] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
+  // Bulk PDF download: the ticked rows (kept across pages until the filters
+  // change) and what the download is doing.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
 
   // Load reference data on mount
   const loadReferenceData = useCallback(() => {
@@ -327,6 +332,52 @@ export default function InvoicesPage() {
       setExportError(financeErrorMessage(e));
       throw e;
     }
+  }
+
+  // Switching filters starts a fresh selection: ticks from another term or
+  // class would otherwise ride along invisibly into the next download.
+  useEffect(() => {
+    setSelected(new Set());
+  }, [termId, armId, statusFilter]);
+
+  async function runZip(getIds: () => Promise<string[]>) {
+    setZipBusy(true);
+    setZipError(null);
+    try {
+      const ids = await getIds();
+      if (ids.length === 0) return;
+      if (ids.length > MAX_BULK_INVOICE_DOWNLOAD) {
+        setZipError(`That is ${ids.length} invoices; one zip carries at most ${MAX_BULK_INVOICE_DOWNLOAD}. Narrow the term, class or status and try again.`);
+        return;
+      }
+      await downloadInvoicesZip(ids);
+    } catch (e) {
+      logFinanceError("invoice zip download", e);
+      setZipError(financeErrorMessage(e));
+    } finally {
+      setZipBusy(false);
+    }
+  }
+
+  const pageIds = invoices.map((inv) => inv.id);
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  function toggleOne(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  function togglePage() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of pageIds) {
+        if (allOnPageSelected) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
   }
 
   async function handlePreview() {
@@ -651,6 +702,33 @@ export default function InvoicesPage() {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={zipBusy || selected.size === 0}
+              onClick={() => void runZip(async () => [...selected])}
+            >
+              {zipBusy ? "Preparing…" : `Download selected (${selected.size}) as zip`}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={zipBusy || invoices.length === 0}
+              onClick={() => void runZip(async () => (await fetchExportRows()).map((row) => row.id))}
+            >
+              {zipBusy ? "Preparing…" : `Download all ${total} matching as zip`}
+            </Button>
+            <span className="text-xs text-muted-foreground">One PDF per invoice, at most {MAX_BULK_INVOICE_DOWNLOAD} per zip.</span>
+          </div>
+          {zipError && (
+            <p role="alert" className="text-sm text-destructive print:hidden">
+              Nothing was downloaded. {zipError}
+            </p>
+          )}
+
           {exportError && (
             <p role="alert" className="text-sm text-destructive print:hidden">
               Export failed — nothing was downloaded. {exportError}
@@ -661,6 +739,15 @@ export default function InvoicesPage() {
             <Table stackOnMobile>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-8 print:hidden">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all invoices on this page"
+                      checked={allOnPageSelected}
+                      disabled={pageIds.length === 0}
+                      onChange={togglePage}
+                    />
+                  </TableHead>
                   <TableHead>Student</TableHead>
                   <TableHead>Reference</TableHead>
                   <TableHead>Status</TableHead>
@@ -674,7 +761,7 @@ export default function InvoicesPage() {
               <TableBody>
                 {listView.kind === "loading" && (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-6 text-center text-muted-foreground">
+                    <TableCell colSpan={9} className="py-6 text-center text-muted-foreground">
                       Loading invoices…
                     </TableCell>
                   </TableRow>
@@ -682,7 +769,7 @@ export default function InvoicesPage() {
 
                 {listView.kind === "error" && (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-8">
+                    <TableCell colSpan={9} className="py-8">
                       <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 text-center">
                         <AlertTriangle className="h-6 w-6 text-destructive" aria-hidden />
                         <div>
@@ -704,7 +791,7 @@ export default function InvoicesPage() {
 
                 {listView.kind === "empty" && (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-8 text-center">
+                    <TableCell colSpan={9} className="py-8 text-center">
                       <p className="font-medium text-foreground">No invoices yet</p>
                       <p className="text-sm text-muted-foreground">
                         Nothing has been billed for this selection. Use the{" "}
@@ -716,7 +803,7 @@ export default function InvoicesPage() {
 
                 {listView.kind === "filtered-empty" && (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-8 text-center">
+                    <TableCell colSpan={9} className="py-8 text-center">
                       <p className="font-medium text-foreground">
                         No &ldquo;{listView.statusLabel}&rdquo; invoices here
                       </p>
@@ -738,6 +825,14 @@ export default function InvoicesPage() {
                 {listView.kind === "rows" &&
                   invoices.map((inv) => (
                     <TableRow key={inv.id}>
+                      <TableCell className="w-8 print:hidden">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select invoice ${invoiceReference(inv.id)}`}
+                          checked={selected.has(inv.id)}
+                          onChange={() => toggleOne(inv.id)}
+                        />
+                      </TableCell>
                       {/* Human identity leads the row — this column used to be a
                           truncated UUID (F-04). max-w + break-words so a long
                           Nigerian name wraps inside its cell instead of pushing
@@ -788,6 +883,13 @@ export default function InvoicesPage() {
                           >
                             View
                           </Link>
+                          <button
+                            type="button"
+                            className="text-xs text-primary underline hover:text-primary/80"
+                            onClick={() => void downloadInvoicePdf(inv.id).catch((e) => setZipError(financeErrorMessage(e)))}
+                          >
+                            PDF
+                          </button>
                           {canCancelInvoice(inv.status, permissions) && (
                             <CancelInvoiceDialog
                               onCancelled={(updated) =>

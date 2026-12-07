@@ -65,3 +65,30 @@ it("streams a guardian receipt only through the authorized student payment route
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(response.headers.get("content-disposition")).toMatch(/^attachment/);
 });
+
+describe("guardian invoice downloads", () => {
+  const studentId = "20000000-0000-4000-8000-000000000002";
+  const call = (path: string[]) => GET(new NextRequest(`http://localhost:3002/api/portal/${path.join("/")}`), { params: Promise.resolve({ portal: path }) });
+
+  it("streams an invoice PDF and an all-invoices zip as files, with the API's file name", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => u.endsWith(".zip")
+      ? new Response("PK-fixture", { headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="invoices.zip"' } })
+      : new Response("%PDF-fixture", { headers: { "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="invoice-1.pdf"' } })));
+
+    const pdf = await call(["students", studentId, "invoices", checkoutId, "invoice.pdf"]);
+    expect(await pdf.text()).toBe("%PDF-fixture");
+    expect(pdf.headers.get("content-type")).toBe("application/pdf");
+    expect(pdf.headers.get("content-disposition")).toBe('attachment; filename="invoice-1.pdf"');
+    expect(pdf.headers.get("cache-control")).toBe("no-store");
+
+    const zip = await call(["students", studentId, "invoices.zip"]);
+    expect(await zip.text()).toBe("PK-fixture");
+    expect(zip.headers.get("content-type")).toBe("application/zip");
+  });
+
+  it("does not stream a file whose type is not the one the path promises", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>x</html>", { headers: { "Content-Type": "text/html" } })));
+    const response = await call(["students", studentId, "invoices.zip"]);
+    expect(response.headers.get("content-type")).not.toBe("application/zip");
+  });
+});
