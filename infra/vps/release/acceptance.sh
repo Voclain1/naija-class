@@ -48,6 +48,10 @@ check_images() {
   for s in $(enabled_services); do
     ref=$(manifest_ref "$s" 2>/dev/null || true)
     if [ -z "$ref" ] && [ "$s" = cbt ] && [ "${ACCEPT_CBT_STOPPED:-0}" = 1 ]; then info "cbt: stopped by the rollback across the activation boundary (not removed); reverse the activation before the next release"; continue; fi
+    # The one transitional state: the operator has switched CBT_ENABLED on (runbook section 5 step 6) and the FIRST release that
+    # starts it has not run yet. At preflight only, and only while no exam app container has ever been created, the current
+    # release is judged without it; the release being applied must pin it (cbt_pin_guard) and its own acceptance verifies it.
+    if [ "$s" = cbt ] && [ "${PHASE:-}" = preflight ] && [ -z "$(cid_any cbt || true)" ]; then info "cbt: enabled but not created yet; this release is the first activation and must create it from its pinned image"; continue; fi
     [ -n "$ref" ] || { if [ "$s" = cbt ]; then bad "image cbt: the exam app is enabled but this manifest does not pin it, so the running container is unmanaged (docs/runbooks/cbt-go-live.md section 8)"; else bad "image $s: the manifest has none"; fi; pass=1; continue; }
     c=$(cid "$s" || true)
     if [ -z "$c" ]; then bad "$s is not running"; pass=1; continue; fi
@@ -129,6 +133,7 @@ check_integrity() {
 check_health() { # mode
   local s fail=0 body
   for s in $(enabled_services); do
+    if [ "$s" = cbt ] && [ "${ACCEPT_CBT_STOPPED:-0}" = 1 ]; then info "cbt: stopped by the rollback across the activation boundary; not probed"; continue; fi
     if probe_service "$s"; then say "$1" ok "$s answers its health probe"; else say "$1" bad "$s does not answer its health probe"; fail=1; fi
   done
   body=$(curl -fsS -m 5 "${RELEASE_PROBE_API_DB:-http://127.0.0.1:4000/api/v1/health/db}" 2>/dev/null || true)
