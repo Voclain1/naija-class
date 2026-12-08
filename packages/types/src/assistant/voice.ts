@@ -89,6 +89,12 @@ export interface VoiceCapabilitiesDto {
   /** "webrtc" only. A browser without WebRTC or microphone access uses the text chat; there is no degraded speech mode. */
   transports: Array<"webrtc">;
   provider: "openai" | null;
+  /**
+   * How the browser reaches the provider. "ephemeral-key": the start/credentials responses carry a short-lived key the
+   * browser uses itself (no provider-side hangup is possible). "server-mediated": the browser sends its SDP offer to
+   * POST …/connect and receives the SDP answer; there is no key, `credential` is null, and the server owns the call.
+   */
+  connection: "ephemeral-key" | "server-mediated";
   limits: VoiceLimitsDto;
   /** The school's voice allowance this month, in seconds. */
   usage: { monthlySecondsBudget: number; secondsUsedThisMonth: number; secondsRemainingThisMonth: number };
@@ -171,7 +177,8 @@ export interface VoiceCredentialDto {
 
 export interface VoiceSessionStartDto {
   session: VoiceSessionDto;
-  credential: VoiceCredentialDto;
+  /** null when `connection` is "server-mediated": call POST …/connect with your SDP offer instead. */
+  credential: VoiceCredentialDto | null;
   limits: VoiceLimitsDto;
 }
 
@@ -236,6 +243,22 @@ export const voiceInterruptSchema = z
   .strict();
 export type VoiceInterruptInput = z.infer<typeof voiceInterruptSchema>;
 
+/**
+ * The provider's id for the call the browser just opened, if the browser can read it (UNVERIFIED which header or
+ * event carries it: docs/modules/assistant-voice.md). Opaque; used only to ask the provider to end the call.
+ */
+// Server-mediated connection: the browser sends only its SDP offer. The provider call id is learned by the SERVER
+// from the provider's own response; it is never accepted from the browser.
+export const voiceConnectSchema = z.object({ sdp: z.string().min(20).max(60_000).startsWith("v=0") }).strict();
+export type VoiceConnectInput = z.infer<typeof voiceConnectSchema>;
+
+export interface VoiceConnectDto {
+  /** The provider's SDP answer: pass it to RTCPeerConnection.setRemoteDescription({ type: "answer", sdp }). */
+  sdp: string;
+  session: VoiceSessionDto;
+  dataChannel: string;
+}
+
 export const voiceEndSchema = z.object({ reason: z.literal("USER_ENDED").default("USER_ENDED") }).strict();
 export type VoiceEndInput = z.infer<typeof voiceEndSchema>;
 
@@ -247,6 +270,7 @@ export const VOICE_ERROR_CODES = {
   CONCURRENCY_LIMIT: "VOICE_CONCURRENCY_LIMIT", // 429: the school's live sessions are at the cap
   BUDGET_EXHAUSTED: "VOICE_BUDGET_EXHAUSTED", // 429: no voice minutes left this month
   CREDENTIAL_LIMIT: "VOICE_CREDENTIAL_LIMIT", // 429: too many reconnects in one session
+  CALL_EXISTS: "VOICE_CALL_EXISTS", // 409: this session already has its call; end it and start a new session to reconnect
   SPEECH_LIMIT: "VOICE_SPEECH_LIMIT", // 429: the session's speech characters are used up
   TURN_REPLAYED: "VOICE_TURN_REPLAYED", // 409: this turnId was already used
   SPEECH_TOKEN_INVALID: "VOICE_SPEECH_TOKEN_INVALID", // 403: text not written by the server for this turn, or expired

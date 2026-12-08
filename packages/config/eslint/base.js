@@ -157,6 +157,9 @@ export const baseConfig = [
       "**/payments/paystack-webhook-inbox.service.ts",
       // Top-up recovery enumerates school IDs only, then verifies tenant-scoped intents.
       "**/notifications/messaging/messaging-top-up.service.ts",
+      // Voice hang-up recovery: basePrisma lists the IDs of schools whose flag says work is queued (schools has no
+      // RLS); every session row is then read and written under withTenant.
+      "**/assistant-voice/voice-hangup.service.ts",
       // Cross-tenant retention sweep: basePrisma lists school IDs only.
       "**/notifications/messaging/meta-inbound-history.service.ts",
       // Operator revisions and the shared daily cap are platform metadata.

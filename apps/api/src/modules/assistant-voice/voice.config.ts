@@ -23,6 +23,13 @@ export interface VoiceConfig {
   heartbeatSeconds: number;
   credentialTtlSeconds: number;
   maxCredentialsPerSession: number;
+  /** Ask the provider to end a session's call when the session ends. Off until verified against the live API. */
+  providerHangup: boolean;
+  /**
+   * The server creates the provider call itself (POST …/connect) and records the provider's own call id, so the
+   * call can be bound to this session and ended from here. Requires providerHangup. Off until verified.
+   */
+  serverMediated: boolean;
   maxConcurrentPerSchool: number;
   maxSpeechCharsPerSession: number;
   defaultMonthlySeconds: number;
@@ -61,6 +68,8 @@ export function readVoiceConfig(env: NodeJS.ProcessEnv = process.env): VoiceConf
     idleTimeoutSeconds: int(env.VOICE_IDLE_TIMEOUT_SECONDS, 120, 30, 600),
     heartbeatSeconds: int(env.VOICE_HEARTBEAT_SECONDS, 30, 10, 120),
     credentialTtlSeconds: int(env.VOICE_CREDENTIAL_TTL_SECONDS, 60, 10, 120),
+    providerHangup: env.VOICE_PROVIDER_HANGUP === "on",
+    serverMediated: env.VOICE_PROVIDER_HANGUP === "on" && env.VOICE_SERVER_MEDIATED === "on",
     maxCredentialsPerSession: int(env.VOICE_MAX_CREDENTIALS_PER_SESSION, 6, 1, 20),
     maxConcurrentPerSchool: int(env.VOICE_MAX_CONCURRENT_PER_SCHOOL, 3, 1, 50),
     maxSpeechCharsPerSession: int(env.VOICE_MAX_SPEECH_CHARS_PER_SESSION, 12_000, 500, 100_000),

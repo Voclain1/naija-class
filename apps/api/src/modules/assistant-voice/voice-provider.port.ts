@@ -25,6 +25,18 @@ export interface VoiceCredential {
   dataChannel: string;
 }
 
+export interface VoiceCallRequest extends Omit<VoiceCredentialRequest, "ttlSeconds"> {
+  /** The browser's SDP offer. Opaque to us; passed to the provider unchanged. */
+  sdpOffer: string;
+}
+
+export interface VoiceCall {
+  sdpAnswer: string;
+  /** The provider's own id for the call, taken from the provider's response (never from the browser). */
+  callId: string;
+  dataChannel: string;
+}
+
 export interface VoiceSpeechRequest {
   text: string;
   model: string;
@@ -49,6 +61,16 @@ export class VoiceProviderError extends Error {
 export interface VoiceProviderPort {
   readonly name: "openai";
   mintCredential(req: VoiceCredentialRequest): Promise<VoiceCredential>;
+  /**
+   * Ask the provider to end a call. Best effort and never required for safety (the credential is short-lived and
+   * the session ledger bounds billing); a provider without it omits the method.
+   */
+  endCall?(callId: string): Promise<void>;
+  /**
+   * Create the call on the server's behalf and return the provider-assigned id with the SDP answer. The transcription-only
+   * session settings are applied by us, so the browser holds no key it could use to widen them.
+   */
+  createCall?(req: VoiceCallRequest): Promise<VoiceCall>;
   synthesise(req: VoiceSpeechRequest): Promise<VoiceSpeechStream>;
 }
 

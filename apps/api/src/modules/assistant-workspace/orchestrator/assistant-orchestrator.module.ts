@@ -3,6 +3,8 @@ import { Module } from "@nestjs/common";
 import { AiModule } from "../../../common/ai/ai.module";
 import { FeatureSwitchesModule } from "../../../common/features/feature-switches.module";
 import { AuthModule } from "../../auth/auth.module";
+import { DashboardModule } from "../../dashboard/dashboard.module";
+import { ReportsReadModule } from "../../reports/reports-read.module";
 import { InvoicesModule } from "../../invoices/invoices.module";
 import { ReminderCampaignsModule } from "../../reminder-campaigns/reminder-campaigns.module";
 import { StudentCorrectionsModule } from "../../student-corrections/student-corrections.module";
@@ -21,7 +23,7 @@ import { ModelRoutingGate } from "./model-routing-gate";
 // AssistantWorkspaceService is stateless; this module provides its own copy
 // (with the gate) so the dependency runs one way.
 @Module({
-  imports: [AuthModule, FeatureSwitchesModule, AiModule, InvoicesModule, ReminderCampaignsModule, StudentIntakeModule, StudentCorrectionsModule, StudentsModule, TeacherScopeModule],
+  imports: [DashboardModule, ReportsReadModule, AuthModule, FeatureSwitchesModule, AiModule, InvoicesModule, ReminderCampaignsModule, StudentIntakeModule, StudentCorrectionsModule, StudentsModule, TeacherScopeModule],
   controllers: [AssistantOrchestratorController],
   providers: [ModelRoutingGate, AssistantWorkspaceService, AssistantOrchestratorService, StudentLookupService],
   exports: [ModelRoutingGate, AssistantWorkspaceService, AssistantOrchestratorService],
