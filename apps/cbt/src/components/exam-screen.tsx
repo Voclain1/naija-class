@@ -46,6 +46,8 @@ export function ExamScreen({
   const env = pack.envelope;
   const questions = useMemo(() => questionsFor(payload, initial.version), [payload, initial.version]);
   const [attempt, setAttempt] = useState(initial);
+  // What is already written to this computer's storage. The choice the student just made shows at once; "answered" only follows this.
+  const [saved, setSaved] = useState(initial);
   const latest = useRef(initial);
   const [now, setNow] = useState(() => new Date());
   const [sync, setSync] = useState<SyncState | null>(null);
@@ -58,17 +60,18 @@ export function ExamScreen({
   const persist = useCallback(async (next: LocalAttempt) => {
     if (next === latest.current) return;
     latest.current = next;
-    // The screen follows the DURABLE copy: "answered" is shown only once it is written to this computer's storage
-    // (writes are ordered, so screens never go backwards). Showing it first meant a power cut, or a reload, in the
-    // instant between the tap and the write lost an answer the student had been told was kept. If storage fails the
-    // screen still moves on, and the warning says the answer is NOT saved.
+    // The tapped choice shows at once, but "answered" (the navigator and the count) follows the DURABLE copy: it is shown
+    // only once written to this computer's storage (writes are ordered, so it never goes backwards). Showing it first meant
+    // a power cut or reload between the tap and the write lost an answer the student had been told was kept. If storage
+    // fails the screen still moves on, and the warning says the answer is NOT saved.
+    setAttempt(next);
     try {
       await saveAttempt(next);
       setSaveError(false);
     } catch {
       setSaveError(true);
     }
-    setAttempt(next);
+    setSaved(next);
   }, []);
 
   const runSync = useCallback(async () => setSync(await syncSitting(pack.slug, pack.sittingId, key)), [pack.slug, pack.sittingId, key]);
@@ -132,7 +135,7 @@ export function ExamScreen({
 
   const index = Math.min(attempt.current, Math.max(0, questions.length - 1));
   const question = questions[index];
-  const answered = answeredCount(attempt);
+  const answered = answeredCount(saved);
   const block = (e: React.SyntheticEvent) => e.preventDefault();
 
   if (!question) {
@@ -237,7 +240,7 @@ export function ExamScreen({
             </p>
             <div className="grid grid-cols-6 gap-1.5 lg:grid-cols-5">
               {questions.map((q, i) => {
-                const done = Boolean(attempt.answers[q.itemId]);
+                const done = Boolean(saved.answers[q.itemId]);
                 return (
                   <button
                     key={q.itemId}
