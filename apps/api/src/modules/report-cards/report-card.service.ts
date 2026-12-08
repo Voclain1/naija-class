@@ -38,6 +38,7 @@ import { wakeRenderWorker } from "./render/wake-render-worker";
 import { isFinalTerm } from "./workflow/final-term";
 import { cascadeSubjectReviewedIfComplete } from "./workflow/subject-reviewed-cascade";
 import { hiddenSubjectIds } from "../subject-hides/hidden-subjects";
+import { termColumns } from "../grading/grading-resolution";
 
 interface CumulativeSnapshot {
   average: number;
@@ -712,7 +713,9 @@ export class ReportCardService {
       where: { studentId, termId, subjectId: { in: subjectIds } },
       select: { subjectId: true, componentId: true, score: true },
     });
-    const components = await db.gradingComponent.findMany({ select: { id: true, label: true, orderIndex: true, weight: true } });
+    // The columns of the scheme THIS term used, so an earlier term keeps reading
+    // as it was entered even after the school changes its grading.
+    const components = await termColumns(db, termId);
     const componentLabel = new Map(components.map((c) => [c.id, c.label]));
 
     const scoresBySubject = new Map<string, { componentId: string; label: string; score: number }[]>();

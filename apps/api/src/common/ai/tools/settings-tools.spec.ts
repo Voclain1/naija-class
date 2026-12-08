@@ -239,12 +239,13 @@ describe("settings tools (FD-5b): output size", () => {
           orderIndex: i,
         })),
       });
-      const scheme = await db.gradingScheme.findFirstOrThrow({ select: { id: true } });
+      const scheme = await db.gradingScheme.findFirstOrThrow({ select: { id: true, currentRevisionId: true } });
       await db.gradingComponent.deleteMany({});
       await db.gradingComponent.createMany({
         data: Array.from({ length: 20 }, (_, i) => ({
           schoolId: big.id,
           schemeId: scheme.id,
+          revisionId: scheme.currentRevisionId,
           key: `k${i}`,
           label: `L${i}`.padEnd(80, "l"),
           weight: 5,

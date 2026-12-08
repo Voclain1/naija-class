@@ -11,6 +11,7 @@ import { ForbiddenError, NotFoundError } from "@school-kit/types";
 import { REPORT_CARDS_QUEUE } from "../common/queue";
 import { FilesystemStorageDriver } from "../common/storage/filesystem-storage.driver";
 import { StorageService } from "../common/storage/storage.service";
+import { AcademicChangesService } from "../modules/academic-changes/academic-changes.service";
 import { AggregationService } from "../modules/assessment/aggregation.service";
 import { AssessmentService } from "../modules/assessment/assessment.service";
 import { AttendanceService } from "../modules/attendance/attendance.service";
@@ -73,7 +74,7 @@ interface Fixture {
 describe("Phase 2 E2E rollup (slice 9 cp3)", () => {
   const runId = Math.random().toString(36).slice(2, 8);
   const auth = new AuthService();
-  const grading = new GradingService();
+  const grading = new GradingService(new AcademicChangesService(new AggregationService()));
   const assessment = new AssessmentService();
   const aggregation = new AggregationService();
   const attendance = new AttendanceService(

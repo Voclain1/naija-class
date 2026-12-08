@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { basePrisma, withTenant } from "@school-kit/db";
+import { basePrisma, createSchemeFixture, withTenant } from "@school-kit/db";
 
 // Tenancy is the single bug class that can end the business overnight.
 // This suite exercises BOTH layers of defence: the application helper
@@ -2000,8 +2000,8 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_schemes)", () =>
   const runId = Math.random().toString(36).slice(2, 8);
   let schoolA: { id: string };
   let schoolB: { id: string };
-  let schemeA: { id: string };
-  let schemeB: { id: string };
+  let schemeA: { id: string; revisionId: string };
+  let schemeB: { id: string; revisionId: string };
 
   beforeAll(async () => {
     schoolA = await basePrisma.school.create({
@@ -2014,16 +2014,10 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_schemes)", () =>
     });
 
     schemeA = await withTenant(schoolA.id, (db) =>
-      db.gradingScheme.create({
-        data: { schoolId: schoolA.id, name: `scheme-a-${runId}` },
-        select: { id: true },
-      }),
+      createSchemeFixture(db, schoolA.id, `scheme-a-${runId}`),
     );
     schemeB = await withTenant(schoolB.id, (db) =>
-      db.gradingScheme.create({
-        data: { schoolId: schoolB.id, name: `scheme-b-${runId}` },
-        select: { id: true },
-      }),
+      createSchemeFixture(db, schoolB.id, `scheme-b-${runId}`),
     );
   });
 
@@ -2069,7 +2063,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_schemes)", () =>
     await expect(
       withTenant(schoolA.id, (db) =>
         db.gradingScheme.create({
-          data: { schoolId: schoolB.id, name: `bad-${runId}` },
+          data: { schoolId: schoolB.id, name: `bad-${runId}`, currentRevisionId: "bad-revision" },
         }),
       ),
     ).rejects.toThrow();
@@ -2098,7 +2092,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_components)", ()
   const runId = Math.random().toString(36).slice(2, 8);
   let schoolA: { id: string };
   let schoolB: { id: string };
-  let schemeA: { id: string };
+  let schemeA: { id: string; revisionId: string };
   let componentA: { id: string };
   let componentB: { id: string };
 
@@ -2113,16 +2107,10 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_components)", ()
     });
 
     schemeA = await withTenant(schoolA.id, (db) =>
-      db.gradingScheme.create({
-        data: { schoolId: schoolA.id, name: `scheme-a-${runId}` },
-        select: { id: true },
-      }),
+      createSchemeFixture(db, schoolA.id, `scheme-a-${runId}`),
     );
     const schemeBRow = await withTenant(schoolB.id, (db) =>
-      db.gradingScheme.create({
-        data: { schoolId: schoolB.id, name: `scheme-b-${runId}` },
-        select: { id: true },
-      }),
+      createSchemeFixture(db, schoolB.id, `scheme-b-${runId}`),
     );
 
     componentA = await withTenant(schoolA.id, (db) =>
@@ -2130,6 +2118,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_components)", ()
         data: {
           schoolId: schoolA.id,
           schemeId: schemeA.id,
+          revisionId: schemeA.revisionId,
           key: `ca1-${runId}`,
           label: "First CA",
           weight: 100,
@@ -2143,6 +2132,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_components)", ()
         data: {
           schoolId: schoolB.id,
           schemeId: schemeBRow.id,
+          revisionId: schemeBRow.revisionId,
           key: `ca1-${runId}`,
           label: "First CA",
           weight: 100,
@@ -2196,6 +2186,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_components)", ()
           data: {
             schoolId: schoolB.id,
             schemeId: schemeA.id,
+            revisionId: schemeA.revisionId,
             key: `bad-${runId}`,
             label: "Bad",
             weight: 100,
@@ -2352,14 +2343,12 @@ describe("multi-tenant isolation — Phase 2 / Slice 2 (assessment_scores)", () 
 
   async function buildComponent(schoolId: string, tag: string): Promise<{ id: string }> {
     return withTenant(schoolId, async (db) => {
-      const scheme = await db.gradingScheme.create({
-        data: { schoolId, name: `scheme-${tag}-${runId}` },
-        select: { id: true },
-      });
+      const scheme = await createSchemeFixture(db, schoolId, `scheme-${tag}-${runId}`);
       return db.gradingComponent.create({
         data: {
           schoolId,
           schemeId: scheme.id,
+          revisionId: scheme.revisionId,
           key: `ca1-${runId}`,
           label: "First CA",
           weight: 100,

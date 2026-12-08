@@ -29,6 +29,7 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 // Slice 6 — released-card immutability gate + SUBJECT_REVIEWED cascade. Plain
 // functions (not Nest providers) so there's no AssessmentModule ↔
 // ReportCardsModule DI cycle; the files they live in import only db + types.
+import { assertComponentsInTermScheme, lockAcademicConfigShared, termColumnIds } from "../grading/grading-resolution";
 import { assertNoReleasedCards } from "../report-cards/workflow/released-guard";
 import { cascadeSubjectReviewedIfComplete } from "../report-cards/workflow/subject-reviewed-cascade";
 import { getTeacherScope } from "../teacher-scope/teacher-scope.helper";
@@ -80,10 +81,14 @@ export class AssessmentService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      // Score writes share a lock with each other and exclude an academic-
+      // configuration change (a grading change, a scores reset) for the length
+      // of this transaction.
+      await lockAcademicConfigShared(db, authCtx.schoolId);
       const scoped = this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId));
 
       // a) component (RLS-scoped) → live weight is the strict ceiling.
-      const weight = await this.requireComponentWeight(db, authCtx.schoolId, input.componentId);
+      const weight = await this.requireComponentWeight(db, authCtx.schoolId, input.componentId, input.termId);
       // b) strict 0..weight against the live component.
       this.assertScore(input.score, weight);
       // c) the student's enrollment for the term → classArmId + academicYearId.
@@ -162,6 +167,7 @@ export class AssessmentService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId);
       const scoped = this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId));
 
       const existing = await db.assessmentScore.findUnique({
@@ -170,7 +176,7 @@ export class AssessmentService {
       });
       if (!existing) throw new NotFoundError("Assessment score not found.");
 
-      const weight = await this.requireComponentWeight(db, authCtx.schoolId, existing.componentId);
+      const weight = await this.requireComponentWeight(db, authCtx.schoolId, existing.componentId, existing.termId);
       this.assertScore(input.score, weight);
       const enrollment = await this.requireEnrollment(db, authCtx.schoolId, existing.studentId, existing.termId);
       // Released-card immutability (slice 6).
@@ -275,6 +281,7 @@ export class AssessmentService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId);
       const scoped = this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId));
 
       // b) term once → academicYearId for the scope check.
@@ -291,6 +298,7 @@ export class AssessmentService {
       // c) components: a column save spans several components (CA1/CA2/Exam) —
       // resolve every referenced one ONCE; RLS scopes the lookup to this school.
       const componentIds = [...new Set(input.rows.map((r) => r.componentId))];
+      await assertComponentsInTermScheme(db, input.termId, componentIds);
       const components = await db.gradingComponent.findMany({
         where: { id: { in: componentIds } },
         select: { id: true, weight: true },
@@ -527,9 +535,7 @@ export class AssessmentService {
       await assertNoReleasedCards(db, input.termId, studentIds);
 
       // Every enrolled student's column must be fully scored before sign-off.
-      const componentIds = (
-        await db.gradingComponent.findMany({ select: { id: true } })
-      ).map((c) => c.id);
+      const componentIds = await termColumnIds(db, input.termId);
       const scores = await db.assessmentScore.findMany({
         where: { termId: input.termId, subjectId: input.subjectId, studentId: { in: studentIds } },
         select: { studentId: true, componentId: true },
@@ -687,7 +693,7 @@ export class AssessmentService {
     subjectId: string,
     termId: string,
   ): Promise<void> {
-    const componentIds = (await db.gradingComponent.findMany({ select: { id: true } })).map((c) => c.id);
+    const componentIds = await termColumnIds(db, termId);
     const scored = new Set(
       (
         await db.assessmentScore.findMany({
@@ -712,7 +718,9 @@ export class AssessmentService {
     db: TenantDb,
     schoolId: string,
     componentId: string,
+    termId: string,
   ): Promise<number> {
+    await assertComponentsInTermScheme(db, termId, [componentId]);
     const component = await db.gradingComponent.findUnique({
       where: { id: componentId },
       select: { schoolId: true, weight: true },

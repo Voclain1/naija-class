@@ -4,6 +4,8 @@ import { basePrisma, withTenant } from "@school-kit/db";
 import { ForbiddenError, NotFoundError, ValidationError } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
+import { AcademicChangesService } from "../academic-changes/academic-changes.service";
+import { AggregationService } from "../assessment/aggregation.service";
 import { GradingService } from "./grading.service";
 
 // Integration spec — real DB, real RLS, real audit. Each test creates its own
@@ -23,7 +25,7 @@ describe("GradingService", () => {
   const runId = Math.random().toString(36).slice(2, 8);
   const reqCtx = { ipAddress: "127.0.0.1", userAgent: "vitest" };
   const authService = new AuthService();
-  const service = new GradingService();
+  const service = new GradingService(new AcademicChangesService(new AggregationService()));
   const schoolIdsToCleanup = new Set<string>();
 
   afterAll(async () => {
@@ -130,7 +132,7 @@ describe("GradingService", () => {
       db.gradingScheme.upsert({
         where: { schoolId },
         update: {},
-        create: { schoolId, name: "WAEC-style (default)" },
+        create: { schoolId, name: "WAEC-style (default)", currentRevisionId: "unused" },
         select: { id: true },
       }),
     );
@@ -357,28 +359,48 @@ describe("GradingService", () => {
     });
   }
 
-  it("freeze: with a score present, component create/update/delete/replace are all rejected", async () => {
-    const { schoolId, authCtx } = await createActiveSchool("freeze");
-    await insertScore(schoolId);
-    const scheme = await service.getScheme(authCtx);
-    const comp = scheme.components[0];
+  // A school that has scores in a real term. (insertScore above uses a made-up
+  // term id, which is enough for the boundary test but not for scheme changes,
+  // whose impact is worked out per term.)
+  async function seedRealTermWithScore(schoolId: string): Promise<{ termId: string }> {
+    return withTenant(schoolId, async (db) => {
+      const year = await db.academicYear.create({
+        data: { schoolId, label: `2030/${runId}`, startDate: new Date("2030-09-01"), endDate: new Date("2031-07-31"), isCurrent: true },
+        select: { id: true },
+      });
+      const term = await db.term.create({
+        data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: new Date("2030-09-01"), endDate: new Date("2030-12-15"), isCurrent: true },
+        select: { id: true },
+      });
+      const ca1 = await db.gradingComponent.findFirstOrThrow({ where: { key: "ca1" }, select: { id: true } });
+      await db.assessmentScore.create({
+        data: { schoolId, studentId: `stu-${runId}`, subjectId: `subj-${runId}`, termId: term.id, componentId: ca1.id, score: 10, enteredBy: `user-${runId}` },
+      });
+      return { termId: term.id };
+    });
+  }
 
+  // Replaces the old "freeze" guard. Scores no longer lock the scheme for ever;
+  // a change that would touch them goes through the reviewed flow
+  // (docs/modules/academic-flexibility.md). Nothing is edited silently.
+  it("with scores in a term, direct edits answer ACADEMIC_CHANGE_REQUIRES_REVIEW and change nothing", async () => {
+    const { schoolId, authCtx } = await createActiveSchool("review-needed");
+    await seedRealTermWithScore(schoolId);
+    const before = await service.getScheme(authCtx);
+    const comp = before.components[0];
+
+    await expect(service.updateComponent(authCtx, comp.id, { label: "Renamed" }, reqCtx)).rejects.toMatchObject({
+      code: "ACADEMIC_CHANGE_REQUIRES_REVIEW",
+    });
     await expect(
-      service.createComponent(authCtx, { key: "extra", label: "Extra", weight: 0, orderIndex: 9 }, reqCtx),
-    ).rejects.toBeInstanceOf(ValidationError);
-    await expect(
-      service.updateComponent(authCtx, comp.id, { label: "Renamed" }, reqCtx),
-    ).rejects.toBeInstanceOf(ValidationError);
-    await expect(service.deleteComponent(authCtx, comp.id, reqCtx)).rejects.toBeInstanceOf(
-      ValidationError,
-    );
-    await expect(
-      service.replaceComponents(
-        authCtx,
-        { components: [{ key: "ca1", label: "CA1", weight: 100, orderIndex: 1 }] },
-        reqCtx,
-      ),
-    ).rejects.toBeInstanceOf(ValidationError);
+      service.replaceComponents(authCtx, { components: [{ key: "ca1", label: "CA1", weight: 100, orderIndex: 1 }] }, reqCtx),
+    ).rejects.toMatchObject({ code: "ACADEMIC_CHANGE_REQUIRES_REVIEW" });
+    // A change that is not even valid is still a plain validation error.
+    await expect(service.deleteComponent(authCtx, comp.id, reqCtx)).rejects.toBeInstanceOf(ValidationError);
+
+    const after = await service.getScheme(authCtx);
+    expect(after.revision.id).toBe(before.revision.id);
+    expect(after.components.map((c) => [c.id, c.label, c.weight])).toEqual(before.components.map((c) => [c.id, c.label, c.weight]));
   });
 
   it("freeze: boundary edits still succeed when scores exist (scope-limited to components)", async () => {

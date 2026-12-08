@@ -28,11 +28,7 @@ import {
 
 import { createPrismaClient } from "../src/prisma-client.js";
 import { DEFAULT_CLASS_LEVELS } from "../src/seeds/class-levels.js";
-import {
-  DEFAULT_GRADE_BOUNDARIES,
-  DEFAULT_GRADING_COMPONENTS,
-  DEFAULT_GRADING_SCHEME_NAME,
-} from "../src/seeds/grading.js";
+import { DEFAULT_GRADE_BOUNDARIES, seedDefaultGradingScheme } from "../src/seeds/grading.js";
 
 // --------------------------------------------------------------------------
 // Constants — the test fixture
@@ -229,23 +225,7 @@ async function main() {
   const levelByCode = new Map(levels.map((l) => [l.code, l]));
 
   // 5. Grading scheme + components + WAEC boundaries (what signup auto-creates).
-  const scheme = await prisma.gradingScheme.upsert({
-    where: { schoolId },
-    update: {},
-    create: { schoolId, name: DEFAULT_GRADING_SCHEME_NAME },
-    select: { id: true },
-  });
-  await prisma.gradingComponent.createMany({
-    data: DEFAULT_GRADING_COMPONENTS.map((c) => ({
-      schoolId,
-      schemeId: scheme.id,
-      key: c.key,
-      label: c.label,
-      weight: c.weight,
-      orderIndex: c.orderIndex,
-    })),
-    skipDuplicates: true,
-  });
+  const scheme = { id: (await seedDefaultGradingScheme(prisma, schoolId)).schemeId };
   await prisma.gradeBoundary.createMany({
     data: DEFAULT_GRADE_BOUNDARIES.map((b) => ({
       schoolId,
