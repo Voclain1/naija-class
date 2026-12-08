@@ -58,13 +58,17 @@ export function ExamScreen({
   const persist = useCallback(async (next: LocalAttempt) => {
     if (next === latest.current) return;
     latest.current = next;
-    setAttempt(next);
+    // The screen follows the DURABLE copy: "answered" is shown only once it is written to this computer's storage
+    // (writes are ordered, so screens never go backwards). Showing it first meant a power cut, or a reload, in the
+    // instant between the tap and the write lost an answer the student had been told was kept. If storage fails the
+    // screen still moves on, and the warning says the answer is NOT saved.
     try {
       await saveAttempt(next);
       setSaveError(false);
     } catch {
       setSaveError(true);
     }
+    setAttempt(next);
   }, []);
 
   const runSync = useCallback(async () => setSync(await syncSitting(pack.slug, pack.sittingId, key)), [pack.slug, pack.sittingId, key]);
