@@ -264,3 +264,31 @@ unchanged, bands joined to one set, scheme pointers set, the legacy card stamped
 - Class/subject overrides and reopen/republish are not built (Stage 2).
 - Legacy PATCH/POST/DELETE component endpoints cannot change one column alone (the total must
   stay 100); the editor should use the preview flow.
+
+## 12. Stage 2 — reopening results and report card versions
+
+**Built (this branch):** `RESULT_REOPEN`, a reviewed change over one class arm and term.
+`target: "DRAFT"` reopens fully (review, approval and release start again; the arm can be
+corrected, rebuilt and recalculated by the existing build); `target: "PRINCIPAL_APPROVED"`
+withdraws a release only. A released class is DANGER_ZONE (typed phrase `REOPEN RESULTS`,
+reason, password); anything earlier is SIGNIFICANT (acknowledgement). Blockers carry a
+remedy: `NO_REPORT_CARDS`, `ALREADY_OPEN`, `NOT_RELEASED`, `ARM_RENDER_IN_FLIGHT`. The
+preview is counts only. Stale previews are refused (`PREVIEW_STALE`).
+
+**Versions.** Every reopen (this one and the owner's existing Reopen button) first writes one
+immutable `report_card_revisions` row per card that had moved past DRAFT: status, whether it
+was released (`was_issued`), the totals, positions, comments, attendance, cumulative rollup,
+the grading stamp and, per subject, the grade. The card then moves to the next
+`revision_number`. Rows are never edited or deleted (trigger
+`report_card_revision_immutable_guard`, school deletion excepted). `GET
+/academic-changes/report-cards/:reportCardId/versions` lists them: superseded versions and
+the one current version.
+
+**Known limit, not hidden:** the archived row keeps the issued *data*. The rendered PDF
+sits at one path per student and term, so a re-release overwrites the file. Keeping each
+issued PDF needs a revision-keyed storage path and a copy outside the database
+transaction; it is not built.
+
+**Not built yet in Stage 2:** class/subject/term/session overrides with inheritance
+resolution, and per-subject stamps. The design is in this document's earlier sections; no
+code exists for it, and nothing here should be read as providing it.

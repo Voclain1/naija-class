@@ -31,6 +31,7 @@ import { EventNotifierService } from "../../notifications/event-notifier.service
 import { isArmFullySignedOff } from "./subject-reviewed-cascade";
 import { assertAllInState, distinctStatuses } from "./transitions";
 import { lockAcademicConfigShared } from "../../grading/grading-resolution";
+import { archiveCardVersions } from "../report-card-revisions";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -270,6 +271,12 @@ export class ReportCardWorkflowService {
       }
 
       const fromStatuses = [...new Set(cards.map((c) => c.status))].sort();
+      // Keep the version the card held before it goes back to draft.
+      await archiveCardVersions(db, {
+        schoolId: authCtx.schoolId, termId: input.termId, classArmId: input.classArmId, actorId: authCtx.userId,
+        reason: input.reason ?? null, operationId: null,
+        statuses: ["SUBJECT_REVIEWED", "FORM_REVIEWED", "PRINCIPAL_APPROVED", "RELEASED"],
+      });
       await db.reportCard.updateMany({
         where: { termId: input.termId, classArmId: input.classArmId },
         data: {

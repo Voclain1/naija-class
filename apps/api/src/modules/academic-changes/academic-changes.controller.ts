@@ -8,6 +8,7 @@ import {
   type AcademicRestorePreview,
   type AcademicSnapshotDto,
   type ExecuteAcademicChangeInput,
+  type ReportCardRevisionHistoryDto,
 } from "@school-kit/types";
 import type { Request } from "express";
 
@@ -71,6 +72,13 @@ export class AcademicChangesController {
   @Permissions("grading-scheme.update")
   previewRestore(@Param("snapshotId", new ParseUUIDPipe()) snapshotId: string, @CurrentUser() authCtx: AuthContext): Promise<AcademicRestorePreview> {
     return this.service.previewRestore(authCtx, snapshotId);
+  }
+
+  // The saved versions of one report card, newest last. Declared before ":id".
+  @Get("report-cards/:reportCardId/versions")
+  @Permissions("grading-scheme.update")
+  cardVersions(@Param("reportCardId", new ParseUUIDPipe()) reportCardId: string, @CurrentUser() authCtx: AuthContext): Promise<ReportCardRevisionHistoryDto> {
+    return this.service.cardVersions(authCtx, reportCardId);
   }
 
   @Get(":id")

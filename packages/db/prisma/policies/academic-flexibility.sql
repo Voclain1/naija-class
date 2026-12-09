@@ -10,3 +10,10 @@ ALTER TABLE academic_change_staged_rows FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON academic_change_staged_rows
   USING (school_id = current_setting('app.current_school_id', true))
   WITH CHECK (school_id = current_setting('app.current_school_id', true));
+
+-- Report card revisions (Stage 2): saved versions of a card, immutable.
+ALTER TABLE report_card_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE report_card_revisions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON report_card_revisions
+  USING (school_id = current_setting('app.current_school_id', true))
+  WITH CHECK (school_id = current_setting('app.current_school_id', true));

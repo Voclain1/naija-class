@@ -54,15 +54,16 @@ export type GradeBoundaryChangeProposal = z.infer<typeof gradeBoundaryChangeProp
 // ---- The proposals every kind of change accepts ---------------------------------
 
 import { gradingChangeProposalSchema, type GradingChangeProposal } from "./grading-change.dto.js";
+import { resultReopenProposalSchema, type ResultReopenProposal } from "./result-reopen.dto.js";
 
-export type AcademicChangeProposal = GradingChangeProposal | GradeBoundaryChangeProposal;
+export type AcademicChangeProposal = GradingChangeProposal | GradeBoundaryChangeProposal | ResultReopenProposal;
 
 /** `kind` selects the schema; each schema validates the rest. */
 export function parseAcademicChangeProposal(
   raw: unknown,
 ): { ok: true; value: AcademicChangeProposal } | { ok: false; issues: Array<{ path: Array<string | number>; code: string; message: string }>; message: string } {
   const kind = (raw as { kind?: unknown } | null)?.kind;
-  const schema = kind === "GRADING_SCHEME_CHANGE" ? gradingChangeProposalSchema : kind === "GRADE_BOUNDARY_CHANGE" ? gradeBoundaryChangeProposalSchema : null;
+  const schema = kind === "GRADING_SCHEME_CHANGE" ? gradingChangeProposalSchema : kind === "GRADE_BOUNDARY_CHANGE" ? gradeBoundaryChangeProposalSchema : kind === "RESULT_REOPEN" ? resultReopenProposalSchema : null;
   if (!schema) return { ok: false, message: "Choose what kind of change this is.", issues: [{ path: ["kind"], code: "unknown_kind", message: "Unknown change kind." }] };
   const parsed = schema.safeParse(raw);
   if (parsed.success) return { ok: true, value: parsed.data as AcademicChangeProposal };

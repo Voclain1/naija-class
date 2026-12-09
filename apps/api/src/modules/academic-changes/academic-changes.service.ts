@@ -19,6 +19,7 @@ import {
   type ConfirmationRequirements,
   type ExecuteAcademicChangeInput,
   type AcademicChangeProposal,
+  type ReportCardRevisionHistoryDto,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
@@ -27,6 +28,7 @@ import { getActiveUserRoleKeys } from "../../common/auth/role-check";
 import { AggregationService } from "../assessment/aggregation.service";
 import { lockAcademicConfigExclusive, tryLockAcademicConfigExclusive, type TenantDb } from "../grading/grading-resolution";
 import { newId } from "./grading-change.analysis";
+import { resultReopenHandler } from "./result-reopen.handler";
 import { gradeBoundaryHandler } from "./boundary-change.handler";
 import type { ChangeHandler } from "./change-handler";
 import { gradingSchemeHandler } from "./grading-handler";
@@ -82,6 +84,7 @@ export class AcademicChangesService {
     this.handlers = {
       GRADING_SCHEME_CHANGE: gradingSchemeHandler(aggregation),
       GRADE_BOUNDARY_CHANGE: gradeBoundaryHandler,
+      RESULT_REOPEN: resultReopenHandler,
     };
   }
 
@@ -447,6 +450,25 @@ export class AcademicChangesService {
       const op = await db.academicChangeOperation.findUnique({ where: { id } });
       if (!op) throw new NotFoundError("That change could not be found.");
       return toOperationDto(op);
+    });
+  }
+
+  async cardVersions(authCtx: AuthContext, reportCardId: string): Promise<ReportCardRevisionHistoryDto> {
+    await this.requireAdminRole(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const card = await db.reportCard.findUnique({ where: { id: reportCardId }, select: { id: true, status: true, revisionNumber: true } });
+      if (!card) throw new NotFoundError("That report card could not be found.");
+      const saved = await db.reportCardRevision.findMany({
+        where: { reportCardId }, orderBy: { revisionNumber: "asc" },
+        select: { revisionNumber: true, status: true, wasIssued: true, archivedAt: true, reason: true, operationId: true },
+      });
+      return {
+        reportCardId, currentRevision: card.revisionNumber,
+        versions: [
+          ...saved.map((r) => ({ revisionNumber: r.revisionNumber, state: "SUPERSEDED" as const, status: r.status, issued: r.wasIssued, archivedAt: r.archivedAt.toISOString(), reason: r.reason, operationId: r.operationId })),
+          { revisionNumber: card.revisionNumber, state: "CURRENT" as const, status: card.status, issued: card.status === "RELEASED", archivedAt: null, reason: null, operationId: null },
+        ],
+      };
     });
   }
 
