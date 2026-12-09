@@ -48,7 +48,16 @@ function db(): Promise<IDBDatabase> {
       d.createObjectStore("sent", { keyPath: "key" }).createIndex("sittingId", "sittingId");
       d.createObjectStore("meta");
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      req.result.onclose = () => {
+        opening = null;
+      };
+      req.result.onversionchange = () => {
+        req.result.close();
+        opening = null;
+      };
+      resolve(req.result);
+    };
     req.onerror = () => {
       opening = null;
       reject(req.error);
@@ -87,8 +96,33 @@ export async function listPacks(slug: string): Promise<StoredPack[]> {
 
 // ---- attempts -------------------------------------------------------------
 
+/**
+ * Resolves only when the transaction has COMMITTED (`oncomplete`), not when the request was accepted: a request can succeed and
+ * the transaction still abort (quota, a closed connection), and that must read as a failed save. A copy older than the one
+ * already stored is not written over it: a later `seq` wins, a submitted attempt is never reopened.
+ */
 export async function saveAttempt(attempt: LocalAttempt): Promise<void> {
-  await done((await store("attempts", "readwrite")).put(attempt));
+  const d = await db();
+  await new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = d.transaction("attempts", "readwrite");
+    } catch (e) {
+      opening = null; // a closed connection: the next save opens a new one
+      reject(e);
+      return;
+    }
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error("The attempt could not be saved (transaction aborted)."));
+    tx.onerror = () => reject(tx.error ?? new Error("The attempt could not be saved."));
+    const attempts = tx.objectStore("attempts");
+    const read = attempts.get(attempt.key);
+    read.onsuccess = () => {
+      const stored = read.result as LocalAttempt | undefined;
+      const older = stored && (stored.seq > attempt.seq || (stored.submittedAt !== null && attempt.submittedAt === null));
+      if (!older) attempts.put(attempt);
+    };
+  });
 }
 
 export async function getAttempt(key: string): Promise<LocalAttempt | null> {

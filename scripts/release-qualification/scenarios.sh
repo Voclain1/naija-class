@@ -1077,14 +1077,19 @@ s38() { # first-time activation: a manifest may carry the exam app while it is o
   check "applying it while CBT_ENABLED=false completes" eq "$rc:$(state phase)" "0:COMPLETE"
   check "  ...no exam app container exists (the profile is off)" eq "$(cid_all cbt)" ""
   check "  ...the rest runs the new digests" eq "$(running_image api)" "$(img cbt1 api)"
-  check "  ...the exam host answers nothing yet" neq "$(edge "$CBTH" /)" 200
+  check "  ...the exam host serves nothing yet" eq "$(edge_body "$CBTH" /)" ""
+  accounting; check "route accounting is unaffected while the exam app is off" eq "$?" 0
   cbt_activate
-  accounting; check "route accounting accepts the exam site with the operator's written decision" eq "$?" 0
-  check "  ...and says one route was operator-accepted" contains "$ACC_OUT" "operator-accepted"
+  # The site names an upstream no container answers to yet: route accounting fails closed rather than trusting the name.
+  accounting; check "route accounting refuses the exam site while nothing answers to its upstream (fail closed)" neq "$?" 0
   R apply "$W/m/cbt2.json"; rc=$?
   check "the next release, with the exam app enabled, completes" eq "$rc:$(state phase)" "0:COMPLETE"
   check "the exam app runs the manifest's digest" eq "$(cbt_img)" "$(img cbt2 cbt)"
   check "  ...and answers 200 through Caddy on its own host" eq "$(edge "$CBTH" /)" 200
+  check "  ...with the exam app's own body, not Caddy's empty answer" neq "$(edge_body "$CBTH" /)" ""
+  # With the exam app running, the written decision is what lets a maintenance window account for its route.
+  accounting; check "route accounting accepts the exam site with the operator's written decision" eq "$?" 0
+  check "  ...and says one route was operator-accepted" contains "$ACC_OUT" "1 operator-accepted"
   check "PostgreSQL, Redis and the pinned scheduler were not restarted" protected_same "$W/prot" hard
   check "Caddy was not restarted by the release" protected_same "$W/prot"
   ACC "$SK/deployments/releases/$(current)/manifest.json" all > "$W/acc.out" 2>&1; rc=$?

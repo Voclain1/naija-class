@@ -216,7 +216,11 @@ check_edge() { # mode
   if service_enabled cbt && [ "${ACCEPT_CBT_STOPPED:-0}" != 1 ]; then
     local ch cbt; ch=$(dvar CBT_HOST); ch=${ch#http://}; ch=${ch#https://}; ch=${ch%%:*}
     if [ -n "$ch" ]; then
-      cbt=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' --resolve "$ch:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$ch:${RELEASE_EDGE_PORT:-443}/" 2>/dev/null || echo 000)
+      # Caddy answers a host no site block matches with an EMPTY 200, so a status alone cannot tell the exam app from no site at all.
+      local cbt_body; cbt_body=$(mktemp)
+      cbt=$(curl -sS -o "$cbt_body" -m 10 -w '%{http_code}' --resolve "$ch:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$ch:${RELEASE_EDGE_PORT:-443}/" 2>/dev/null || echo 000)
+      [ "$cbt" != 200 ] || [ -s "$cbt_body" ] || cbt="200 with an empty body (no exam site is serving this host)"
+      rm -f "$cbt_body"
       if [ "$cbt" = 200 ]; then say "$1" ok "the exam app answers 200 through Caddy"; else say "$1" bad "the exam app answers $cbt through Caddy"; fail=1; fi
     else say "$1" bad "CBT_ENABLED is true but CBT_HOST is not set in deploy.env"; fail=1; fi
   fi

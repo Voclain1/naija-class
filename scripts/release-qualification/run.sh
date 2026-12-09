@@ -44,10 +44,10 @@ scenario() { # id title function
   "$fn" >>"$CUR_LOG" 2>&1 || SC_FAILED=1
   grep -qE '^\s+FAIL ' "$CUR_LOG" && SC_FAILED=1
   grep -E '^\s+FAIL ' "$CUR_LOG" | sort -u | sed 's/^/   /'
-  if [ "$SC_FAILED" != 0 ]; then { echo "---- release run.log (last 70 lines) ----"; tail -n 70 "$SK/deployments/run.log" 2>/dev/null; echo "---- state ----"; cat "$SK/deployments/state.json" 2>/dev/null; } >> "$CUR_LOG"; fi
+  if [ "$SC_FAILED" != 0 ]; then cp "$CUR_LOG" "$CUR_LOG.checks"; { echo "---- release run.log (last 70 lines) ----"; tail -n 70 "$SK/deployments/run.log" 2>/dev/null; echo "---- state ----"; cat "$SK/deployments/state.json" 2>/dev/null; } >> "$CUR_LOG"; fi
   local secs=$((SECONDS - t0))
   if [ "$SC_FAILED" = 0 ]; then PASS=$((PASS + 1)); RESULTS+=("| $id | $title | PASS | ${secs}s |"); echo "   PASS (${secs}s)"
-  else FAIL=$((FAIL + 1)); RESULTS+=("| $id | $title | **FAIL** | ${secs}s |"); echo "   FAILED (${secs}s): see $CUR_LOG"; echo "   ---- last 90 lines of the scenario log ----"; tail -n 90 "$CUR_LOG" | cut -c1-300 | sed 's/^/   | /'; fi
+  else FAIL=$((FAIL + 1)); RESULTS+=("| $id | $title | **FAIL** | ${secs}s |"); echo "   FAILED (${secs}s): see $CUR_LOG"; echo "   ---- last 90 lines of the scenario log ----"; { tail -n 60 "$CUR_LOG.checks"; echo "---- (release run.log and state follow in the evidence file) ----"; tail -n 25 "$CUR_LOG"; } | cut -c1-300 | sed 's/^/   | /'; fi
 }
 
 # --------------------------------------------------------------------------- images and registry
@@ -122,12 +122,17 @@ edge() { # host path [curl args] -> status code
   local host=$1 path=$2; shift 2
   curl -sS -o /dev/null -m 5 -w '%{http_code}' --resolve "$host:$P_EDGE:127.0.0.1" "$@" "http://$host:$P_EDGE$path" 2>/dev/null || echo 000
 }
+edge_body() { # host path -> the response body (empty when no site answers: Caddy answers an unmatched host with an empty 200)
+  curl -sS -m 5 --resolve "$1:$P_EDGE:127.0.0.1" "http://$1:$P_EDGE$2" 2>/dev/null
+}
 export CBTH=cbt.skq.test # read by scenarios.sh
 APIH=api.skq.test; WEBH=app.skq.test; PORTALH=portal.skq.test; BGH=betgenius.test; SCHOOLH=custom.school.test
 run_log() { cat "$SK/deployments/run.log" 2>/dev/null; }
 hist() { cat "$SK/deployments/history.jsonl" 2>/dev/null; }
 
-stack_down() { [ -d "$SK" ] && (cd "$SK" && docker compose --env-file deploy.env -f docker-compose.yml down -v --remove-orphans -t 2 >/dev/null 2>&1); true; }
+# `--profile cbt`: without it compose leaves a profile service's container behind, and the NEXT scenario would start with an exam app
+# that its own stack never created (which is exactly what a first-activation scenario must not inherit).
+stack_down() { [ -d "$SK" ] && (cd "$SK" && docker compose --profile cbt --env-file deploy.env -f docker-compose.yml down -v --remove-orphans -t 2 >/dev/null 2>&1); true; }
 stack_reset() { # fresh stack running release R0 (m1), adopted
   stack_down
   rm -rf "$SK"; mkdir -p "$SK/sites" "$SK/deployments"

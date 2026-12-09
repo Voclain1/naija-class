@@ -39,7 +39,11 @@ topology (`docs/runbooks/automated-release.md`). Activating the exam app changes
    Finding (this PR): `release.yml` had no way to ask for it, so the first image could never be built.
    It now has a `with_cbt` input (default off) that passes `--with-cbt` to `need-build`;
 2. a **new Caddy site** (`sites/cbt.caddy`) — the release tool never writes Caddy, and its route
-   accounting **rejects an undecided route to a front end** before any maintenance window can start;
+   accounting **rejects an undecided route to a front end** before any maintenance window can start. It also
+   fails closed while nothing answers to the site's upstream (`cbt:3000`), so a release that needs maintenance
+   cannot be the one that first creates the exam app: the activation release is application-only, and the
+   written decision is accounted for once the container runs. Caddy answers a host with **no** site with an
+   **empty 200**, so acceptance requires a non-empty body from the exam host, not a status alone;
 3. **new settings** (`CBT_ENABLED=true`, `CBT_HOST`, `cbt.env`, and `CORS_ORIGIN_CBT` on the API).
 
 Do **not** use `deploy.sh`/`deploy-vps.yml` for this: they are rehearsal-only and refuse a live server.
