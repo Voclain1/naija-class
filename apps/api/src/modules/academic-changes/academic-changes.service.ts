@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import { Injectable, Logger } from "@nestjs/common";
 
-import { Prisma, basePrisma, withTenant } from "@school-kit/db";
+import { Prisma, withTenant } from "@school-kit/db";
 import {
   BaseError,
   ConflictError,
@@ -302,6 +302,8 @@ export class AcademicChangesService {
     input: ExecuteAcademicChangeInput,
   ): Promise<AcademicOperationDto> {
     const queued = await withTenant(authCtx.schoolId, async (db) => {
+      // schools has no RLS: this flag only tells the recovery sweep where to look.
+      await db.school.update({ where: { id: authCtx.schoolId }, data: { academicWorkPending: true } });
       const open = await db.academicChangeOperation.count({ where: { id: { not: op.id }, status: { in: ["QUEUED", "STAGING", "READY", "COMMITTING", "EXECUTING"] } } });
       if (open > 0) throw new ConflictError("CHANGE_IN_PROGRESS", "Another academic change is queued or running for this school. Wait for it to finish, then preview again.");
       const claimed = await db.academicChangeOperation.updateMany({
@@ -314,8 +316,6 @@ export class AcademicChangesService {
       if (claimed.count !== 1) throw new ConflictError("PREVIEW_ALREADY_USED", "This preview has already been used. Preview the change again.");
       return db.academicChangeOperation.findUniqueOrThrow({ where: { id: op.id } });
     });
-    // schools has no RLS: this flag only tells the recovery sweep where to look.
-    await basePrisma.school.update({ where: { id: authCtx.schoolId }, data: { academicWorkPending: true } });
     this.onQueued?.(authCtx.schoolId, op.id);
     return toOperationDto(queued);
   }
