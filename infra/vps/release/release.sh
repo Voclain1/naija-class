@@ -667,6 +667,14 @@ cmd_rollback() {
   M=$D/releases/$cur/manifest.json; M_ID=$cur
   [ -f "$M" ] || fail_exit 3 "the current release's manifest is missing"
   cbt_pin_guard "$D/releases/$to/manifest.json" "the rollback target $to"
+  # What "before" means for an operator's rollback is the Caddy this command STARTS from. The fingerprint a release recorded at its own
+  # preflight predates anything the operator legitimately did since (the exam app reversal removes its site and decision first), so
+  # it is renewed here; the rollback must then leave Caddy exactly as it found it. A rollback begun inside an open window keeps the
+  # window's own record (the original is in Caddyfile.pre-release).
+  if ! maintenance_active && [ ! -e "$D/Caddyfile.pre-release" ]; then
+    caddy_fingerprint > "$D/caddy.fingerprint"
+    caddy_adapt > "$D/caddy.adapted.before.json" 2>/dev/null || { rm -f "$D/caddy.adapted.before.json"; warn "could not record Caddy's adapted routing before the rollback"; }
+  fi
   rollback_core "$D/releases/$to/manifest.json" || rc=$?
   case $rc in
     0) echo "$cur" > "$D/previous"; echo "$to" > "$D/current.new"; mv -f "$D/current.new" "$D/current"

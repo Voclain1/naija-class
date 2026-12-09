@@ -284,7 +284,9 @@ check_route_accounting() {
   if [ -z "$proj" ] || ! { docker ps -aq | xargs -r docker inspect > "$inv" 2>/dev/null; } || [ ! -s "$inv" ]; then
     rm -f "$t" "$inv"; bad "route accounting: Docker's containers could not be inspected, so upstreams cannot be resolved"; return 1
   fi
-  rep=$(TOOL caddy-route-audit "$t" --env-file deploy.env --sites-dir sites --decisions "$D/caddy-route-decisions.conf" --containers "$inv" --project "$proj") || rc=$?
+  # The exam app, enabled by the operator but not yet created by a release, is a declared front end (its site may already be in place).
+  local declared=""; if service_enabled cbt && [ -z "$(cid_any cbt || true)" ]; then declared=cbt; fi
+  rep=$(TOOL caddy-route-audit "$t" --env-file deploy.env --sites-dir sites --decisions "$D/caddy-route-decisions.conf" --containers "$inv" --project "$proj" --declared-frontends "$declared") || rc=$?
   rm -f "$t" "$inv"
   if [ "$rc" = 0 ]; then
     ok "route accounting: $(python3 -c 'import json,sys; d=json.load(sys.stdin); print("%d closed by maintenance, %d unrelated, %d operator-accepted (front ends), %d accepted external" % (len(d["maintained"]), len(d["unrelated"]), len(d["accepted_live"]), len(d["accepted_external"])))' <<<"$rep")"

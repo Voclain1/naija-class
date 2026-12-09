@@ -1080,8 +1080,13 @@ s38() { # first-time activation: a manifest may carry the exam app while it is o
   check "  ...the exam host serves nothing yet" eq "$(edge_body "$CBTH" /)" ""
   accounting; check "route accounting is unaffected while the exam app is off" eq "$?" 0
   cbt_activate
-  # The site names an upstream no container answers to yet: route accounting fails closed rather than trusting the name.
-  accounting; check "route accounting refuses the exam site while nothing answers to its upstream (fail closed)" neq "$?" 0
+  # The site names an upstream no container answers to yet. The exam app is a declared School Kit front end, so with the operator's
+  # written decision a window (or a rollback) can still be entered; without the decision it would be refused (s34/s35).
+  accounting; check "route accounting accepts the not-yet-created exam site with the operator's written decision" eq "$?" 0
+  check "  ...as an operator-accepted front end" contains "$ACC_OUT" "1 operator-accepted"
+  sed -i "/^$CBTH /d" "$SK/deployments/caddy-route-decisions.conf"
+  accounting; check "  ...and refuses it without the decision" neq "$?" 0
+  printf '%s accept-live fictional: exam app is a static front end that reaches the public API only\n' "$CBTH" >> "$SK/deployments/caddy-route-decisions.conf"
   R apply "$W/m/cbt2.json"; rc=$?
   check "the next release, with the exam app enabled, completes" eq "$rc:$(state phase)" "0:COMPLETE"
   check "the exam app runs the manifest's digest" eq "$(cbt_img)" "$(img cbt2 cbt)"
