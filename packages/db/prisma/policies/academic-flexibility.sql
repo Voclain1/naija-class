@@ -3,3 +3,10 @@ ALTER TABLE grading_scheme_revisions FORCE ROW LEVEL SECURITY;
 ALTER TABLE academic_change_operations FORCE ROW LEVEL SECURITY;
 ALTER TABLE academic_snapshots FORCE ROW LEVEL SECURITY;
 ALTER TABLE academic_snapshot_rows FORCE ROW LEVEL SECURITY;
+
+-- Durable execution (20270210120000_academic_execution_engine)
+ALTER TABLE academic_change_staged_rows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE academic_change_staged_rows FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON academic_change_staged_rows
+  USING (school_id = current_setting('app.current_school_id', true))
+  WITH CHECK (school_id = current_setting('app.current_school_id', true));

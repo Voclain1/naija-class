@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import { Injectable, Logger } from "@nestjs/common";
 
-import { Prisma, withTenant } from "@school-kit/db";
+import { Prisma, basePrisma, withTenant } from "@school-kit/db";
 import {
   BaseError,
   ConflictError,
@@ -83,6 +83,19 @@ export class AcademicChangesService {
       GRADING_SCHEME_CHANGE: gradingSchemeHandler(aggregation),
       GRADE_BOUNDARY_CHANGE: gradeBoundaryHandler,
     };
+  }
+
+  /** Set by the execution service: told when an operation is queued so it can start at once. */
+  onQueued: ((schoolId: string, operationId: string) => void) | null = null;
+
+  getHandler(kind: string): AnyHandler | undefined {
+    return this.handlers[kind];
+  }
+
+  /** Registers another kind of change (Stage 2/3 modules, and tests). A kind cannot be replaced. */
+  registerHandler(handler: AnyHandler): void {
+    if (this.handlers[handler.kind]) throw new Error(`a handler for ${handler.kind} is already registered`);
+    this.handlers[handler.kind] = handler;
   }
 
   // The kind inside the proposal selects the handler; the handler's own schema validates the rest.
@@ -235,6 +248,8 @@ export class AcademicChangesService {
 
     const method = req.reauthenticationRequired ? "TYPED_PHRASE_REAUTH" : req.typedPhrase ? "TYPED_PHRASE" : req.acknowledgementRequired ? "ACKNOWLEDGED" : "NONE";
 
+    if (input.mode === "ASYNC") return this.queue(authCtx, op, method, input);
+
     try {
       const done = await withTenant(
         authCtx.schoolId,
@@ -249,57 +264,7 @@ export class AcademicChangesService {
           });
           if (claimed.count !== 1) throw new ConflictError("PREVIEW_ALREADY_USED", "This preview has already been used. Preview the change again.");
 
-          let result: Record<string, unknown>;
-          let snapshotId: string | null = null;
-          let riskNow: string;
-          const handler = this.handlers[op.kind];
-          if (handler) {
-            const proposal = handler.parse(op.proposal);
-            const prepared = await handler.analyse(db, proposal);
-            if (prepared.fingerprint !== op.impactFingerprint || prepared.riskLevel !== op.riskLevel) {
-              throw new ConflictError("PREVIEW_STALE", "Scores, results or settings changed since you previewed. Preview again to see the current impact.");
-            }
-            if (prepared.impact.blockers.length > 0) {
-              throw new ConflictError("CHANGE_BLOCKED", prepared.impact.blockers.map((b) => b.message).join(" "), { blockers: prepared.impact.blockers });
-            }
-            const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId: op.id, retentionDays: snapshotRetentionDays() }, proposal, prepared);
-            snapshotId = applied.snapshotId;
-            result = applied.result;
-            riskNow = prepared.riskLevel;
-            await this.audit(db, authCtx, reqCtx, applied.auditAction, op.id, {
-              operationId: op.id,
-              actorRole: role,
-              riskLevel: prepared.riskLevel,
-              confirmationMethod: method,
-              reason: input.reason ?? null,
-              ...applied.audit,
-              impactSummary: prepared.impact.counts,
-              snapshotId,
-              outcome: "COMPLETED",
-            });
-          } else {
-            const snapshotRef = (op.proposal as { snapshotId: string }).snapshotId;
-            const analysis = await analyseRestore(db, snapshotRef);
-            if (!analysis) throw new NotFoundError("That snapshot could not be found.");
-            if (analysis.fingerprint !== op.impactFingerprint) throw new ConflictError("PREVIEW_STALE", "Something changed since you previewed the restore. Preview again.");
-            if (analysis.conflicts.length > 0) {
-              throw new ConflictError("RESTORE_CONFLICT", analysis.conflicts.map((c) => c.message).join(" "), { conflicts: analysis.conflicts });
-            }
-            const restored = await applyRestore(db, authCtx.schoolId, analysis, authCtx.userId);
-            snapshotId = snapshotRef;
-            result = restored as unknown as Record<string, unknown>;
-            riskNow = op.riskLevel;
-            await this.audit(db, authCtx, reqCtx, "academic-change.snapshot.restore", op.id, {
-              operationId: op.id,
-              actorRole: role,
-              snapshotId: snapshotRef,
-              confirmationMethod: method,
-              reason: input.reason ?? null,
-              outcome: "COMPLETED",
-              restored,
-            });
-          }
-          void riskNow;
+          const { result, snapshotId } = await this.commitOperation(db, { schoolId: authCtx.schoolId, userId: authCtx.userId }, role, op, method, input.reason ?? null, reqCtx);
           return db.academicChangeOperation.update({
             where: { id: op.id },
             data: { status: "COMPLETED", result: result as Prisma.InputJsonValue, snapshotId, completedAt: new Date(), progress: { phase: "DONE", done: 1, total: 1 } },
@@ -324,6 +289,98 @@ export class AcademicChangesService {
       ).catch(() => undefined);
       throw new ConflictError("EXECUTION_FAILED", "The change could not be completed and nothing was changed. Preview it again, and contact support if it keeps failing.");
     }
+  }
+
+  // ASYNC: the confirmation is verified now, with the person present (typed
+  // phrase, acknowledgement, reason, password), and the preview is claimed
+  // single-use; the work then runs in the background (AcademicExecutionService).
+  // One open operation per school at a time.
+  private async queue(
+    authCtx: AuthContext,
+    op: Prisma.AcademicChangeOperationGetPayload<object>,
+    method: string,
+    input: ExecuteAcademicChangeInput,
+  ): Promise<AcademicOperationDto> {
+    const queued = await withTenant(authCtx.schoolId, async (db) => {
+      const open = await db.academicChangeOperation.count({ where: { id: { not: op.id }, status: { in: ["QUEUED", "STAGING", "READY", "COMMITTING", "EXECUTING"] } } });
+      if (open > 0) throw new ConflictError("CHANGE_IN_PROGRESS", "Another academic change is queued or running for this school. Wait for it to finish, then preview again.");
+      const claimed = await db.academicChangeOperation.updateMany({
+        where: { id: op.id, status: "PREVIEWED", tokenUsedAt: null },
+        data: {
+          status: "QUEUED", executionMode: "ASYNC", tokenUsedAt: new Date(), idempotencyKey: input.idempotencyKey, confirmedBy: authCtx.userId,
+          confirmationMethod: method, reason: input.reason ?? null, executedAt: new Date(), progress: { phase: "QUEUED", done: 0, total: 1 },
+        },
+      });
+      if (claimed.count !== 1) throw new ConflictError("PREVIEW_ALREADY_USED", "This preview has already been used. Preview the change again.");
+      return db.academicChangeOperation.findUniqueOrThrow({ where: { id: op.id } });
+    });
+    // schools has no RLS: this flag only tells the recovery sweep where to look.
+    await basePrisma.school.update({ where: { id: authCtx.schoolId }, data: { academicWorkPending: true } });
+    this.onQueued?.(authCtx.schoolId, op.id);
+    return toOperationDto(queued);
+  }
+
+  // The body every execution path shares: re-analyse under the exclusive lock the
+  // caller already holds, refuse if anything moved since the preview, apply,
+  // audit. Runs inside the caller's transaction, so success and the COMPLETED
+  // mark commit together or not at all.
+  async commitOperation(
+    db: TenantDb,
+    actor: { schoolId: string; userId: string },
+    role: string,
+    op: Prisma.AcademicChangeOperationGetPayload<object>,
+    method: string,
+    reason: string | null,
+    reqCtx: RequestContext,
+  ): Promise<{ result: Record<string, unknown>; snapshotId: string | null }> {
+      let result: Record<string, unknown>;
+      let snapshotId: string | null = null;
+      const handler = this.handlers[op.kind];
+      if (handler) {
+        const proposal = handler.parse(op.proposal);
+        const prepared = await handler.analyse(db, proposal);
+        if (prepared.fingerprint !== op.impactFingerprint || prepared.riskLevel !== op.riskLevel) {
+          throw new ConflictError("PREVIEW_STALE", "Scores, results or settings changed since you previewed. Preview again to see the current impact.");
+        }
+        if (prepared.impact.blockers.length > 0) {
+          throw new ConflictError("CHANGE_BLOCKED", prepared.impact.blockers.map((b) => b.message).join(" "), { blockers: prepared.impact.blockers });
+        }
+        const applied = await handler.apply(db, { schoolId: actor.schoolId, actorId: actor.userId, operationId: op.id, retentionDays: snapshotRetentionDays() }, proposal, prepared);
+        snapshotId = applied.snapshotId;
+        result = applied.result;
+        await this.audit(db, actor, reqCtx, applied.auditAction, op.id, {
+          operationId: op.id,
+          actorRole: role,
+          riskLevel: prepared.riskLevel,
+          confirmationMethod: method,
+          reason: reason,
+          ...applied.audit,
+          impactSummary: prepared.impact.counts,
+          snapshotId,
+          outcome: "COMPLETED",
+        });
+      } else {
+        const snapshotRef = (op.proposal as { snapshotId: string }).snapshotId;
+        const analysis = await analyseRestore(db, snapshotRef);
+        if (!analysis) throw new NotFoundError("That snapshot could not be found.");
+        if (analysis.fingerprint !== op.impactFingerprint) throw new ConflictError("PREVIEW_STALE", "Something changed since you previewed the restore. Preview again.");
+        if (analysis.conflicts.length > 0) {
+          throw new ConflictError("RESTORE_CONFLICT", analysis.conflicts.map((c) => c.message).join(" "), { conflicts: analysis.conflicts });
+        }
+        const restored = await applyRestore(db, actor.schoolId, analysis, actor.userId);
+        snapshotId = snapshotRef;
+        result = restored as unknown as Record<string, unknown>;
+        await this.audit(db, actor, reqCtx, "academic-change.snapshot.restore", op.id, {
+          operationId: op.id,
+          actorRole: role,
+          snapshotId: snapshotRef,
+          confirmationMethod: method,
+          reason: reason,
+          outcome: "COMPLETED",
+          restored,
+        });
+      }
+    return { result, snapshotId };
   }
 
   // =========================================================================
@@ -446,7 +503,7 @@ export class AcademicChangesService {
     if (!ok) fail();
   }
 
-  private async audit(db: TenantDb, authCtx: AuthContext, reqCtx: RequestContext, action: string, entityId: string, metadata: Record<string, unknown>): Promise<void> {
+  private async audit(db: TenantDb, authCtx: { schoolId: string; userId: string }, reqCtx: RequestContext, action: string, entityId: string, metadata: Record<string, unknown>): Promise<void> {
     await db.auditLog.create({
       data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action, entityType: "academic_change", entityId, ipAddress: reqCtx.ipAddress, metadata: metadata as Prisma.InputJsonValue },
     });
@@ -457,9 +514,9 @@ export class AcademicChangesService {
 // lock when it applies a routine change directly.
 export { lockAcademicConfigExclusive };
 
-function toOperationDto(op: Prisma.AcademicChangeOperationGetPayload<object>): AcademicOperationDto {
+export function toOperationDto(op: Prisma.AcademicChangeOperationGetPayload<object>): AcademicOperationDto {
   const impact = op.impact as { counts?: AcademicImpactCounts };
-  const proposal = op.proposal as { existingScores?: { strategy?: string } };
+  const proposal = op.proposal as { existingScores?: { strategy?: string }; existingResults?: { strategy?: string } };
   return {
     id: op.id,
     kind: op.kind as AcademicOperationDto["kind"],
@@ -470,9 +527,15 @@ function toOperationDto(op: Prisma.AcademicChangeOperationGetPayload<object>): A
     reason: op.reason,
     confirmationMethod: op.confirmationMethod,
     impactSummary: (impact.counts ?? {}) as AcademicImpactCounts,
-    strategy: proposal.existingScores?.strategy ?? null,
+    strategy: proposal.existingScores?.strategy ?? proposal.existingResults?.strategy ?? null,
     snapshotId: op.snapshotId,
     progress: (op.progress as AcademicOperationDto["progress"]) ?? null,
+    executionMode: op.executionMode as "SYNC" | "ASYNC",
+    attempts: op.attempts,
+    maxAttempts: op.maxAttempts,
+    nextAttemptAt: op.nextAttemptAt?.toISOString() ?? null,
+    cancelRequestedAt: op.cancelRequestedAt?.toISOString() ?? null,
+    failure: (op.failure as AcademicOperationDto["failure"]) ?? null,
     result: (op.result as Record<string, unknown> | null) ?? null,
     errorCode: op.errorCode,
     createdAt: op.createdAt.toISOString(),

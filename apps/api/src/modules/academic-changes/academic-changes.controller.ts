@@ -18,6 +18,7 @@ import { Permissions } from "../../common/auth/permissions.decorator";
 import { PermissionsGuard } from "../../common/auth/permissions.guard";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe";
 import { AcademicChangesService } from "./academic-changes.service";
+import { AcademicExecutionService } from "./academic-execution.service";
 
 // Owner and admin only: every handler needs grading-scheme.update, and the
 // service re-checks the live role (defence in depth). A teacher can read the
@@ -30,7 +31,10 @@ function reqContext(ip: string, req: Request) {
 @Controller("academic-changes")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class AcademicChangesController {
-  constructor(private readonly service: AcademicChangesService) {}
+  constructor(
+    private readonly service: AcademicChangesService,
+    private readonly execution: AcademicExecutionService,
+  ) {}
 
   @Post("preview")
   @Permissions("grading-scheme.update")
@@ -86,5 +90,13 @@ export class AcademicChangesController {
     @Req() req: Request,
   ): Promise<AcademicOperationDto> {
     return this.service.execute(authCtx, id, dto, reqContext(ip, req));
+  }
+
+  // Cancels a queued, staging or ready background change. Once its commit has begun it
+  // cannot be cancelled (restore its snapshot instead).
+  @Post(":id/cancel")
+  @Permissions("grading-scheme.update")
+  cancel(@Param("id", new ParseUUIDPipe()) id: string, @CurrentUser() authCtx: AuthContext): Promise<AcademicOperationDto> {
+    return this.execution.cancel(authCtx, id);
   }
 }

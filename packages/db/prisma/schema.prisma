@@ -32,6 +32,7 @@ model School {
   id                        String       @id @default(uuid())
   name                      String
   slug                      String       @unique // for subdomains: <slug>.schoolkit.ng
+  academicWorkPending       Boolean      @default(false) @map("academic_work_pending") // background academic change queued or running
   motto                     String?
   logoUrl                   String?      @map("logo_url")
   address                   String?
@@ -2348,7 +2349,7 @@ model AcademicChangeOperation {
   id                String    @id @default(uuid())
   schoolId          String    @map("school_id")
   kind              String // "GRADING_SCHEME_CHANGE"
-  status            String // PREVIEWED | EXECUTING | COMPLETED | FAILED | EXPIRED | RESTORED
+  status            String // PREVIEWED | QUEUED | STAGING | READY | COMMITTING | EXECUTING | COMPLETED | FAILED | CANCELLED | EXPIRED | RESTORED
   riskLevel         String    @map("risk_level") // ROUTINE | SIGNIFICANT | DANGER_ZONE
   actorId           String    @map("actor_id")
   actorRole         String    @map("actor_role")
@@ -2369,6 +2370,18 @@ model AcademicChangeOperation {
   result            Json?
   errorCode         String?   @map("error_code")
   progress          Json? // { phase, done, total } — observable while EXECUTING
+  // Durable execution (docs/modules/academic-execution.md)
+  executionMode     String    @default("SYNC") @map("execution_mode") // SYNC | ASYNC
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(3) @map("max_attempts")
+  nextAttemptAt     DateTime? @map("next_attempt_at")
+  leaseOwner        String?   @map("lease_owner")
+  leaseExpiresAt    DateTime? @map("lease_expires_at")
+  heartbeatAt       DateTime? @map("heartbeat_at")
+  cancelRequestedAt DateTime? @map("cancel_requested_at")
+  cancelledAt       DateTime? @map("cancelled_at")
+  stageCursor       Json?     @map("stage_cursor")
+  failure           Json? // { code, retryable, attempt, at } — never row data
   createdAt         DateTime  @default(now()) @map("created_at")
   executedAt        DateTime? @map("executed_at")
   completedAt       DateTime? @map("completed_at")
@@ -2383,6 +2396,20 @@ model AcademicChangeOperation {
 // configuration pointers, plus (as snapshot rows) the score and summary rows an
 // archive-and-reset or migration replaced. Tenant-scoped, counts-only in every
 // list view, and retained until expiresAt.
+model AcademicChangeStagedRow {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  operationId String   @map("operation_id")
+  bucket      String
+  key         String
+  payload     Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([operationId, bucket, key])
+  @@index([schoolId, operationId])
+  @@map("academic_change_staged_rows")
+}
+
 model AcademicSnapshot {
   id           String    @id @default(uuid())
   schoolId     String    @map("school_id")
