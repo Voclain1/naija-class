@@ -83,7 +83,7 @@ mk_release() {
   portal=$(build_push "portal-good-$sha" skq-portal "$Q/stub/Dockerfile.app" "$Q/stub" --build-arg MODE=good --build-arg "REV=$sha") || return 1
   local cbt_args=()
   if [ "${WITH_CBT:-0}" = 1 ]; then
-    local cbt; cbt=$(build_push "cbt-good-$sha" skq-cbt "$Q/stub/Dockerfile.app" "$Q/stub" --build-arg MODE=good --build-arg "REV=$sha") || return 1
+    local cbt; cbt=$(build_push "cbt-${CBT_MODE:-good}-$sha" skq-cbt "$Q/stub/Dockerfile.app" "$Q/stub" --build-arg "MODE=${CBT_MODE:-good}" --build-arg "REV=$sha") || return 1
     cbt_args=(--image "cbt=$cbt" --input "cbt=$(unit_hash "$name" cbt)")
   fi
   mig=$(build_push "migrate-$name-$sha" skq-migrate "$mdir/Dockerfile.migrate" "$mdir" --build-arg "REV=$sha") || return 1
@@ -226,7 +226,7 @@ make_all_releases() {
   WITH_CBT=1 mk_release cbt1 good good 20270101000000_baseline:m1_baseline || return 1       # first release that carries the exam app
   WITH_CBT=1 mk_release cbt2 good good 20270101000000_baseline:m1_baseline || return 1       # a routine release after activation
   WITH_CBT=1 mk_release cbt3 good good 20270101000000_baseline:m1_baseline || return 1
-  WITH_CBT=1 mk_release cbtcrash crash good 20270101000000_baseline:m1_baseline || return 1   # a first activation release that fails
+  WITH_CBT=1 CBT_MODE=crash mk_release cbtcrash good good 20270101000000_baseline:m1_baseline || return 1   # a first activation release that fails
   mk_release data3 good good 20270101000000_baseline:m1_baseline 20270301000000_backfill_legacy_ref:m3_data_backfill || return 1
 }
 
