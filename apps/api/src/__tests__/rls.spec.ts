@@ -2063,7 +2063,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grading_schemes)", () =>
     await expect(
       withTenant(schoolA.id, (db) =>
         db.gradingScheme.create({
-          data: { schoolId: schoolB.id, name: `bad-${runId}`, currentRevisionId: "bad-revision" },
+          data: { schoolId: schoolB.id, name: `bad-${runId}`, currentRevisionId: "bad-revision", currentBoundarySetId: "bad-set" },
         }),
       ),
     ).rejects.toThrow();
@@ -2232,10 +2232,13 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grade_boundaries)", () =
       select: { id: true },
     });
 
+    const setA = await withTenant(schoolA.id, (db) => db.gradeBoundarySet.create({ data: { schoolId: schoolA.id, version: 1, summary: "rls" }, select: { id: true } }));
+    const setB = await withTenant(schoolB.id, (db) => db.gradeBoundarySet.create({ data: { schoolId: schoolB.id, version: 1, summary: "rls" }, select: { id: true } }));
     boundaryA = await withTenant(schoolA.id, (db) =>
       db.gradeBoundary.create({
         data: {
           schoolId: schoolA.id,
+          setId: setA.id,
           letter: "A1",
           minScore: 0,
           maxScore: 100,
@@ -2249,6 +2252,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grade_boundaries)", () =
       db.gradeBoundary.create({
         data: {
           schoolId: schoolB.id,
+          setId: setB.id,
           letter: "A1",
           minScore: 0,
           maxScore: 100,
@@ -2301,6 +2305,7 @@ describe("multi-tenant isolation — Phase 2 / Slice 1 (grade_boundaries)", () =
         db.gradeBoundary.create({
           data: {
             schoolId: schoolB.id,
+            setId: "bad-set",
             letter: "B2",
             minScore: 0,
             maxScore: 50,

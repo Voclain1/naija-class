@@ -61,6 +61,8 @@ export async function assertComponentsInTermScheme(
   componentIds: readonly string[],
 ): Promise<void> {
   if (componentIds.length === 0) return;
+  // Linking a column races a scheme change; serialise with it.
+  await lockAcademicConfigSharedForCurrentSchool(db);
   const { revisionId } = await resolveRevisionForTerm(db, termId);
   const found = await db.gradingComponent.findMany({
     where: { id: { in: [...new Set(componentIds)] }, revisionId },
@@ -77,6 +79,45 @@ export async function assertComponentsInTermScheme(
   }
 }
 
+// ---- grade boundaries ------------------------------------------------------------
+// A term's letter-grade bands: its own pinned set, else the school default. A
+// stored letter is only meaningful against the set it was computed under.
+
+export interface BoundaryRow {
+  letter: string;
+  minScore: number;
+  maxScore: number;
+  remark: string | null;
+  orderIndex: number;
+}
+
+export async function resolveBoundarySetForTerm(db: TenantDb, termId: string | null | undefined): Promise<{ setId: string; from: "TERM_PIN" | "SCHOOL_DEFAULT" }> {
+  if (termId) {
+    const term = await db.term.findUnique({ where: { id: termId }, select: { boundarySetId: true } });
+    if (term?.boundarySetId) return { setId: term.boundarySetId, from: "TERM_PIN" };
+  }
+  const scheme = await db.gradingScheme.findFirst({ select: { currentBoundarySetId: true } });
+  if (!scheme) throw new ValidationError("This school has no grading scheme.");
+  return { setId: scheme.currentBoundarySetId, from: "SCHOOL_DEFAULT" };
+}
+
+export async function boundariesOfSet(db: TenantDb, setId: string): Promise<BoundaryRow[]> {
+  return db.gradeBoundary.findMany({
+    where: { setId },
+    select: { letter: true, minScore: true, maxScore: true, remark: true, orderIndex: true },
+    orderBy: { orderIndex: "asc" },
+  });
+}
+
+export async function termBoundaries(db: TenantDb, termId: string | null | undefined): Promise<BoundaryRow[]> {
+  const { setId } = await resolveBoundarySetForTerm(db, termId);
+  return boundariesOfSet(db, setId);
+}
+
+export async function defaultBoundaries(db: TenantDb): Promise<BoundaryRow[]> {
+  return termBoundaries(db, null);
+}
+
 // One lock per school serialises academic-configuration changes against score
 // writes. Score writes take it SHARED (they never block each other); a
 // configuration change takes it EXCLUSIVE, so no score can be written between
@@ -84,6 +125,11 @@ export async function assertComponentsInTermScheme(
 // Transaction-scoped: released at commit or rollback.
 export async function lockAcademicConfigShared(db: TenantDb, schoolId: string): Promise<void> {
   await db.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${"academic-config:" + schoolId}, 0))`;
+}
+// Same lock, keyed from the transaction's own tenant setting, for guards that are
+// handed a db handle but not the school id (the key is identical to the one above).
+export async function lockAcademicConfigSharedForCurrentSchool(db: TenantDb): Promise<void> {
+  await db.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended('academic-config:' || current_setting('app.current_school_id'), 0))`;
 }
 export async function lockAcademicConfigExclusive(db: TenantDb, schoolId: string): Promise<void> {
   await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"academic-config:" + schoolId}, 0))`;

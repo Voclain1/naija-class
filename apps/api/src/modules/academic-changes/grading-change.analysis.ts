@@ -15,6 +15,7 @@ import {
 } from "@school-kit/types";
 
 import { type TenantDb } from "../grading/grading-resolution";
+import { termDigest } from "./config-digest";
 import {
   generateComponentKey,
   hashOf,
@@ -92,7 +93,7 @@ export async function analyseGradingChange(
   proposal: GradingChangeProposal,
 ): Promise<GradingAnalysis> {
   // ---- scheme + base revision ---------------------------------------------
-  const scheme = await db.gradingScheme.findFirst({ select: { id: true, currentRevisionId: true } });
+  const scheme = await db.gradingScheme.findFirst({ select: { id: true, currentRevisionId: true, currentBoundarySetId: true } });
   if (!scheme) fail("SCHEME_COMPONENT_INVALID", "This school has no grading scheme.");
   if (scheme.currentRevisionId !== proposal.baseRevisionId) {
     throw new ConflictError(
@@ -383,6 +384,7 @@ export async function analyseGradingChange(
 
   const fingerprint = await fingerprintOf(db, {
     scheme: scheme.currentRevisionId,
+    boundarySet: scheme.currentBoundarySetId,
     pins: terms.map((t) => [t.id, t.pin]),
     touched: [...touchedTermIds, ...rebindPaperTermIds].sort(),
     strategy,
@@ -450,7 +452,7 @@ function strategyOptions(p: { hasAffected: boolean; target: string; affectedInSc
   ];
 }
 
-async function readCounts(
+export async function readCounts(
   db: TenantDb,
   touchedTermIds: string[],
   applyTermIds: string[],
@@ -510,26 +512,15 @@ async function readCounts(
   };
 }
 
-// What must be unchanged between preview and execute. Counts and latest-update
-// stamps of everything the change reads or rewrites, plus configuration.
+// What must be unchanged between preview and execute: the configuration, every
+// term binding, and a per-row content digest of everything the change reads or
+// rewrites (see config-digest.ts for why not "count + newest timestamp").
 async function fingerprintOf(
   db: TenantDb,
-  base: { scheme: string; pins: unknown; touched: string[]; strategy: string; proposalHash: string },
+  base: { scheme: string; boundarySet: string; pins: unknown; touched: string[]; strategy: string; proposalHash: string },
 ): Promise<string> {
-  const termFilter = { termId: { in: base.touched } };
-  const [scores, summaries, cards, papers] = await Promise.all([
-    db.assessmentScore.aggregate({ where: termFilter, _count: { _all: true }, _max: { updatedAt: true } }),
-    db.assessment.aggregate({ where: termFilter, _count: { _all: true }, _max: { updatedAt: true } }),
-    db.reportCard.groupBy({ by: ["status"], where: termFilter, _count: { _all: true } }),
-    db.examPaper.aggregate({ where: { termId: { in: base.touched } }, _count: { _all: true }, _max: { updatedAt: true } }),
-  ]);
-  return hashOf({
-    ...base,
-    scores: [scores._count._all, scores._max.updatedAt?.toISOString() ?? null],
-    summaries: [summaries._count._all, summaries._max.updatedAt?.toISOString() ?? null],
-    cards: cards.map((c) => [c.status, c._count._all]).sort(),
-    papers: [papers._count._all, papers._max.updatedAt?.toISOString() ?? null],
-  });
+  const digest = await termDigest(db, base.touched);
+  return hashOf({ ...base, digest });
 }
 
 export function newId(): string {

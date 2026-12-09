@@ -2,14 +2,12 @@ import { Body, Controller, Get, Ip, Param, ParseUUIDPipe, Post, Query, Req, UseG
 import {
   academicChangeListQuerySchema,
   executeAcademicChangeSchema,
-  gradingChangeProposalSchema,
   type AcademicChangeListQuery,
   type AcademicChangePreviewResponse,
   type AcademicOperationDto,
   type AcademicRestorePreview,
   type AcademicSnapshotDto,
   type ExecuteAcademicChangeInput,
-  type GradingChangeProposal,
 } from "@school-kit/types";
 import type { Request } from "express";
 
@@ -37,7 +35,7 @@ export class AcademicChangesController {
   @Post("preview")
   @Permissions("grading-scheme.update")
   preview(
-    @Body(new ZodValidationPipe(gradingChangeProposalSchema)) dto: GradingChangeProposal,
+    @Body() dto: unknown,
     @CurrentUser() authCtx: AuthContext,
   ): Promise<AcademicChangePreviewResponse> {
     return this.service.preview(authCtx, dto);

@@ -1,7 +1,7 @@
 import { Prisma } from "@school-kit/db";
 import { resolveLetterGrade, sumComponentScores } from "@school-kit/types";
 
-import { type TenantDb } from "../grading/grading-resolution";
+import { termBoundaries, type TenantDb } from "../grading/grading-resolution";
 import type { AggregationService } from "../assessment/aggregation.service";
 import { newId, type GradingAnalysis } from "./grading-change.analysis";
 import { digestKey, findIncompatiblePapers, findIncompatibleTerms, termDigest } from "./config-digest";
@@ -31,11 +31,11 @@ export interface ApplyResult {
   reportCardsReturnedToDraft: number;
 }
 
-async function insertSnapshotRows(
+export async function insertSnapshotRows(
   db: TenantDb,
   schoolId: string,
   snapshotId: string,
-  tableName: "assessment_scores" | "assessments",
+  tableName: "assessment_scores" | "assessments" | "report_cards" | "terms",
   rows: Array<{ id: string } & Record<string, unknown>>,
 ): Promise<void> {
   for (let i = 0; i < rows.length; i += CHUNK) {
@@ -177,7 +177,8 @@ export async function applyGradingChange(
       result.insertedScores = toInsert.length;
 
       // Recompute the summaries from the new rows; keep the teacher's subject comment.
-      const boundaries = await db.gradeBoundary.findMany({ select: { letter: true, minScore: true, maxScore: true, remark: true } });
+      const boundaryByTerm = new Map<string, Awaited<ReturnType<typeof termBoundaries>>>();
+      for (const termId of a.applyTermIds) boundaryByTerm.set(termId, await termBoundaries(db, termId));
       const cells = new Map<string, number[]>();
       for (const r of toInsert) {
         const key = `${r.studentId}|${r.subjectId}|${r.termId}`;
@@ -192,6 +193,7 @@ export async function applyGradingChange(
           continue;
         }
         const total = sumComponentScores(scores);
+        const boundaries = boundaryByTerm.get(s.termId) ?? [];
         const letter = resolveLetterGrade(total, boundaries);
         await db.assessment.update({
           where: { id: s.id },

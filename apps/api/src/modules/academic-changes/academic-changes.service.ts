@@ -9,7 +9,7 @@ import {
   ForbiddenError,
   NotFoundError,
   ValidationError,
-  gradingChangeProposalSchema,
+  parseAcademicChangeProposal,
   type AcademicChangeListQuery,
   type AcademicChangePreviewResponse,
   type AcademicImpactCounts,
@@ -18,7 +18,7 @@ import {
   type AcademicSnapshotDto,
   type ConfirmationRequirements,
   type ExecuteAcademicChangeInput,
-  type GradingChangeProposal,
+  type AcademicChangeProposal,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
@@ -26,10 +26,17 @@ import * as password from "../../common/auth/password";
 import { getActiveUserRoleKeys } from "../../common/auth/role-check";
 import { AggregationService } from "../assessment/aggregation.service";
 import { lockAcademicConfigExclusive, tryLockAcademicConfigExclusive, type TenantDb } from "../grading/grading-resolution";
-import { analyseGradingChange, newId } from "./grading-change.analysis";
-import { applyGradingChange } from "./grading-change.apply";
+import { newId } from "./grading-change.analysis";
+import { gradeBoundaryHandler } from "./boundary-change.handler";
+import type { ChangeHandler } from "./change-handler";
+import { gradingSchemeHandler } from "./grading-handler";
 import { hashOf, sha256Hex } from "./grading-change.rules";
 import { analyseRestore, applyRestore } from "./snapshot-restore";
+
+// Handlers are generic over their own proposal and plan; the registry is keyed by
+// kind and the proposal is validated by that kind's parser before it is used.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyHandler = ChangeHandler<any, any>;
 
 interface RequestContext {
   ipAddress: string | null;
@@ -69,16 +76,31 @@ function safeEqualHex(a: string, b: string): boolean {
 export class AcademicChangesService {
   private readonly logger = new Logger(AcademicChangesService.name);
 
-  constructor(private readonly aggregation: AggregationService) {}
+  private readonly handlers: Record<string, AnyHandler>;
+
+  constructor(aggregation: AggregationService) {
+    this.handlers = {
+      GRADING_SCHEME_CHANGE: gradingSchemeHandler(aggregation),
+      GRADE_BOUNDARY_CHANGE: gradeBoundaryHandler,
+    };
+  }
+
+  // The kind inside the proposal selects the handler; the handler's own schema validates the rest.
+  private parseProposal(raw: unknown): { handler: AnyHandler; proposal: AcademicChangeProposal } {
+    const parsed = parseAcademicChangeProposal(raw);
+    if (!parsed.ok) throw new ValidationError(parsed.message, { issues: parsed.issues });
+    return { handler: this.handlers[parsed.value.kind]!, proposal: parsed.value };
+  }
 
   // =========================================================================
   // Preview
   // =========================================================================
 
-  async preview(authCtx: AuthContext, input: GradingChangeProposal): Promise<AcademicChangePreviewResponse> {
+  async preview(authCtx: AuthContext, raw: unknown): Promise<AcademicChangePreviewResponse> {
     const role = await this.requireAdminRole(authCtx);
+    const { handler, proposal } = this.parseProposal(raw);
     return withTenant(authCtx.schoolId, async (db) => {
-      const analysis = await analyseGradingChange(db, input);
+      const prepared = await handler.analyse(db, proposal);
       const operationId = newId();
       const token = randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + PREVIEW_TTL_MS);
@@ -86,38 +108,38 @@ export class AcademicChangesService {
       // An older unused preview from the same person is replaced, so only one
       // live confirmation token exists per person and kind.
       await db.academicChangeOperation.updateMany({
-        where: { actorId: authCtx.userId, kind: "GRADING_SCHEME_CHANGE", status: "PREVIEWED" },
+        where: { actorId: authCtx.userId, kind: handler.kind, status: "PREVIEWED" },
         data: { status: "EXPIRED" },
       });
       await db.academicChangeOperation.create({
         data: {
           id: operationId,
           schoolId: authCtx.schoolId,
-          kind: "GRADING_SCHEME_CHANGE",
+          kind: handler.kind,
           status: "PREVIEWED",
-          riskLevel: analysis.riskLevel,
+          riskLevel: prepared.riskLevel,
           actorId: authCtx.userId,
           actorRole: role,
-          proposal: input as unknown as Prisma.InputJsonValue,
-          proposalHash: analysis.proposalHash,
-          baseRevisionId: analysis.baseRevisionId,
-          impact: analysis.impact as unknown as Prisma.InputJsonValue,
-          impactFingerprint: analysis.fingerprint,
-          confirmation: analysis.confirmation as unknown as Prisma.InputJsonValue,
-          tokenHash: bindToken({ operationId, schoolId: authCtx.schoolId, actorId: authCtx.userId, kind: "GRADING_SCHEME_CHANGE", proposalHash: analysis.proposalHash, baseRevisionId: analysis.baseRevisionId, fingerprint: analysis.fingerprint, token }),
+          proposal: proposal as unknown as Prisma.InputJsonValue,
+          proposalHash: prepared.proposalHash,
+          baseRevisionId: prepared.baseRef,
+          impact: prepared.impact as unknown as Prisma.InputJsonValue,
+          impactFingerprint: prepared.fingerprint,
+          confirmation: prepared.confirmation as unknown as Prisma.InputJsonValue,
+          tokenHash: bindToken({ operationId, schoolId: authCtx.schoolId, actorId: authCtx.userId, kind: handler.kind, proposalHash: prepared.proposalHash, baseRevisionId: prepared.baseRef, fingerprint: prepared.fingerprint, token }),
           tokenExpiresAt: expiresAt,
         },
       });
       return {
         operationId,
-        kind: "GRADING_SCHEME_CHANGE" as const,
+        kind: handler.kind as AcademicChangePreviewResponse["kind"],
         status: "PREVIEWED" as const,
-        riskLevel: analysis.riskLevel,
-        impact: analysis.impact,
-        confirmation: analysis.confirmation,
+        riskLevel: prepared.riskLevel,
+        impact: prepared.impact,
+        confirmation: prepared.confirmation,
         confirmationToken: token,
         expiresAt: expiresAt.toISOString(),
-        executable: analysis.impact.blockers.length === 0,
+        executable: prepared.impact.blockers.length === 0,
       };
     });
   }
@@ -230,30 +252,28 @@ export class AcademicChangesService {
           let result: Record<string, unknown>;
           let snapshotId: string | null = null;
           let riskNow: string;
-          if (op.kind === "GRADING_SCHEME_CHANGE") {
-            const proposal = gradingChangeProposalSchema.parse(op.proposal);
-            const analysis = await analyseGradingChange(db, proposal);
-            if (analysis.fingerprint !== op.impactFingerprint || analysis.riskLevel !== op.riskLevel) {
+          const handler = this.handlers[op.kind];
+          if (handler) {
+            const proposal = handler.parse(op.proposal);
+            const prepared = await handler.analyse(db, proposal);
+            if (prepared.fingerprint !== op.impactFingerprint || prepared.riskLevel !== op.riskLevel) {
               throw new ConflictError("PREVIEW_STALE", "Scores, results or settings changed since you previewed. Preview again to see the current impact.");
             }
-            if (analysis.impact.blockers.length > 0) {
-              throw new ConflictError("CHANGE_BLOCKED", analysis.impact.blockers.map((b) => b.message).join(" "), { blockers: analysis.impact.blockers });
+            if (prepared.impact.blockers.length > 0) {
+              throw new ConflictError("CHANGE_BLOCKED", prepared.impact.blockers.map((b) => b.message).join(" "), { blockers: prepared.impact.blockers });
             }
-            const applied = await applyGradingChange(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId: op.id, proposal, analysis, aggregation: this.aggregation, retentionDays: snapshotRetentionDays() });
+            const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId: op.id, retentionDays: snapshotRetentionDays() }, proposal, prepared);
             snapshotId = applied.snapshotId;
-            result = applied as unknown as Record<string, unknown>;
-            riskNow = analysis.riskLevel;
-            await this.audit(db, authCtx, reqCtx, "academic-change.grading-scheme.execute", op.id, {
+            result = applied.result;
+            riskNow = prepared.riskLevel;
+            await this.audit(db, authCtx, reqCtx, applied.auditAction, op.id, {
               operationId: op.id,
               actorRole: role,
-              riskLevel: analysis.riskLevel,
+              riskLevel: prepared.riskLevel,
               confirmationMethod: method,
               reason: input.reason ?? null,
-              previousConfiguration: { revisionId: analysis.baseRevisionId, version: analysis.baseVersion, summary: analysis.baseSummary },
-              newConfiguration: { revisionId: applied.newRevisionId, version: applied.newVersion, summary: analysis.newSummary },
-              strategy: analysis.strategy,
-              target: proposal.target.type,
-              impactSummary: analysis.impact.counts,
+              ...applied.audit,
+              impactSummary: prepared.impact.counts,
               snapshotId,
               outcome: "COMPLETED",
             });
@@ -315,69 +335,43 @@ export class AcademicChangesService {
   // Anything else answers 409 ACADEMIC_CHANGE_REQUIRES_REVIEW with the impact, so
   // the caller moves to the reviewed flow. Writes the same operation, snapshot
   // and audit rows as a confirmed change.
-  async applyRoutine(authCtx: AuthContext, proposal: GradingChangeProposal, reqCtx: RequestContext): Promise<AcademicOperationDto> {
+  async applyRoutine(authCtx: AuthContext, raw: unknown, reqCtx: RequestContext): Promise<AcademicOperationDto> {
     const role = await this.requireAdminRole(authCtx);
-    const checked = gradingChangeProposalSchema.safeParse(proposal);
-    if (!checked.success) {
-      throw new ValidationError(checked.error.issues[0]?.message ?? "That grading scheme is not valid.", {
-        issues: checked.error.issues.map((i) => ({ path: i.path, code: i.code, message: i.message })),
-      });
-    }
-    const parsed = checked.data;
+    const { handler, proposal } = this.parseProposal(raw);
     const op = await withTenant(
       authCtx.schoolId,
       async (db) => {
         if (!(await tryLockAcademicConfigExclusive(db, authCtx.schoolId))) {
           throw new ConflictError("CHANGE_IN_PROGRESS", "Another academic change is running for this school. Wait for it to finish, then try again.");
         }
-        const analysis = await analyseGradingChange(db, parsed);
-        if (analysis.riskLevel !== "ROUTINE" || analysis.impact.blockers.length > 0) {
+        const prepared = await handler.analyse(db, proposal);
+        if (prepared.riskLevel !== "ROUTINE" || prepared.impact.blockers.length > 0) {
           throw new ConflictError(
             "ACADEMIC_CHANGE_REQUIRES_REVIEW",
-            "This school already has scores or results this change would affect. Review the impact and confirm the change in the grading scheme editor.",
-            { riskLevel: analysis.riskLevel, counts: analysis.impact.counts, blockers: analysis.impact.blockers },
+            "This school already has scores or results this change would affect. Review the impact and confirm the change in the settings editor.",
+            { riskLevel: prepared.riskLevel, counts: prepared.impact.counts, blockers: prepared.impact.blockers },
           );
         }
         const operationId = newId();
-        const applied = await applyGradingChange(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, proposal: parsed, analysis, aggregation: this.aggregation, retentionDays: snapshotRetentionDays() });
+        // The operation row exists before the change so rows it creates can name it.
         const now = new Date();
-        const row = await db.academicChangeOperation.create({
+        await db.academicChangeOperation.create({
           data: {
-            id: operationId,
-            schoolId: authCtx.schoolId,
-            kind: "GRADING_SCHEME_CHANGE",
-            status: "COMPLETED",
-            riskLevel: "ROUTINE",
-            actorId: authCtx.userId,
-            actorRole: role,
-            proposal: parsed as unknown as Prisma.InputJsonValue,
-            proposalHash: analysis.proposalHash,
-            baseRevisionId: analysis.baseRevisionId,
-            impact: analysis.impact as unknown as Prisma.InputJsonValue,
-            impactFingerprint: analysis.fingerprint,
-            confirmation: NO_CONFIRMATION as unknown as Prisma.InputJsonValue,
-            tokenHash: "direct",
-            tokenExpiresAt: now,
-            tokenUsedAt: now,
-            confirmedBy: authCtx.userId,
-            confirmationMethod: "NONE",
-            snapshotId: applied.snapshotId,
-            result: applied as unknown as Prisma.InputJsonValue,
-            executedAt: now,
-            completedAt: now,
+            id: operationId, schoolId: authCtx.schoolId, kind: handler.kind, status: "EXECUTING", riskLevel: "ROUTINE",
+            actorId: authCtx.userId, actorRole: role, proposal: proposal as unknown as Prisma.InputJsonValue, proposalHash: prepared.proposalHash,
+            baseRevisionId: prepared.baseRef, impact: prepared.impact as unknown as Prisma.InputJsonValue, impactFingerprint: prepared.fingerprint,
+            confirmation: NO_CONFIRMATION as unknown as Prisma.InputJsonValue, tokenHash: "direct", tokenExpiresAt: now, tokenUsedAt: now,
+            confirmedBy: authCtx.userId, confirmationMethod: "NONE", executedAt: now,
           },
         });
-        await this.audit(db, authCtx, reqCtx, "academic-change.grading-scheme.execute", operationId, {
-          operationId,
-          actorRole: role,
-          riskLevel: "ROUTINE",
-          confirmationMethod: "NONE",
-          previousConfiguration: { revisionId: analysis.baseRevisionId, version: analysis.baseVersion, summary: analysis.baseSummary },
-          newConfiguration: { revisionId: applied.newRevisionId, version: applied.newVersion, summary: analysis.newSummary },
-          strategy: analysis.strategy,
-          impactSummary: analysis.impact.counts,
-          snapshotId: applied.snapshotId,
-          outcome: "COMPLETED",
+        const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, retentionDays: snapshotRetentionDays() }, proposal, prepared);
+        const row = await db.academicChangeOperation.update({
+          where: { id: operationId },
+          data: { status: "COMPLETED", snapshotId: applied.snapshotId, result: applied.result as Prisma.InputJsonValue, completedAt: new Date() },
+        });
+        await this.audit(db, authCtx, reqCtx, applied.auditAction, operationId, {
+          operationId, actorRole: role, riskLevel: "ROUTINE", confirmationMethod: "NONE",
+          ...applied.audit, impactSummary: prepared.impact.counts, snapshotId: applied.snapshotId, outcome: "COMPLETED",
         });
         return row;
       },

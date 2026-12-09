@@ -72,17 +72,32 @@ export const DEFAULT_GRADE_BOUNDARIES: readonly DefaultGradeBoundary[] = [
 export async function seedDefaultGradingScheme(
   tx: Prisma.TransactionClient,
   schoolId: string,
-): Promise<{ schemeId: string; revisionId: string }> {
+): Promise<{ schemeId: string; revisionId: string; boundarySetId: string }> {
   const existing = await tx.gradingScheme.findUnique({
     where: { schoolId },
-    select: { id: true, currentRevisionId: true },
+    select: { id: true, currentRevisionId: true, currentBoundarySetId: true },
   });
-  if (existing) return { schemeId: existing.id, revisionId: existing.currentRevisionId };
+  if (existing) return { schemeId: existing.id, revisionId: existing.currentRevisionId, boundarySetId: existing.currentBoundarySetId };
 
   const schemeId = randomUUID();
   const revisionId = randomUUID();
+  const boundarySetId = randomUUID();
+  await tx.gradeBoundarySet.create({
+    data: { id: boundarySetId, schoolId, version: 1, summary: DEFAULT_GRADE_BOUNDARIES.map((b) => `${b.letter} ${b.minScore}-${b.maxScore}`).join(", ") },
+  });
+  await tx.gradeBoundary.createMany({
+    data: DEFAULT_GRADE_BOUNDARIES.map((b) => ({
+      schoolId,
+      setId: boundarySetId,
+      letter: b.letter,
+      minScore: b.minScore,
+      maxScore: b.maxScore,
+      remark: b.remark,
+      orderIndex: b.orderIndex,
+    })),
+  });
   await tx.gradingScheme.create({
-    data: { id: schemeId, schoolId, name: DEFAULT_GRADING_SCHEME_NAME, currentRevisionId: revisionId },
+    data: { id: schemeId, schoolId, name: DEFAULT_GRADING_SCHEME_NAME, currentRevisionId: revisionId, currentBoundarySetId: boundarySetId },
   });
   await tx.gradingSchemeRevision.create({
     data: {
@@ -104,7 +119,7 @@ export async function seedDefaultGradingScheme(
       orderIndex: c.orderIndex,
     })),
   });
-  return { schemeId, revisionId };
+  return { schemeId, revisionId, boundarySetId };
 }
 
 // TEST/FIXTURE helper: a scheme row with its version-1 revision and no
@@ -114,10 +129,12 @@ export async function createSchemeFixture(
   tx: Prisma.TransactionClient,
   schoolId: string,
   name: string,
-): Promise<{ id: string; revisionId: string }> {
+): Promise<{ id: string; revisionId: string; boundarySetId: string }> {
   const id = randomUUID();
   const revisionId = randomUUID();
-  await tx.gradingScheme.create({ data: { id, schoolId, name, currentRevisionId: revisionId } });
+  const boundarySetId = randomUUID();
+  await tx.gradeBoundarySet.create({ data: { id: boundarySetId, schoolId, version: 1, summary: "No bands" } });
+  await tx.gradingScheme.create({ data: { id, schoolId, name, currentRevisionId: revisionId, currentBoundarySetId: boundarySetId } });
   await tx.gradingSchemeRevision.create({ data: { id: revisionId, schoolId, schemeId: id, version: 1, summary: name } });
-  return { id, revisionId };
+  return { id, revisionId, boundarySetId };
 }

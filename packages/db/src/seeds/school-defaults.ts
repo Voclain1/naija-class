@@ -50,7 +50,7 @@ import type { Prisma } from "../generated/prisma/client.js";
 
 import { defaultArmFor } from "./class-arms.js";
 import { DEFAULT_CLASS_LEVELS } from "./class-levels.js";
-import { DEFAULT_GRADE_BOUNDARIES, seedDefaultGradingScheme } from "./grading.js";
+import { seedDefaultGradingScheme } from "./grading.js";
 import { SUBJECT_CATALOGUE } from "./subject-catalogue.js";
 
 export async function applySchoolDefaults(
@@ -113,15 +113,4 @@ export async function applySchoolDefaults(
   // boundaries (A1..F9). Upserted rather than created because we need the
   // scheme's id to attach components to.
   await seedDefaultGradingScheme(tx, schoolId);
-  await tx.gradeBoundary.createMany({
-    data: DEFAULT_GRADE_BOUNDARIES.map((boundary) => ({
-      schoolId,
-      letter: boundary.letter,
-      minScore: boundary.minScore,
-      maxScore: boundary.maxScore,
-      remark: boundary.remark,
-      orderIndex: boundary.orderIndex,
-    })),
-    skipDuplicates: true,
-  });
 }

@@ -132,7 +132,7 @@ describe("GradingService", () => {
       db.gradingScheme.upsert({
         where: { schoolId },
         update: {},
-        create: { schoolId, name: "WAEC-style (default)", currentRevisionId: "unused" },
+        create: { schoolId, name: "WAEC-style (default)", currentRevisionId: "unused", currentBoundarySetId: "unused" },
         select: { id: true },
       }),
     );

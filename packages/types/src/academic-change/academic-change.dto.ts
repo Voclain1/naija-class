@@ -12,7 +12,11 @@
 
 import { z } from "zod";
 
-export const ACADEMIC_CHANGE_KINDS = ["GRADING_SCHEME_CHANGE", "SNAPSHOT_RESTORE"] as const;
+export const ACADEMIC_CHANGE_KINDS = [
+  "GRADING_SCHEME_CHANGE",
+  "GRADE_BOUNDARY_CHANGE",
+  "SNAPSHOT_RESTORE",
+] as const;
 export type AcademicChangeKind = (typeof ACADEMIC_CHANGE_KINDS)[number];
 
 // ROUTINE       valid change, no existing record is touched; no typed phrase.
@@ -41,6 +45,8 @@ export const CONFIRMATION_PHRASES = {
   CHANGE_GRADING_SCHEME: "CHANGE GRADING SCHEME",
   RESET_ASSESSMENT_SCORES: "RESET ASSESSMENT SCORES",
   RESTORE_ACADEMIC_SNAPSHOT: "RESTORE ACADEMIC SNAPSHOT",
+  CHANGE_GRADE_BOUNDARIES: "CHANGE GRADE BOUNDARIES",
+
 } as const;
 export type ConfirmationPhrase = (typeof CONFIRMATION_PHRASES)[keyof typeof CONFIRMATION_PHRASES];
 
@@ -91,7 +97,7 @@ export interface AcademicImpactWarning {
 }
 
 export interface AcademicStrategyOption {
-  strategy: "PRESERVE" | "MIGRATE" | "ARCHIVE_AND_RESET";
+  strategy: "PRESERVE" | "MIGRATE" | "ARCHIVE_AND_RESET" | "RECALCULATE";
   available: boolean;
   /** Why it is unavailable, or what choosing it does. */
   description: string;
@@ -107,7 +113,15 @@ export interface AcademicImpactPreview {
     termName: string;
     academicYearName: string;
     scoreCount: number;
-    handling: "INHERITS_NEW_SCHEME" | "PINNED_TO_PREVIOUS_SCHEME" | "SCORES_MIGRATED" | "SCORES_ARCHIVED_AND_RESET" | "UNCHANGED";
+    handling:
+      | "INHERITS_NEW_SCHEME"
+      | "PINNED_TO_PREVIOUS_SCHEME"
+      | "SCORES_MIGRATED"
+      | "SCORES_ARCHIVED_AND_RESET"
+      | "INHERITS_NEW_BOUNDARIES"
+      | "PINNED_TO_PREVIOUS_BOUNDARIES"
+      | "GRADES_RECALCULATED"
+      | "UNCHANGED";
   }>;
   warnings: AcademicImpactWarning[];
   /** Anything here makes execute impossible until it is resolved. */

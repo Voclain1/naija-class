@@ -690,6 +690,7 @@ model Term {
   // the school's current default. Set when a change keeps an earlier term on the
   // scheme its scores were entered under. Plain text (no FK): resolved in code.
   gradingRevisionId String? @map("grading_revision_id")
+  boundarySetId     String? @map("boundary_set_id")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
@@ -2215,6 +2216,7 @@ model GradingScheme {
   // created before the migration backfilled it. Plain text, not an FK, because
   // the revision table points back at this one.
   currentRevisionId String   @map("current_revision_id")
+  currentBoundarySetId String @map("current_boundary_set_id")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -2295,6 +2297,26 @@ model GradingComponent {
 // 0..100 without gaps or overlaps — a service-layer invariant (+ bulk-PUT Zod
 // refine), not a DB constraint. Default bands A1..F9 — see
 // packages/db/src/seeds/grading.ts.
+// An immutable version of a school's letter-grade bands (Flexibility 2.0). The
+// bands of a set are never edited: a change creates the next set, and terms and
+// report cards keep pointing at the set they were graded under.
+model GradeBoundarySet {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  version     Int
+  summary     String
+  createdBy   String?  @map("created_by")
+  reason      String?
+  operationId String?  @map("operation_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  boundaries GradeBoundary[]
+
+  @@unique([schoolId, version])
+  @@index([schoolId])
+  @@map("grade_boundary_sets")
+}
+
 model GradeBoundary {
   id         String   @id @default(uuid())
   schoolId   String   @map("school_id")
@@ -2306,7 +2328,12 @@ model GradeBoundary {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  @@unique([schoolId, letter])
+  setId      String   @map("set_id")
+
+  set GradeBoundarySet @relation(fields: [setId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, setId, letter])
+  @@index([schoolId, setId])
   @@index([schoolId])
   @@map("grade_boundaries")
 }
@@ -2542,6 +2569,11 @@ model ReportCard {
   principalApprovedAt  DateTime?           @map("principal_approved_at")
   principalApprovedBy  String?             @map("principal_approved_by") // users.id
   releasedAt           DateTime?           @map("released_at")
+  // The grading revision and boundary set this card was built under. Rendering
+  // reads these, so an old card keeps its original columns and letter key even
+  // after the school changes either (Flexibility 2.0).
+  gradingRevisionId    String?             @map("grading_revision_id")
+  boundarySetId        String?             @map("boundary_set_id")
   pdfStatus            ReportCardPdfStatus @default(PENDING) @map("pdf_status")
   artifactUrl          String?             @map("artifact_url") // R2: schools/<id>/report-cards/<termId>/<studentId>.pdf
   generatedAt          DateTime?           @map("generated_at")

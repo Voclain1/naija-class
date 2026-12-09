@@ -228,10 +228,12 @@ describe("settings tools (FD-5b): output size", () => {
     const big = await makeSchool(`Settings School With A Very Long Name For Size ${"x".repeat(80)}`);
     await withTenant(big.id, async (db) => {
       // 20 boundaries and 20 components, each label and remark at the API's 80-character limit.
+      const currentScheme = await db.gradingScheme.findFirstOrThrow({ select: { currentBoundarySetId: true } });
       await db.gradeBoundary.deleteMany({});
       await db.gradeBoundary.createMany({
         data: Array.from({ length: 20 }, (_, i) => ({
           schoolId: big.id,
+          setId: currentScheme.currentBoundarySetId,
           letter: `G${String(i).padStart(2, "0")}xyz`.slice(0, 8),
           minScore: i * 5,
           maxScore: i === 19 ? 100 : i * 5 + 4,

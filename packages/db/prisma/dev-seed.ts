@@ -226,17 +226,6 @@ async function main() {
 
   // 5. Grading scheme + components + WAEC boundaries (what signup auto-creates).
   const scheme = { id: (await seedDefaultGradingScheme(prisma, schoolId)).schemeId };
-  await prisma.gradeBoundary.createMany({
-    data: DEFAULT_GRADE_BOUNDARIES.map((b) => ({
-      schoolId,
-      letter: b.letter,
-      minScore: b.minScore,
-      maxScore: b.maxScore,
-      remark: b.remark,
-      orderIndex: b.orderIndex,
-    })),
-    skipDuplicates: true,
-  });
   const components = await prisma.gradingComponent.findMany({
     where: { schoolId, schemeId: scheme.id },
     select: { id: true, key: true },

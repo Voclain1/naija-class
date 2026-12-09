@@ -4,7 +4,6 @@ import { Prisma, withTenant } from "@school-kit/db";
 import {
   NotFoundError,
   ValidationError,
-  findBoundaryTilingError,
   findWeightSumError,
   type CreateGradingComponentInput,
   type GradeBoundaryDto,
@@ -250,12 +249,45 @@ export class GradingService {
   async listBoundaries(authCtx: AuthContext): Promise<GradeBoundaryDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
     return withTenant(authCtx.schoolId, async (db) => {
+      const scheme = await db.gradingScheme.findFirst({ select: { currentBoundarySetId: true } });
       const rows = await db.gradeBoundary.findMany({
+        where: { setId: scheme?.currentBoundarySetId ?? "none" },
         select: BOUNDARY_SELECT,
         orderBy: { orderIndex: "asc" },
       });
       return rows.map(toBoundaryDto);
     });
+  }
+
+  // Bands are versioned, never edited in place: every legacy write below becomes
+  // a boundary change that creates the next set. It is applied directly only when
+  // nothing is at stake (no graded term to protect); otherwise 409
+  // ACADEMIC_CHANGE_REQUIRES_REVIEW and the reviewed flow decides what happens to
+  // existing grades.
+  private async applyBoundaryDraft(
+    authCtx: AuthContext,
+    reqCtx: RequestContext,
+    build: (current: Array<{ id: string; letter: string; minScore: number; maxScore: number; remark: string | null; orderIndex: number }>) => Array<{ letter: string; minScore: number; maxScore: number; remark?: string | null }>,
+  ): Promise<GradeBoundaryDto[]> {
+    if (!this.academicChanges) throw new Error("GradingService was built without AcademicChangesService");
+    const current = await withTenant(authCtx.schoolId, async (db) => {
+      const scheme = await db.gradingScheme.findFirst({ select: { currentBoundarySetId: true } });
+      if (!scheme) throw new NotFoundError("Grading scheme not found.");
+      const rows = await db.gradeBoundary.findMany({ where: { setId: scheme.currentBoundarySetId }, orderBy: { orderIndex: "asc" }, select: { id: true, letter: true, minScore: true, maxScore: true, remark: true, orderIndex: true } });
+      return { setId: scheme.currentBoundarySetId, rows };
+    });
+    await this.academicChanges.applyRoutine(
+      authCtx,
+      {
+        kind: "GRADE_BOUNDARY_CHANGE",
+        baseBoundarySetId: current.setId,
+        boundaries: build(current.rows),
+        target: { type: "SCHOOL_DEFAULT" },
+        existingResults: { strategy: "PRESERVE", applyToTermIds: [] },
+      },
+      reqCtx,
+    );
+    return this.listBoundaries(authCtx);
   }
 
   async updateBoundary(
@@ -265,39 +297,20 @@ export class GradingService {
     reqCtx: RequestContext,
   ): Promise<GradeBoundaryDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    return withTenant(authCtx.schoolId, async (db) => {
-      const existing = await db.gradeBoundary.findUnique({
-        where: { id },
-        select: { id: true },
-      });
-      if (!existing) throw new NotFoundError("Grade boundary not found.");
-
-      const data: Prisma.GradeBoundaryUpdateInput = {};
-      if (input.letter !== undefined) data.letter = input.letter;
-      if (input.minScore !== undefined) data.minScore = input.minScore;
-      if (input.maxScore !== undefined) data.maxScore = input.maxScore;
-      if (input.remark !== undefined) data.remark = input.remark;
-      if (input.orderIndex !== undefined) data.orderIndex = input.orderIndex;
-
-      let updated;
-      try {
-        updated = await db.gradeBoundary.update({
-          where: { id },
-          data,
-          select: BOUNDARY_SELECT,
-        });
-      } catch (e) {
-        throw mapDuplicateLetter(e);
-      }
-
-      await this.assertBoundariesValid(db);
-
-      await this.writeAudit(db, authCtx, reqCtx, AUDIT.boundaryUpdate, "grade_boundary", id, {
-        changed: Object.keys(data),
-      });
-
-      return toBoundaryDto(updated);
+    let letterAfter = "";
+    const list = await this.applyBoundaryDraft(authCtx, reqCtx, (rows) => {
+      const target = rows.find((r) => r.id === id);
+      if (!target) throw new NotFoundError("Grade boundary not found.");
+      letterAfter = input.letter ?? target.letter;
+      return rows.map((r) =>
+        r.id === id
+          ? { letter: input.letter ?? r.letter, minScore: input.minScore ?? r.minScore, maxScore: input.maxScore ?? r.maxScore, remark: input.remark !== undefined ? input.remark : r.remark }
+          : { letter: r.letter, minScore: r.minScore, maxScore: r.maxScore, remark: r.remark },
+      );
     });
+    const out = list.find((b) => b.letter === letterAfter);
+    if (!out) throw new NotFoundError("Grade boundary not found.");
+    return out;
   }
 
   async replaceBoundaries(
@@ -306,57 +319,12 @@ export class GradingService {
     reqCtx: RequestContext,
   ): Promise<GradeBoundaryDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    return withTenant(authCtx.schoolId, async (db) => {
-      await db.gradeBoundary.deleteMany({});
-      await db.gradeBoundary.createMany({
-        data: input.boundaries.map((b) => ({
-          schoolId: authCtx.schoolId,
-          letter: b.letter,
-          minScore: b.minScore,
-          maxScore: b.maxScore,
-          remark: b.remark ?? null,
-          orderIndex: b.orderIndex,
-        })),
-      });
-
-      await this.assertBoundariesValid(db);
-
-      const rows = await db.gradeBoundary.findMany({
-        select: BOUNDARY_SELECT,
-        orderBy: { orderIndex: "asc" },
-      });
-
-      await this.writeAudit(
-        db,
-        authCtx,
-        reqCtx,
-        AUDIT.boundaryUpdate,
-        "grade_boundary",
-        rows[0]?.id ?? authCtx.schoolId,
-        { bulk: true, count: input.boundaries.length },
-      );
-
-      return rows.map(toBoundaryDto);
-    });
+    return this.applyBoundaryDraft(authCtx, reqCtx, () => input.boundaries.map((b) => ({ letter: b.letter, minScore: b.minScore, maxScore: b.maxScore, remark: b.remark ?? null })));
   }
 
   // =========================================================================
   // Internals
   // =========================================================================
-
-  // Whole-set boundary tiling invariant. Throws ValidationError on gap/overlap/
-  // out-of-range, rolling back the surrounding transaction.
-  private async assertBoundariesValid(db: TenantDb): Promise<void> {
-    const bands = await db.gradeBoundary.findMany({
-      select: { minScore: true, maxScore: true },
-    });
-    const error = findBoundaryTilingError(bands);
-    if (error) {
-      throw new ValidationError(error, {
-        issues: [{ path: "boundaries", code: "boundary_tiling", message: error }],
-      });
-    }
-  }
 
   private async writeAudit(
     db: TenantDb,
@@ -441,11 +409,3 @@ function toBoundaryDto(row: BoundaryRow): GradeBoundaryDto {
 }
 
 // A duplicate grade letter collides on (school_id, letter): surface a clean ValidationError.
-function mapDuplicateLetter(e: unknown): unknown {
-  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-    return new ValidationError("A boundary with that letter already exists.", {
-      issues: [{ path: "letter", code: "duplicate", message: "Grade letter already exists." }],
-    });
-  }
-  return e;
-}

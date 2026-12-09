@@ -29,7 +29,7 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 // Slice 6 — released-card immutability gate + SUBJECT_REVIEWED cascade. Plain
 // functions (not Nest providers) so there's no AssessmentModule ↔
 // ReportCardsModule DI cycle; the files they live in import only db + types.
-import { assertComponentsInTermScheme, lockAcademicConfigShared, termColumnIds } from "../grading/grading-resolution";
+import { assertComponentsInTermScheme, lockAcademicConfigShared, termBoundaries, termColumnIds } from "../grading/grading-resolution";
 import { assertNoReleasedCards } from "../report-cards/workflow/released-guard";
 import { cascadeSubjectReviewedIfComplete } from "../report-cards/workflow/subject-reviewed-cascade";
 import { getTeacherScope } from "../teacher-scope/teacher-scope.helper";
@@ -455,6 +455,7 @@ export class AssessmentService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const scoped = this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId));
 
       const row = await db.assessment.findUnique({
@@ -509,6 +510,7 @@ export class AssessmentService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const scoped = this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId));
 
       if (scoped) {
@@ -799,9 +801,7 @@ export class AssessmentService {
       where: { studentId, subjectId, termId },
       select: { score: true },
     });
-    const boundaries = await db.gradeBoundary.findMany({
-      select: { letter: true, minScore: true, maxScore: true, remark: true },
-    });
+    const boundaries = await termBoundaries(db, termId);
     const { totalScore, letterGrade, remark } = computeSummaryFields(scores, boundaries);
 
     const existing = await db.assessment.findUnique({
@@ -851,9 +851,7 @@ export class AssessmentService {
         where: { subjectId, termId, studentId: { in: studentIds } },
         select: { studentId: true, score: true },
       }),
-      db.gradeBoundary.findMany({
-        select: { letter: true, minScore: true, maxScore: true, remark: true },
-      }),
+      termBoundaries(db, termId),
       db.assessment.findMany({
         where: { schoolId, subjectId, termId, studentId: { in: studentIds } },
         select: { studentId: true, subjectSignedOffAt: true },
