@@ -2,7 +2,7 @@ import { Prisma } from "@school-kit/db";
 import type { AcademicRestorePreview } from "@school-kit/types";
 
 import { type TenantDb } from "../grading/grading-resolution";
-import { digestKey, findIncompatiblePapers, findIncompatibleTerms, termDigest } from "./config-digest";
+import { digestKey, findIncompatiblePapers, findIncompatibleTerms, restampDraftCards, termDigest } from "./config-digest";
 import { hashOf } from "./grading-change.rules";
 import { analyseBoundaryRestore, applyBoundaryRestore } from "./boundary-restore";
 
@@ -44,6 +44,8 @@ export interface RestoreAnalysis {
   willPreserve: AcademicRestorePreview["willPreserve"];
   willSkip: AcademicRestorePreview["willSkip"];
   plan: BindingPlan | null;
+  /** Boundary restores only. */
+  boundaryPlan?: import("./boundary-restore").BoundaryRestorePlan | null;
   dangerous: boolean;
   fingerprint: string;
 }
@@ -262,6 +264,8 @@ export async function applyRestore(
     const res = await db.examPaper.updateMany({ where: { id: paperId, componentId: t.from }, data: { componentId: t.to } });
     papersRelinked += res.count;
   }
+
+  await restampDraftCards(db, applied);
 
   // Prove the rule before committing. A violation rolls the whole restore back.
   const badTerms = await findIncompatibleTerms(db);

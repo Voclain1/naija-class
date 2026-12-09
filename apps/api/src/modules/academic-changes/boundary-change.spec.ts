@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { withTenant } from "@school-kit/db";
 import type { GradingChangeProposal } from "@school-kit/types";
 
+import { lockAcademicConfigShared } from "../grading/grading-resolution";
 import { makeHarness, type Ctx } from "./academic-changes.support.test";
 
 const NEW_BANDS = [
@@ -112,5 +113,96 @@ describe("grade boundaries are versioned, not edited", () => {
     await gradedTerm(schoolId, ctx);
     await expect(h.grading.replaceBoundaries(ctx, { boundaries: input.boundaries.map((b) => ({ ...b, remark: "again" })) } as never, { ipAddress: null, userAgent: null })).rejects.toMatchObject({ code: "ACADEMIC_CHANGE_REQUIRES_REVIEW" });
     expect((await state(schoolId)).setId).toBe(mid.setId);
+  });
+
+  describe("restoring a boundary change after the school kept working", () => {
+    const pinOf = (schoolId: string, termId: string) =>
+      withTenant(schoolId, async (db) => (await db.term.findUniqueOrThrow({ where: { id: termId }, select: { boundarySetId: true } })).boundarySetId);
+
+    it("a term created after the change follows the restored default; a term graded after it keeps the new bands", async () => {
+      const { schoolId, ctx } = await h.makeSchool();
+      const t1 = await gradedTerm(schoolId, ctx);
+      const base = await state(schoolId);
+      const { op } = await h.change(ctx, proposal(base.setId));
+      const created = await state(schoolId); // the new default
+      const tNew = await h.addTerm(schoolId, { yearId: t1.yearId, seq: 2, current: false }); // no results
+      const tGraded = await h.addTerm(schoolId, { yearId: t1.yearId, seq: 3, current: false });
+      await h.addScores(schoolId, ctx.userId, tGraded.termId);
+      await withTenant(schoolId, (db) => db.assessment.updateMany({ where: { termId: tGraded.termId }, data: { letterGrade: "B", remark: "Good" } }));
+
+      const { rp, run } = await h.restore(ctx, op.snapshotId!);
+      expect(rp.restorable).toBe(true);
+      expect(rp.willPreserve?.termsKeptOnNewScheme).toBe(1);
+      await run();
+      expect((await state(schoolId)).setId).toBe(base.setId);
+      expect(await pinOf(schoolId, tNew.termId)).toBeNull(); // follows the restored default
+      expect(await pinOf(schoolId, tGraded.termId)).toBe(created.setId); // keeps the bands it was graded under
+      expect(await pinOf(schoolId, t1.termId)).toBeNull(); // pin the change added is removed
+      expect(await letters(schoolId, tGraded.termId)).toEqual(["B", "B"]); // newer results untouched
+    });
+
+    it("a term graded after the preview makes the preview stale", async () => {
+      const { schoolId, ctx } = await h.makeSchool();
+      const t1 = await gradedTerm(schoolId, ctx);
+      const base = await state(schoolId);
+      const { op } = await h.change(ctx, proposal(base.setId));
+      const { rp, run } = await h.restore(ctx, op.snapshotId!);
+      expect(rp.restorable).toBe(true);
+      const t2 = await h.addTerm(schoolId, { yearId: t1.yearId, seq: 2, current: false });
+      await h.addScores(schoolId, ctx.userId, t2.termId);
+      await expect(run()).rejects.toMatchObject({ code: "PREVIEW_STALE" });
+    });
+
+    it("a result writer in flight makes the restore wait its turn (CHANGE_IN_PROGRESS), and nothing changes", async () => {
+      const { schoolId, ctx } = await h.makeSchool();
+      const t1 = await gradedTerm(schoolId, ctx);
+      const base = await state(schoolId);
+      const { op } = await h.change(ctx, proposal(base.setId, "RECALCULATE", [t1.termId]));
+      const { rp, run } = await h.restore(ctx, op.snapshotId!);
+      expect(rp.restorable).toBe(true);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const held = new Promise<void>((r) => (locked = r));
+      const writer = withTenant(schoolId, async (db) => {
+        await lockAcademicConfigShared(db, schoolId);
+        locked();
+        await gate;
+      });
+      await held;
+      const afterChange = (await state(schoolId)).setId;
+      await expect(run()).rejects.toMatchObject({ code: "CHANGE_IN_PROGRESS" });
+      expect((await state(schoolId)).setId).toBe(afterChange);
+      release();
+      await writer;
+    });
+
+    it("an intervening boundary change blocks the restore with the reason", async () => {
+      const { schoolId, ctx } = await h.makeSchool();
+      const base = await state(schoolId);
+      const { op } = await h.change(ctx, proposal(base.setId));
+      const mid = await state(schoolId);
+      await h.change(ctx, { ...proposal(mid.setId), boundaries: [{ letter: "P", minScore: 50, maxScore: 100, remark: "Pass" }, { letter: "F", minScore: 0, maxScore: 49, remark: "Fail" }] } as never);
+      const { rp } = await h.restore(ctx, op.snapshotId!);
+      expect(rp.restorable).toBe(false);
+      expect(rp.conflicts.map((c) => c.code)).toContain("BOUNDARIES_CHANGED_SINCE");
+    });
+
+    it("results approved or released after a recalculation block the restore", async () => {
+      const { schoolId, ctx } = await h.makeSchool();
+      const t1 = await gradedTerm(schoolId, ctx);
+      const base = await state(schoolId);
+      const { op } = await h.change(ctx, proposal(base.setId, "RECALCULATE", [t1.termId]));
+      await withTenant(schoolId, async (db) => {
+        const level = await db.classLevel.findFirstOrThrow({ select: { id: true } });
+        const arm = await db.classArm.create({ data: { schoolId, classLevelId: level.id, name: "R", code: `r-${h.runId}-${Math.random().toString(36).slice(2, 6)}` }, select: { id: true } });
+        const stu = await db.student.create({ data: { schoolId, admissionNumber: `R-${Math.random().toString(36).slice(2, 8)}`, firstName: "S", lastName: "T", dateOfBirth: new Date("2014-01-01"), gender: "MALE" }, select: { id: true } });
+        const term = await db.term.findUniqueOrThrow({ where: { id: t1.termId }, select: { academicYearId: true } });
+        await db.reportCard.create({ data: { schoolId, studentId: stu.id, termId: t1.termId, academicYearId: term.academicYearId, classArmId: arm.id, status: "RELEASED" } });
+      });
+      const { rp } = await h.restore(ctx, op.snapshotId!);
+      expect(rp.restorable).toBe(false);
+      expect(rp.conflicts.map((c) => c.code)).toContain("RESULTS_APPROVED_IN_SCOPE");
+    });
   });
 });

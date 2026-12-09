@@ -8,6 +8,8 @@ import { AcademicChangesService } from "./academic-changes.service";
 
 // Shared fixtures for the academic-change integration specs. Not a spec itself.
 
+import { deleteSchoolRows } from "../platform-admin/school-deletion";
+
 export const PASSWORD = "Correct-Horse-9";
 export const reqCtx = { ipAddress: "127.0.0.1", userAgent: "vitest" };
 export type Ctx = { sessionId: string; userId: string; schoolId: string };
@@ -29,7 +31,20 @@ export function makeHarness() {
   let counter = 0;
 
   async function cleanup() {
-    for (const id of schools) await basePrisma.school.delete({ where: { id } }).catch(() => undefined);
+    // The platform's own school-deletion routine: it removes every row the school
+    // owns (immutable boundary sets included, which only it may), so a test run
+    // leaves no orphans behind.
+    for (const id of schools) {
+      await basePrisma
+        .$transaction(
+          async (tx) => {
+            await tx.$executeRaw`SELECT set_config('app.current_school_id', ${id}, true)`;
+            await deleteSchoolRows(tx, id);
+          },
+          { timeout: 60_000 },
+        )
+        .catch(() => undefined);
+    }
     await basePrisma.$disconnect();
   }
 

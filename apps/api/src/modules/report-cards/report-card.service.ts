@@ -38,7 +38,7 @@ import { wakeRenderWorker } from "./render/wake-render-worker";
 import { isFinalTerm } from "./workflow/final-term";
 import { cascadeSubjectReviewedIfComplete } from "./workflow/subject-reviewed-cascade";
 import { hiddenSubjectIds } from "../subject-hides/hidden-subjects";
-import { boundariesOfSet, lockAcademicConfigShared, resolveBoundarySetForTerm, resolveRevisionForTerm, termBoundaries, termColumns } from "../grading/grading-resolution";
+import { boundariesOfSet, columnsOfRevision, lockAcademicConfigShared, resolveBoundarySetForTerm, resolveRevisionForTerm, termBoundaries, termColumns } from "../grading/grading-resolution";
 
 interface CumulativeSnapshot {
   average: number;
@@ -206,7 +206,7 @@ export class ReportCardService {
               cumulativeSubjects: Prisma.DbNull,
             };
 
-        const stamp = { gradingRevisionId: revisionStamp.revisionId, boundarySetId: boundaryStamp.setId };
+        const stamp = { gradingRevisionId: revisionStamp.revisionId, boundarySetId: boundaryStamp.setId, configStampBasis: "BUILT" };
         await db.reportCard.upsert({
           where: {
             schoolId_studentId_termId: {
@@ -402,6 +402,7 @@ export class ReportCardService {
         card.termId,
         readCumulativeSubjects(card.cumulativeSubjects),
         card.classArmId,
+        card.gradingRevisionId,
       );
       const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, reportCardDesign: true } });
       const customFieldDefinitions = planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement())
@@ -554,6 +555,7 @@ export class ReportCardService {
         releasedAt: true,
         principalApprovedAt: true,
         boundarySetId: true,
+        gradingRevisionId: true,
         studentId: true,
         termId: true,
         classArmId: true,
@@ -601,6 +603,7 @@ export class ReportCardService {
       card.termId,
       ranked ? readCumulativeSubjects(card.cumulativeSubjects) : [],
       card.classArmId,
+      card.gradingRevisionId,
     );
 
     const [gradeKey, classSize, nextTerm] = await Promise.all([
@@ -695,6 +698,7 @@ export class ReportCardService {
     termId: string,
     cumulative: CumulativeSubject[] = [],
     classArmId: string | null = null,
+    stampedRevisionId: string | null = null,
   ): Promise<ReportCardDetailDto["subjects"]> {
     const cumulativeBySubject = new Map(cumulative.map((c) => [c.subjectId, c]));
     const hidden = classArmId ? await hiddenSubjectIds(db, termId, classArmId) : new Set<string>();
@@ -724,9 +728,10 @@ export class ReportCardService {
       where: { studentId, termId, subjectId: { in: subjectIds } },
       select: { subjectId: true, componentId: true, score: true },
     });
-    // The columns of the scheme THIS term used, so an earlier term keeps reading
-    // as it was entered even after the school changes its grading.
-    const components = await termColumns(db, termId);
+    // The columns the card was BUILT under (its stamp), so an issued card keeps
+    // reading as it was issued whatever the school's grading says today. A card
+    // with no stamp (none exist after the backfill) falls back to its term's.
+    const components = stampedRevisionId ? await columnsOfRevision(db, stampedRevisionId) : await termColumns(db, termId);
     const componentLabel = new Map(components.map((c) => [c.id, c.label]));
 
     const scoresBySubject = new Map<string, { componentId: string; label: string; score: number }[]>();
@@ -783,6 +788,8 @@ export class ReportCardService {
 // Exported so ReportCardWorkflowService's comment-edit can return a ReportCardDto
 // without duplicating the select/mapper (slice 6 cp2).
 export const REPORT_CARD_SELECT = {
+  gradingRevisionId: true,
+  boundarySetId: true,
   id: true,
   studentId: true,
   termId: true,

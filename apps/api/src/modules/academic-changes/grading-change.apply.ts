@@ -4,7 +4,7 @@ import { resolveLetterGrade, sumComponentScores } from "@school-kit/types";
 import { termBoundaries, type TenantDb } from "../grading/grading-resolution";
 import type { AggregationService } from "../assessment/aggregation.service";
 import { newId, type GradingAnalysis } from "./grading-change.analysis";
-import { digestKey, findIncompatiblePapers, findIncompatibleTerms, termDigest } from "./config-digest";
+import { digestKey, findIncompatiblePapers, findIncompatibleTerms, restampDraftCards, termDigest } from "./config-digest";
 import type { GradingChangeProposal } from "@school-kit/types";
 
 // The execution half of a grading-scheme change. Runs INSIDE the execute
@@ -286,6 +286,7 @@ export async function applyGradingChange(
     const term = await db.term.findUniqueOrThrow({ where: { id }, select: { gradingRevisionId: true } });
     newPins[id] = term.gradingRevisionId;
   }
+  await restampDraftCards(db, a.applyTermIds);
   const snap = await db.academicSnapshot.findUniqueOrThrow({ where: { id: snapshotId }, select: { newState: true } });
   const extra: Record<string, unknown> = {
     newPins,

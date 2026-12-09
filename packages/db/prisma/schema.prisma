@@ -2574,6 +2574,9 @@ model ReportCard {
   // after the school changes either (Flexibility 2.0).
   gradingRevisionId    String?             @map("grading_revision_id")
   boundarySetId        String?             @map("boundary_set_id")
+  // BUILT: stamped when the card was built. BACKFILLED_AT_MIGRATION: the
+  // configuration on record when versioning arrived, not verified history.
+  configStampBasis     String?             @map("config_stamp_basis")
   pdfStatus            ReportCardPdfStatus @default(PENDING) @map("pdf_status")
   artifactUrl          String?             @map("artifact_url") // R2: schools/<id>/report-cards/<termId>/<studentId>.pdf
   generatedAt          DateTime?           @map("generated_at")

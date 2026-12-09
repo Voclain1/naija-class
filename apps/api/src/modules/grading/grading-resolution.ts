@@ -48,6 +48,16 @@ export async function termColumns(db: TenantDb, termId: string | null | undefine
   });
 }
 
+// The columns of one stored revision (immutable once saved), for readers that
+// must show a result under the configuration it was issued with.
+export async function columnsOfRevision(db: TenantDb, revisionId: string): Promise<TermColumn[]> {
+  return db.gradingComponent.findMany({
+    where: { revisionId },
+    select: { id: true, label: true, weight: true, orderIndex: true },
+    orderBy: { orderIndex: "asc" },
+  });
+}
+
 export async function termColumnIds(db: TenantDb, termId: string | null | undefined): Promise<string[]> {
   return (await termColumns(db, termId)).map((c) => c.id);
 }

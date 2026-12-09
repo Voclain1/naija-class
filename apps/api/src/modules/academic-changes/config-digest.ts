@@ -75,3 +75,20 @@ export async function findIncompatiblePapers(db: TenantDb): Promise<string[]> {
     WHERE c.revision_id <> COALESCE(t.grading_revision_id, g.current_revision_id)`;
   return rows.map((r) => r.id);
 }
+
+// Draft report cards are rebuilt from live scores, so their stamp follows the
+// term's configuration after a change that rewrote the term's scores (or after
+// that change is restored). Only DRAFT cards: a card past DRAFT is issued work
+// and keeps the configuration it was issued under, and a change that would
+// alter one is blocked until an administrator reopens it.
+export async function restampDraftCards(db: TenantDb, termIds: string[]): Promise<number> {
+  if (termIds.length === 0) return 0;
+  return db.$executeRaw`
+    UPDATE report_cards c
+       SET grading_revision_id = COALESCE(t.grading_revision_id, g.current_revision_id),
+           boundary_set_id = COALESCE(t.boundary_set_id, g.current_boundary_set_id),
+           config_stamp_basis = 'BUILT'
+      FROM terms t, grading_schemes g
+     WHERE c.term_id = t.id AND g.school_id = c.school_id
+       AND c.status = 'DRAFT' AND c.term_id = ANY(${termIds}::text[])`;
+}

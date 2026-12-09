@@ -2,7 +2,7 @@ import { ConflictError, ValidationError, gradeBoundaryChangeProposalSchema, reso
 import type { Prisma } from "@school-kit/db";
 
 import type { AppliedChange, ApplyContext, ChangeHandler, PreparedChange } from "./change-handler";
-import { digestKey, termDigest } from "./config-digest";
+import { digestKey, restampDraftCards, termDigest } from "./config-digest";
 import { newId, readCounts } from "./grading-change.analysis";
 import { insertSnapshotRows } from "./grading-change.apply";
 import { hashOf } from "./grading-change.rules";
@@ -199,6 +199,7 @@ export async function applyBoundaryChange(db: TenantDb, ctx: ApplyContext, propo
     for (const termId of p.bindToNew) { await db.term.update({ where: { id: termId }, data: { boundarySetId: setId } }); bound += 1; }
   }
 
+  await restampDraftCards(db, p.recalcTermIds);
   const newPins: Record<string, string | null> = {};
   for (const id of p.touched) newPins[id] = (await db.term.findUniqueOrThrow({ where: { id }, select: { boundarySetId: true } })).boundarySetId;
   const snap = await db.academicSnapshot.findUniqueOrThrow({ where: { id: snapshotId }, select: { newState: true } });

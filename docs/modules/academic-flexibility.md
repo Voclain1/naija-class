@@ -99,12 +99,14 @@ exemption above.
 
 No existing column is dropped, no row is rewritten, nothing is destructive.
 
-**Rollback / forward-fix.** Do not roll the schema back once any revision beyond v1 exists: the
-old code reads `grading_components` by scheme and would see several revisions' columns. Forward-fix
-instead. To switch the feature off without a schema change, set the school's `current_revision_id`
-back to the v1 revision and clear `terms.grading_revision_id` for that school in one transaction
-(a runbook step for the platform operator, never automatic). A snapshot restore undoes a score
-change; it does not undo a revision move.
+**Rollback: one supported strategy.** The schema is never rolled back after release: old code
+reading `grading_components` by scheme would see several revisions' columns and several
+boundary sets' bands. Undoing a change is **a snapshot restore** (section 11), which plans every
+binding, proves the compatibility rule inside its own transaction and refuses with a reason
+when work done since would be overwritten. Anything a restore refuses is **fixed forward** with a
+new reviewed change. Pointing the default back to an older revision, or clearing term pins, is
+**not** a rollback and must not be done by hand: with scores under a newer revision it leaves
+terms resolving to columns their scores do not belong to. There is no runbook step that does it.
 
 ## 6. API contracts (for the frontend)
 
@@ -205,10 +207,52 @@ Not yet run: Playwright e2e, the real-stack release qualification workflow, web/
 - Migrations are additive and backfilling; running them against production is a release
   decision. This change has not been deployed or run against any live school.
 
+## 11b. Historical results
+
+An issued result reads what it was issued with. A report card carries `grading_revision_id`,
+`boundary_set_id` and `config_stamp_basis`. The detail view, the PDF render data (columns, maxima,
+grade key) and the subject breakdown read the card's stamp; only a card still in DRAFT is restamped
+when its term's scores are rewritten or a change is restored.
+
+`config_stamp_basis` is `BUILT` (stamped when the card was built) or `BACKFILLED_AT_MIGRATION`:
+cards that existed when versioning arrived were stamped with the configuration then on record,
+the only one there is. Before versioning, labels and bands could be edited in place, so that stamp
+is not proof of what the card was built under, and it is labelled so rather than presented as
+verified history. No configuration is invented.
+
+Audit of every reader of grading configuration (columns, weights, bands): the gradebook and score
+entry (term's resolved revision, validated on write), the settings pages and AI settings tools
+(school default), report-card detail, render and PDF (stamp), and summary materialisation (term's
+set). The parent portal, student portal, result checker, released-results, parent summaries,
+insights, notifications and exports read stored results (totals, letters, remarks, positions) from
+assessments and report cards; none reads live columns or bands, and a stored result changes only
+through a reviewed change that is blocked while the affected cards are approved or released.
+
+## 11c. Boundary restore
+
+A boundary restore does not blindly put back the previous default and pins. It plans: terms the
+change pinned or recalculated go back to what they had; a term that follows the default and was
+graded after the change is pinned to the new set (it keeps the bands it was graded under); a term
+with no results follows the restored default. It refuses with a reason if the default changed
+again, a term moved since, the recalculated grades changed, or cards in the recalculated terms were
+approved or released. The plan is part of the preview fingerprint, so a term created, graded or
+moved between preview and execute makes the preview stale. Inside the transaction it proves that no
+touched term ends up with stored letters that disagree with its bands more than before, or rolls
+back. Execution holds the exclusive configuration lock, so a result writer in flight answers
+`CHANGE_IN_PROGRESS` instead of interleaving.
+
+## 11d. Database integrity of saved sets
+
+A saved set's bands are never edited or deleted by an ordinary session (trigger, SQLSTATE 23514).
+The platform's school-deletion routine is the only exception: it sets `schools.deletion_started_at`
+first, the same step-aside `exam_paper_frozen_guard` uses, then removes every row the school owns.
+Tenant tables carry `school_id` but no foreign key to `schools`, so deleting a `schools` row by hand
+leaves that school's rows behind as orphans; this is how earlier test runs left orphaned bands in
+the local database. Specs now clean up with the platform routine, and
+`boundary-integrity.spec.ts` verifies deletion, isolation and the guards on populated schools.
+
 ## 12. Known limitations
 
 - Class/subject overrides and reopen/republish are not built (Stage 2).
 - Legacy PATCH/POST/DELETE component endpoints cannot change one column alone (the total must
   stay 100); the editor should use the preview flow.
-- Report-card subject breakdown still reads the term's resolved columns rather than the card's
-  stamped revision.
