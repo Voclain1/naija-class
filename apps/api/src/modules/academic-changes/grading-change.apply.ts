@@ -4,7 +4,7 @@ import { resolveLetterGrade, sumComponentScores } from "@school-kit/types";
 import { type TenantDb } from "../grading/grading-resolution";
 import type { AggregationService } from "../assessment/aggregation.service";
 import { newId, type GradingAnalysis } from "./grading-change.analysis";
-import { hashOf } from "./grading-change.rules";
+import { digestKey, findIncompatiblePapers, findIncompatibleTerms, termDigest } from "./config-digest";
 import type { GradingChangeProposal } from "@school-kit/types";
 
 // The execution half of a grading-scheme change. Runs INSIDE the execute
@@ -20,7 +20,6 @@ export interface ApplyResult {
   newRevisionId: string | null;
   newVersion: number | null;
   strategy: string;
-  labelOnly: boolean;
   archivedScores: number;
   archivedSummaries: number;
   migratedCells: number;
@@ -61,7 +60,8 @@ export async function applyGradingChange(
     proposal: GradingChangeProposal;
     analysis: GradingAnalysis;
     aggregation: AggregationService;
-    retentionDays: number;
+    /** Informational only; nothing purges or refuses on it. 0/undefined = keep indefinitely. */
+    retentionDays?: number;
   },
 ): Promise<ApplyResult> {
   const { schoolId, actorId, operationId, proposal, analysis: a, aggregation } = args;
@@ -72,7 +72,6 @@ export async function applyGradingChange(
     newRevisionId: null,
     newVersion: null,
     strategy: a.strategy,
-    labelOnly: a.labelOnly,
     archivedScores: 0,
     archivedSummaries: 0,
     migratedCells: 0,
@@ -83,39 +82,6 @@ export async function applyGradingChange(
     examPapersUnlinked: 0,
     reportCardsReturnedToDraft: 0,
   };
-
-  const baseComponents = await db.gradingComponent.findMany({
-    where: { revisionId: a.baseRevisionId },
-    select: { id: true, label: true, orderIndex: true },
-  });
-
-  // ---- label-only change: display fields, in place --------------------------------
-  if (a.labelOnly) {
-    const previousLabels = baseComponents.map((c) => ({ id: c.id, label: c.label, orderIndex: c.orderIndex }));
-    for (const d of a.drafts) {
-      await db.gradingComponent.update({
-        where: { id: d.continuesComponentId! },
-        data: { label: d.label, orderIndex: d.orderIndex },
-      });
-    }
-    await db.gradingSchemeRevision.update({ where: { id: a.baseRevisionId }, data: { summary: a.newSummary } });
-    await db.academicSnapshot.create({
-      data: {
-        id: snapshotId,
-        schoolId,
-        operationId,
-        description: `Renamed grading columns: ${a.baseSummary} → ${a.newSummary}`,
-        createdBy: actorId,
-        scope: { termIds: [] },
-        previousState: { kind: "LABELS", revisionId: a.baseRevisionId, labels: previousLabels, summary: a.baseSummary },
-        newState: { kind: "LABELS", revisionId: a.baseRevisionId, labels: a.drafts.map((d) => ({ id: d.continuesComponentId, label: d.label, orderIndex: d.orderIndex })), summary: a.newSummary },
-        rowCount: 0,
-        status: "AVAILABLE",
-        expiresAt: new Date(now.getTime() + args.retentionDays * 86_400_000),
-      },
-    });
-    return result;
-  }
 
   // ---- new revision ------------------------------------------------------------------
   const latest = await db.gradingSchemeRevision.aggregate({ where: { schemeId: a.schemeId }, _max: { version: true } });
@@ -183,7 +149,7 @@ export async function applyGradingChange(
         newState: { kind: "SCHEME", defaultRevisionId: proposal.target.type === "SCHOOL_DEFAULT" ? revisionId : a.baseRevisionId, revisionId, appliedTermIds: a.applyTermIds },
         rowCount: scoreRows.length + summaryRows.length,
         status: "AVAILABLE",
-        expiresAt: new Date(now.getTime() + args.retentionDays * 86_400_000),
+        expiresAt: args.retentionDays ? new Date(now.getTime() + args.retentionDays * 86_400_000) : null,
       },
     });
     await insertSnapshotRows(db, schoolId, snapshotId, "assessment_scores", scoreRows as never);
@@ -267,7 +233,7 @@ export async function applyGradingChange(
         newState: { kind: "SCHEME", defaultRevisionId: proposal.target.type === "SCHOOL_DEFAULT" ? revisionId : a.baseRevisionId, revisionId, appliedTermIds: [] },
         rowCount: 0,
         status: "AVAILABLE",
-        expiresAt: new Date(now.getTime() + args.retentionDays * 86_400_000),
+        expiresAt: args.retentionDays ? new Date(now.getTime() + args.retentionDays * 86_400_000) : null,
       },
     });
   }
@@ -323,10 +289,13 @@ export async function applyGradingChange(
     newPins,
     relinked: relink.filter((r) => r.to).map((r) => ({ paperId: r.id, componentId: r.to })),
   };
-  if (a.applyTermIds.length > 0) {
-    const agg = await db.assessmentScore.aggregate({ where: { termId: { in: a.applyTermIds } }, _count: { _all: true }, _max: { updatedAt: true } });
-    extra.scoresFingerprint = hashOf([agg._count._all, agg._max.updatedAt?.toISOString() ?? null]);
-  }
+  if (a.applyTermIds.length > 0) extra.digest = digestKey(await termDigest(db, a.applyTermIds));
   await db.academicSnapshot.update({ where: { id: snapshotId }, data: { newState: { ...(snap.newState as object), ...extra } as Prisma.InputJsonValue } });
+  // The rule every change must leave true, proved before the transaction commits.
+  const badTerms = await findIncompatibleTerms(db);
+  const badPapers = await findIncompatiblePapers(db);
+  if (badTerms.length > 0 || badPapers.length > 0) {
+    throw new Error(`change would leave ${badTerms.length} term(s) and ${badPapers.length} exam paper(s) on an incompatible grading scheme`);
+  }
   return result;
 }

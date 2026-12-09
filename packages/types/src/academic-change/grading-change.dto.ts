@@ -12,7 +12,8 @@ export const gradingComponentDraftSchema = z
     /** The column of the CURRENT scheme this one continues (keeps its history and exam-paper links). */
     continuesComponentId: z.string().uuid().optional(),
     label: z.string().trim().min(1, "Give every column a name.").max(80),
-    weight: z.number().int().min(1, "Each column must carry at least 1 mark.").max(100),
+    // 0 is allowed: a column that is recorded and shown but adds nothing to the total (the columns must still add up to 100).
+    weight: z.number().int().min(0).max(100),
   })
   .strict();
 export type GradingComponentDraft = z.infer<typeof gradingComponentDraftSchema>;

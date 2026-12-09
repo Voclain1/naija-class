@@ -2367,7 +2367,9 @@ model AcademicSnapshot {
   newState     Json      @map("new_state")
   rowCount     Int       @map("row_count")
   status       String // AVAILABLE | RESTORED | EXPIRED | SUPERSEDED
-  expiresAt    DateTime  @map("expires_at")
+  // Informational only (an approved retention policy may set it); nothing purges or
+  // refuses a restore on it. NULL = keep indefinitely.
+  expiresAt    DateTime? @map("expires_at")
   restoredAt   DateTime? @map("restored_at")
   restoredBy   String?   @map("restored_by")
   restoreResult Json?    @map("restore_result")

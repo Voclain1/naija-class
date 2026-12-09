@@ -192,7 +192,8 @@ export interface AcademicSnapshotDto {
   description: string;
   createdBy: string;
   createdAt: string;
-  expiresAt: string;
+  /** Informational retention date; null = kept indefinitely. Never blocks a restore. */
+  expiresAt: string | null;
   status: "AVAILABLE" | "RESTORED" | "EXPIRED" | "SUPERSEDED";
   recoverable: boolean;
   /** Why not, when recoverable is false. */
@@ -211,7 +212,11 @@ export interface AcademicRestorePreview {
   restorable: boolean;
   /** Conflicts that stop a clean restore. Nothing is overwritten silently. */
   conflicts: Array<{ code: string; message: string; count?: number }>;
-  willRestore: { scores: number; summaries: number; schemeBindings: number };
+  /** Everything the restore will write back or rebind. */
+  willRestore: { scores: number; summaries: number; schemeBindings: number; examPapersRelinked: number };
+  /** Work done since the change that the restore deliberately leaves as it is. */
+  willPreserve: { termsKeptOnNewScheme: number; examPapersLeftAsTheyAre: number };
+  /** Records newer than the snapshot that block a clean restore (see `conflicts`). */
   willSkip: { scoresWithNewerEntries: number };
   confirmation: ConfirmationRequirements;
   confirmationToken: string;

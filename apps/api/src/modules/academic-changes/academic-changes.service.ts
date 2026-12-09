@@ -38,7 +38,14 @@ interface RequestContext {
 
 // How long a preview's confirmation token lives, and how long a snapshot is kept.
 export const PREVIEW_TTL_MS = 15 * 60_000;
-export const SNAPSHOT_RETENTION_DAYS = 180;
+// Snapshot retention is configuration, not policy: unset means snapshots are kept
+// indefinitely. A value only stamps an informational date; nothing deletes a
+// snapshot or refuses a restore because of it (owner's instruction, pending an
+// approved retention policy).
+export function snapshotRetentionDays(): number | undefined {
+  const n = Number(process.env.ACADEMIC_SNAPSHOT_RETENTION_DAYS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
+}
 const EXECUTE_TIMEOUT_MS = 120_000;
 
 const NO_CONFIRMATION: ConfirmationRequirements = {
@@ -157,6 +164,7 @@ export class AcademicChangesService {
         restorable: analysis.conflicts.length === 0,
         conflicts: analysis.conflicts,
         willRestore: analysis.willRestore,
+        willPreserve: analysis.willPreserve,
         willSkip: analysis.willSkip,
         confirmation,
         confirmationToken: token,
@@ -231,7 +239,7 @@ export class AcademicChangesService {
             if (analysis.impact.blockers.length > 0) {
               throw new ConflictError("CHANGE_BLOCKED", analysis.impact.blockers.map((b) => b.message).join(" "), { blockers: analysis.impact.blockers });
             }
-            const applied = await applyGradingChange(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId: op.id, proposal, analysis, aggregation: this.aggregation, retentionDays: SNAPSHOT_RETENTION_DAYS });
+            const applied = await applyGradingChange(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId: op.id, proposal, analysis, aggregation: this.aggregation, retentionDays: snapshotRetentionDays() });
             snapshotId = applied.snapshotId;
             result = applied as unknown as Record<string, unknown>;
             riskNow = analysis.riskLevel;
@@ -331,7 +339,7 @@ export class AcademicChangesService {
           );
         }
         const operationId = newId();
-        const applied = await applyGradingChange(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, proposal: parsed, analysis, aggregation: this.aggregation, retentionDays: SNAPSHOT_RETENTION_DAYS });
+        const applied = await applyGradingChange(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, proposal: parsed, analysis, aggregation: this.aggregation, retentionDays: snapshotRetentionDays() });
         const now = new Date();
         const row = await db.academicChangeOperation.create({
           data: {
@@ -483,18 +491,17 @@ function toOperationDto(op: Prisma.AcademicChangeOperationGetPayload<object>): A
 function toSnapshotDto(row: Prisma.AcademicSnapshotGetPayload<object>): AcademicSnapshotDto {
   const next = row.newState as { revisionId?: string; defaultRevisionId?: string };
   const prev = row.previousState as { defaultRevisionId?: string };
-  const expired = row.expiresAt.getTime() <= Date.now();
-  const recoverable = row.status === "AVAILABLE" && !expired;
+  const recoverable = row.status === "AVAILABLE";
   return {
     id: row.id,
     operationId: row.operationId,
     description: row.description,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
-    expiresAt: row.expiresAt.toISOString(),
-    status: expired && row.status === "AVAILABLE" ? "EXPIRED" : (row.status as AcademicSnapshotDto["status"]),
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    status: row.status as AcademicSnapshotDto["status"],
     recoverable,
-    unavailableReason: recoverable ? null : row.status === "RESTORED" ? "Already restored." : "Past its retention period.",
+    unavailableReason: recoverable ? null : row.status === "RESTORED" ? "Already restored." : "No longer available.",
     affectedTermIds: ((row.scope as { termIds?: string[] }).termIds ?? []),
     rowCount: row.rowCount,
     previousRevisionId: prev.defaultRevisionId ?? null,

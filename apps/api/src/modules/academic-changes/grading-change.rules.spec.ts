@@ -24,6 +24,13 @@ describe("convertScore", () => {
     expect(() => convertScore({ marks: 21, sourceMarks: 20, targetMarks: 30, rounding: "HALF_UP" })).toThrow(RangeError);
     expect(() => convertScore({ marks: 1, sourceMarks: 0, targetMarks: 30, rounding: "HALF_UP" })).toThrow(RangeError);
   });
+  it("converts to and from zero-mark columns without dividing by zero", () => {
+    for (const rounding of ["HALF_UP", "FLOOR", "CEIL"] as const) {
+      expect(convertScore({ marks: 0, sourceMarks: 0, targetMarks: 30, rounding })).toBe(0);
+      expect(convertScore({ marks: 0, sourceMarks: 30, targetMarks: 0, rounding })).toBe(0);
+      expect(convertScore({ marks: 7, sourceMarks: 20, targetMarks: 0, rounding })).toBe(0);
+    }
+  });
 });
 
 describe("keys and hashes", () => {

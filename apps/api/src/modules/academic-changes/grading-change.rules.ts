@@ -21,8 +21,14 @@ export function convertScore(params: {
   rounding: ScoreRounding;
 }): number {
   const { marks, sourceMarks, targetMarks, rounding } = params;
-  if (sourceMarks <= 0) throw new RangeError("sourceMarks must be positive");
-  if (marks < 0 || marks > sourceMarks) throw new RangeError("marks must be within 0..sourceMarks");
+  if (sourceMarks < 0 || marks < 0) throw new RangeError("marks and sourceMarks cannot be negative");
+  // A zero-mark source column can only hold zero (the score check enforces it), and
+  // zero of nothing converts to zero of anything. No division by zero is attempted.
+  if (sourceMarks === 0) {
+    if (marks !== 0) throw new RangeError("a zero-mark column cannot hold a mark");
+    return 0;
+  }
+  if (marks > sourceMarks) throw new RangeError("marks must be within 0..sourceMarks");
   const numerator = marks * targetMarks;
   switch (rounding) {
     case "FLOOR":

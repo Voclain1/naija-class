@@ -60,7 +60,6 @@ export interface GradingAnalysis {
   baseSummary: string;
   drafts: NormalisedDraft[];
   newSummary: string;
-  labelOnly: boolean;
   strategy: ScoreStrategy;
   terms: TermInfo[];
   /** Terms whose scores are migrated or reset. */
@@ -140,8 +139,11 @@ export async function analyseGradingChange(
     drafts.length === baseComponents.length &&
     drafts.every((d) => d.continuesComponentId && baseById.get(d.continuesComponentId)?.weight === d.weight) &&
     new Set(drafts.map((d) => d.continuesComponentId)).size === baseComponents.length;
-  const labelOnly = sameShape && proposal.target.type === "SCHOOL_DEFAULT";
-  if (labelOnly) {
+  // A change of names or order alone is NOT edited in place: existing revisions
+  // are immutable history. It becomes a new revision like any other, and terms
+  // that already hold scores keep reading the old names unless the administrator
+  // chooses to move them (docs/modules/academic-flexibility.md, D1).
+  if (sameShape && proposal.target.type === "SCHOOL_DEFAULT") {
     const unchanged = drafts.every((d) => {
       const b = baseById.get(d.continuesComponentId!)!;
       return b.label === d.label && b.orderIndex === d.orderIndex;
@@ -176,7 +178,7 @@ export async function analyseGradingChange(
   let bindToNew: string[] = [];
   let rebindPaperTermIds: string[] = [];
 
-  if (!labelOnly) {
+  {
     if (proposal.target.type === "SCHOOL_DEFAULT") {
       const followers = terms.filter((t) => t.pin === null);
       const affected = followers.filter((t) => t.scoreCount > 0);
@@ -221,7 +223,7 @@ export async function analyseGradingChange(
   // ---- term handling labels ---------------------------------------------------
   for (const t of terms) {
     let h: TermHandling = "UNCHANGED";
-    if (!labelOnly) {
+    {
       if (applyTermIds.includes(t.id)) h = strategy === "MIGRATE" ? "SCORES_MIGRATED" : "SCORES_ARCHIVED_AND_RESET";
       else if (pinToPrevious.has(t.id)) h = "PINNED_TO_PREVIOUS_SCHEME";
       else if (bindToNew.includes(t.id) || (proposal.target.type === "SCHOOL_DEFAULT" && t.pin === null)) h = "INHERITS_NEW_SCHEME";
@@ -302,12 +304,9 @@ export async function analyseGradingChange(
   // ---- risk + confirmation --------------------------------------------------------
   const recordsRewritten = applyTermIds.some((id) => (termById.get(id)?.scoreCount ?? 0) > 0);
   const anythingPinned = pinToPrevious.size > 0;
-  // Scores count even when their term row is gone: nothing may be treated as
-  // "no records" just because the term it belongs to cannot be found.
-  const hasScoresAnywhere = scoreGroups.length > 0;
   let riskLevel: AcademicRiskLevel = "ROUTINE";
   if (recordsRewritten) riskLevel = "DANGER_ZONE";
-  else if (anythingPinned || (labelOnly && hasScoresAnywhere)) riskLevel = "SIGNIFICANT";
+  else if (anythingPinned) riskLevel = "SIGNIFICANT";
 
   const confirmation: ConfirmationRequirements =
     riskLevel === "DANGER_ZONE"
@@ -324,14 +323,7 @@ export async function analyseGradingChange(
   // ---- warnings, consequences, strategies --------------------------------------------
   const warnings: AcademicImpactWarning[] = [];
   const consequences: string[] = [];
-  consequences.push(
-    labelOnly
-      ? `Column names or order change from "${baseRevision.summary}" to "${newSummary}". Marks do not change.`
-      : `The school moves from "${baseRevision.summary}" to "${newSummary}".`,
-  );
-  if (labelOnly && hasScoresAnywhere) {
-    warnings.push({ code: "LABELS_APPLY_TO_HISTORY", message: "Renamed columns also read differently on earlier terms' report cards when they are regenerated." });
-  }
+  consequences.push(`The school moves from "${baseRevision.summary}" to "${newSummary}".`);
   for (const [termId] of pinToPrevious) {
     const t = termById.get(termId)!;
     consequences.push(`${t.name} (${t.academicYearName}) keeps ${baseRevision.summary}: its ${t.scoreCount} scores and report cards are not changed.`);
@@ -404,7 +396,6 @@ export async function analyseGradingChange(
     baseSummary: baseRevision.summary,
     drafts,
     newSummary,
-    labelOnly,
     strategy,
     terms,
     applyTermIds,
