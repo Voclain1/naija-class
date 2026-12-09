@@ -251,6 +251,14 @@ leaves that school's rows behind as orphans; this is how earlier test runs left 
 the local database. Specs now clean up with the platform routine, and
 `boundary-integrity.spec.ts` verifies deletion, isolation and the guards on populated schools.
 
+## 11e. Legacy migration rehearsal
+
+`scripts/academic-legacy-migration-check.sh` builds a scratch database from every migration before
+the academic-flexibility ones, populates a legacy-shaped school (one scheme, in-place-edited bands,
+a released report card), applies the new migrations and asserts: one v1 revision, component ids
+unchanged, bands joined to one set, scheme pointers set, the legacy card stamped
+`BACKFILLED_AT_MIGRATION` and still RELEASED. It creates and drops only its own `legacy_check` database.
+
 ## 12. Known limitations
 
 - Class/subject overrides and reopen/republish are not built (Stage 2).
