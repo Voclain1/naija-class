@@ -678,7 +678,8 @@ describe("Phase 2 audit coverage — every mutation writes an audit row", () => 
     await expectAudit(schoolId, "grading-scheme.update", { entityId: seeded.schemeId, actorId: ownerId, keys: ["changed"] });
 
     await grading.updateBoundary(c, seeded.boundaryId, { remark: "Top marks" }, reqCtx);
-    await expectAudit(schoolId, "grade-boundary.update", { entityId: seeded.boundaryId, actorId: ownerId, keys: ["changed"] });
+    // Bands are versioned: the edit is a boundary change, audited as one.
+    await expectAudit(schoolId, "academic-change.grade-boundaries.execute", { actorId: ownerId, keys: ["operationId", "strategy", "impactSummary"] });
 
     // Bulk replace with a valid (sum=100) set → grading-component.update.
     await grading.replaceComponents(c, {

@@ -190,7 +190,7 @@ describe("Phase 2 E2E rollup (slice 9 cp3)", () => {
       ],
     }, reqCtx);
     expect(scheme.components).toHaveLength(3);
-    const comps = await withTenant(a.schoolId, (db) => db.gradingComponent.findMany({ select: { id: true, key: true } }));
+    const comps = await withTenant(a.schoolId, (db) => db.gradingScheme.findFirstOrThrow({ select: { currentRevisionId: true } }).then((sc) => db.gradingComponent.findMany({ where: { revisionId: sc.currentRevisionId }, select: { id: true, key: true } })));
     const comp = { ca1: comps.find((c) => c.key === "ca1")!.id, ca2: comps.find((c) => c.key === "ca2")!.id, exam: comps.find((c) => c.key === "exam")!.id };
 
     // Scores (slice 2): owner enters a full column for both students.
