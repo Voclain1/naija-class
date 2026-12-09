@@ -4,6 +4,7 @@ import type { AcademicRestorePreview } from "@school-kit/types";
 import { type TenantDb } from "../grading/grading-resolution";
 import { digestKey, findIncompatiblePapers, findIncompatibleTerms, termDigest } from "./config-digest";
 import { hashOf } from "./grading-change.rules";
+import { analyseBoundaryRestore, applyBoundaryRestore } from "./boundary-restore";
 
 // Restoring a snapshot puts back what the change took away, and refuses (with
 // the reason) if anything it would overwrite has moved since. Nothing is merged
@@ -162,6 +163,8 @@ export async function analyseRestore(db: TenantDb, snapshotId: string): Promise<
   const willSkip = { scoresWithNewerEntries: 0 };
   const view = { id: snap.id, operationId: snap.operationId, status: snap.status, previousState: previous, newState: next, scope, rowCount: snap.rowCount };
 
+  if (previous.kind === "BOUNDARIES") return analyseBoundaryRestore(db, view);
+
   if (snap.status !== "AVAILABLE") {
     conflicts.push({ code: "SNAPSHOT_NOT_AVAILABLE", message: snap.status === "RESTORED" ? "This snapshot has already been restored." : "This snapshot is no longer available." });
   }
@@ -230,6 +233,7 @@ export async function applyRestore(
   actorId: string,
 ): Promise<{ scoresRestored: number; summariesRestored: number; papersRelinked: number; termsKeptOnNewScheme: number }> {
   const { snapshot, plan } = analysis;
+  if (snapshot.previousState.kind === "BOUNDARIES") return applyBoundaryRestore(db, schoolId, analysis, actorId);
   if (!plan) throw new Error("a restore cannot run without its binding plan");
   const next = snapshot.newState;
   let scoresRestored = 0;
