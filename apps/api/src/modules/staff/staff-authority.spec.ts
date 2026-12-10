@@ -199,6 +199,12 @@ describe("deriveCapabilities", () => {
     expect(c.changeRoles).toMatchObject({ allowed: false, reasonCode: "SELF" });
     expect(c.suspend).toMatchObject({ allowed: false, reasonCode: "SELF" });
   });
+  it("refuses profile edits for archived staff, matching the PATCH lifecycle gate", () => {
+    const archived = deriveCapabilities({ actor: admin, target: target("t", ["teacher"], "ARCHIVED"), defs });
+    expect(archived.updateProfile).toMatchObject({ allowed: false, reasonCode: "WRONG_STATE" });
+    const ended = deriveCapabilities({ actor: admin, target: target("t", ["teacher"], "ENDED"), defs });
+    expect(ended.updateProfile.allowed).toBe(true);
+  });
   it("gives non-admin staff nothing", () => {
     const c = deriveCapabilities({ actor: teacher, target: target("t2", ["teacher"]), defs });
     expect(c.changeRoles.allowed).toBe(false);

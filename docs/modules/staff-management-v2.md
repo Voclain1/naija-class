@@ -1,7 +1,7 @@
 # Staff Management 2.0 (backend)
 
-**Status:** Stage A implemented and locally tested (see "Evidence" at the end). Stages B and C designed, not built.
-**Owner:** Claude Code (backend). Frontend: Codex (`feat/staff-management-frontend`).
+**Status:** Stage A implemented; qualification evidence is GitHub CI on PostgreSQL 18 at the PR head (see the scoped journal). Stages B and C designed, not built.
+**Owner:** Claude Code (backend; temporary takeover by Lord Cipher, 2026-12-10, recorded in the scoped journal). Frontend: Codex (`feat/staff-management-frontend`).
 **Contract:** [`staff-management-v2-api-contract.md`](staff-management-v2-api-contract.md) (revision 2).
 **Trigger:** a live owner could not change a staff member's role. The audit below shows why: there is no route that does it.
 
@@ -55,8 +55,8 @@ Source-level, at `main` = `6b78378`. "Exists" means reachable from an HTTP route
 
 ### 1.4 Findings that shape the design
 
-- **F1. Immediate enforcement is mostly already true, and the remaining gap is narrow.** Permissions and `is_active` are read fresh by `PermissionsGuard` and by every `assertUserActiveAndHasOneOf`. A role change therefore takes effect on the next request for every route behind those guards, for web and mobile alike, with no token involved (tokens are opaque session ids, not JWTs, so there is no embedded claim to go stale). The gap is `AuthGuard`'s 30 s Redis copy of `user_is_active`: a route with `AuthGuard` but no `PermissionsGuard` and no service assert could accept a suspended person for up to 30 s. The fix is the combination of (a) deleting the person's `sessions` rows, (b) clearing their cache entries after commit, (c) keeping the per-request fresh check. This work adds all three and a test using a token obtained before the change.
-- **F2. Better Auth is not on this path.** Staff authentication is the in-repo session table, not Better Auth tokens. There is no refresh token: a session is a single opaque token with a sliding `last_seen_at`. "Refresh token revocation" is therefore session-row deletion.
+- **F1. Immediate enforcement is mostly already true, and the remaining gap is narrow.** Permissions and `is_active` are read fresh by `PermissionsGuard` and by every `assertUserActiveAndHasOneOf`. A role change therefore takes effect on the next request for every route behind those guards, for web and mobile alike, with no token involved (tokens are opaque session ids, not JWTs, so there is no embedded claim to go stale). The gap is `AuthGuard`'s 30 s Redis copy of `user_is_active`: a route with `AuthGuard` but no `PermissionsGuard` and no service assert could accept a suspended person for up to 30 s. The fix is the combination of (a) tombstoning the person's `sessions` rows (`sessions.revoked_at`, so the old token answers `USER_INACTIVE`, not "sign in again"), (b) clearing their cache entries after commit, (c) keeping the per-request fresh check. This work adds all three and a test using a token obtained before the change.
+- **F2. Better Auth is not on this path.** Staff authentication is the in-repo session table, not Better Auth tokens. There is no refresh token: a session is a single opaque token with a sliding `last_seen_at`. "Refresh token revocation" is therefore session tombstoning/revocation.
 - **F3. There are three writers of `user_roles`** (invitation accept, messaging settings, admissions settings) and, after this work, a fourth. The new service does not replace the two settings screens; it makes them visible in one place and refuses to let a role change silently undo an appointment made there (see §3.4).
 - **F4. `teacher` role is load-bearing for academic invariants.** Removing it from someone who is a class teacher or has active subject assignments would leave data that `assertUserIsTeacher` rejects. Role removal must therefore surface those responsibilities and demand a decision.
 - **F5. Class-teacher status never grants permissions.** It is `ClassArm.classTeacherId`, a data relation. `PermissionsGuard` reads only `Role.permissions`. This stays true and is pinned by a test.
@@ -94,7 +94,7 @@ Four things stay four things, in four places:
 
 | Concern | Source of truth | Staff 2.0 change |
 |---|---|---|
-| Authentication identity (who can sign in) | `users.email`, `phone`, `password_hash`, `is_active`, `sessions` | email/phone editable through a guarded flow; password never readable |
+| Authentication identity (who can sign in) | `users.email`, `phone`, `password_hash`, `is_active`, `sessions` | phone editable; administrative email change **disabled** until the Stage B verified pending-change flow; password never readable |
 | Access permissions | `user_roles` → `roles.permissions` | new role-change workflow |
 | Academic appointments | `class_arms.class_teacher_id`, `teacher_assignments` | unchanged tables; surfaced in detail and in impact previews |
 | Employment | new columns on `users` (§4) and `teacher_profiles` | new fields; lifecycle state |
@@ -121,7 +121,7 @@ Rules (each has a test):
 4. **Only an owner may grant or remove `admin`**, and only an owner may manage an existing admin.
 5. **Delegation ceiling**: the resulting role set must not contain a permission the actor does not hold. Evaluated on the *union* of roles, so a combination cannot reach what no single role grants. The actor's own permissions are read in the same transaction.
 6. **Role set invariants**: non-empty; every key is a known system role; no `owner`.
-7. **Appointment roles** (`admission_officer`, `principal`, `head_teacher`, `inbox_officer`) are additive and may stand alone only together with at least one base role. A role-change request is a full replacement of the *base* roles and an explicit set of the *appointment* roles, so an admin cannot accidentally drop an appointment by editing a base role (and the response says what changed).
+7. **Appointment roles** (`admission_officer`, `principal`, `head_teacher`, `inbox_officer`) are additive and may stand alone only together with at least one base role. A role-change request is an add/remove edit of the person's current roles (roles not named are untouched), so an admin cannot accidentally drop an appointment by editing a base role (and the response says what changed).
 8. Mutations on a **terminated or archived** person, other than restore and reads, are refused.
 
 Everything here uses existing seeded system roles. School-specific custom roles and per-user permission overrides are **not** built (§6).
@@ -161,8 +161,8 @@ Same shape for every high-risk staff action:
 1. `POST /staff/:id/<operation>/preview` computes the impact (roles before/after, effective permission delta, sessions that would end, class-teacher arms, subject assignments, blockers, required decisions) and returns a `previewToken`.
 2. `POST /staff/:id/<operation>` (confirm) takes the same input, the `previewToken`, a reason when required, and `currentPassword` when the operation is high-risk.
 3. The token is an HMAC over `(schoolId, actorId, targetId, operation, canonical input, target.access_version, actor.access_version, policy version)` under a server key. It carries no data, grants nothing, and is **not** an authorisation: confirm re-runs the full authority and dependency checks inside the transaction. A forged, expired (10 min) or cross-actor token fails closed.
-4. Confirm locks the target row (`SELECT … FOR UPDATE`), re-derives the state, compares `access_version`, applies, bumps the version, deletes sessions where required, writes the audit row, all in one transaction. Cache invalidation and notifications run after commit.
-5. **Idempotency**: the client sends `Idempotency-Key`. The key is stored in the audit row's metadata. A retry with the same key, actor, target and operation returns the original outcome with `replayed: true`; the same key with different input is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails on the stale token (`409 STALE_PREVIEW`), which is safe.
+4. Confirm locks the target row (`SELECT … FOR UPDATE`), re-derives the state, compares `access_version`, applies, bumps the version, tombstones sessions where required, writes the audit row, all in one transaction. Cache invalidation and notifications run after commit.
+5. **Idempotency**: the client sends `Idempotency-Key`. The key is stored in the audit row's metadata. A retry with the same key, actor, target and operation is re-authorised against current authority and returns the recorded effects with the person's current detail, flagged `replayed: true`; the same key with different input is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails on the stale token (`409 STALE_PREVIEW`), which is safe.
 6. **High-risk** (password re-check): granting `admin`, suspending, terminating, archiving, deleting. Low-risk role changes need a reason only when removing a role.
 
 Responsibility decisions: removing `teacher` from someone who is a class teacher or has active teaching assignments is a **blocker** unless the request carries `responsibilityDecision: "RELEASE"`. RELEASE clears `class_teacher_id` on their arms and sets their active `teacher_assignments` to `is_active = false`. It never deletes marks, results, attendance or assignments, and the audit row lists the affected arm and assignment ids. Replacing a class teacher with a named successor is Stage B.
@@ -255,7 +255,7 @@ Open items not closed by Stage A: audit of BullMQ workers that act for a user; m
 
 ## 8. Compatibility
 
-Contract revision 2 changes two existing behaviours, both announced in PR #603: `DELETE /teacher-profiles/:id` is deprecated and now requires `{reason, currentPassword}`, running the secure suspension (no deployed client called it; searched web/portal/mobile/CBT 2026-12-10); and only an owner may invite or resend an invitation for a new `admin`. Everything else keeps its shape.
+Contract revision 2 changes, announced in PR #603: outcome `warnings[]`; `DELETE /teacher-profiles/:id` deprecated, requiring `{reason, currentPassword}` and running the secure suspension (no deployed client called it; searched web/portal/mobile/CBT 2026-12-10); administrative email change disabled (`EMAIL_CHANGE_DISABLED`); idempotent replays re-authorised with the reason in the recorded request; optional `Idempotency-Key` on sessions/revoke; re-authentication throttled; only an owner may invite or resend an invitation for a new `admin`. Everything else keeps its shape.
 
 ## 9. Evidence
 

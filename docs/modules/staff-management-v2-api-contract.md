@@ -87,7 +87,7 @@ Offset pagination, because staff lists are school-sized: `?page=1&pageSize=25` (
 
 ### Idempotency
 
-Confirm routes (roles, suspend, reactivate, sessions/revoke) accept an optional `Idempotency-Key` header (8–128 chars of `A–Z a–z 0–9 - _`; the API's CORS preflight allows it — a same-origin preview proxy must forward it). Generate one per **user intention** (one click of the final confirm button) and **reuse it on network retry**. A retry returns the recorded effects with the person's **current** detail, flagged `"replayed": true`, and writes nothing twice. A replay is a new request: it is re-authorised against the caller's and target's current state, and re-authentication still applies where the operation needs it. The same key with a different body **or reason** is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails safely (`NO_CHANGE`, `INVALID_LIFECYCLE_TRANSITION` or `STALE_PREVIEW`) and changes nothing. `PATCH /staff/:id` does not accept a key yet.
+Confirm routes (roles, suspend, reactivate, sessions/revoke) accept an optional `Idempotency-Key` header (8–128 chars of `A–Z a–z 0–9 - _`; the API's CORS preflight allows it for approved origins, proven by `staff-idempotency-transport.spec.ts`; a same-origin preview proxy must forward it unchanged — **as of frontend `a767b93` the hosted preview proxy does not** (it builds an allowlisted header set without it), so hosted-preview confirmations currently lose replay protection until Codex adds the forward; production direct-to-API calls are unaffected). Generate one per **user intention** (one click of the final confirm button) and **reuse it on network retry**. A retry returns the recorded effects with the person's **current** detail, flagged `"replayed": true`, and writes nothing twice. A replay is a new request: it is re-authorised against the caller's and target's current state, and re-authentication still applies where the operation needs it. The same key with a different body **or reason** is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails safely (`NO_CHANGE`, `INVALID_LIFECYCLE_TRANSITION` or `STALE_PREVIEW`) and changes nothing. `PATCH /staff/:id` does not accept a key yet.
 
 ### Preview → confirm (all reviewed operations)
 
@@ -167,8 +167,9 @@ Permission: `user.read`. Response `StaffDetailDto` = list item plus:
 
 - `effectivePermissions` is `["*"]` for an owner. It is informational; do not gate UI on it, use `capabilities`.
 - `professionalProfile` is `null` for anyone without a teacher profile (today, most non-teachers). See D2.
-- `capabilities.*.reasonCode`: `SELF`, `PROTECTED_OWNER`, `ADMIN_OWNER_ONLY`, `NO_AUTHORITY`, `NO_PERMISSION`, `WRONG_STATE`.
+- `capabilities.*.reasonCode`: `SELF`, `PROTECTED_OWNER`, `ADMIN_OWNER_ONLY`, `NO_AUTHORITY`, `NO_PERMISSION`, `WRONG_STATE`, `EMAIL_CHANGE_DISABLED` (on `updateEmail` while email change is disabled).
 - `access.accessVersion` is informational only.
+- Capability-level `requiresReason`/`requiresReauthentication` are defaults for the action, not a promise for a specific change: e.g. `changeRoles` reports `requiresReason: false`, but a particular role change (removing a role, granting `admin`) may still require a reason and/or password — the preview's `requiresReason`/`requiresReauthentication` are authoritative for that change.
 
 ### 3.3 `GET /staff/roles` — role catalogue
 
@@ -190,7 +191,7 @@ Permission: `user.update`. Body `updateStaffSchema` (strict; unknown fields are 
 | `professionalProfile` | `{ staffNumber?, qualifications?, specialty?, nutNumber? }` | only when a profile exists, else `409 NO_PROFESSIONAL_PROFILE` |
 | `reason`, `currentPassword` | | accepted by the schema; not used while email change is disabled |
 
-Changing the **email** is **disabled** until the pending-email verification workflow exists (Stage B): a direct overwrite would hand the account to whoever controls the new mailbox, through "Forgot password". The capability reports `allowed: false, reasonCode: "EMAIL_CHANGE_DISABLED"`, and the server refuses any PATCH containing `email` with that code, changing nothing. Do not build UI that offers it; when the verified workflow lands it will be announced as a contract revision. Administrators never see or set a password.
+Changing the **email** is **disabled** in the deployed configuration until the pending-email verification workflow exists (Stage B). A server flag (`STAFF_ADMIN_EMAIL_CHANGE`) exists in code; it must remain unset/not `on` — enabling it would switch on an unverified direct-overwrite path, which is not part of this contract and must never be enabled: a direct overwrite would hand the account to whoever controls the new mailbox, through "Forgot password". The capability reports `allowed: false, reasonCode: "EMAIL_CHANGE_DISABLED"`, and the server refuses any PATCH containing `email` with that code, changing nothing. Do not build UI that offers it; when the verified workflow lands it will be announced as a contract revision. Administrators never see or set a password.
 
 Response `StaffOperationOutcomeDto` (`operation: "UPDATE_PROFILE"`) with the refreshed `staff` detail and `effects.fieldsChanged` (e.g. `["department","professionalProfile.specialty"]`, `"email"`, `"phone"`).
 
@@ -336,7 +337,7 @@ Transitions implemented: `ACTIVE → SUSPENDED` (suspend), `SUSPENDED → ACTIVE
 ## 6. Compatibility
 
 - Revision 2 is the compatibility statement; the changes are listed at the top. Everything not listed there is unchanged, including `GET /users` (still excludes the caller, still unpaginated) and `UserListItemDto`.
-- `DELETE /teacher-profiles/:id` is **deprecated**: it now runs the same secure suspension as `POST /staff/:id/suspend` without the preview step, so it requires `{reason (3–500), currentPassword}` and answers `204`; bodyless calls get `400 REASON_REQUIRED`, a missing password `403 REAUTHENTICATION_REQUIRED`. Authority, last-owner, session-ending and audit are identical to suspend. New UI must use `/staff/:id/suspend`. Removal criterion: after the staff frontend ships on `/staff` and one release with zero `source: "teacher-profile-delete"` audit rows, the alias is removed (or answers `410`) in a later revision.
+- `DELETE /teacher-profiles/:id` is **deprecated**: it now runs the same secure suspension as `POST /staff/:id/suspend` without the preview step, so it requires `{reason (3–500), currentPassword}` and answers `204`; bodyless calls get `400 REASON_REQUIRED`, a missing password `403 REAUTHENTICATION_REQUIRED`. Authority, last-owner, session-ending and audit are identical to suspend, with one extra gate: the route also requires the `teacher-profile.delete` permission. Calling it for an already-suspended person (after the reason + password checks) still answers `204`. New UI must use `/staff/:id/suspend`. Removal criterion: after the staff frontend ships on `/staff` and one release with zero `source: "teacher-profile-delete"` audit rows, the alias is removed (or answers `410`) in a later revision.
 - Only an owner may invite a new `admin` or resend an admin invitation; admins inviting other roles are unaffected. The invite UI should hide the admin option for non-owners and handle `ADMIN_OWNER_ONLY`.
 - The new database columns are nullable or defaulted; the previous application release runs against the new schema.
 - Mobile staff companion: no change required; a suspended person's mobile session answers `401 USER_INACTIVE` on the next request (show the deactivated message, not "sign in again"), a signed-out one `401 INVALID_SESSION`.
@@ -348,9 +349,19 @@ Transitions implemented: `ACTIVE → SUSPENDED` (suspend), `SUSPENDED → ACTIVE
 - `409 STALE_PREVIEW`: re-preview and re-show the impact; never auto-confirm.
 - Show `blockers` and `requiredDecisions` verbatim; do not paraphrase the safety text.
 - Never display or log `previewToken`, `currentPassword`, or anything from `Idempotency-Key`.
-- Show outcome `warnings` (`SESSION_CACHE_NOT_CLEARED`, `NOTIFICATION_NOT_SENT`) as warnings on a committed change; never present them as clean success and never auto-retry the operation.
+- Show outcome `warnings` as warnings on a committed change; never present them as clean success and never auto-retry the operation. `SESSION_CACHE_NOT_CLEARED` can accompany suspend and sessions/revoke. `NOTIFICATION_NOT_SENT` is emitted only by an actual email change, which is disabled in revision 2, so it is currently unreachable. The legacy DELETE (204, no body) can never surface a warning; a cache-clear failure there is logged server-side only.
 
-## 8. Open questions for the owner (do not build UI that assumes an answer)
+## 8. Directory class filtering and export — agreed plan, not yet implemented
+
+Requested by the frontend (PR #602): server-side class filtering and a consistent filtered export. Neither exists in revision 2; `GET /staff` filters are exactly those in §3.1, and unknown query params are `400`. Until this lands, the frontend loads all directory pages and filters/exports client-side; that loop refuses incomplete reads but is a heuristic, not a snapshot (equal-size swaps between pages can pass its size check).
+
+Agreed backward-compatible plan, sequenced after the Stage A release candidate so it does not delay it, and announced as **contract revision 3** when implemented (a new optional query param is additive in effect but outside revision 2's letter):
+
+1. `GET /staff?classArmId=<uuid>` — optional, additive. Semantics match the current UI exactly: the person **is class teacher of that arm** (`ClassArm.classTeacherId`), inactive arms still match, subject-teaching assignments are not included (a separate, explicitly named future param if ever wanted, needing academic-year/term rules and academic-owner coordination). Malformed uuid → `400`; nonexistent or other-school arm → empty list with `total: 0` (no existence oracle). Composes AND with `search`/`role`/`lifecycle`; ordering and pagination unchanged; invitations remain absent from `/staff`. Deploy order: backend first — a frontend sending `classArmId` to a revision-2 backend gets `400`.
+2. `GET /staff/export?<same filters>` — single-shot server export read: all matches from one query in one tenant transaction (one MVCC snapshot for membership and row fields), same `user.read` + owner/admin gate as the directory, hard cap with an explicit error (never silent truncation), `Cache-Control: no-store`, every export audited (filter shape only, never the search term). JSON rows, not a server CSV — the frontend's existing export menu formats CSV/Excel/PDF/print from one column set. Cursor pagination and snapshot tokens were considered and rejected: more machinery for a weaker guarantee at school scale.
+3. Open scope decision for owner/Codex before export is built: pending invitations are in today's client-side export but are not staff rows. Options: staff-only export with invitations merged client-side, or staff-only export as a product decision. Including invitations server-side in the same transaction is materially bigger and is not planned for Stage A.
+
+## 9. Open questions for the owner (do not build UI that assumes an answer)
 
 - **D1** Custom school roles and per-user permission overrides: not built. Recommendation in `staff-management-v2.md` §6.
 - **D2** Whether `teacher_profiles` becomes everyone's staff profile (staff number, qualifications for non-teachers). Until answered, `professionalProfile` is `null` for non-teachers and cannot be created here.

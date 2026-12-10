@@ -287,7 +287,10 @@ export function deriveCapabilities(args: {
   // record, and an owner another owner's. Everything that decides who can SIGN
   // IN as someone (email) uses the strict gate instead.
   const profileDenial = need("user.update") ?? profileEditDenial(actor, target);
-  const updateProfile = cap(profileDenial);
+  // Archived staff cannot be edited (PATCH refuses with
+  // INVALID_LIFECYCLE_TRANSITION); the capability must say so too, or the
+  // client shows an edit action the server then rejects.
+  const updateProfile = cap(profileDenial ?? (target.lifecycle === "ARCHIVED" ? "WRONG_STATE" : null));
   const updateEmail: StaffCapabilityDto =
     args.emailChangeEnabled === false
       ? { allowed: false, reasonCode: "EMAIL_CHANGE_DISABLED" }
