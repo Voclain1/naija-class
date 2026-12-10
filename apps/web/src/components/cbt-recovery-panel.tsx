@@ -1,16 +1,17 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { CBT_RECOVERY_MAX_PAYLOAD_CHARS, cbtRecoveryFileSchema, type CbtRecoveryResultDto } from "@school-kit/types";
+import { CBT_RECOVERY_MAX_PAYLOAD_CHARS, cbtRecoveryFileSchema, type CbtCandidateRowDto, type CbtRecoveryResultDto } from "@school-kit/types";
 import { ApiError, apiFetch } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 
 type Result = { index: number; result: CbtRecoveryResultDto } | { index: number; error: string };
 
-export function CbtRecoveryPanel({ id, onImported }: { id: string; onImported: () => void }) {
+export function CbtRecoveryPanel({ id, candidates, onImported }: { id: string; candidates: CbtCandidateRowDto[] | null; onImported: () => void }) {
   const [files, setFiles] = useState<File[]>([]);
   const [results, setResults] = useState<Result[]>([]);
   const [busy, setBusy] = useState(false);
+  const candidateById = new Map(candidates?.map((candidate) => [candidate.studentId, candidate]));
   const importing = useRef(false);
 
   async function run() {
@@ -55,11 +56,16 @@ export function CbtRecoveryPanel({ id, onImported }: { id: string; onImported: (
         {"error" in entry ? <p role="alert" className="text-destructive">{entry.error}</p>
           : <><p>{entry.result.stored} stored · {entry.result.alreadyStored} already stored · {entry.result.rejected} rejected</p>
             <ul className="mt-1 space-y-1 text-muted-foreground">{entry.result.results.map((row, i) => <li key={i} className="break-all">
-              {row.studentId} · Copy {row.seq} · {row.outcome === "REJECTED"
+              {candidateLabel(candidateById.get(row.studentId))} · Copy {row.seq} · {row.outcome === "REJECTED"
                 ? row.reason === "NOT_ON_REGISTER" ? "Student is not on this exam register" : "Answer is not recognised for this exam"
                 : row.outcome === "STORED" ? "Stored" : "Already stored"}
             </li>)}</ul></>}
       </li>)}
     </ul>
   </section>;
+}
+
+function candidateLabel(candidate: CbtCandidateRowDto | undefined): string {
+  if (!candidate) return "Candidate unavailable";
+  return `${candidate.firstName} ${candidate.lastName} · ${candidate.admissionNumber}`;
 }

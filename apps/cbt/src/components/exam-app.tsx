@@ -1,5 +1,6 @@
 "use client";
 
+import type { SaveFailure } from "@/lib/durable-writer";
 import { useCallback, useRef, useEffect, useState } from "react";
 
 import type { CbtPackCandidate } from "@school-kit/types";
@@ -30,7 +31,7 @@ type Stage =
   | { kind: "late"; candidate: CbtPackCandidate }
   | { kind: "already"; candidate: CbtPackCandidate }
   | { kind: "exam"; candidate: CbtPackCandidate; attempt: LocalAttempt }
-  | { kind: "done"; candidate: CbtPackCandidate; timeUp: boolean; attempt: LocalAttempt; saved: boolean; durableBase: LocalAttempt | null };
+  | { kind: "done"; candidate: CbtPackCandidate; timeUp: boolean; attempt: LocalAttempt; saved: boolean; durableBase: LocalAttempt | null; failure: SaveFailure | null };
 
 export function ExamApp({ slug }: { slug: string }) {
   const [stage, setStage] = useState<Stage>({ kind: "home" });
@@ -139,11 +140,11 @@ export function ExamApp({ slug }: { slug: string }) {
           opened={opened}
           candidate={stage.candidate}
           initial={stage.attempt}
-          onDone={(attempt, timeUp, saved, durableBase) => setStage({ kind: "done", candidate: stage.candidate, timeUp, attempt, saved, durableBase })}
+          onDone={(attempt, timeUp, saved, durableBase, failure) => setStage({ kind: "done", candidate: stage.candidate, timeUp, attempt, saved, durableBase, failure })}
         />
       );
     case "done":
-      return <DoneScreen opened={opened} candidate={stage.candidate} timeUp={stage.timeUp} attempt={stage.attempt} savedAtFinish={stage.saved} durableBase={stage.durableBase} onNext={toSignIn} />;
+      return <DoneScreen opened={opened} candidate={stage.candidate} timeUp={stage.timeUp} attempt={stage.attempt} savedAtFinish={stage.saved} durableBase={stage.durableBase} failure={stage.failure} onNext={toSignIn} />;
   }
 }
 
@@ -154,6 +155,7 @@ function DoneScreen({
   attempt,
   savedAtFinish,
   durableBase,
+  failure,
   onNext,
 }: {
   opened: OpenedPack;
@@ -162,11 +164,13 @@ function DoneScreen({
   attempt: LocalAttempt;
   savedAtFinish: boolean;
   durableBase: LocalAttempt | null;
+  failure: SaveFailure | null;
   onNext: () => void;
 }) {
   const [sync, setSync] = useState<SyncState | null>(null);
   const [stored, setStored] = useState(savedAtFinish);
   const recoveryBase = useRef<LocalAttempt | null>(durableBase);
+  const [conflict, setConflict] = useState(failure === "conflict");
   const [retrying, setRetrying] = useState(false);
   useEffect(() => {
     if (stored) return;
@@ -175,9 +179,12 @@ function DoneScreen({
     return () => window.removeEventListener("beforeunload", warn);
   }, [stored]);
   async function retrySave() {
+    if (conflict) return;
     setRetrying(true);
     try {
-      setStored(await saveAttempt(attempt, recoveryBase.current) === "committed");
+      const result = await saveAttempt(attempt, recoveryBase.current);
+      setStored(result === "committed");
+      setConflict(result !== "committed");
     } catch {
       setStored(false);
     }
@@ -204,9 +211,9 @@ function DoneScreen({
         <div className="flex flex-col gap-2 rounded-md bg-red-50 p-4" role="alert">
           <p className="font-medium text-red-900">{candidate.displayName}, your answers could NOT be saved on this computer.</p>
           <p>Do not switch it off or close this page. Tell the invigilator now.</p>
-          <Button variant="outline" className="self-start" disabled={retrying} onClick={() => void retrySave()}>
+          {conflict ? <p className="font-medium text-red-900">Another tab changed this attempt. Keep both tabs open so the invigilator can investigate. This tab will not overwrite the saved copy.</p> : <Button variant="outline" className="self-start" disabled={retrying} onClick={() => void retrySave()}>
             Try saving again
-          </Button>
+          </Button>}
         </div>
       )}
       <Card className="flex flex-col gap-2">

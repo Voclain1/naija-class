@@ -218,7 +218,8 @@ describe("the attempt store: committed or failed", () => {
     const writer = createDurableWriter(saveAttempt, undefined, base);
     writer.write(second);
     writer.write(choose(second, "i2", "o2"));
-    expect(await writer.flush()).toMatchObject({ failed: true, saved: base });
+    expect(await writer.flush()).toMatchObject({ failed: true, failure: "conflict", saved: base });
+    expect(await writer.retry()).toMatchObject({ failure: "conflict", pending: 0 });
     expect(await getAttempt(base.key)).toEqual(first);
   });
 

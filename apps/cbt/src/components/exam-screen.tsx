@@ -17,7 +17,7 @@ import {
   type LocalAttempt,
 } from "@/lib/attempt";
 import { optionLetter } from "@/lib/format";
-import { createDurableWriter, isCommitted, type DurableWriter } from "@/lib/durable-writer";
+import { createDurableWriter, isCommitted, type DurableWriter, type SaveFailure } from "@/lib/durable-writer";
 import { saveAttempt } from "@/lib/store";
 import { describeSync, syncSitting, type SyncState } from "@/lib/sync";
 
@@ -42,7 +42,7 @@ export function ExamScreen({
   candidate: CbtPackCandidate;
   initial: LocalAttempt;
   /** `saved` is false only when the school's computer could not store the final copy (time ran out while storage was failing). */
-  onDone: (attempt: LocalAttempt, timeUp: boolean, saved: boolean, durableBase: LocalAttempt | null) => void;
+  onDone: (attempt: LocalAttempt, timeUp: boolean, saved: boolean, durableBase: LocalAttempt | null, failure: SaveFailure | null) => void;
 }) {
   const { pack, payload, key } = opened;
   const env = pack.envelope;
@@ -53,7 +53,7 @@ export function ExamScreen({
   const latest = useRef(initial);
   const [now, setNow] = useState(() => new Date());
   const [sync, setSync] = useState<SyncState | null>(null);
-  const [saveError, setSaveError] = useState(false);
+  const [saveError, setSaveError] = useState<SaveFailure | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [invigilator, setInvigilator] = useState<"closed" | "code" | "open">("closed");
   const finishing = useRef(false);
@@ -67,7 +67,7 @@ export function ExamScreen({
   const writer = useRef<DurableWriter | null>(null);
   writer.current ??= createDurableWriter(saveAttempt, (s) => {
     if (s.saved) setSaved(s.saved);
-    setSaveError(s.failed);
+    setSaveError(s.failure);
     setPending(s.pending > 0);
   }, initial);
   const persist = useCallback((next: LocalAttempt) => {
@@ -88,9 +88,9 @@ export function ExamScreen({
       persist(done);
       const w = writer.current!;
       let st = await w.flush();
-      if (st.failed || !isCommitted(st, done)) st = await w.retry(); // one more try before telling anyone it failed
+      if (st.failure === "storage") st = await w.retry(); // one more try before telling anyone it failed
       const committed = isCommitted(st, done);
-      if (!committed && !timeUp) {
+      if (!committed && !timeUp && st.failure !== "conflict") {
         // Never say "finished, your answers are saved" over a copy this computer could not store: stay here and say so.
         finishing.current = false;
         setConfirming(false);
@@ -98,10 +98,17 @@ export function ExamScreen({
         return;
       }
       if (committed) void runSync();
-      onDone(done, timeUp, committed, st.saved);
+      onDone(done, timeUp, committed, st.saved, st.failure);
     },
     [persist, runSync, onDone],
   );
+
+  useEffect(() => {
+    if (!saveError && !pending) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [saveError, pending]);
 
   // The clock.
   useEffect(() => {
@@ -176,7 +183,11 @@ export function ExamScreen({
       </header>
 
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-6 lg:flex-row">
-        <main className="flex flex-1 flex-col gap-5">
+        <main className="flex min-w-0 flex-1 flex-col gap-5">
+          {saveError === "conflict" ? <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 p-4">
+            <p className="font-semibold">Another tab changed this attempt</p>
+            <p className="mt-1 text-sm">Stop answering and call the invigilator. Keep both tabs open and the computer on. The saved copy has been preserved; answers in this tab have not been saved.</p>
+          </div> : null}
           {index === 0 || questions[index - 1]?.sectionTitle !== question.sectionTitle ? (
             <div className="rounded-md bg-muted/40 p-3">
               <p className="font-medium">{question.sectionTitle}</p>
@@ -184,7 +195,7 @@ export function ExamScreen({
             </div>
           ) : null}
 
-          <fieldset className="flex flex-col gap-4">
+          <fieldset disabled={saveError === "conflict"} className="flex min-w-0 flex-col gap-4">
             <legend className="mb-3 flex w-full items-baseline justify-between gap-3">
               <span className="text-sm text-muted-foreground">
                 Question {index + 1} of {questions.length}
@@ -193,7 +204,7 @@ export function ExamScreen({
                 {question.marks} mark{question.marks === 1 ? "" : "s"}
               </span>
             </legend>
-            <p className="whitespace-pre-wrap text-xl leading-relaxed">{question.text}</p>
+            <p className="whitespace-pre-wrap break-words text-xl leading-relaxed">{question.text}</p>
             <div className="flex flex-col gap-2">
               {question.options.map((option, i) => {
                 const picked = attempt.answers[question.itemId] === option.id;
@@ -210,7 +221,7 @@ export function ExamScreen({
                       onChange={() => persist(choose(latest.current, question.itemId, option.id))}
                     />
                     <span className="font-medium">{optionLetter(i)}.</span>
-                    <span className="whitespace-pre-wrap">{option.text}</span>
+                    <span className="min-w-0 whitespace-pre-wrap break-words">{option.text}</span>
                   </label>
                 );
               })}
@@ -282,7 +293,7 @@ export function ExamScreen({
               <>Saved on this computer. {describeSync(sync)}</>
             )}
           </p>
-          {saveError || finishError ? (
+          {saveError !== "conflict" && (saveError || finishError) ? (
             <div className="flex flex-col gap-2 rounded-md bg-red-50 p-3 text-sm" role="alert">
               <p className="font-medium text-red-900">
                 {finishError

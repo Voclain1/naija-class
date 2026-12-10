@@ -19,7 +19,10 @@ export interface WriterState {
   pending: number;
   /** True while the newest failed write has not been superseded by a committed one. */
   failed: boolean;
+  failure: SaveFailure | null;
 }
+
+export type SaveFailure = "storage" | "conflict";
 
 export interface DurableWriter {
   write(attempt: LocalAttempt): void;
@@ -32,12 +35,13 @@ export function createDurableWriter(save: (attempt: LocalAttempt, expected: Loca
   let ticket = 0;
   let savedTicket = 0;
   let failedTicket = 0;
+  let failure: SaveFailure | null = null;
   let saved: LocalAttempt | null = initial;
   let latest: LocalAttempt | null = null;
   let pending = 0;
   let chain: Promise<void> = Promise.resolve();
 
-  const state = (): WriterState => ({ saved, latest, pending, failed: failedTicket > savedTicket });
+  const state = (): WriterState => ({ saved, latest, pending, failed: failedTicket > savedTicket, failure: failedTicket > savedTicket ? failure : null });
 
   function write(attempt: LocalAttempt): void {
     const mine = ++ticket;
@@ -46,13 +50,22 @@ export function createDurableWriter(save: (attempt: LocalAttempt, expected: Loca
     onChange(state());
     chain = chain.then(async () => {
       try {
+        if (failure === "conflict") {
+          failedTicket = mine;
+          return;
+        }
         const outcome = await save(attempt, saved);
-        if (outcome && outcome !== "committed") throw new Error("Attempt was not committed");
+        if (outcome && outcome !== "committed") {
+          failure = "conflict";
+          failedTicket = mine;
+          return;
+        }
         if (mine > savedTicket) {
           savedTicket = mine;
           saved = attempt;
         }
       } catch {
+        failure = "storage";
         failedTicket = Math.max(failedTicket, mine);
       } finally {
         pending -= 1;
@@ -67,7 +80,7 @@ export function createDurableWriter(save: (attempt: LocalAttempt, expected: Loca
   }
 
   async function retry(): Promise<WriterState> {
-    if (latest && state().failed) write(latest);
+    if (latest && state().failure === "storage") write(latest);
     return flush();
   }
 

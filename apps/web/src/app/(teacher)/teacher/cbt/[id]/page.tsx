@@ -122,7 +122,7 @@ export default function CbtSittingPage() {
       </section>
 
       {sitting.status !== "DRAFT" && hasPermission(permissions, "cbt.manage") &&
-        <CbtRecoveryPanel key={id} id={id} onImported={load} />}
+        <CbtRecoveryPanel key={id} id={id} candidates={candidates} onImported={load} />}
 
       <section className="flex flex-wrap gap-2" aria-label="Actions">
         {sitting.status === "DRAFT" ? (
