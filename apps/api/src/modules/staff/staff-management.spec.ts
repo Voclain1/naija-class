@@ -602,7 +602,7 @@ describe("role changes", () => {
       expect((await withTenant(A.id, (db) => db.classArm.findUnique({ where: { id: arm.id } })))?.isActive).toBe(false);
     });
     it("concurrent RELEASE and assignment-create never leave a non-teacher with an active duty", async () => {
-      const { t, arm, subject, year } = await dutyFixture("dutyrace");
+      const { t, arm, year } = await dutyFixture("dutyrace");
       const body = { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" as const };
       const p = await api("post", `/${t.id}/roles/preview`, A.admin.token, body);
       const assignments = new TeacherAssignmentsService();
@@ -615,7 +615,6 @@ describe("role changes", () => {
           { ipAddress: null, userAgent: null },
         ),
       ]);
-      void subject;
       const roles = await roleKeys(t.id);
       const activeDuties = await withTenant(A.id, (db) =>
         db.teacherAssignment.count({ where: { teacherId: t.id, isActive: true } }),

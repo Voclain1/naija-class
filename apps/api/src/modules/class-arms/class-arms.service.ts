@@ -4,7 +4,6 @@ import { Prisma, withTenant } from "@school-kit/db";
 import {
   ConflictError,
   NotFoundError,
-  ValidationError,
   type ClassArmDto,
   type CreateClassArmInput,
   type UpdateClassArmInput,

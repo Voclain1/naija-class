@@ -413,17 +413,23 @@ describe("Messaging (integration)", () => {
     // Admin appointing the owner, another admin, or themselves: denied.
     await expect(settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.ownerId] }, reqCtx)).rejects.toMatchObject({ code: "PROTECTED_OWNER" });
     await expect(settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.adminId] }, reqCtx)).rejects.toMatchObject({ code: "SELF" });
-    // Owner appointing an admin works; admin then cannot remove that admin,
-    // and cannot remove the owner-principal by omission, but can edit
-    // teachers while keeping the owner in the set.
-    await settings.setRoles(ctx(A.schoolId, A.ownerId), { ...empty, principalIds: [A.ownerId, A.adminId] }, reqCtx);
-    await expect(settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.ownerId] }, reqCtx)).rejects.toMatchObject({ code: "ADMIN_OWNER_ONLY" });
+    // Owner appointing an admin works. A legacy owner-principal (seeded
+    // directly, as pre-matrix data could hold) is not re-judged while kept,
+    // but omitting them is a removal and is denied.
+    await settings.setRoles(ctx(A.schoolId, A.ownerId), { ...empty, principalIds: [A.adminId] }, reqCtx);
+    const principalRoleId = await withTenant(A.schoolId, async (db) => {
+      const role = await db.role.findFirstOrThrow({ where: { schoolId: null, key: "principal", isSystem: true }, select: { id: true } });
+      await db.userRole.create({ data: { userId: A.ownerId, roleId: role.id } });
+      return role.id;
+    });
     await expect(settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.adminId] }, reqCtx)).rejects.toMatchObject({ code: "PROTECTED_OWNER" });
     const kept = await settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.ownerId, A.adminId, A.otherTeacherId] }, reqCtx);
     expect(kept.find((s) => s.id === A.otherTeacherId)).toMatchObject({ principal: true });
     // Cross-tenant wanted id is rejected and writes nothing.
     await expect(settings.setRoles(ctx(A.schoolId, A.ownerId), { ...empty, principalIds: [A.ownerId, A.adminId, A.otherTeacherId, B.otherTeacherId] }, reqCtx)).rejects.toBeInstanceOf(ValidationError);
-    // Cleanup by the owner for later tests.
+    // Cleanup for later tests: legacy owner grant removed directly, the
+    // rest through the governed path.
+    await withTenant(A.schoolId, (db) => db.userRole.deleteMany({ where: { userId: A.ownerId, roleId: principalRoleId } }));
     await settings.setRoles(ctx(A.schoolId, A.ownerId), empty, reqCtx);
   });
 

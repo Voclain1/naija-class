@@ -158,12 +158,12 @@ export class StaffAccessService {
         releasedArmIds = (
           await db.$queryRaw<Array<{ id: string }>>`
             UPDATE class_arms SET class_teacher_id = NULL
-            WHERE class_teacher_id = ${id}::uuid RETURNING id`
+            WHERE class_teacher_id = ${id} RETURNING id`
         ).map((r) => r.id);
         releasedAssignmentIds = (
           await db.$queryRaw<Array<{ id: string }>>`
             UPDATE teacher_assignments SET is_active = false
-            WHERE teacher_id = ${id}::uuid AND is_active = true RETURNING id`
+            WHERE teacher_id = ${id} AND is_active = true RETURNING id`
         ).map((r) => r.id);
         // Academic audit events for the duties themselves, so an arm's or
         // assignment's history shows why it changed, not only the staff row.
