@@ -13,7 +13,6 @@ import type { GradingChangeProposal } from "@school-kit/types";
 // the whole transaction rolls back: no partly migrated scores, no half-moved
 // default, no orphaned snapshot.
 
-const CHUNK = 2000;
 const SNAPSHOT_CHUNK = 1000;
 const BULK_CHUNK = 5000;
 
