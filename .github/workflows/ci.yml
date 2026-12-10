@@ -36,6 +36,13 @@ on:
   schedule:
     - cron: "17 3 * * *"   # nightly: everything, plus coverage
   workflow_dispatch:
+    inputs:
+      scale_sizes:
+        description: "Academic scale qualification: space-separated student counts (empty = skip)"
+        default: ""
+      scale_subjects:
+        description: "Academic scale qualification: subjects per student"
+        default: "12"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -523,3 +530,71 @@ jobs:
           if bad:
               print("FAILED:", "; ".join(bad)); sys.exit(1)
           PY
+
+  # ---------------------------------------------------------------------------------------------
+  # Academic Flexibility 2.0 scale qualification on PostgreSQL 18. Synthetic data only.
+  academic-scale:
+    name: academic scale (${{ matrix.students }} students, PostgreSQL 18)
+    # Manual only (owner, 2026-12-10): ci.yml exists on main, so it can be dispatched on any
+    # branch, which a new workflow file could not be. Never part of the aggregates below.
+    if: github.event_name == 'workflow_dispatch' && inputs.scale_sizes != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        students: [500, 1500, 3500, 5000]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env: { POSTGRES_USER: school_kit, POSTGRES_PASSWORD: school_kit, POSTGRES_DB: school_kit }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U school_kit -d school_kit" --health-interval 3s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - name: Skip sizes not asked for
+        id: want
+        env: { SIZES: "${{ inputs.scale_sizes }}", N: "${{ matrix.students }}" }
+        run: |
+          if [[ " $SIZES " == *" $N "* ]]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v7
+        if: steps.want.outputs.run == 'true'
+      - uses: ./.github/actions/ci-setup
+        if: steps.want.outputs.run == 'true'
+      - name: CI environment
+        if: steps.want.outputs.run == 'true'
+        run: bash scripts/ci/write-env.sh
+      - name: Prepare PostgreSQL (and prove it is the production major)
+        if: steps.want.outputs.run == 'true'
+        run: bash scripts/ci/db-init.sh 18
+      - name: Migrate and seed
+        if: steps.want.outputs.run == 'true'
+        run: |
+          pnpm --filter @school-kit/db migrate:deploy
+          pnpm --filter @school-kit/db seed
+      - name: Run the benches
+        if: steps.want.outputs.run == 'true'
+        working-directory: apps/api
+        env:
+          SCALE_BENCH: "1"
+          SCALE_STUDENTS: ${{ matrix.students }}
+          SCALE_SUBJECTS: ${{ inputs.scale_subjects }}
+          STORAGE_FILESYSTEM_ROOT: /tmp/skstore
+          # bounded the way the production API is: never assume the whole machine
+          NODE_OPTIONS: --max-old-space-size=1536
+        run: |
+          set -euo pipefail
+          psql "postgresql://school_kit:school_kit@localhost:5432/school_kit" -Atc "select version()" | tee pg-version.txt
+          pnpm exec vitest run src/modules/academic-changes --testNamePattern "scale" 2>&1 | tee bench.log
+          grep -h "SCALE_RESULT" bench.log > results.jsonl || true
+          { echo "### ${{ matrix.students }} students"; echo; echo '```'; cat pg-version.txt; cat results.jsonl; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: steps.want.outputs.run == 'true' && always()
+        with:
+          name: scale-${{ matrix.students }}
+          path: |
+            apps/api/results.jsonl
+            apps/api/pg-version.txt
