@@ -16,7 +16,7 @@ POST /api/v1/academic-changes/preview        body: a proposal (section 3); retur
 POST /api/v1/academic-changes/:id/execute    body: Execute; returns Operation
 GET  /api/v1/academic-changes/:id            poll status and progress
 POST /api/v1/academic-changes/:id/cancel     only before COMMITTING
-GET  /api/v1/academic-changes                history (filters: status, kind, cursor)
+GET  /api/v1/academic-changes                history (query: status, kind, limit up to 100)
 ```
 
 **Preview** = `{ operationId, kind, riskLevel, executable, impact, confirmation, confirmationToken, expiresAt }`.
@@ -122,7 +122,7 @@ Web (staff app): Grading settings editor with presets and "Apply to" (school def
 terms, class level, subject); Overrides list with inheritance explanation and history; Preview /
 Confirm dialog (shared by every kind: counts, warnings, consequences, blockers with remedies,
 phrase, reason, password); Operation status page (progress, retry state, cancel, failure
-code); History list; Snapshot list and Restore preview with conflicts; Results > Reopen /
+code); History list (limit up to 100, filters status and kind); Snapshot list and Restore preview with conflicts; Results > Reopen /
 Withdraw release (per class arm); Report card Versions drawer (current and superseded, issued
 badge, PDF per revision); Class > Move students (multi-select, capacity and level warnings);
 Class / Subject Archive and Restore; Sessions > Make this term current; Remove with dependants
