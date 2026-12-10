@@ -131,12 +131,15 @@ export async function saveAttempt(attempt: LocalAttempt, expected?: LocalAttempt
     const read = attempts.get(attempt.key);
     read.onsuccess = () => {
       const stored = read.result as LocalAttempt | undefined;
-      if (stored && (stored.seq > attempt.seq || (stored.submittedAt && !sameAttempt(stored, attempt)))) {
+      if (stored && stored.seq > attempt.seq) {
         outcome = "ignored";
       } else if (stored && sameAttempt(stored, attempt)) {
         if (stored.current !== attempt.current && !stored.submittedAt) attempts.put(attempt);
-      } else if ((stored && stored.seq === attempt.seq) ||
-        (expected !== undefined && (expected ? !stored || !sameAttempt(stored, expected) : Boolean(stored)))) {
+      } else if (stored && stored.seq === attempt.seq) {
+        outcome = "conflict";
+      } else if (stored?.submittedAt) {
+        outcome = "ignored";
+      } else if (expected !== undefined && (expected ? !stored || !sameAttempt(stored, expected) : Boolean(stored))) {
         outcome = "conflict";
       } else {
         attempts.put(attempt);

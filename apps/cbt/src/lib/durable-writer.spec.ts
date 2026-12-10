@@ -222,6 +222,16 @@ describe("the attempt store: committed or failed", () => {
     expect(await getAttempt(base.key)).toEqual(first);
   });
 
+  it("distinguishes competing final snapshots at the same sequence", async () => {
+    const base = fresh();
+    const first = submit(choose(base, "i1", "o1"), t0);
+    const second = submit(choose(base, "i1", "o2"), t0);
+    await expect(saveAttempt(first)).resolves.toBe("committed");
+    await expect(saveAttempt(second)).resolves.toBe("conflict");
+    await expect(saveAttempt(first)).resolves.toBe("committed");
+    expect(await getAttempt(base.key)).toEqual(first);
+  });
+
   it("reload recovery: what was committed before the power cut is what the next sign-in resumes from", async () => {
     const w = createDurableWriter(saveAttempt);
     let a = fresh();
