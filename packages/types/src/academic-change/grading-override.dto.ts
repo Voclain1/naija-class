@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { findWeightSumError } from "../grading/grading-rules.js";
+import { componentMappingSchema, SCORE_ROUNDING, SCORE_STRATEGIES } from "./grading-change.dto.js";
 
 // Grading overrides (Academic Flexibility 2.0, Stage 2).
 //
@@ -43,6 +44,34 @@ export const gradingOverrideProposalSchema = z
     revisionId: z.string().uuid().optional(),
     /** ...or define new columns, which become a new saved revision (not the school default). */
     components: z.array(overrideComponentSchema).min(1).max(20).optional(),
+    /**
+     * Required when marks already sit in cells this change would move to another
+     * scheme (the preview says which, with STRATEGY_REQUIRED). Applies to exactly
+     * those cells and nothing else:
+     *   PRESERVE           those cells keep the scheme their marks were entered under
+     *                      (a preservation override per cell, visible in the history)
+     *   MIGRATE            marks move into the new columns by `mappings` (target
+     *                      column index = the scheme the cells will use, in order)
+     *   ARCHIVE_AND_RESET  marks and gradebook rows are archived in a snapshot and
+     *                      removed, so the cells start empty on the new scheme
+     * MIGRATE and ARCHIVE_AND_RESET can be undone with the snapshot restore.
+     */
+    existingScores: z
+      .object({
+        strategy: z.enum(SCORE_STRATEGIES),
+        mappings: z.array(componentMappingSchema).max(60).default([]),
+        rounding: z.enum(SCORE_ROUNDING).default("HALF_UP"),
+        incompleteMerge: z.enum(["SKIP", "TREAT_MISSING_AS_ZERO"]).optional(),
+      })
+      .strict()
+      .optional(),
+    /**
+     * Exam papers linked to a column the new scheme for their cell does not have.
+     *   PRESERVE        the paper's cell keeps its current scheme (default with PRESERVE)
+     *   FOLLOW_MAPPING  relinked through `existingScores.mappings`; unmapped columns unlink
+     *   UNLINK          unlinked; the paper itself is kept
+     */
+    examPaperLinks: z.enum(["PRESERVE", "FOLLOW_MAPPING", "UNLINK"]).optional(),
     note: z.string().trim().max(300).optional(),
   })
   .strict()
@@ -60,6 +89,12 @@ export const gradingOverrideProposalSchema = z
           seen.add(k);
         });
       }
+    }
+    if (v.examPaperLinks === "FOLLOW_MAPPING" && v.existingScores?.strategy !== "MIGRATE") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Exam papers can follow the mappings only when marks are migrated.", path: ["examPaperLinks"] });
+    }
+    if (v.action === "SET") {
+      // checked above
     } else if (v.revisionId || v.components) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Removing an override takes no scheme.", path: ["action"] });
     }

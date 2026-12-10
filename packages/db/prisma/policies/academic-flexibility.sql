@@ -24,3 +24,10 @@ ALTER TABLE grading_overrides FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON grading_overrides
   USING (school_id = current_setting('app.current_school_id', true))
   WITH CHECK (school_id = current_setting('app.current_school_id', true));
+
+-- Grade-boundary overrides (20270215120000_grade_boundary_overrides)
+ALTER TABLE grade_boundary_overrides ENABLE ROW LEVEL SECURITY;
+ALTER TABLE grade_boundary_overrides FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON grade_boundary_overrides
+  USING (school_id = current_setting('app.current_school_id', true))
+  WITH CHECK (school_id = current_setting('app.current_school_id', true));

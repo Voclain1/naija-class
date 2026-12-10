@@ -14,7 +14,8 @@ import {
   type ScoreStrategy,
 } from "@school-kit/types";
 
-import { loadResolutionContext, type TenantDb } from "../grading/grading-resolution";
+import { loadResolutionContext, resolveCellIn, type ResolutionContext, type TenantDb } from "../grading/grading-resolution";
+import { cellCounts, markedCells, rowsInCells, type Cell } from "./cell-scope";
 import { findIncompatibleCells, termDigest } from "./config-digest";
 import {
   generateComponentKey,
@@ -71,6 +72,14 @@ export interface GradingAnalysis {
   bindToNew: string[];
   /** Terms whose exam-paper links move to the new revision. */
   rebindPaperTermIds: string[];
+  /**
+   * The exact cells whose marks are migrated or reset: cells of applyTermIds that
+   * resolve to the new scheme after the change. A cell under an override that
+   * still wins keeps its marks untouched.
+   */
+  applyCells: Cell[];
+  /** The exam papers whose cell resolves to the new scheme after the change. */
+  rebindPaperIds: string[];
   termHandling: Map<string, TermHandling>;
   migration: MigrationPlan | null;
   sourceRows: SourceScoreRow[];
@@ -233,15 +242,28 @@ export async function analyseGradingChange(
   }
 
   // ---- migration plan -----------------------------------------------------------
+  // ---- exactly which cells (term x class level x subject) move to the new scheme ----
+  const NEW = "pending-new-revision";
+  const before = await loadResolutionContext(db);
+  const afterCtx: ResolutionContext = {
+    ...before,
+    defaultRevisionId: proposal.target.type === "SCHOOL_DEFAULT" ? NEW : before.defaultRevisionId,
+    terms: new Map([...before.terms].map(([id, t]) => [id, { ...t, pin: pinToPrevious.get(id) ?? (bindToNew.includes(id) ? NEW : t.pin) }])),
+  };
+  const applyCells: Cell[] = (await markedCells(db, applyTermIds))
+    .filter((c) => resolveCellIn(afterCtx, c).revisionId === NEW)
+    .map(({ termId, subjectId, classLevelId }) => ({ termId, subjectId, classLevelId }));
+  const paperCandidates = rebindPaperTermIds.length
+    ? await db.examPaper.findMany({ where: { termId: { in: rebindPaperTermIds }, componentId: { not: null } }, select: { id: true, termId: true, classLevelId: true, subjectId: true } })
+    : [];
+  const rebindPaperIds = paperCandidates.filter((p) => resolveCellIn(afterCtx, p).revisionId === NEW).map((p) => p.id);
+
   let migration: MigrationPlan | null = null;
   let sourceRows: SourceScoreRow[] = [];
   const sourceColumns = new Map<string, SourceColumnInfo>();
   const blockers: AcademicImpactBlocker[] = [];
   if (applyTermIds.length > 0 && strategy !== "PRESERVE") {
-    sourceRows = await db.assessmentScore.findMany({
-      where: { termId: { in: applyTermIds } },
-      select: { id: true, studentId: true, subjectId: true, termId: true, componentId: true, score: true },
-    });
+    sourceRows = (await rowsInCells(db, applyCells)).scores.map(({ id, studentId, subjectId, termId, componentId, score }) => ({ id, studentId, subjectId, termId, componentId, score }));
     const compIds = [...new Set(sourceRows.map((r) => r.componentId))];
     const comps = await db.gradingComponent.findMany({
       where: { id: { in: compIds } },
@@ -284,6 +306,16 @@ export async function analyseGradingChange(
   // ---- counts over the terms this change decides about ---------------------------
   const touchedTermIds = [...new Set([...applyTermIds, ...pinToPrevious.keys(), ...bindToNew])];
   const counts = await readCounts(db, touchedTermIds, applyTermIds, rebindPaperTermIds);
+  if (applyTermIds.length > 0) {
+    // Marks that are migrated or reset: exactly the cells that move, not every class of the term.
+    const exact = (await cellCounts(db, applyCells)).counts;
+    Object.assign(counts, {
+      students: exact.students, subjects: exact.subjects, classArms: exact.classArms, assessmentScores: exact.assessmentScores,
+      gradebookEntries: exact.gradebookEntries, rankings: exact.rankings, draftReportCards: exact.draftReportCards,
+      reviewedReportCards: exact.reviewedReportCards, approvedReportCards: exact.approvedReportCards, releasedReportCards: exact.releasedReportCards,
+    });
+  }
+  counts.examPaperLinks = rebindPaperIds.length;
 
   // ---- blockers: a term pin must not pull a cell away from the override its marks were entered under ----
   if (pinToPrevious.size > 0) {
@@ -406,6 +438,8 @@ export async function analyseGradingChange(
     boundarySet: scheme.currentBoundarySetId,
     pins: terms.map((t) => [t.id, t.pin]),
     touched: [...touchedTermIds, ...rebindPaperTermIds].sort(),
+    cells: applyCells.map((c) => `${c.termId}|${c.subjectId}|${c.classLevelId ?? ""}`).sort(),
+    papers: rebindPaperIds.sort(),
     strategy,
     proposalHash,
   });
@@ -423,6 +457,8 @@ export async function analyseGradingChange(
     pinToPrevious,
     bindToNew,
     rebindPaperTermIds,
+    applyCells,
+    rebindPaperIds,
     termHandling,
     migration,
     sourceRows,
@@ -536,7 +572,7 @@ export async function readCounts(
 // rewrites (see config-digest.ts for why not "count + newest timestamp").
 async function fingerprintOf(
   db: TenantDb,
-  base: { scheme: string; boundarySet: string; pins: unknown; touched: string[]; strategy: string; proposalHash: string },
+  base: { scheme: string; boundarySet: string; pins: unknown; touched: string[]; cells: string[]; papers: string[]; strategy: string; proposalHash: string },
 ): Promise<string> {
   const digest = await termDigest(db, base.touched);
   return hashOf({ ...base, digest });

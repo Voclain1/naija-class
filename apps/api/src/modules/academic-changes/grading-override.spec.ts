@@ -104,9 +104,10 @@ describe("grading overrides as a reviewed change", () => {
     });
     const preview = await h.service.preview(f.ctx, propose({ subjectId: f.maths.id }));
     expect(preview.executable).toBe(false);
-    const blocker = preview.impact.blockers.find((b) => b.code === "SCORES_EXIST_IN_SCOPE");
-    expect(blocker?.remedy).toMatch(/later term|no marks/i);
-    expect(blocker?.termIds).toEqual([f.t1.termId]);
+    // The way forward is a choice made here, not a detour elsewhere (grading-override-strategies.spec.ts).
+    const blocker = preview.impact.blockers.find((b) => b.code === "STRATEGY_REQUIRED");
+    expect(blocker?.remedy).toMatch(/keep them|move them|archive/i);
+    expect(preview.impact.counts.assessmentScores).toBeGreaterThan(0);
     // A scope with no marks is allowed: the same subject in the second term only.
     const ok = await h.service.preview(f.ctx, propose({ termId: f.t2.termId, subjectId: f.maths.id }));
     expect(ok.executable).toBe(true);

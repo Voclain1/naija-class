@@ -29,7 +29,8 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 // Slice 6 — released-card immutability gate + SUBJECT_REVIEWED cascade. Plain
 // functions (not Nest providers) so there's no AssessmentModule ↔
 // ReportCardsModule DI cycle; the files they live in import only db + types.
-import { assertComponentsInTermScheme, classLevelsOf, createCellResolver, lockAcademicConfigShared, termBoundaries, termColumnIds } from "../grading/grading-resolution";
+import { assertComponentsInTermScheme, classLevelsOf, createCellResolver, lockAcademicConfigShared, termColumnIds } from "../grading/grading-resolution";
+import { createBoundaryResolver } from "../grading/boundary-resolution";
 import { assertNoReleasedCards } from "../report-cards/workflow/released-guard";
 import { cascadeSubjectReviewedIfComplete } from "../report-cards/workflow/subject-reviewed-cascade";
 import { getTeacherScope } from "../teacher-scope/teacher-scope.helper";
@@ -804,8 +805,8 @@ export class AssessmentService {
       where: { studentId, subjectId, termId },
       select: { score: true },
     });
-    const boundaries = await termBoundaries(db, termId);
-    const { totalScore, letterGrade, remark } = computeSummaryFields(scores, boundaries);
+    const bounds = await createBoundaryResolver(db).forArm(termId, classArmId, subjectId);
+    const { totalScore, letterGrade, remark } = computeSummaryFields(scores, bounds.rows);
 
     const existing = await db.assessment.findUnique({
       where: { schoolId_studentId_subjectId_termId: { schoolId, studentId, subjectId, termId } },
@@ -825,6 +826,7 @@ export class AssessmentService {
       letterGrade,
       remark,
       gradingRevisionId: stamp.revisionId,
+      boundarySetId: bounds.setId,
     });
 
     return { assessment: toAssessmentDto(assessment), clearedSignOff };
@@ -851,12 +853,12 @@ export class AssessmentService {
     studentIds: string[],
     enrollByStudent: Map<string, { classArmId: string; academicYearId: string }>,
   ): Promise<{ clearedSignOffCount: number }> {
-    const [allScores, boundaries, existingAssessments] = await Promise.all([
+    const boundaryResolver = createBoundaryResolver(db);
+    const [allScores, existingAssessments] = await Promise.all([
       db.assessmentScore.findMany({
         where: { subjectId, termId, studentId: { in: studentIds } },
         select: { studentId: true, score: true },
       }),
-      termBoundaries(db, termId),
       db.assessment.findMany({
         where: { schoolId, subjectId, termId, studentId: { in: studentIds } },
         select: { studentId: true, subjectSignedOffAt: true },
@@ -877,9 +879,11 @@ export class AssessmentService {
     let clearedSignOffCount = 0;
     for (const studentId of studentIds) {
       const { classArmId, academicYearId } = enrollByStudent.get(studentId)!;
+      // Letter grades follow the boundary set of this student's own cell (class level, subject).
+      const bounds = await boundaryResolver.forArm(termId, classArmId, subjectId);
       const { totalScore, letterGrade, remark } = computeSummaryFields(
         scoresByStudent.get(studentId) ?? [],
-        boundaries,
+        bounds.rows,
       );
       if (wasSignedOffByStudent.get(studentId)) clearedSignOffCount += 1;
 
@@ -894,6 +898,7 @@ export class AssessmentService {
         letterGrade,
         remark,
         gradingRevisionId: (await resolver.revisionForArm(termId, classArmId, subjectId)).revisionId,
+        boundarySetId: bounds.setId,
       });
     }
 
@@ -916,9 +921,10 @@ export class AssessmentService {
       letterGrade: string | null;
       remark: string | null;
       gradingRevisionId: string | null;
+      boundarySetId: string | null;
     },
   ): Promise<AssessmentRow> {
-    const { schoolId, studentId, subjectId, termId, classArmId, academicYearId, totalScore, letterGrade, remark, gradingRevisionId } =
+    const { schoolId, studentId, subjectId, termId, classArmId, academicYearId, totalScore, letterGrade, remark, gradingRevisionId, boundarySetId } =
       params;
     return db.assessment.upsert({
       where: { schoolId_studentId_subjectId_termId: { schoolId, studentId, subjectId, termId } },
@@ -933,6 +939,7 @@ export class AssessmentService {
         letterGrade,
         remark,
         gradingRevisionId,
+        boundarySetId,
         computedAt: new Date(),
       },
       update: {
@@ -940,6 +947,7 @@ export class AssessmentService {
         letterGrade,
         remark,
         gradingRevisionId,
+        boundarySetId,
         classArmId,
         academicYearId,
         computedAt: new Date(),

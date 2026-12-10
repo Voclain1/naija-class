@@ -40,7 +40,8 @@ import { wakeRenderWorker } from "./render/wake-render-worker";
 import { isFinalTerm } from "./workflow/final-term";
 import { cascadeSubjectReviewedIfComplete } from "./workflow/subject-reviewed-cascade";
 import { hiddenSubjectIds } from "../subject-hides/hidden-subjects";
-import { boundariesOfSet, columnsOfRevision, lockAcademicConfigShared, resolveBoundarySetForTerm, resolveRevisionForTerm, termBoundaries, termColumns } from "../grading/grading-resolution";
+import { boundariesOfSet, columnsOfRevision, loadResolutionContext, lockAcademicConfigShared, resolveCellIn, termBoundaries, termColumns } from "../grading/grading-resolution";
+import { loadBoundaryContext, resolveBoundaryCellIn } from "../grading/boundary-resolution";
 
 interface CumulativeSnapshot {
   average: number;
@@ -121,8 +122,10 @@ export class ReportCardService {
 
       // The configuration this card is built under, stamped on it so a later
       // change to the scheme or the grade bands never silently rewrites it.
-      const revisionStamp = await resolveRevisionForTerm(db, input.termId);
-      const boundaryStamp = await resolveBoundarySetForTerm(db, input.termId);
+      // Resolved for this class level: a level with its own scheme or grading system is stamped with it.
+      const armLevel = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { classLevelId: true } });
+      const revisionStamp = resolveCellIn(await loadResolutionContext(db), { termId: input.termId, classLevelId: armLevel?.classLevelId ?? null });
+      const boundaryStamp = resolveBoundaryCellIn(await loadBoundaryContext(db), { termId: input.termId, classLevelId: armLevel?.classLevelId ?? null });
 
       // 3. Each student's Assessment rows → the rollup snapshot.
       //    A subject hidden from this arm's results counts in no total.
@@ -741,6 +744,7 @@ export class ReportCardService {
         subjectPosition: true,
         subjectComment: true,
         gradingRevisionId: true,
+        boundarySetId: true,
       },
     });
     // A subject hidden from this arm's results does not show (subjects-by-class.md).
@@ -789,6 +793,7 @@ export class ReportCardService {
       const components = await columnsFor(subjectRevision.get(a.subjectId) ?? null);
       rows.push({
         gradingRevisionId: a.gradingRevisionId,
+        boundarySetId: a.boundarySetId,
         subjectId: a.subjectId,
         subjectName: subjectName.get(a.subjectId) ?? "",
         totalScore: a.totalScore,

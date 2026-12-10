@@ -89,7 +89,7 @@ export class AcademicChangesService {
       GRADING_SCHEME_CHANGE: gradingSchemeHandler(aggregation),
       GRADE_BOUNDARY_CHANGE: gradeBoundaryHandler,
       RESULT_REOPEN: resultReopenHandler,
-      GRADING_OVERRIDE_CHANGE: gradingOverrideHandler,
+      GRADING_OVERRIDE_CHANGE: gradingOverrideHandler(aggregation),
       ENROLMENT_REASSIGN: enrolmentReassignHandler,
       STRUCTURE_ARCHIVE: structureArchiveHandler,
       TERM_SET_CURRENT: termSetCurrentHandler,
@@ -379,7 +379,7 @@ export class AcademicChangesService {
         if (analysis.conflicts.length > 0) {
           throw new ConflictError("RESTORE_CONFLICT", analysis.conflicts.map((c) => c.message).join(" "), { conflicts: analysis.conflicts });
         }
-        const restored = await applyRestore(db, actor.schoolId, analysis, actor.userId);
+        const restored = await applyRestore(db, actor.schoolId, analysis, actor.userId, op.id);
         snapshotId = snapshotRef;
         result = restored as unknown as Record<string, unknown>;
         await this.audit(db, actor, reqCtx, "academic-change.snapshot.restore", op.id, {

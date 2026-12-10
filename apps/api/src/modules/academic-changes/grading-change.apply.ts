@@ -1,7 +1,9 @@
 import { Prisma } from "@school-kit/db";
 import { resolveLetterGrade, sumComponentScores } from "@school-kit/types";
 
-import { termBoundaries, type TenantDb } from "../grading/grading-resolution";
+import type { TenantDb } from "../grading/grading-resolution";
+import { createBoundaryResolver } from "../grading/boundary-resolution";
+import { cellDigest, deleteRows, levelIndex, rowsInCells } from "./cell-scope";
 import type { AggregationService } from "../assessment/aggregation.service";
 import { newId, type GradingAnalysis } from "./grading-change.analysis";
 import { digestKey, findIncompatiblePapers, findIncompatibleTerms, restampDraftCards, termDigest } from "./config-digest";
@@ -112,9 +114,9 @@ export async function applyGradingChange(
   for (const id of touchedTermIds) previousPins[id] = a.terms.find((t) => t.id === id)!.pin;
 
   // exam-paper links that will move
-  const papers = a.rebindPaperTermIds.length
+  const papers = a.rebindPaperIds.length
     ? await db.examPaper.findMany({
-        where: { termId: { in: a.rebindPaperTermIds }, componentId: { not: null } },
+        where: { id: { in: a.rebindPaperIds }, componentId: { not: null } },
         select: { id: true, componentId: true },
       })
     : [];
@@ -134,8 +136,10 @@ export async function applyGradingChange(
 
   // ---- archive + rewrite the scores of the chosen terms ---------------------------------------
   if (a.applyTermIds.length > 0) {
-    const scoreRows = await db.assessmentScore.findMany({ where: { termId: { in: a.applyTermIds } } });
-    const summaryRows = await db.assessment.findMany({ where: { termId: { in: a.applyTermIds } } });
+    // Exactly the cells that move to the new scheme: a cell still won by an override keeps its marks.
+    const cellRows = await rowsInCells(db, a.applyCells);
+    const scoreRows = cellRows.scores;
+    const summaryRows = cellRows.summaries;
     await db.academicSnapshot.create({
       data: {
         id: snapshotId,
@@ -143,9 +147,9 @@ export async function applyGradingChange(
         operationId,
         description: `${a.strategy === "MIGRATE" ? "Migrated" : "Archived and reset"} scores: ${a.baseSummary} → ${a.newSummary}`,
         createdBy: actorId,
-        scope: { termIds: a.applyTermIds },
+        scope: { termIds: a.applyTermIds, cells: a.applyCells } as unknown as Prisma.InputJsonValue,
         previousState: { kind: "SCHEME", defaultRevisionId: a.baseRevisionId, termPins: previousPins, paperLinks: relink.map((r) => ({ paperId: r.id, componentId: r.from })) },
-        newState: { kind: "SCHEME", defaultRevisionId: proposal.target.type === "SCHOOL_DEFAULT" ? revisionId : a.baseRevisionId, revisionId, appliedTermIds: a.applyTermIds },
+        newState: { kind: "SCHEME", defaultRevisionId: proposal.target.type === "SCHOOL_DEFAULT" ? revisionId : a.baseRevisionId, revisionId, appliedTermIds: a.applyTermIds, cells: a.applyCells } as unknown as Prisma.InputJsonValue,
         rowCount: scoreRows.length + summaryRows.length,
         status: "AVAILABLE",
         expiresAt: args.retentionDays ? new Date(now.getTime() + args.retentionDays * 86_400_000) : null,
@@ -156,7 +160,7 @@ export async function applyGradingChange(
     result.archivedScores = scoreRows.length;
     result.archivedSummaries = summaryRows.length;
 
-    await db.assessmentScore.deleteMany({ where: { termId: { in: a.applyTermIds } } });
+    await deleteRows(db, { scores: scoreRows, summaries: [] });
 
     if (a.strategy === "MIGRATE" && a.migration) {
       const toInsert = a.migration.planned.map((p) => ({
@@ -182,8 +186,9 @@ export async function applyGradingChange(
       result.insertedScores = toInsert.length;
 
       // Recompute the summaries from the new rows; keep the teacher's subject comment.
-      const boundaryByTerm = new Map<string, Awaited<ReturnType<typeof termBoundaries>>>();
-      for (const termId of a.applyTermIds) boundaryByTerm.set(termId, await termBoundaries(db, termId));
+      // Letters come from the boundaries each cell resolves to (overrides included).
+      const boundaryResolver = createBoundaryResolver(db);
+      const levels = await levelIndex(db, a.applyTermIds);
       const cells = new Map<string, number[]>();
       for (const r of toInsert) {
         const key = `${r.studentId}|${r.subjectId}|${r.termId}`;
@@ -200,7 +205,7 @@ export async function applyGradingChange(
           continue;
         }
         const total = sumComponentScores(scores);
-        const boundaries = boundaryByTerm.get(s.termId) ?? [];
+        const boundaries = (await boundaryResolver.forCell({ termId: s.termId, subjectId: s.subjectId, classLevelId: levels.get(`${s.studentId}|${s.termId}`) ?? null })).rows;
         const letter = resolveLetterGrade(total, boundaries);
         updates.push({ id: s.id, total, letter, remark: letter ? boundaries.find((b) => b.letter === letter)?.remark ?? null : null });
       }
@@ -221,12 +226,16 @@ export async function applyGradingChange(
       result.migratedCells = updates.length;
     } else {
       // ARCHIVE_AND_RESET: the derived summaries go with the scores.
-      await db.assessment.deleteMany({ where: { termId: { in: a.applyTermIds } } });
+      await deleteRows(db, { scores: [], summaries: summaryRows });
     }
 
     // Report cards in these terms were built from totals that no longer stand.
     const demoted = await db.reportCard.updateMany({
-      where: { termId: { in: a.applyTermIds }, status: { in: ["SUBJECT_REVIEWED", "FORM_REVIEWED"] } },
+      where: {
+        termId: { in: a.applyTermIds },
+        studentId: { in: [...new Set([...scoreRows, ...summaryRows].map((r) => r.studentId))] },
+        status: { in: ["SUBJECT_REVIEWED", "FORM_REVIEWED"] },
+      },
       data: { status: "DRAFT", formReviewedAt: null, formReviewedBy: null },
     });
     result.reportCardsReturnedToDraft = demoted.count;
@@ -277,8 +286,9 @@ export async function applyGradingChange(
 
   // ---- positions ----------------------------------------------------------------------------------------
   if (a.applyTermIds.length > 0 && a.strategy === "MIGRATE") {
+    // Only the arms whose marks moved need their positions recomputed.
     const arms = await db.assessment.findMany({
-      where: { termId: { in: a.applyTermIds } },
+      where: { termId: { in: a.applyTermIds }, studentId: { in: [...new Set(a.migration?.planned.map((p) => p.studentId) ?? [])] } },
       select: { termId: true, classArmId: true },
       distinct: ["termId", "classArmId"],
     });
@@ -300,7 +310,10 @@ export async function applyGradingChange(
     newPins,
     relinked: relink.filter((r) => r.to).map((r) => ({ paperId: r.id, componentId: r.to })),
   };
-  if (a.applyTermIds.length > 0) extra.digest = digestKey(await termDigest(db, a.applyTermIds));
+  if (a.applyTermIds.length > 0) {
+    extra.digest = digestKey(await termDigest(db, a.applyTermIds));
+    extra.cellDigest = await cellDigest(db, a.applyCells);
+  }
   await db.academicSnapshot.update({ where: { id: snapshotId }, data: { newState: { ...(snap.newState as object), ...extra } as Prisma.InputJsonValue } });
   // The rule every change must leave true, proved before the transaction commits.
   const badTerms = await findIncompatibleTerms(db);
