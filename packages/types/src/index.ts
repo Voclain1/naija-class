@@ -46,6 +46,7 @@ export * from './teacher-profiles/index.js';
 export * from './teacher-assignments/index.js';
 export * from './teacher-scope/index.js';
 export * from './grading/index.js';
+export * from './academic-change/index.js';
 export * from './assessment/index.js';
 export * from './report-cards/index.js';
 export * from './attendance/index.js';

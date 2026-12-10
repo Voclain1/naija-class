@@ -3,7 +3,7 @@ import type { Queue } from "bullmq";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { AiCallRequest, AiCallResult, AnthropicPort } from "@school-kit/ai";
-import { basePrisma, withTenant } from "@school-kit/db";
+import { basePrisma, createSchemeFixture, withTenant } from "@school-kit/db";
 
 import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import type { EmailService } from "../../common/email/email.service.js";
@@ -153,17 +153,14 @@ describe("ParentSummariesService", () => {
       });
       mathsId = maths.id;
 
-      const scheme = await db.gradingScheme.create({
-        // One scheme per school (@@unique on school_id). This school was
-        // created directly rather than through signupOwner, so nothing has
-        // seeded one yet.
-        data: { schoolId, name: `Default ${runId}` },
-        select: { id: true },
-      });
+      // One scheme per school (@@unique on school_id). This school was created
+      // directly rather than through signupOwner, so nothing has seeded one yet.
+      const scheme = await createSchemeFixture(db, schoolId, `Default ${runId}`);
       const component = await db.gradingComponent.create({
         data: {
           schoolId,
           schemeId: scheme.id,
+          revisionId: scheme.revisionId,
           key: "ca1",
           label: "First CA",
           weight: 20,

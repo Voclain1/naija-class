@@ -11,6 +11,7 @@ import { ForbiddenError, NotFoundError } from "@school-kit/types";
 import { REPORT_CARDS_QUEUE } from "../common/queue";
 import { FilesystemStorageDriver } from "../common/storage/filesystem-storage.driver";
 import { StorageService } from "../common/storage/storage.service";
+import { AcademicChangesService } from "../modules/academic-changes/academic-changes.service";
 import { AggregationService } from "../modules/assessment/aggregation.service";
 import { AssessmentService } from "../modules/assessment/assessment.service";
 import { AttendanceService } from "../modules/attendance/attendance.service";
@@ -73,7 +74,7 @@ interface Fixture {
 describe("Phase 2 E2E rollup (slice 9 cp3)", () => {
   const runId = Math.random().toString(36).slice(2, 8);
   const auth = new AuthService();
-  const grading = new GradingService();
+  const grading = new GradingService(new AcademicChangesService(new AggregationService()));
   const assessment = new AssessmentService();
   const aggregation = new AggregationService();
   const attendance = new AttendanceService(
@@ -189,7 +190,7 @@ describe("Phase 2 E2E rollup (slice 9 cp3)", () => {
       ],
     }, reqCtx);
     expect(scheme.components).toHaveLength(3);
-    const comps = await withTenant(a.schoolId, (db) => db.gradingComponent.findMany({ select: { id: true, key: true } }));
+    const comps = await withTenant(a.schoolId, (db) => db.gradingScheme.findFirstOrThrow({ select: { currentRevisionId: true } }).then((sc) => db.gradingComponent.findMany({ where: { revisionId: sc.currentRevisionId }, select: { id: true, key: true } })));
     const comp = { ca1: comps.find((c) => c.key === "ca1")!.id, ca2: comps.find((c) => c.key === "ca2")!.id, exam: comps.find((c) => c.key === "exam")!.id };
 
     // Scores (slice 2): owner enters a full column for both students.
