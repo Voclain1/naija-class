@@ -107,13 +107,16 @@ export default function EditStaffProfilePage() {
     mode: "onSubmit",
   });
 
-  const { reset } = form;
-  const { isDirty, isSubmitting } = form.formState;
+  const { getValues, reset } = form;
+  const { defaultValues, isSubmitting } = form.formState;
 
   useEffect(() => {
-    if (!isDirty && !isSubmitting) return;
+    // Read the current form values during navigation. A click immediately
+    // after an edit can arrive before React publishes the next dirty state.
+    const hasUnsavedChanges = () =>
+      Object.entries(getValues()).some(([field, value]) => value !== defaultValues?.[field as keyof FormValues]);
     const warn = (event: BeforeUnloadEvent) => {
-      if (isAuthForcedNavigation()) return;
+      if (isAuthForcedNavigation() || (!isSubmitting && !hasUnsavedChanges())) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -123,7 +126,7 @@ export default function EditStaffProfilePage() {
       if (!(link instanceof HTMLAnchorElement) || link.target || link.download) return;
       const destination = new URL(link.href);
       if (destination.origin !== location.origin || destination.pathname === location.pathname) return;
-      if (isSubmitting || !window.confirm("Discard your unsaved changes?")) event.preventDefault();
+      if (isSubmitting || (hasUnsavedChanges() && !window.confirm("Discard your unsaved changes?"))) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     document.addEventListener("click", guardLink, true);
@@ -131,7 +134,7 @@ export default function EditStaffProfilePage() {
       window.removeEventListener("beforeunload", warn);
       document.removeEventListener("click", guardLink, true);
     };
-  }, [isDirty, isSubmitting]);
+  }, [defaultValues, getValues, isSubmitting]);
 
   const load = useCallback(async () => {
     setLoading(true);
