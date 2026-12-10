@@ -1,5 +1,7 @@
 import {
   ASSISTANT_BLOCK_LABELS,
+  ASSISTANT_INSIGHT_KINDS,
+  type AssistantInsightKind,
   ASSISTANT_INACTIVITY_MINUTES,
   ASSISTANT_MAX_REQUEST_CHARS,
   ASSISTANT_TURN_MAX_MESSAGES,
@@ -103,6 +105,7 @@ export type AssistantMessage =
   | { id: string; role: "assistant"; kind: "text"; text: string; model?: boolean }
   /** A model turn in flight. Replaced by its answer; never sent back to the model. */
   | { id: string; role: "assistant"; kind: "pending"; text: string }
+  | { id: string; role: "assistant"; kind: "insight"; insight: AssistantInsightKind; termId: string | null }
   | { id: string; role: "assistant"; kind: "task"; taskId: string; text: string }
   | { id: string; role: "assistant"; kind: "help"; text: string; hits: AssistantHelpHitDto[] | null; query: string }
   | { id: string; role: "assistant"; kind: "refusal"; text: string; next: AssistantWorkflow | "help" | null }
@@ -427,6 +430,10 @@ export class AssistantStore {
   /** Applies a turn's actions to the cards. Only code-built actions; none approves. */
   applyActions(actions: readonly AssistantTurnAction[], handles: Map<string, string>, caps: AssistantCapabilitiesDto | null) {
     for (const a of actions) {
+      if (a.kind === "insight" && ASSISTANT_INSIGHT_KINDS.includes(a.insight)) {
+        this.say({ id: this.nextId(), role: "assistant", kind: "insight", insight: a.insight, termId: a.termId });
+        continue;
+      }
       if (a.kind === "help") {
         this.say({ id: this.nextId(), role: "assistant", kind: "help", text: "From the Getting started guide:", hits: a.hits, query: a.query });
         continue;

@@ -1,0 +1,3 @@
+# Assistant frontend insight cards
+
+The workspace renders all five documented insight actions in conversation memory. Report fetches use existing staff endpoints and card-level authorization. Cards keep small-group values suppressed. Attendance previews link onward because attendance mark counts cannot show how many distinct students contributed. Voice keeps the existing server-mediated transport and shows its unavailable state when blocked. The existing review and approval controls remain the only way to authorize writes.

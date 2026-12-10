@@ -1,5 +1,6 @@
 "use client";
 
+import { AssistantInsightCard } from "./assistant-insight-card";
 import { assistantVoiceApi } from "@/lib/assistant/voice-api";
 import { AssistantVoiceControls } from "@/components/assistant/assistant-voice-controls";
 
@@ -178,6 +179,7 @@ function Panel({ caps, onMinimise }: { caps: AssistantCapabilitiesDto; onMinimis
 }
 
 function Welcome({ caps }: { caps: AssistantCapabilitiesDto }) {
+  const { store } = useAssistant();
   const any = ASSISTANT_WORKFLOWS.some((w) => caps.workflows[w].available);
   return (
     <div className="space-y-3 text-sm">
@@ -187,6 +189,12 @@ function Welcome({ caps }: { caps: AssistantCapabilitiesDto }) {
           ? "Ask about your school, look up a student, or describe a task. I’ll help you work through it, and you’ll review any changes before they happen."
           : "I can help you find answers in the SchoolKit guide. School administration actions aren’t available for this account."}
       </p>
+      {caps.modelRouting.available && <div className="flex flex-wrap gap-2" aria-label="Suggested questions">
+        {["How are fees going?", "What needs attention in attendance?", "Which online exams are open?"].map((prompt) => (
+          <Button key={prompt} type="button" variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal py-1 text-left"
+            onClick={() => void store.sendModel(prompt, caps, assistantApi)}>{prompt}</Button>
+        ))}
+      </div>}
       {caps.modelRouting.available ? (
         <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
           What you type here is sent to SchoolKit’s AI model (provided by Anthropic) to work out the task. Don’t type names, phone numbers,
@@ -225,6 +233,8 @@ function Message({ message: m, caps }: { message: AssistantMessage; caps: Assist
           </p>
         </li>
       );
+    case "insight":
+      return <li><AssistantInsightCard kind={m.insight} termId={m.termId} /></li>;
     case "pending":
       return (
         <li>
@@ -311,7 +321,7 @@ function Suggestions({ caps, expanded, onToggle }: { caps: AssistantCapabilities
   return (
     <nav aria-label="Suggested tasks" className="border-t border-border px-4 pt-2 sm:px-5">
       <button type="button" onClick={onToggle} aria-expanded={expanded} className="mb-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">{expanded ? "Hide task shortcuts" : "Show task shortcuts"}</button>
-      {expanded && <ul className="flex gap-2 overflow-x-auto pb-1">
+      {expanded && <ul className="flex flex-wrap gap-2 pb-1">
         {shown.map((w) => (
           <li key={w} className="shrink-0">
             <button type="button" onClick={() => store.start(w, caps)} className="rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground transition hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none">

@@ -12,7 +12,7 @@ import { assistantVoiceApi } from "@/lib/assistant/voice-api";
  * Transcripts are passed to the parent Assistant for its shared conversation.
  */
 export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: string, sessionId: string) => Promise<{ turnId: string; token: string; text: string } | null> }) {
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState<boolean | null>(null);
   const [phase, setPhase] = useState<"idle" | "connecting" | "listening" | "user-speaking" | "thinking" | "speaking" | "error">("idle");
   const [muted, setMuted] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -32,9 +32,12 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
 
   useEffect(() => {
     let alive = true;
-    if (typeof RTCPeerConnection === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    if (typeof RTCPeerConnection === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setAvailable(false);
+      return;
+    }
     void assistantVoiceApi.capabilities().then((cap) => {
-      if (alive) setAvailable(cap.available && cap.transports.includes("webrtc"));
+      if (alive) setAvailable(cap.available && cap.blockers.length === 0 && cap.transports.includes("webrtc"));
     }).catch(() => { if (alive) setAvailable(false); });
     return () => { alive = false; };
   }, []);
@@ -66,8 +69,11 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
 
   useEffect(() => () => {
     // Stop capture synchronously on unmount, including account/school change.
+    connectingGeneration.current += 1;
+    interrupted.current = true;
     speechAbort.current?.abort();
     playback.current?.pause();
+    if (playback.current?.src.startsWith("blob:")) URL.revokeObjectURL(playback.current.src);
     track.current?.stop();
     peer.current?.close();
     if (heartbeat.current) clearInterval(heartbeat.current);
@@ -131,6 +137,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       pc.addTrack(audioTrack, mic);
       const dc = pc.createDataChannel(started.credential?.dataChannel ?? "oai-events");
       dc.onmessage = (message) => {
+        if (generation !== connectingGeneration.current) return;
         try {
           const event = normaliseVoiceProviderEvent(JSON.parse(message.data));
           if (event.type === "speech.started") {
@@ -160,6 +167,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
         }
       };
       pc.onconnectionstatechange = () => {
+        if (generation !== connectingGeneration.current) return;
         if (pc.connectionState === "failed" || pc.connectionState === "closed") {
           setError("Voice disconnected. You can continue typing.");
           stop();
@@ -181,12 +189,18 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       }
       if (generation !== connectingGeneration.current) return;
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
+      if (generation !== connectingGeneration.current) return;
       heartbeat.current = setInterval(() => {
         if (session.current) void assistantVoiceApi.heartbeat(session.current.session.sessionId)
           .then((updated) => {
+            if (generation !== connectingGeneration.current) return;
             if (updated.status !== "ACTIVE") { setError("Voice session ended. Continue in text chat."); stop(); return; }
             setRemaining(updated.usage.secondsRemaining);
-          }).catch(() => { stop(); setError("Voice session lost. Continue in text chat."); });
+          }).catch(() => {
+            if (generation !== connectingGeneration.current) return;
+            stop();
+            setError("Voice session lost. Continue in text chat.");
+          });
       }, Math.max(5, started.limits.heartbeatSeconds) * 1000);
       setPhase("listening");
     } catch {
@@ -195,11 +209,13 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
         setError("Voice is unavailable. You can continue with text chat.");
       }
     } finally {
-      connecting.current = false;
+      if (generation === connectingGeneration.current) connecting.current = false;
     }
   }, [processTranscript, stop]);
 
-  if (!available) return null;
+  if (!available) return <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
+    {available === null ? "Checking voice availability…" : "Voice is unavailable. You can continue in text chat."}
+  </p>;
   return (
     <section aria-label="Voice assistant" className="border-t border-border px-4 py-2">
       <div className="flex items-center gap-2">
@@ -210,8 +226,8 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
           </Button>
         ) : (
           <>
-            <span role="status" className="mr-auto text-xs text-muted-foreground">{muted ? "Muted" : phase === "speaking" ? "Assistant speaking…" : phase === "thinking" ? "Thinking…" : "Voice connected"}</span>
-            <Button type="button" variant="outline" size="sm" aria-label={muted ? "Unmute microphone" : "Mute microphone"} onClick={() => {
+            <span role="status" className="mr-auto text-xs text-muted-foreground">{muted ? "Muted" : phase === "speaking" ? "Assistant speaking…" : phase === "thinking" ? "Thinking…" : phase === "connecting" ? "Connecting…" : "Voice connected"}</span>
+            <Button type="button" variant="outline" size="sm" aria-label={muted ? "Unmute microphone" : "Mute microphone"} disabled={phase === "connecting"} onClick={() => {
               if (!track.current) return;
               track.current.enabled = muted;
               setMuted(!muted);

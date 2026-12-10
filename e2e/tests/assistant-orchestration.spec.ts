@@ -223,3 +223,49 @@ test("blocked text, an outage and a lost answer: nothing approved, nothing repla
     expect(calls).toBe(3); // one request per send: nothing retried
   } finally { await admin.context.close(); await admin.api.dispose(); }
 });
+
+test("insight cards use staff reports and keep restricted figures hidden", async ({ browser }, info) => {
+  const { admin, structure, page } = await setup(browser);
+  try {
+    const termId = structure.termId;
+    await fakeModel(page, () => ({
+      reply: "Here are the available reports.",
+      actions: ["finance", "debtors", "attendance", "academic", "exams"].map((insight) => ({ kind: "insight", insight, termId })),
+    }));
+    await page.route("**/api/v1/dashboard?*", (route) => route.fulfill({ json: {
+      enrolled: { count: 30 }, fees: { collected: 9832700, billed: 9999900, percent: 98 },
+      outstanding: { debtorCount: 2, amount: 167200 },
+    } }));
+    await page.route("**/reports/attendance?*", (route) => route.fulfill({ json: { term: { id: termId } } }));
+    await page.route("**/reports/academic?*", (route) => route.fulfill({ status: 403, json: {
+      error: { code: "FORBIDDEN", message: "Restricted report" },
+    } }));
+    await page.route("**/cbt/sittings", (route) => route.fulfill({ json: [
+      { id: termId, title: "Fictional science exam", status: "PUBLISHED", candidateCount: 3 },
+    ] }));
+    await page.route("**/assistant/voice/capabilities", (route) => route.fulfill({ json: {
+      available: false, blockers: ["PROVIDER_NOT_VERIFIED"], transports: ["webrtc"], connection: "server-mediated",
+    } }));
+    await page.goto("/finance/invoices");
+    const panel = await open(page);
+    await ask(page, "Show school insights");
+    for (const heading of ["Fee collection", "Outstanding fees", "Attendance", "Academic performance", "Online examinations"]) {
+      await expect(panel.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    }
+    await expect(panel.getByText("Your account can’t see this report.")).toBeVisible();
+    await expect(panel.getByText("fewer than 5 candidates")).toBeVisible();
+    await expect(panel.getByText("₦1,672.00")).toHaveCount(0);
+    await expect(panel.getByText(/Voice is unavailable/)).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Start voice" })).toHaveCount(0);
+    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 950 });
+      expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      if (width === 390 || width === 1440) {
+        await page.screenshot({ path: info.outputPath(`assistant-insights-${width}-preview.png`) });
+      }
+    }
+  } finally {
+    await admin.context.close();
+    await admin.api.dispose();
+  }
+});
