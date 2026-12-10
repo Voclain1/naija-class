@@ -3,6 +3,7 @@ import { ForbiddenError, UnauthorizedError, ValidationError } from "@school-kit/
 
 import {
   actorTier,
+  coversAll,
   resolveRoleChange,
   roleChangeDenialError,
 } from "./staff-authority";
@@ -12,6 +13,7 @@ import {
   loadRoleDefs,
   lockPeople,
   roleKeysOf,
+  roleGrantsOf,
   toActor,
   toTarget,
   type PersonRow,
@@ -68,7 +70,10 @@ export async function setAppointmentRoles(
 ): Promise<AppointmentRoleChange[]> {
   const roleKeys = [...args.wanted.keys()];
   const holderRows = await db.userRole.findMany({
-    where: { role: { schoolId: null, isSystem: true, key: { in: roleKeys } } },
+    where: {
+      user: { schoolId: args.schoolId, isPlatformAdmin: false },
+      role: { key: { in: roleKeys }, OR: [{ schoolId: args.schoolId }, { schoolId: null, isSystem: true }] },
+    },
     select: { userId: true, role: { select: { key: true } } },
   });
   const held = new Map<string, Set<string>>(roleKeys.map((k) => [k, new Set<string>()]));
@@ -132,7 +137,7 @@ export async function setAppointmentRoles(
   if (diffs.size === 0) return [];
 
   const defs = await loadRoleDefs(db);
-  const actor = toActor(actorRow, defs);
+  const actor = toActor(actorRow);
   const changes: AppointmentRoleChange[] = [];
   const roleRows = await db.role.findMany({
     where: { schoolId: null, isSystem: true, key: { in: roleKeys } },
@@ -164,8 +169,15 @@ export async function setAppointmentRoles(
         skipDuplicates: true,
       });
     }
-    for (const key of resolution.removed) {
-      await db.userRole.deleteMany({ where: { userId, roleId: roleIdOf.get(key)! } });
+    const removals = roleGrantsOf(person).filter((role) => resolution.removed.includes(role.key));
+    const denied = removals.filter((role) => !coversAll(actor.permissions, role.permissions));
+    if (denied.length) throw roleChangeDenialError({
+      code: "ROLE_NOT_DELEGABLE",
+      message: "You can only remove roles whose permissions you hold yourself.",
+      roleKeys: [...new Set(denied.map((role) => role.key))],
+    });
+    if (removals.length) {
+      await db.userRole.deleteMany({ where: { userId, roleId: { in: removals.map((role) => role.id) } } });
     }
     await db.user.update({ where: { id: userId }, data: { accessVersion: { increment: 1 } } });
 

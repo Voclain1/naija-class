@@ -157,7 +157,7 @@ export class StaffService {
     await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const defs = await loadRoleDefs(db);
-      const actor = toActor(await requireActor(db, authCtx.userId), defs);
+      const actor = toActor(await requireActor(db, authCtx.userId));
       const tier = actorTier(actor.roleKeys);
       const data = [...defs.values()].map((d) => {
         const kind = classifyRole(d.key);
@@ -262,7 +262,7 @@ export class StaffService {
       const defs = await loadRoleDefs(db);
       const person = await requirePerson(db, id);
       const actorRow = await requireActor(db, authCtx.userId);
-      const actor = toActor(actorRow, defs);
+      const actor = toActor(actorRow);
       const target = toTarget(person);
 
       if (!holds(actor.permissions, "user.update")) {

@@ -34,6 +34,7 @@ export interface RoleRow extends RoleDefinition {
 
 export const PERSON_SELECT = {
   id: true,
+  schoolId: true,
   email: true,
   phone: true,
   firstName: true,
@@ -57,7 +58,7 @@ export const PERSON_SELECT = {
   suspensionReason: true,
   archivedAt: true,
   accessVersion: true,
-  roles: { select: { role: { select: { key: true } } } },
+  roles: { select: { role: { select: { id: true, key: true, schoolId: true, isSystem: true, permissions: true } } } },
   teacherProfile: {
     select: { id: true, staffNumber: true, qualifications: true, specialty: true, nutNumber: true, joinedAt: true },
   },
@@ -88,18 +89,23 @@ export async function loadRoleDefs(db: PrismaClient): Promise<Map<string, RoleRo
   );
 }
 
+export function roleGrantsOf(row: PersonRow) {
+  return row.roles.map(({ role }) => role)
+    .filter((role) => role.schoolId === row.schoolId || (role.schoolId === null && role.isSystem))
+    .map((role) => ({
+      id: role.id,
+      key: role.key,
+      permissions: Array.isArray(role.permissions) ? role.permissions.filter((p): p is string => typeof p === "string") : [],
+    }));
+}
+
 export function roleKeysOf(row: PersonRow): string[] {
-  return row.roles.map((r) => r.role.key);
+  return [...new Set(roleGrantsOf(row).map((role) => role.key))];
 }
 
 /** The signed-in staff member, as the policy needs them. Throws if inactive. */
-export function toActor(row: PersonRow, defs: ReadonlyMap<string, RoleDefinition>): PolicyActor {
-  const keys = roleKeysOf(row);
-  return {
-    id: row.id,
-    roleKeys: keys,
-    permissions: unionPermissions(keys.map((k) => defs.get(k)).filter((d): d is RoleRow => d !== undefined)),
-  };
+export function toActor(row: PersonRow): PolicyActor {
+  return { id: row.id, roleKeys: roleKeysOf(row), permissions: unionPermissions(roleGrantsOf(row)) };
 }
 
 export function toTarget(row: PersonRow): PolicyTarget {
@@ -203,9 +209,8 @@ export async function buildDetail(
 ): Promise<StaffDetailDto> {
   const { person, actorRow, defs } = args;
   const [resp, sessions] = await Promise.all([loadResponsibilities(db, person.id), countLiveSessions(db, person.id)]);
-  const keys = roleKeysOf(person);
-  const perms = unionPermissions(keys.map((k) => defs.get(k)).filter((d): d is RoleRow => d !== undefined));
-  const caps = deriveCapabilities({ actor: toActor(actorRow, defs), target: toTarget(person), defs, emailChangeEnabled: adminEmailChangeEnabled() });
+  const perms = unionPermissions(roleGrantsOf(person));
+  const caps = deriveCapabilities({ actor: toActor(actorRow), target: toTarget(person), defs, emailChangeEnabled: adminEmailChangeEnabled() });
   const profile = person.teacherProfile;
   return {
     ...toListItem(person, defs, actorRow.id),

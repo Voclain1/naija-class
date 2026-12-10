@@ -2,6 +2,8 @@ import Redis from "ioredis";
 import { afterAll, describe, expect, it } from "vitest";
 
 import {
+  getCachedSession,
+  setCachedSession,
   isCacheEntryRevoked,
   revokeUserSessionCache,
   REVOCATION_SKEW_MARGIN_MS,
@@ -26,9 +28,29 @@ afterAll(async () => {
 });
 
 describe("revocation marker", () => {
-  it("trusts any entry while the user has never been revoked", async () => {
-    expect(await isCacheEntryRevoked(redis, row(`u-none-${runId}`, 1))).toBe(false);
-    expect(await isCacheEntryRevoked(redis, row(`u-none-${runId}`))).toBe(false);
+  it("treats legacy and old entries as misses without a revocation marker", async () => {
+    const user = `u-none-${runId}`;
+    const token = `token-none-${runId}`;
+    await redis.set(`session:${token}`, JSON.stringify(row(user)), "EX", 30);
+    expect(await getCachedSession(redis, token)).toBeNull();
+    expect(await isCacheEntryRevoked(redis, row(user))).toBe(true);
+    expect(await isCacheEntryRevoked(redis, row(user, Date.now() - 60_000))).toBe(true);
+    expect(await isCacheEntryRevoked(redis, row(user, Date.now()))).toBe(false);
+  });
+
+  it("rejects a delayed repopulation after marker expiry and accepts a fresh lookup", async () => {
+    const user = `u-repopulate-${runId}`;
+    const token = `token-repopulate-${runId}`;
+    const old = row(user, Date.now() - 120_001);
+    await revokeUserSessionCache(redis, user, []);
+    await redis.pexpire(`session-revoked:${user}`, 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await redis.get(`session-revoked:${user}`)).toBeNull();
+    await setCachedSession(redis, token, old);
+    expect(await getCachedSession(redis, token)).toBeNull();
+    await setCachedSession(redis, token, row(user, Date.now() - 10_000));
+    expect(await getCachedSession(redis, token)).not.toBeNull();
+    expect(await redis.pttl(`session:${token}`)).toBeLessThanOrEqual(20_000);
   });
 
   it("discards entries resolved before, at or within the skew margin after the revocation, and trusts later ones", async () => {
@@ -38,12 +60,13 @@ describe("revocation marker", () => {
     expect(await isCacheEntryRevoked(redis, row(u, now - 5_000))).toBe(true);
     expect(await isCacheEntryRevoked(redis, row(u, now + 500))).toBe(true);
     expect(await isCacheEntryRevoked(redis, row(u))).toBe(true); // an entry with no timestamp
-    expect(await isCacheEntryRevoked(redis, row(u, now + REVOCATION_SKEW_MARGIN_MS + 1_000))).toBe(false);
+    await redis.set(`session-revoked:${u}`, String(now - REVOCATION_SKEW_MARGIN_MS - 1), "EX", 120);
+    expect(await isCacheEntryRevoked(redis, row(u, now))).toBe(false);
   });
 
   it("only affects the revoked user", async () => {
     await revokeUserSessionCache(redis, `u-a-${runId}`, []);
-    expect(await isCacheEntryRevoked(redis, row(`u-b-${runId}`, 1))).toBe(false);
+    expect(await isCacheEntryRevoked(redis, row(`u-b-${runId}`, Date.now()))).toBe(false);
   });
 
   it("expires, so it cannot slow the cache forever", async () => {
