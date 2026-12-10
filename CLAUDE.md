@@ -2,15 +2,20 @@
 
 This file tells Claude Code how School Kit is built. Read it before doing anything in this repo.
 
+## Mandatory parallel development protocol
+
+Before making changes, read [docs/development/parallel-development-protocol.md](docs/development/parallel-development-protocol.md) and complete its preflight. This applies to every agent and human contributor, including existing sessions before their next merge. Use isolated branches, worktrees and test resources; coordinate shared files and migrations; record dependencies, handoffs and exact test evidence; obtain explicit maintainer approval for merges and releases. The protocol supplements all existing hard rules. Its scoped handoff rule controls global documentation ownership during parallel work.
+
 ## Project
 
 School Kit — multi-tenant school management platform for Nigerian private schools. Solo build with Claude Code. AI-assisted learning is a first-class feature, not an add-on.
 
 ## Read first (in this order)
 
-1. `docs/ARCHITECTURE.md` — system overview
-2. This file (`CLAUDE.md`)
-3. The relevant `docs/modules/<module>.md` for the work at hand
+1. `docs/development/parallel-development-protocol.md` — mandatory preflight and coordination
+2. `docs/ARCHITECTURE.md` — system overview
+3. This file (`CLAUDE.md`)
+4. The relevant `docs/modules/<module>.md` for the work at hand
 
 If the work touches multi-tenancy, money, or AI, also read the "Hard rules" section below carefully — those are the failure modes that will cause real damage.
 

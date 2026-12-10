@@ -6,6 +6,10 @@ Claude-Code-specific — read it in full before making any change. Every "Hard
 rule" in it (multi-tenancy, money, auth, AI, git) applies no matter which
 coding agent is doing the work.
 
+## Mandatory parallel development protocol
+
+Before making changes, read [docs/development/parallel-development-protocol.md](docs/development/parallel-development-protocol.md) and complete its preflight. This applies to every agent and human contributor, including existing sessions before their next merge. Use isolated branches, worktrees and test resources; coordinate shared files and migrations; record dependencies, handoffs and exact test evidence; obtain explicit maintainer approval for merges and releases. The protocol supplements all existing hard rules. Its scoped handoff rule controls global documentation ownership during parallel work.
+
 ## If you are Codex (or any agent other than Claude Code) picking this up temporarily
 
 1. Read `CLAUDE.md` first, in full. It is the canonical source of truth for
@@ -28,7 +32,7 @@ coding agent is doing the work.
    exist to prevent cross-tenant data leaks and real financial bugs, not as
    style preferences.
 6. Before finishing a session: add a dated entry to `docs/journal/` in the
-   same style as existing entries, and update `docs/CODEX_HANDOFF.md`'s
-   "Latest state" section. This is the only continuity mechanism available
-   to whoever (human or agent) picks the project up next, since you don't
-   have write access to Claude Code's memory store.
+   same style as existing entries, and record the scoped handoff in the PR. During parallel work, only the
+   designated documentation integrator updates `docs/CODEX_HANDOFF.md`'s
+   "Latest state" after reconciling the workstreams; do not overwrite a
+   concurrent handoff.
