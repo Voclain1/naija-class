@@ -189,6 +189,8 @@ those; it doesn't replace them.
   (derived from the folder name). Don't rename either mid-session.
 
 ## Latest state (updated 2026-12-03)
+CBT frontend durability and recovery are under draft review. See [CBT durability](journal/2026-12-10-cbt-durability.md).
+
 
 ### Finance 2.0 implementation
 
