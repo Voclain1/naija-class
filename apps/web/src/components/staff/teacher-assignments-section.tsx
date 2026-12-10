@@ -270,7 +270,7 @@ export function TeacherAssignmentsSection({ teacherId, canCreate, canRemove }: P
                       {armName(a.classArmId)} · {subjectName(a.subjectId)}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {yearLabel(a.academicYearId)} · {termName(a.termId)}
+                      {yearLabel(a.academicYearId)} · {termName(a.termId)}{!a.isActive && " · Inactive"}
                     </span>
                   </div>
                   {canRemove && <Button

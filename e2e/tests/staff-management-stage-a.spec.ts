@@ -140,6 +140,10 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
     expect(staff.roles.map((role) => role.key).sort()).toEqual(["bursar", "librarian"]);
     expect(staff.academic.activeTeachingAssignmentCount).toBe(0);
     expect(staff.academic.classTeacherArms).toEqual([]);
+    await page.getByRole("tab", { name: "Classes and subjects" }).click();
+    await expect(page.getByText(/Whole year · Inactive/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add assignment" })).toHaveCount(0);
+    await page.getByRole("tab", { name: "Roles and access" }).click();
 
     await page.getByRole("button", { name: "Sign out everywhere" }).click();
     await dialog.getByLabel("Reason").fill("Reviewed device access");

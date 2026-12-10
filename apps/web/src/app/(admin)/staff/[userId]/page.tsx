@@ -267,7 +267,7 @@ export default function StaffDetailPage() {
           {canReadAssignments && (
             <TeacherAssignmentsSection
               teacherId={userId}
-              canCreate={hasPermission(permissions, "teacher-assignment.create")}
+              canCreate={user.access.isActive && user.roles.some((role) => role.key === "teacher") && hasPermission(permissions, "teacher-assignment.create")}
               canRemove={hasPermission(permissions, "teacher-assignment.delete")}
             />
           )}
