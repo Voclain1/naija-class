@@ -90,8 +90,12 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
       await dialog.getByRole("button", { name: "Confirm role change" }).scrollIntoViewIfNeeded();
       await expect(dialog.getByRole("button", { name: "Confirm role change" })).toBeInViewport();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect.poll(() => dialog.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= window.innerWidth && element.scrollWidth <= element.clientWidth + 1;
+      })).toBe(true);
       if (width === 390 || width === 1440) {
-        await page.screenshot({ path: info.outputPath(`staff-stage-a-role-${width}.png`) });
+        await page.screenshot({ path: info.outputPath(`staff-stage-a-role-${width}.png`), animations: "disabled" });
       }
     }
 
@@ -150,7 +154,11 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
       await dialog.getByRole("button", { name: "Review impact" }).click();
       await expect(dialog.getByText("Sessions to end: 1")).toBeVisible();
       await page.setViewportSize({ width: 390, height: 900 });
-      await page.screenshot({ path: info.outputPath("staff-stage-a-suspend-390.png") });
+      await expect.poll(() => dialog.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= window.innerWidth && element.scrollWidth <= element.clientWidth + 1;
+      })).toBe(true);
+      await page.screenshot({ path: info.outputPath("staff-stage-a-suspend-390.png"), animations: "disabled" });
       await dialog.getByLabel("Reason").fill("Temporary access hold");
       await dialog.getByLabel("Your current password").fill("incorrect-test-password");
       await dialog.getByRole("button", { name: "Suspend account" }).click();

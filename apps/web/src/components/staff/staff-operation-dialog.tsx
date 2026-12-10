@@ -112,7 +112,8 @@ function StaffOperationDialog({
   onUpdated: (staff: StaffDetailDto) => void;
   onAuthorityChanged: () => void;
 }) {
-  const [selection, setSelection] = useState(() => new Set(staff.roles.map((role) => role.key)));
+  const [added, setAdded] = useState<StaffRoleKey[]>([]);
+  const [removed, setRemoved] = useState<StaffRoleKey[]>([]);
   const [preview, setPreview] = useState<StaffOperationPreviewDto>();
   const [release, setRelease] = useState(false);
   const [reason, setReason] = useState("");
@@ -125,10 +126,23 @@ function StaffOperationDialog({
   const [notice, setNotice] = useState<string>();
   const requiresReason = action === "REVOKE_SESSIONS" || preview?.requiresReason;
   const accepted = new Set(staff.roles.map((role) => role.key));
-  const addRoleKeys = [...selection].filter((key) => !accepted.has(key)) as StaffRoleKey[];
-  const removeRoleKeys = [...accepted].filter((key) => !selection.has(key)) as StaffRoleKey[];
+  const addRoleKeys = added.filter((key) => !accepted.has(key));
+  const removeRoleKeys = removed.filter((key) => accepted.has(key));
   const body = { addRoleKeys, removeRoleKeys, ...(release ? { responsibilityDecision: "RELEASE" as const } : {}) };
   const available = new Set(staff.capabilities.assignableRoleKeys);
+  const roleName = (key: string) => catalogue.find((role) => role.key === key)?.name ?? staff.roles.find((role) => role.key === key)?.name ?? key;
+
+  function selectRole(key: StaffRoleKey, checked: boolean) {
+    if (accepted.has(key)) {
+      setRemoved((values) => checked ? values.filter((value) => value !== key) : [...values, key]);
+    } else {
+      setAdded((values) => checked ? [...values, key] : values.filter((value) => value !== key));
+    }
+    setRelease(false);
+    setNotice(undefined);
+    setError(undefined);
+    setPassword("");
+  }
 
   function report(cause: unknown) {
     setError(cause instanceof ApiError ? cause.message : "The request could not be completed. Try again.");
@@ -219,7 +233,7 @@ function StaffOperationDialog({
           <DialogTitle>{actionLabels[action]}</DialogTitle>
           <DialogDescription>{staff.displayName}. {messages[action]}</DialogDescription>
         </DialogHeader>
-        {action === "CHANGE_ROLES" && (
+        {action === "CHANGE_ROLES" && !preview && (
           <>
             <p className="text-sm">Current roles: {staff.roles.map((role) => role.name).join(", ") || "None"}</p>
             {loadingCatalogue && <p role="status">Loading available roles…</p>}
@@ -229,21 +243,16 @@ function StaffOperationDialog({
             {catalogue.length > 0 && (
               <fieldset disabled={busy || retrying} className="grid gap-2 sm:grid-cols-2">
                 <legend className="mb-2 text-sm font-medium">Roles after this change</legend>
-                {catalogue.filter((role) => available.has(role.key) || accepted.has(role.key)).map((role) => (
-                  <label key={role.key} className="flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm">
-                    <input type="checkbox" checked={selection.has(role.key)} disabled={!available.has(role.key)} onChange={(event) => {
-                      const next = new Set(selection);
-                      if (event.target.checked) next.add(role.key); else next.delete(role.key);
-                      setSelection(next);
-                      setPreview(undefined);
-                      setRelease(false);
-                      setNotice(undefined);
-                      setError(undefined);
-                      setPassword("");
-                    }} />
-                    {role.name}
-                  </label>
-                ))}
+                {catalogue.filter((role) => available.has(role.key) || accepted.has(role.key)).map((role) => {
+                  const key = role.key as StaffRoleKey;
+                  return (
+                    <label key={key} className="flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm">
+                      <input type="checkbox" checked={accepted.has(key) ? !removed.includes(key) : added.includes(key)}
+                        disabled={!available.has(key)} onChange={(event) => selectRole(key, event.target.checked)} />
+                      {role.name}
+                    </label>
+                  );
+                })}
               </fieldset>
             )}
           </>
@@ -252,7 +261,8 @@ function StaffOperationDialog({
         {preview && (
           <div className="space-y-3 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
             <h3 className="font-semibold">Review impact</h3>
-            <p>Roles after: {preview.impact.rolesAfter.map((key) => catalogue.find((role) => role.key === key)?.name ?? staff.roles.find((role) => role.key === key)?.name ?? key).join(", ") || "None"}</p>
+            {action === "CHANGE_ROLES" && <p>Current roles: {preview.impact.rolesBefore.map(roleName).join(", ") || "None"}</p>}
+            <p>Roles after: {preview.impact.rolesAfter.map(roleName).join(", ") || "None"}</p>
             {action === "CHANGE_ROLES" && (
               <>
                 <p>Permissions gained: {preview.impact.permissionsGained.join(", ") || "None"}</p>
@@ -286,6 +296,16 @@ function StaffOperationDialog({
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter className="gap-2 sm:space-x-0">
           <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+          {action === "CHANGE_ROLES" && preview && !retrying && (
+            <Button variant="outline" disabled={busy} onClick={() => {
+              setPreview(undefined);
+              setRelease(false);
+              setPassword("");
+              setError(undefined);
+              setNotice(undefined);
+              onAuthorityChanged();
+            }}>Edit role selection</Button>
+          )}
           {action !== "REVOKE_SESSIONS" && !preview?.canConfirm && (
             <Button disabled={busy || !canReview || (!!preview && !release)} onClick={() => void run(loadPreview)}>
               {busy ? "Reviewing…" : preview ? "Review with release" : "Review impact"}
