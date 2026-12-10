@@ -171,12 +171,13 @@ these paths; `audit-coverage.spec.ts` asserts the new action.
 - Concurrency: score writes (shared) and changes (exclusive) are serialised by an advisory lock;
   a second change answers `CHANGE_IN_PROGRESS`.
 
-## 9. Staged roadmap (not built)
+## 9. Staged roadmap (status, stated plainly)
 
-- **Built (Stage 1 and review fixes):** revisioned grading, immutable boundary sets, report-card stamping, restore with a transactional compatibility proof, per-row content digests, the shared lock across every result writer, the handler registry.
-- **Stage 2 (not built):** class-level and subject-level overrides with deterministic inheritance; reopen / unpublish / correct / republish with recalculation and report-card supersession.
-- **Stage 3 (not built):** terms and sessions, class levels and arms, subject configuration, record reassignment, promotion reversal, archival, dependency-aware deletion, each as a handler on the same pipeline.
-- **Stage 4 (not built):** durable asynchronous execution with progress, retry and recovery for very large schools (the operation row already has `progress`; today every change runs in one transaction with a 120 s limit).
+- **Built, tested:** revisioned grading, immutable boundary sets, report-card stamping, restore with a transactional compatibility proof, per-row content digests, the shared lock across every result writer, the handler registry, the durable async engine (leases, bounded retries, cancel, recovery sweep).
+- **Built, tested (Stage 2):** reopen / unpublish with exact issued versions (section 12), revision-keyed PDFs (section 13), grading overrides at session, term + class level, term + subject and class level / subject scope with deterministic inheritance (section 14).
+- **Built, tested (Stage 3):** `ENROLMENT_REASSIGN`, `STRUCTURE_ARCHIVE` (class arm, subject; archive and restore), `TERM_SET_CURRENT`, `STRUCTURE_REMOVE` (class arm, subject, class-subject link, term, session) (section 15).
+- **Stage 3, not built:** promotion reversal; reviewed editing of class levels, class-subject links and teacher assignments (the existing direct endpoints still serve them); moving a student's marks between subjects.
+- **Stage 4, measured, partly built (section 16):** the grading MIGRATE commit is set-based and measured at school scale. A real `stage()` (pre-computation off the exclusive lock) is NOT implemented for any kind; the engine supports it and no handler uses it.
 
 ## 10. Test evidence
 
@@ -261,7 +262,8 @@ unchanged, bands joined to one set, scheme pointers set, the legacy card stamped
 
 ## 12. Known limitations
 
-- Class/subject overrides and reopen/republish are not built (Stage 2).
+- Boundary-set overrides below term level (session, class, subject) are not built; only term pins exist for boundaries.
+- Overrides apply only where no marks exist yet (blocked, with a remedy, otherwise).
 - Legacy PATCH/POST/DELETE component endpoints cannot change one column alone (the total must
   stay 100); the editor should use the preview flow.
 
@@ -284,11 +286,88 @@ the grading stamp and, per subject, the grade. The card then moves to the next
 /academic-changes/report-cards/:reportCardId/versions` lists them: superseded versions and
 the one current version.
 
-**Known limit, not hidden:** the archived row keeps the issued *data*. The rendered PDF
-sits at one path per student and term, so a re-release overwrites the file. Keeping each
-issued PDF needs a revision-keyed storage path and a copy outside the database
-transaction; it is not built.
+The archived version holds the exact data issued: `report_cards.issued_subjects` is frozen at
+release, and reopening archives that frozen copy (`subjectsBasis: ISSUED_AT_RELEASE`). A card
+released before this existed has no frozen copy and is archived from live data
+(`RECONSTRUCTED_AT_REOPEN`), and the version says so. The reason typed at confirmation is kept on
+the version. Counts in the preview are for the chosen class arm only. The legacy Reopen button
+now needs the same typed phrase, reason and password when a card is released.
 
-**Not built yet in Stage 2:** class/subject/term/session overrides with inheritance
-resolution, and per-subject stamps. The design is in this document's earlier sections; no
-code exists for it, and nothing here should be read as providing it.
+**Atomic commit.** READY becomes COMMITTING in one conditional update (status, lease owner,
+unexpired lease, no cancel requested). The confirmer's owner/admin standing is re-checked
+inside the commit transaction. Proven by `academic-execution-races.spec.ts` (cancel vs commit,
+expired lease, takeover, permission revoked after confirmation).
+
+## 13. Historical PDFs
+
+Every render writes `schools/<school>/report-cards/<term>/<student>/r<revision>.pdf` and records
+`report_cards.pdf_revision`. A later revision never overwrites an earlier file. Regenerating
+the same revision overwrites only its own file. `GET /report-cards/:id/versions/:revision/pdf`
+(owner and admin) returns a short-lived URL for the PDF a superseded version had, or the
+current one. If a version never had a PDF, or its file is not its own, the answer is 404; no
+PDF is ever copied or invented for a revision that did not have one. Cards from before this
+change keep their old, revision-less path and stay readable there. A failed render leaves the
+earlier revisions' files untouched.
+
+## 14. Grading overrides
+
+An override says "for this scope use that scheme". Resolution is per cell (term, class level,
+subject); most specific wins, no ties possible:
+
+| Scope | Weight |
+|---|---|
+| subject | 8 |
+| class level | 4 |
+| term (term pin) | 2 |
+| academic session | 1 |
+| school default | 0 |
+
+Allowed override scopes: session; session + class level; session + subject; term + class level;
+term + subject; combinations of those; class level and/or subject alone (school-wide). A term
+alone is the existing term pin. A session override applies to terms created later.
+`GRADING_OVERRIDE_CHANGE` (`action: SET | REMOVE`, SIGNIFICANT) creates a new revision for the
+scope, ends the active override row and writes the next version; history is the recovery path.
+Marks already entered in the scope block the change (`SCORES_EXIST_IN_SCOPE`, remedy: move the
+marks with Change grading scheme first). Every score write, exam link, sign-off, report card and
+reconciliation check resolves by cell; each gradebook row is stamped with the revision it was
+entered under (`assessments.grading_revision_id`) and report cards read per-subject columns
+from that stamp. `GET /academic-changes/grading-overrides?history=1` lists them.
+
+## 15. Stage 3 reviewed structure changes
+
+| Kind | What it does | Risk | Blockers (each with a remedy) |
+|---|---|---|---|
+| `ENROLMENT_REASSIGN` | moves students between arms for one term; moves their gradebook rows and draft cards; clears stale positions | ROUTINE, SIGNIFICANT when scores exist | `STUDENT_NOT_IN_SOURCE`, `NOBODY_TO_MOVE`, `TARGET_ARCHIVED`, `RESULTS_NOT_OPEN` (reopen first) |
+| `STRUCTURE_ARCHIVE` | archive or restore a class arm or subject; nothing is deleted | ROUTINE / SIGNIFICANT | `ALREADY_ARCHIVED`, `ALREADY_ACTIVE` |
+| `TERM_SET_CURRENT` | makes any term (and its session) current, reopening a closed term | SIGNIFICANT | `ALREADY_CURRENT` |
+| `STRUCTURE_REMOVE` | removes a class arm, subject, class-subject link, term or session only when nothing depends on it | DANGER_ZONE (`REMOVE FROM SCHOOL`, reason, password) | `HAS_DEPENDANTS` (lists counts; remedy archive or move), `TERM_IS_CURRENT`, `YEAR_IS_CURRENT` |
+
+Dependants are discovered from the live catalog (every foreign key into the table) plus the
+plain-text references, so a table added later is counted automatically, and are counted again
+inside the commit under the exclusive lock: nothing cascades silently. Over-capacity and
+level-change are warnings, never blocks. Marks are never deleted by any of these.
+
+## 16. Scale qualification (grading MIGRATE)
+
+Measured on this build's PostgreSQL **16** (PostgreSQL 18 could not be installed in this
+environment: the network policy refuses the package host; PG18 qualification remains the CI
+`release-qualification` job's). Opt-in bench: `SCALE_BENCH=1 SCALE_STUDENTS=… pnpm --filter
+@school-kit/api exec vitest run src/modules/academic-changes/academic-scale.bench.spec.ts`.
+
+| Gradebook cells (scores) | Before (execute) | After (execute) | Heap growth after |
+|---|---|---|---|
+| 6,000 (18,000) | 12.2 s | not re-measured | n/a |
+| 18,000 (54,000) | 36.4 s, 1,060 MB | 12.9 s | 402 MB |
+| 42,000 (126,000) | not run | 28.5 s | 861 MB |
+
+The transaction and the school's exclusive lock last as long as the execute, so a score write
+arriving during a commit waits that long (measured wait equals execute time, as designed: the
+writer takes the shared lock). Scaling is linear. What it means: a 1,500-student school
+migrates in about 13 s; very large ones should use the async mode so the request does not
+hold open. Remaining cost is the position pass (`aggregateArmInTx`) and snapshot copying, both
+inside the lock. Restart recovery and takeover are covered by `academic-execution.spec.ts` and
+`academic-execution-races.spec.ts`; they were not re-measured at scale.
+
+**Not done:** a real `stage()` that moves snapshot copying and the migration plan off the
+exclusive lock; staged mass reset, restoration, recalculation and reorganisation handlers.
+
