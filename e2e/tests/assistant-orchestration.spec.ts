@@ -68,7 +68,7 @@ async function ask(page: Page, text: string) {
 
 const SERVER_PREVIEW = /^Show the server['’]s preview$/;
 
-test("a model turn prepares invoices, a follow-up revises the same card, 'yes' approves nothing, and the person approves the new preview", async ({ browser }) => {
+test("a model turn prepares invoices, a follow-up revises the same card, 'yes' approves nothing, and the person approves the new preview", async ({ browser }, info) => {
   const { admin, page, structure, scaffold } = await setup(browser);
   const names = scaffold.students.flatMap((s) => [s.firstName, s.lastName, s.admissionNumber]);
   try {
@@ -117,9 +117,23 @@ test("a model turn prepares invoices, a follow-up revises the same card, 'yes' a
     await expect(panel.getByText(/Tick the box on the card/)).toBeVisible();
     expect((await apiListInvoices(admin.api, { termId: structure.termId })).total).toBe(0);
 
-    // The person approves the NEW preview with the card's own control.
-    await card.getByRole("checkbox", { name: /I checked this preview/ }).check();
-    await card.getByRole("button", { name: "Approve and issue invoices" }).click();
+    // The person approves the new preview using the card's keyboard controls.
+    const acknowledgement = card.getByRole("checkbox", { name: /I checked this preview/ });
+    const approve = card.getByRole("button", { name: "Approve and issue invoices" });
+    const startingViewport = page.viewportSize();
+    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 950 });
+      await approve.scrollIntoViewIfNeeded();
+      const box = await approve.boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+      await page.screenshot({ path: info.outputPath(`assistant-approval-${width}-preview.png`) });
+    }
+    await acknowledgement.focus();
+    await acknowledgement.press("Space");
+    await expect(acknowledgement).toBeChecked();
+    await expect(approve).toBeEnabled();
+    await approve.press("Enter");
+    if (startingViewport) await page.setViewportSize(startingViewport);
     await expect(card.getByText(/Done: 3 invoices issued/)).toBeVisible();
     const done = await admin.api.get(`assistant/billing/runs/${runs[1]}`);
     expect((await done.json()).status).toBe("COMPLETED");
