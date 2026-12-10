@@ -83,7 +83,7 @@ export function AssistantInsightCard({ kind, termId }: { kind: AssistantInsightK
     {denied ? <p className="text-muted-foreground">Your account can’t see this report.</p>
       : state === "loading" ? <p role="status">Loading report…</p>
         : state === "error" ? <p role="alert">Could not load the report. <button type="button" className="underline" onClick={() => { setState("loading"); setRevision(revision + 1); }}>Retry</button></p>
-          : content}
-    {!denied && <Link href={card.href} className="inline-block font-medium text-primary underline underline-offset-4">Open report</Link>}
+          : <div>{content}</div>}
+    {!denied && <Link href={card.href} className="block w-fit font-medium text-primary underline underline-offset-4">Open report</Link>}
   </article>;
 }
