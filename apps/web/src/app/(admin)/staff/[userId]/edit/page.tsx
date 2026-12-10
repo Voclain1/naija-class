@@ -15,9 +15,8 @@ import {
   SPECIALTY_MAX,
   STAFF_NUMBER_MAX,
   type CreateTeacherProfileInput,
-  type TeacherProfileDto,
-  type UpdateTeacherProfileInput,
-  type UserListItemDto,
+  type StaffProfessionalProfileDto,
+  type StaffDetailDto,
 } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
@@ -27,12 +26,9 @@ import { ApiError } from "@/lib/api-client";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { isAuthForcedNavigation } from "@/lib/auth/session-end-navigation";
 import { useAuth } from "@/lib/auth/use-auth";
-import {
-  createTeacherProfile,
-  getTeacherProfile,
-  listStaff,
-  updateTeacherProfile,
-} from "@/lib/staff/staff-api";
+import { createTeacherProfile } from "@/lib/staff/staff-api";
+import { getManagedStaff, updateManagedStaff } from "@/lib/staff/staff-management-api";
+import { staffOutcomeWarnings } from "@/lib/staff/staff-outcome";
 
 // /staff/[userId]/edit — Slice 10 cp3. Create OR update a TeacherProfile,
 // depending on whether one already exists for this user.
@@ -94,8 +90,8 @@ export default function EditStaffProfilePage() {
   const userId = params.userId;
   const { permissions } = useAuth();
 
-  const [user, setUser] = useState<UserListItemDto | null>(null);
-  const [existing, setExisting] = useState<TeacherProfileDto | null>(null);
+  const [user, setUser] = useState<StaffDetailDto | null>(null);
+  const [existing, setExisting] = useState<StaffProfessionalProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -142,14 +138,9 @@ export default function EditStaffProfilePage() {
     setLoadError(null);
     setNotFound(false);
     try {
-      const staff = await listStaff();
-      const found = staff.find((u) => u.id === userId) ?? null;
-      if (!found) {
-        setNotFound(true);
-        return;
-      }
+      const found = await getManagedStaff(userId);
       setUser(found);
-      const prof = found.teacherProfileId ? await getTeacherProfile(found.teacherProfileId) : null;
+      const prof = found.professionalProfile;
       setExisting(prof);
       if (prof) {
         reset({
@@ -160,6 +151,10 @@ export default function EditStaffProfilePage() {
         });
       }
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        setNotFound(true);
+        return;
+      }
       setLoadError(
         e instanceof ApiError ? e.message : "Could not load this staff member.",
       );
@@ -173,21 +168,23 @@ export default function EditStaffProfilePage() {
   }, [load]);
 
   const isTeacher = Boolean(user?.roles.some((r) => r.key === "teacher"));
-  const canCreate = isTeacher && hasPermission(permissions, "teacher-profile.create");
-  const canUpdate = hasPermission(permissions, "teacher-profile.update");
+  const canCreate = user?.capabilities.updateProfile.allowed && isTeacher && hasPermission(permissions, "teacher-profile.create");
+  const canUpdate = user?.capabilities.updateProfile.allowed && hasPermission(permissions, "teacher-profile.update");
 
   const onSubmit = form.handleSubmit(async (values) => {
     if (existing ? !canUpdate : !canCreate) return;
     try {
       if (existing) {
-        const payload: UpdateTeacherProfileInput = {
+        const payload = {
           staffNumber: values.staffNumber.trim(),
           specialty: blankToNull(values.specialty),
           qualifications: blankToNull(values.qualifications),
           nutNumber: blankToNull(values.nutNumber),
         };
-        await updateTeacherProfile(existing.id, payload);
-        toast.success("Profile updated.");
+        const result = await updateManagedStaff(userId, { professionalProfile: payload });
+        const warnings = staffOutcomeWarnings(result);
+        if (warnings.length) toast.warning("Profile updated.", { description: warnings.join(" ") });
+        else toast.success("Profile updated.");
       } else {
         const payload: CreateTeacherProfileInput = {
           userId,

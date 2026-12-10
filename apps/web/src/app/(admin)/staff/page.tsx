@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, FileUp, MoreHorizontal, UserCog, UserPlus } 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { ClassArmDto, PendingInvitationDto, UserListItemDto } from "@school-kit/types";
+import type { ClassArmDto, PendingInvitationDto, StaffListItemDto, StaffLifecycleState } from "@school-kit/types";
 
 import { ListExportMenu } from "@/components/shared/list-export-menu";
 import { PrintButton } from "@/components/shared/print-button";
@@ -18,12 +18,12 @@ import { StaffInvitationDialog } from "@/components/staff/staff-invitation-dialo
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { StaffAvatar } from "@/components/staff/staff-avatar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ApiError } from "@/lib/api-client";
 import type { CsvColumn } from "@/lib/csv-export";
-import { listStaff, listStaffInvitations, listTeacherProfiles } from "@/lib/staff/staff-api";
+import { listStaffInvitations } from "@/lib/staff/staff-api";
+import { loadManagedStaff } from "@/lib/staff/staff-management-api";
 
 const PAGE_SIZE = 25;
-type StatusFilter = "all" | "active" | "inactive" | "invited";
+type StatusFilter = "all" | StaffLifecycleState | "invited";
 
 interface StaffRow {
   kind: "user" | "invitation";
@@ -33,12 +33,14 @@ interface StaffRow {
   roleKeys: string[];
   roleLabel: string;
   // user-only:
-  isActive?: boolean;
+  lifecycle?: StaffLifecycleState;
+  phone?: string | null;
+  department?: string | null;
   hasProfile?: boolean;
   hasPhoto?: boolean;
   staffNumber?: string;
   classes?: ClassArmDto[];
-  canEditProfile?: boolean;
+
 }
 
 // Every staff role the school can hold, in the order the Role filter lists
@@ -77,7 +79,7 @@ const STAFF_EXPORT_COLUMNS: CsvColumn<StaffRow>[] = [
   { header: "Role", accessor: (r) => r.roleLabel },
   {
     header: "Status",
-    accessor: (r) => (r.kind === "invitation" ? "Invited" : r.isActive ? "Active" : "Inactive"),
+    accessor: (r) => (r.kind === "invitation" ? "Invited" : r.lifecycle ? lifecycleLabel(r.lifecycle) : ""),
   },
   {
     header: "Profile",
@@ -86,9 +88,8 @@ const STAFF_EXPORT_COLUMNS: CsvColumn<StaffRow>[] = [
 ];
 
 export default function StaffRosterPage() {
-  const [users, setUsers] = useState<UserListItemDto[]>([]);
+  const [users, setUsers] = useState<StaffListItemDto[]>([]);
   const [invitations, setInvitations] = useState<PendingInvitationDto[]>([]);
-  const [staffNumbers, setStaffNumbers] = useState<Map<string, string>>(new Map());
   const [classArms, setClassArms] = useState<ClassArmDto[]>([]);
   const [metadataError, setMetadataError] = useState(false);
   const [selectedInvitationId, setSelectedInvitationId] = useState<string | null>(null);
@@ -98,7 +99,6 @@ export default function StaffRosterPage() {
 
   const { permissions } = useAuth();
   const canInvite = hasPermission(permissions, "user.invite");
-  const canReadProfiles = hasPermission(permissions, "teacher-profile.read");
   const canReadClasses = hasPermission(permissions, "class-arm.read");
   const [page, setPage] = useState(1);
   const [reverse, setReverse] = useState(false);
@@ -106,50 +106,50 @@ export default function StaffRosterPage() {
   const [role, setRole] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
-      const [staff, invites] = await Promise.all([listStaff(), listStaffInvitations()]);
+      const [staff, invites, classes] = await Promise.all([
+        loadManagedStaff(signal),
+        listStaffInvitations(),
+        canReadClasses ? listClassArms({ includeInactive: true }).catch(() => null) : [],
+      ]);
+      if (signal?.aborted) return;
       setUsers(staff);
       setInvitations(invites);
-      const [profiles, classes] = await Promise.allSettled([
-        canReadProfiles && staff.some((user) => user.teacherProfileId)
-          ? loadStaffNumbers()
-          : Promise.resolve(new Map<string, string>()),
-        canReadClasses ? listClassArms({ includeInactive: true }) : Promise.resolve([]),
-      ]);
-      setStaffNumbers(profiles.status === "fulfilled" ? profiles.value : new Map());
-      setClassArms(classes.status === "fulfilled" ? classes.value : []);
-      setMetadataError(profiles.status === "rejected" || classes.status === "rejected");
+      setClassArms(classes ?? []);
+      setMetadataError(classes === null);
+      if (classes === null) setClassId("");
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not load staff.");
+      if (!signal?.aborted) setError(e instanceof Error ? e.message : "Could not load staff.");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [canReadProfiles, canReadClasses]);
+  }, [canReadClasses]);
 
   useEffect(() => {
-    void load();
+    const request = new AbortController();
+    void load(request.signal);
+    return () => request.abort();
   }, [load]);
 
   const rows = useMemo<StaffRow[]>(() => {
     const userRows: StaffRow[] = users.map((u) => ({
       kind: "user",
       id: u.id,
-      name: fullName(u.firstName, u.lastName),
+      name: u.displayName,
+      phone: u.phone,
+      department: u.department,
       email: u.email ?? "",
       roleKeys: u.roles.map((r) => r.key),
       roleLabel:
         u.roles.length > 0 ? u.roles.map((r) => r.name).join(", ") : "—",
-      isActive: u.isActive,
-      hasProfile: u.teacherProfileId !== null,
+      lifecycle: u.lifecycleState,
+      hasProfile: Boolean(u.staffNumber),
       hasPhoto: u.hasPhoto,
-      staffNumber: staffNumbers.get(u.id),
+      staffNumber: u.staffNumber ?? undefined,
       classes: classArms.filter((arm) => arm.classTeacherId === u.id),
-      canEditProfile: u.teacherProfileId
-        ? hasPermission(permissions, "teacher-profile.update")
-        : u.roles.some((r) => r.key === "teacher") && hasPermission(permissions, "teacher-profile.create"),
     }));
     const inviteRows: StaffRow[] = invitations.map((i) => ({
       kind: "invitation",
@@ -160,18 +160,17 @@ export default function StaffRosterPage() {
       roleLabel: ROLE_NAMES[i.roleKey] ?? i.roleKey,
     }));
     return [...userRows, ...inviteRows];
-  }, [users, invitations, staffNumbers, classArms, permissions]);
+  }, [users, invitations, classArms]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (statusFilter === "active" && !r.isActive) return false;
-      if (statusFilter === "inactive" && (r.kind !== "user" || r.isActive)) return false;
       if (statusFilter === "invited" && r.kind !== "invitation") return false;
+      if (statusFilter !== "all" && statusFilter !== "invited" && r.lifecycle !== statusFilter) return false;
       if (classId && !r.classes?.some((arm) => arm.id === classId)) return false;
       if (role && !r.roleKeys.includes(role)) return false;
       if (term) {
-        const hay = `${r.name} ${r.email} ${r.staffNumber ?? ""}`.toLowerCase();
+        const hay = `${r.name} ${r.email} ${r.staffNumber ?? ""} ${r.phone ?? ""}`.toLowerCase();
         if (!hay.includes(term)) return false;
       }
       return true;
@@ -246,9 +245,9 @@ export default function StaffRosterPage() {
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4 print:hidden">
           {[
             ["Total staff", users.length],
-            ["Active staff", users.filter((user) => user.isActive).length],
+            ["Active staff", users.filter((user) => user.lifecycleState === "ACTIVE").length],
             ["Pending invitations", invitations.length],
-            ["Inactive accounts", users.filter((user) => !user.isActive).length],
+            ["Suspended accounts", users.filter((user) => user.lifecycleState === "SUSPENDED").length],
           ].map(([label, count]) => (
             <div key={label} className="min-w-0 bg-card px-4 py-3">
               <dt className="text-sm text-muted-foreground">{label}</dt>
@@ -300,8 +299,10 @@ export default function StaffRosterPage() {
             className="h-10 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="all">All</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+            <option value="ENDED">Employment ended</option>
+            <option value="ARCHIVED">Archived</option>
             <option value="invited">Invited (pending)</option>
           </select>
         </div>
@@ -332,7 +333,7 @@ export default function StaffRosterPage() {
 
       {!loading && !error && metadataError && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3">
-          <p role="status" className="text-sm text-muted-foreground">Some staff IDs or class appointments could not be loaded.</p>
+          <p role="status" className="text-sm text-muted-foreground">Class appointments could not be loaded.</p>
           <Button variant="outline" onClick={() => void load()}>Retry staff information</Button>
         </div>
       )}
@@ -404,15 +405,8 @@ export default function StaffRosterPage() {
   );
 }
 
-async function loadStaffNumbers() {
-  const numbers = new Map<string, string>();
-  let cursor: string | undefined;
-  do {
-    const page = await listTeacherProfiles({ limit: 200, cursor });
-    for (const profile of page.data) numbers.set(profile.userId, profile.staffNumber);
-    cursor = page.meta.cursor;
-  } while (cursor);
-  return numbers;
+function lifecycleLabel(state: StaffLifecycleState) {
+  return { ACTIVE: "Active", SUSPENDED: "Suspended", ENDED: "Employment ended", ARCHIVED: "Archived" }[state];
 }
 
 function StaffTable({ rows, printOnly = false, onManageInvitation }: {
@@ -443,6 +437,7 @@ function StaffTable({ rows, printOnly = false, onManageInvitation }: {
                       <Link className="break-words font-medium underline-offset-4 hover:underline" href={`/staff/${r.id}`}>{r.name}</Link>
                     ) : <span className="break-words font-medium">{r.name}</span>}
                     {r.email && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.email}</p>}
+                    {r.department && <p className="break-words text-xs text-muted-foreground">{r.department}</p>}
                     {r.staffNumber && <p className="break-words text-xs text-muted-foreground">{r.staffNumber}</p>}
                     {r.classes?.length ? <p className="break-words text-xs text-muted-foreground">{r.classes.map((arm) => arm.name).join(", ")}</p> : null}
                     {r.kind === "user" && !r.hasProfile && r.roleKeys.includes("teacher") && (
@@ -461,10 +456,10 @@ function StaffTable({ rows, printOnly = false, onManageInvitation }: {
                   >
                     Invited
                   </Badge>
-                ) : r.isActive ? (
+                ) : r.lifecycle === "ACTIVE" ? (
                   <Badge variant="success">Active</Badge>
                 ) : (
-                  <Badge variant="muted">Inactive</Badge>
+                  <Badge variant="muted">{r.lifecycle && lifecycleLabel(r.lifecycle)}</Badge>
                 )}
               </TableCell>
               <TableCell className="px-1 text-right print:hidden">
@@ -479,7 +474,6 @@ function StaffTable({ rows, printOnly = false, onManageInvitation }: {
                       {r.kind === "user" ? (
                         <>
                           <DropdownMenuItem asChild><Link href={`/staff/${r.id}`}>View staff</Link></DropdownMenuItem>
-                          {r.canEditProfile && <DropdownMenuItem asChild><Link href={`/staff/${r.id}/edit`}>{r.hasProfile ? "Edit profile" : "Create profile"}</Link></DropdownMenuItem>}
                         </>
                       ) : (
                         <DropdownMenuItem onSelect={() => onManageInvitation?.(r.id)}>Manage invitation</DropdownMenuItem>
