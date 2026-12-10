@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-import { Prisma, PrismaClient, withTenant } from "@school-kit/db";
+import { Prisma, withTenant } from "@school-kit/db";
 import {
   ConflictError,
   NotFoundError,
@@ -11,6 +11,7 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
+import { lockAndAssertTeacher } from "../../common/academic/teacher-duty";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 import { clashesAddedBy } from "../timetable/timetable-latent";
 
@@ -135,7 +136,7 @@ export class ClassArmsService {
       if (!level) throw new NotFoundError("Class level not found.");
 
       if (input.classTeacherId != null) {
-        await assertUserIsTeacher(db, input.classTeacherId);
+        await lockAndAssertTeacher(db, input.classTeacherId, "classTeacherId");
       }
 
       try {
@@ -194,15 +195,21 @@ export class ClassArmsService {
     return withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.classArm.findUnique({
         where: { id },
-        select: { id: true, isActive: true },
+        select: { id: true, isActive: true, classTeacherId: true },
       });
       if (!existing) throw new NotFoundError("Class arm not found.");
 
       // null means "unset"; a uuid means "validate then set". Undefined
       // means "leave alone". The Zod schema allows nullable+optional, so
       // all three states reach here distinguishably.
-      if (input.classTeacherId !== undefined && input.classTeacherId !== null) {
-        await assertUserIsTeacher(db, input.classTeacherId);
+      // Reactivating an arm also revalidates the teacher it already
+      // carries: RELEASE clears the teacher even on inactive arms, but a
+      // stale row must not come back to life with a non-teacher attached.
+      const effectiveTeacherId =
+        input.classTeacherId !== undefined ? input.classTeacherId : existing.classTeacherId;
+      const reactivatingArm = existing.isActive === false && input.isActive === true;
+      if (effectiveTeacherId !== null && (input.classTeacherId != null || reactivatingArm)) {
+        await lockAndAssertTeacher(db, effectiveTeacherId, "classTeacherId");
       }
 
       const data: Prisma.ClassArmUpdateInput = {};
@@ -338,41 +345,3 @@ function mapCodeUniqueViolation(e: unknown): unknown {
   return e;
 }
 
-// Form-teacher validation — the user must (a) exist in this tenant and
-// (b) have the `teacher` role. (a) is enforced by RLS on `users` (a
-// foreign user returns null from findUnique). (b) is a role-grant lookup;
-// we match `role.key === "teacher"` regardless of role scope (system or
-// school-scoped) because the system `teacher` role is owed by slice 13
-// and pilot schools may seed their own school-scoped teacher role earlier.
-//
-// Why this lives in the service, not in RLS: the role-grant table is
-// already RLS'd, but RLS doesn't express "user_id must have a role whose
-// key is X" — that's application-level authorisation. Same posture as
-// the teacher-scope filter described at docs/modules/phase-1.md:1108
-// ("the teacher-scope check is an additional in-school filter — it's
-// authorization, not tenancy").
-async function assertUserIsTeacher(db: PrismaClient, userId: string): Promise<void> {
-  const user = await db.user.findUnique({
-    where: { id: userId },
-    select: { id: true, isActive: true },
-  });
-  if (!user) {
-    throw new ValidationError("classTeacherId references a user that does not exist in this school.", {
-      issues: [{ path: "classTeacherId", code: "not_found", message: "user not found" }],
-    });
-  }
-  if (!user.isActive) {
-    throw new ValidationError("classTeacherId references an inactive user.", {
-      issues: [{ path: "classTeacherId", code: "inactive", message: "user is inactive" }],
-    });
-  }
-  const grant = await db.userRole.findFirst({
-    where: { userId, role: { key: "teacher" } },
-    select: { userId: true },
-  });
-  if (!grant) {
-    throw new ValidationError("classTeacherId user does not have the teacher role.", {
-      issues: [{ path: "classTeacherId", code: "not_a_teacher", message: "user is not a teacher" }],
-    });
-  }
-}

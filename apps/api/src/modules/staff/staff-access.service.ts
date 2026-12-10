@@ -32,10 +32,10 @@ import {
   manageDenial,
   manageMessage,
   resolveRoleChange,
+  roleChangeDenialError,
   unionPermissions,
   type PolicyActor,
   type PolicyTarget,
-  type RoleChangeDenial,
 } from "./staff-authority";
 import { STAFF_AUDIT, findPriorByKey, writeStaffAudit } from "./staff-audit";
 import { STAFF_PREVIEW_TTL_MS, digestOf, signPreview, verifyPreview } from "./staff-preview-token";
@@ -145,15 +145,57 @@ export class StaffAccessService {
         await db.userRole.createMany({ data: plan.added.map((k) => ({ userId: id, roleId: idOf.get(k)! })), skipDuplicates: true });
       }
 
-      let armsReleased = 0;
-      let assignmentsReleased = 0;
+      let releasedArmIds: string[] = [];
+      let releasedAssignmentIds: string[] = [];
       if (body.responsibilityDecision === "RELEASE" && plan.removed.includes("teacher")) {
         // Released, never deleted: the arm keeps no class teacher, and the
         // teaching assignments stay on record, switched off. Marks, results and
-        // attendance entered under them are untouched.
-        armsReleased = (await db.classArm.updateMany({ where: { classTeacherId: id }, data: { classTeacherId: null } })).count;
-        assignmentsReleased = (await db.teacherAssignment.updateMany({ where: { teacherId: id, isActive: true }, data: { isActive: false } })).count;
+        // attendance entered under them are untouched. RETURNING makes the
+        // counts and the audited ids the rows actually changed, not an
+        // earlier snapshot. The user row is already locked (load(..., true)),
+        // so no duty writer can recreate a duty behind this release: the
+        // academic writers take the same lock first (teacher-duty.ts).
+        releasedArmIds = (
+          await db.$queryRaw<Array<{ id: string }>>`
+            UPDATE class_arms SET class_teacher_id = NULL
+            WHERE class_teacher_id = ${id}::uuid RETURNING id`
+        ).map((r) => r.id);
+        releasedAssignmentIds = (
+          await db.$queryRaw<Array<{ id: string }>>`
+            UPDATE teacher_assignments SET is_active = false
+            WHERE teacher_id = ${id}::uuid AND is_active = true RETURNING id`
+        ).map((r) => r.id);
+        // Academic audit events for the duties themselves, so an arm's or
+        // assignment's history shows why it changed, not only the staff row.
+        for (const armId of releasedArmIds) {
+          await db.auditLog.create({
+            data: {
+              schoolId: authCtx.schoolId,
+              userId: authCtx.userId,
+              action: "class-arm.update",
+              entityType: "class_arm",
+              entityId: armId,
+              ipAddress: reqCtx.ipAddress,
+              metadata: { changed: ["classTeacher"], source: "staff.roles-change", teacherId: id },
+            },
+          });
+        }
+        for (const assignmentId of releasedAssignmentIds) {
+          await db.auditLog.create({
+            data: {
+              schoolId: authCtx.schoolId,
+              userId: authCtx.userId,
+              action: "teacher-assignment.update",
+              entityType: "teacher_assignment",
+              entityId: assignmentId,
+              ipAddress: reqCtx.ipAddress,
+              metadata: { previousIsActive: true, changed: ["isActive"], source: "staff.roles-change", teacherId: id },
+            },
+          });
+        }
       }
+      const armsReleased = releasedArmIds.length;
+      const assignmentsReleased = releasedAssignmentIds.length;
 
       await this.assertOwnerRemains(db);
       await db.user.update({ where: { id }, data: { accessVersion: { increment: 1 } } });
@@ -178,8 +220,8 @@ export class StaffAccessService {
           rolesBefore: roleKeysOf(l.person).sort(),
           rolesAfter: [...plan.resulting].sort(),
           ...effects,
-          releasedArmIds: armsReleased ? l.resp.classTeacherArms.map((a) => a.armId) : [],
-          releasedAssignmentIds: assignmentsReleased ? l.resp.assignmentIds : [],
+          releasedArmIds,
+          releasedAssignmentIds,
         },
       });
 
@@ -423,7 +465,7 @@ export class StaffAccessService {
       remove: body.removeRoleKeys ?? [],
       defs: l.defs,
     });
-    if (r.denial) throw denialError(r.denial);
+    if (r.denial) throw roleChangeDenialError(r.denial);
     return r;
   }
 
@@ -665,21 +707,6 @@ async function lockIdempotencyKey(db: PrismaClient, schoolId: string, key: strin
 function assertKey(key: string | null): void {
   if (key !== null && !KEY_RE.test(key)) {
     throw new ValidationError("INVALID_IDEMPOTENCY_KEY", "Idempotency-Key must be 8–128 characters of letters, digits, '-' or '_'.");
-  }
-}
-
-function denialError(d: RoleChangeDenial): Error {
-  const details = { code: d.code, ...(d.roleKeys ? { roleKeys: d.roleKeys } : {}) };
-  switch (d.code) {
-    case "UNKNOWN_ROLE":
-    case "NO_CHANGE":
-    case "NO_BASE_ROLE":
-      return new ValidationError(d.code, d.message, details);
-    case "TARGET_NOT_ACTIVE_STAFF":
-    case "WRONG_STATE":
-      return new ConflictError("INVALID_LIFECYCLE_TRANSITION", d.message, details);
-    default:
-      return new ForbiddenError(d.code, d.message, details);
   }
 }
 

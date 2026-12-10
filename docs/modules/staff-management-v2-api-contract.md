@@ -87,7 +87,7 @@ Offset pagination, because staff lists are school-sized: `?page=1&pageSize=25` (
 
 ### Idempotency
 
-Confirm routes (roles, suspend, reactivate, sessions/revoke) accept an optional `Idempotency-Key` header (8–128 chars of `A–Z a–z 0–9 - _`; the API's CORS preflight allows it for approved origins, proven by `staff-idempotency-transport.spec.ts`; a same-origin preview proxy must forward it unchanged — **as of frontend `a767b93` the hosted preview proxy does not** (it builds an allowlisted header set without it), so hosted-preview confirmations currently lose replay protection until Codex adds the forward; production direct-to-API calls are unaffected). Generate one per **user intention** (one click of the final confirm button) and **reuse it on network retry**. A retry returns the recorded effects with the person's **current** detail, flagged `"replayed": true`, and writes nothing twice. A replay is a new request: it is re-authorised against the caller's and target's current state, and re-authentication still applies where the operation needs it. The same key with a different body **or reason** is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails safely (`NO_CHANGE`, `INVALID_LIFECYCLE_TRANSITION` or `STALE_PREVIEW`) and changes nothing. `PATCH /staff/:id` does not accept a key yet.
+Confirm routes (roles, suspend, reactivate, sessions/revoke) accept an optional `Idempotency-Key` header (8–128 chars of `A–Z a–z 0–9 - _`; the API's CORS preflight allows it for approved origins, proven by `staff-idempotency-transport.spec.ts`; a same-origin preview proxy must forward it unchanged — **as of frontend `a767b93` the hosted preview proxy does not** (it builds an allowlisted header set without it), so hosted-preview confirmations currently lose replay protection until Codex adds the forward; production direct-to-API calls are unaffected). Generate one per **user intention** (one click of the final confirm button) and **reuse it on network retry**. A retry returns the recorded effects with the person's **current** detail, flagged `"replayed": true`, and writes nothing twice. A replay is a new request: it is re-authorised against the caller's and target's current state, and re-authentication still applies where the operation needs it. The same key with a different body **or reason** is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails safely (`NO_CHANGE`, `INVALID_LIFECYCLE_TRANSITION` or `STALE_PREVIEW`) and changes nothing. `PATCH /staff/:id` does not accept a key yet. Profile PATCH concurrency in revision 2 is per-field last-writer-wins under the row lock (disjoint-field edits merge; a same-field stale write can overwrite a newer value). Optimistic concurrency (`If-Match` over a profile etag, plus an optional idempotency key) is the agreed revision-3 direction, flagged for Codex coordination; it is not implemented in Stage A and clients must not send `If-Match` or a version field yet.
 
 ### Preview → confirm (all reviewed operations)
 
@@ -366,3 +366,45 @@ Agreed backward-compatible plan, sequenced after the Stage A release candidate s
 - **D1** Custom school roles and per-user permission overrides: not built. Recommendation in `staff-management-v2.md` §6.
 - **D2** Whether `teacher_profiles` becomes everyone's staff profile (staff number, qualifications for non-teachers). Until answered, `professionalProfile` is `null` for non-teachers and cannot be created here.
 - **D3** Ownership transfer. Until it exists, owners cannot be demoted, suspended or removed through any route.
+
+
+## 10. Final Stage A security/integrity behaviour (no DTO revision change)
+
+These are server behaviour tightenings on existing routes, announced here
+for Codex; the DTO contract stays revision 2 and no request/response shape
+changes:
+
+- **Academic duties:** creating a teaching assignment, reactivating one
+  (`PATCH /teacher-assignments/:id {isActive:true}`), setting a class
+  teacher, and reactivating a class arm that already carries a teacher now
+  all lock-and-revalidate that the person is an active teacher. A person
+  whose teacher role was removed (RELEASE) therefore gets the existing
+  `400 VALIDATION_ERROR` with issue code `not_a_teacher` (or `inactive`)
+  on those calls instead of silently regaining a duty. Deactivation and
+  unsetting a class teacher remain always allowed. RELEASE now also writes
+  `class-arm.update` / `teacher-assignment.update` audit rows with
+  `source: "staff.roles-change"`.
+- **Appointment-role settings:** `PUT /messages/settings/staff` and the
+  Admissions officers PUT now enforce the same authority matrix as
+  `/staff` role changes. Previously-succeeding abusive calls can now fail
+  with `403` codes `PROTECTED_OWNER`, `ADMIN_OWNER_ONLY`, `SELF`, or
+  `ROLE_NOT_DELEGABLE` (same error envelope). Unchanged holders are not
+  re-judged; omitting a protected holder is a removal and is denied.
+  Grants to suspended staff are refused with the existing validation
+  message; omitting a suspended/promoted holder removes the role.
+  Appointment changes bump `accessVersion`, so an outstanding staff
+  preview for that person goes stale.
+- **Background authority:** queued import validate/commit and AI
+  generation jobs revalidate the initiator at execution; a suspended or
+  demoted initiator's job fails unrecoverably with `AUTHORITY_REVOKED`
+  and writes nothing further. Queued push sends drop tokens that are no
+  longer registered (e.g. deleted by suspension). Announcement email
+  rechecks withdrawal/channel state before each batch; remaining queued
+  rows become `SKIPPED`/`EMAIL_OFF`.
+- **Administrative email change remains disabled** in revision 2:
+  `STAFF_ADMIN_EMAIL_CHANGE` must remain unset/not `on`; none of the above
+  changes bypass that gate.
+- **Hosted preview proxy (Codex-owned, unchanged):** it still strips
+  `Idempotency-Key` at frontend `a767b93`; the fix in §2 is still required
+  before hosted-preview qualification. Production transport remains
+  unqualified by the relay results.

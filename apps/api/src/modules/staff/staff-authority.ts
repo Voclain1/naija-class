@@ -1,7 +1,10 @@
 import {
   APPOINTMENT_ROLE_KEYS,
+  ConflictError,
+  ForbiddenError,
   PERMISSION_WILDCARD,
   STAFF_ROLE_KEYS,
+  ValidationError,
   type StaffCapabilityDto,
   type StaffLifecycleState,
   type StaffRoleKind,
@@ -324,4 +327,20 @@ export function profileEditDenial(actor: PolicyActor, target: PolicyTarget): Den
 
 export function isAppointmentRole(key: string): boolean {
   return APPOINTMENT_KEYS.has(key);
+}
+
+/** The HTTP error for a role-change denial; shared by every role writer. */
+export function roleChangeDenialError(d: RoleChangeDenial): Error {
+  const details = { code: d.code, ...(d.roleKeys ? { roleKeys: d.roleKeys } : {}) };
+  switch (d.code) {
+    case "UNKNOWN_ROLE":
+    case "NO_CHANGE":
+    case "NO_BASE_ROLE":
+      return new ValidationError(d.code, d.message, details);
+    case "TARGET_NOT_ACTIVE_STAFF":
+    case "WRONG_STATE":
+      return new ConflictError("INVALID_LIFECYCLE_TRANSITION", d.message, details);
+    default:
+      return new ForbiddenError(d.code, d.message, details);
+  }
 }

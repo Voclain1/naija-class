@@ -11,6 +11,7 @@ import {
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
+import { setAppointmentRoles } from "../staff/appointment-roles.js";
 import { applyPath, loadAdmissionSettings } from "./admissions.shared.js";
 import { schoolSiteUrls } from "../../common/school-site-url.js";
 
@@ -113,28 +114,32 @@ export class AdmissionsSettingsService {
     });
   }
 
-  /** Grants the Admissions officer role to exactly these staff; removes it from the rest. */
+  /** Grants the Admissions officer role to exactly these staff; removes it
+   *  from the rest. Governed by the staff authority matrix
+   *  (appointment-roles.ts), including cleanup from a holder who has since
+   *  been suspended or promoted. */
   async setOfficers(authCtx: AuthContext, input: SetAdmissionOfficersInput, req: RequestContext): Promise<AdmissionOfficerDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ADMISSION_SETTINGS_ROLES);
-    const wanted = new Set(input.userIds);
     await withTenant(authCtx.schoolId, async (db) => {
-      const role = await db.role.findFirstOrThrow({ where: { schoolId: null, key: "admission_officer", isSystem: true }, select: { id: true } });
-      const candidates = await this.officers(authCtx);
-      const allowed = new Set(candidates.map((c) => c.id));
-      for (const id of wanted) {
-        if (!allowed.has(id)) throw new ValidationError("Choose active staff who are not owners or admins.");
-      }
-      const current = new Set(candidates.filter((c) => c.isOfficer).map((c) => c.id));
-      const grant = [...wanted].filter((id) => !current.has(id));
-      const remove = [...current].filter((id) => !wanted.has(id));
-      if (grant.length) await db.userRole.createMany({ data: grant.map((userId) => ({ userId, roleId: role.id })), skipDuplicates: true });
-      if (remove.length) await db.userRole.deleteMany({ where: { roleId: role.id, userId: { in: remove } } });
-      for (const [action, ids] of [["admission.officer.grant", grant], ["admission.officer.remove", remove]] as const) {
-        for (const userId of ids) {
-          await db.auditLog.create({
-            data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action, entityType: "user", entityId: userId, ipAddress: req.ipAddress, metadata: {} },
-          });
-        }
+      const changes = await setAppointmentRoles(db, {
+        schoolId: authCtx.schoolId,
+        actorId: authCtx.userId,
+        wanted: new Map([["admission_officer", new Set(input.userIds)]]),
+        validationMessage: "Choose active staff who are not owners or admins.",
+        eligible: (_person, roleKeys) => !roleKeys.includes("owner") && !roleKeys.includes("admin"),
+      });
+      for (const change of changes) {
+        await db.auditLog.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            userId: authCtx.userId,
+            action: change.action === "grant" ? "admission.officer.grant" : "admission.officer.remove",
+            entityType: "user",
+            entityId: change.userId,
+            ipAddress: req.ipAddress,
+            metadata: { role: change.roleKey, rolesBefore: change.rolesBefore, rolesAfter: change.rolesAfter },
+          },
+        });
       }
     });
     return this.officers(authCtx);

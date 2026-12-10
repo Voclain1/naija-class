@@ -82,3 +82,60 @@ Transport findings and fixes in this update:
 - Contract revision 2 drift closed: archived profile-edit capability now reports `WRONG_STATE` (matching the PATCH gate; regression test in `staff-authority.spec.ts`); contract doc completed (reasonCode list incl. `EMAIL_CHANGE_DISABLED`, warning→operation mapping incl. unreachable `NOTIFICATION_NOT_SENT` and legacy-DELETE warning limits, email-disable flag honesty — `STAFF_ADMIN_EMAIL_CHANGE` must remain unset/not `on`, legacy DELETE extra permission + already-suspended 204, capability `requiresReason` is a default not a per-change promise); module doc stale revision-1 claims corrected (tombstoning, add/remove role edits, email disabled, replay re-authorisation, full revision-2 list).
 - Class filtering / consistent export (Codex request): plan recorded in the contract §8, **not implemented in Stage A** — `classArmId` additive filter + single-shot `GET /staff/export` as contract revision 3 after the Stage A release candidate, with the invitations-in-export scope decision for owner/Codex. Cursor pagination and snapshot tokens rejected with reasons. This does not delay Stage A.
 - Stage B not started. Qualification for this update is CI at the exact new head, recorded in the PR body; older runs and the relay results are not relied on for the final candidate.
+
+
+## Final Stage A security/integrity session (2026-12-10)
+
+Protocol incorporated: main had advanced to `facb878` (protocol PR #601
+squash-merged); main was merged into this branch (not rebased, no force
+push) giving head `08ad357` before this session's changes. Overlap with
+#603 was `CLAUDE.md` only, disjoint hunks. Stale claims refreshed:
+protocol is merged, base is `facb878`, #598 migrations run through
+`20270215120000_grade_boundary_overrides`, and the shared-file claim now
+also covers `model Session`, the auth SECURITY DEFINER functions, auth
+modules, CORS, teacher-profiles/users, migration `20270301120000`, and
+the academic/appointment/background files touched below. Suggested merge
+order unchanged (#599 → #597 → #598 → staff backend → staff frontend);
+the protocol approves no PR for merge. `CODEX_HANDOFF.md` untouched.
+
+Items closed in this session (evidence: CI at the final exact head,
+recorded in the PR body; local execution blocked in the takeover
+environment, so no local pass is claimed):
+
+1. Academic concurrency: shared `lockAndAssertTeacher` user-row lock in
+   class-arm create/set-teacher/reactivate and assignment
+   create/reactivate; RELEASE `RETURNING` exact ids/counts plus per-duty
+   academic audit rows; sequential + concurrent regression tests.
+   #597/#598 do not touch these services (verified at their heads), so no
+   textual conflict; DB-trigger backstop deferred to academic coordination.
+2. Appointment writers: Messaging/Admissions settings rebuilt on
+   `setAppointmentRoles` (single transaction, locks, actor recheck,
+   diff-only matrix, suspended cleanup, accessVersion bump); bypass
+   regression tests. Hostel house-masters locked/rechecked/audited.
+   Invitation-accept inviter recheck remains an owner decision.
+3. Background authority: import validate/commit, AI generation, push
+   token registration and announcement-email state revalidated at
+   execution; classification recorded in the module doc §10. Tests for
+   import revocation, deregistered push token, withdrawn announcement.
+4. PATCH concurrency: reviewed; revision-2 last-writer-wins documented
+   in the contract, optional `If-Match` etag deferred to revision 3 for
+   owner/Codex agreement. Not claimed as implemented.
+5. Admin email change: still disabled, gate unbypassed.
+6. Contract: behaviour changes documented in contract §10 for Codex; no
+   DTO revision change, no silent breaking change.
+7. Protocol: as above.
+8. Migrations: both staff migrations enumerated in module doc §10;
+   `scripts/staff-legacy-migration-check.sh` added for PG18 clean-install
+   + legacy-upgrade verification. CI clean-install on PG18 is executed
+   evidence; integrated academic+staff chain and legacy upgrade are only
+   claimed if that script is run on the integrated candidate.
+9. Final qualification: CI at the final exact head only; earlier runs
+   (48535355013 @ 8c68baa, 48532238613 @ 2ddda7b, relay results, original
+   failing 48490846367) do not qualify the changed candidate.
+
+Unresolved: hosted preview proxy strips `Idempotency-Key` (Codex-owned);
+production transport unqualified; school-scoped teacher-role edge;
+duties outside class-teacher/assignment tables; in-flight background
+jobs past a check; AI scope revalidation deferred; PATCH same-field lost
+update until revision 3; D1/D2/D3 and reactivate/admin-demotion reauth
+decisions still the owner's. Stage B not started. No merge, no deploy.

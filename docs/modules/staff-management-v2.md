@@ -260,3 +260,47 @@ Contract revision 2 changes, announced in PR #603: outcome `warnings[]`; `DELETE
 ## 9. Evidence
 
 Filled in at the end of the session, see the journal `docs/journal/2026-12-10-staff-backend.md`.
+
+
+## 10. Final Stage A security/integrity addendum (2026-12-10)
+
+- **Academic concurrency:** all class-teacher/subject-assignment writers
+  share `lockAndAssertTeacher` (`common/academic/teacher-duty.ts`), taking
+  the same user-row lock RELEASE takes, so concurrent remove-role vs
+  assign/reactivate cannot recreate a duty for a non-teacher. Assignment
+  reactivation and class-arm reactivation revalidate the teacher;
+  deactivation/unset stay unchecked. RELEASE uses `UPDATE … RETURNING`
+  so counts/audited ids are the rows actually changed, and writes per-duty
+  academic audit rows. History (marks/results/attendance) is untouched.
+  No textual overlap with #597/#598 (they do not touch these services);
+  a database-trigger backstop is deferred as a coordinated academic-side
+  change, not added here.
+- **Appointment writers:** Messaging/Admissions settings go through
+  `staff/appointment-roles.ts` — one transaction, actor + wanted + all
+  current holders locked, actor re-read, diff-only `resolveRoleChange`
+  matrix, grant-requires-ACTIVE, suspended-holder cleanup, `accessVersion`
+  bump, audit with roles before/after. Hostel house-masters (assignment
+  table, not a role) got lock + actor recheck + audited user ids.
+- **Background authority classification:** must-revalidate — import
+  validate/commit (plus mid-commit recheck every 50 rows), AI subject/form
+  comment and assignment-feedback generation, queued push token
+  registration, announcement-email withdrawal/channel state. School-owned
+  (may continue) — reminder campaigns (already revalidate confirmer),
+  paid messaging (already re-derives at send), parent summaries,
+  curriculum embed after recorded approval, report render/export
+  materialisation (download stays HTTP-gated), push receipts, and the
+  cron/outbox set audited in the takeover report. In-flight jobs already
+  past a check can still complete; AI scope revalidation is deferred
+  (output is suggestion/draft only).
+- **PATCH concurrency:** revision 2 remains per-field last-writer-wins;
+  optional `If-Match` profile etag + idempotency key is the revision-3
+  recommendation for owner/Codex agreement, not implemented here.
+- **Email change:** still disabled; gate verified unbypassed.
+- **Migrations:** `20270220120000_staff_management_stage_a` and
+  `20270301120000_session_revocation_tombstone`, sorting after the
+  #597/#598 academic chain (`20270208…`–`20270215120000`) with no name
+  collisions or dependencies on academic objects. The tombstone migration
+  changes auth function return shapes: app + migration must roll together;
+  rolling the app back across it without a forward fix is not safe.
+  `scripts/staff-legacy-migration-check.sh` exercises clean install and
+  upgrade from representative legacy records on PostgreSQL 18.

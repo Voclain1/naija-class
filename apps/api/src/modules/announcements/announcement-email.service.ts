@@ -111,6 +111,25 @@ export class AnnouncementEmailService {
       }),
     );
     for (;;) {
+      // Withdrawal / channel-off after rows were prepared must stop the
+      // remaining batches, not only the first prepare.
+      const channelsNow = await this.preferences.getEnabledChannels(schoolId);
+      const stillOn = await withTenant(schoolId, async (db) => {
+        const a = await db.announcement.findFirst({
+          where: { id: announcementId, schoolId },
+          select: { withdrawnAt: true, emailFamilies: true },
+        });
+        return Boolean(a && a.emailFamilies && a.withdrawnAt === null && channelsNow.email);
+      });
+      if (!stillOn) {
+        await withTenant(schoolId, (db) =>
+          db.announcementEmail.updateMany({
+            where: { schoolId, announcementId, status: "QUEUED" },
+            data: { status: "SKIPPED", skipReason: "EMAIL_OFF" },
+          }),
+        );
+        return;
+      }
       const claimed = await withTenant(schoolId, async (db) => {
         const rows = await db.announcementEmail.findMany({
           where: { schoolId, announcementId, status: "QUEUED" },

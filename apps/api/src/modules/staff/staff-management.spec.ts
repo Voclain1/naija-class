@@ -21,6 +21,8 @@ import { createSession } from "../../common/auth/sessions";
 import { EmailService } from "../../common/email/email.service";
 import { HttpExceptionFilter } from "../../common/http-exception.filter";
 import { TeacherProfilesController } from "../teacher-profiles/teacher-profiles.controller";
+import { ClassArmsService } from "../class-arms/class-arms.service";
+import { TeacherAssignmentsService } from "../teacher-assignments/teacher-assignments.service";
 import { TeacherProfilesService } from "../teacher-profiles/teacher-profiles.service";
 import { StaffAccessService } from "./staff-access.service";
 import { StaffController } from "./staff.controller";
@@ -526,7 +528,7 @@ describe("role changes", () => {
       const assignment = await withTenant(A.id, (db) =>
         db.teacherAssignment.create({ data: { schoolId: A.id, teacherId: t.id, classArmId: arm.id, subjectId: subject.id, academicYearId: year.id } }),
       );
-      return { t, arm, assignment };
+      return { t, arm, assignment, subject, year, level };
     }
 
     it("blocks removing teacher from a class teacher until the responsibilities are decided", async () => {
@@ -561,6 +563,66 @@ describe("role changes", () => {
       await withTenant(A.id, (db) => db.classArm.update({ where: { id: arm.id }, data: { classTeacherId: null } }));
       const c = await api("post", `/${t.id}/roles`, A.admin.token, { ...body, previewToken: p.body.previewToken, reason: "x yz" });
       expect(c.body.error.code).toBe("STALE_PREVIEW");
+    });
+    it("RELEASE cannot be undone by reactivating an assignment or re-setting the class teacher", async () => {
+      const { t, arm, assignment, subject, year } = await dutyFixture("dutyrel");
+      const r = await changeRoles(A.admin, t.id, { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" }, { reason: "Moved" });
+      expect(r.status).toBe(200);
+      const assignments = new TeacherAssignmentsService();
+      const arms = new ClassArmsService();
+      const adminCtx = { sessionId: "spec", schoolId: A.id, userId: A.admin.id };
+      const req = { ipAddress: null, userAgent: null };
+      await expect(assignments.update(adminCtx, assignment.id, { isActive: true }, req)).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        details: { issues: [{ path: "teacherId", code: "not_a_teacher", message: "user is not a teacher" }] },
+      });
+      expect((await withTenant(A.id, (db) => db.teacherAssignment.findUnique({ where: { id: assignment.id } })))?.isActive).toBe(false);
+      await expect(
+        assignments.create(adminCtx, { teacherId: t.id, classArmId: arm.id, subjectId: subject.id, academicYearId: year.id }, req),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      await expect(arms.update(adminCtx, arm.id, { classTeacherId: t.id }, req)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // Cleanup still works after RELEASE.
+      await expect(assignments.update(adminCtx, assignment.id, { isActive: false }, req)).resolves.toMatchObject({ isActive: false });
+      await expect(arms.update(adminCtx, arm.id, { classTeacherId: null }, req)).resolves.toMatchObject({ classTeacherId: null });
+      // Academic audit events were written for the released duties.
+      expect((await auditRows(A.id, "class-arm.update", arm.id)).some((a) => (a.metadata as { source?: string }).source === "staff.roles-change")).toBe(true);
+      expect((await auditRows(A.id, "teacher-assignment.update", assignment.id)).some((a) => (a.metadata as { source?: string }).source === "staff.roles-change")).toBe(true);
+    });
+    it("reactivating an arm revalidates the teacher it already carries", async () => {
+      const { t, arm } = await dutyFixture("dutyarm");
+      await withTenant(A.id, (db) => db.classArm.update({ where: { id: arm.id }, data: { isActive: false } }));
+      const r = await changeRoles(A.admin, t.id, { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" }, { reason: "Moved" });
+      expect(r.status).toBe(200);
+      // Simulate a stale row: teacher re-attached directly, bypassing services.
+      await withTenant(A.id, (db) => db.classArm.update({ where: { id: arm.id }, data: { classTeacherId: t.id } }));
+      const arms = new ClassArmsService();
+      await expect(
+        arms.update({ sessionId: "spec", schoolId: A.id, userId: A.admin.id }, arm.id, { isActive: true }, { ipAddress: null, userAgent: null }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      expect((await withTenant(A.id, (db) => db.classArm.findUnique({ where: { id: arm.id } })))?.isActive).toBe(false);
+    });
+    it("concurrent RELEASE and assignment-create never leave a non-teacher with an active duty", async () => {
+      const { t, arm, subject, year } = await dutyFixture("dutyrace");
+      const body = { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" as const };
+      const p = await api("post", `/${t.id}/roles/preview`, A.admin.token, body);
+      const assignments = new TeacherAssignmentsService();
+      const subject2 = await withTenant(A.id, (db) => db.subject.create({ data: { schoolId: A.id, name: `Sub race2 ${runId}`, code: `sr2-${runId}` } }));
+      const [confirm, create] = await Promise.allSettled([
+        api("post", `/${t.id}/roles`, A.admin.token, { ...body, previewToken: p.body.previewToken, reason: "Moved" }),
+        assignments.create(
+          { sessionId: "spec", schoolId: A.id, userId: A.admin.id },
+          { teacherId: t.id, classArmId: arm.id, subjectId: subject2.id, academicYearId: year.id },
+          { ipAddress: null, userAgent: null },
+        ),
+      ]);
+      void subject;
+      const roles = await roleKeys(t.id);
+      const activeDuties = await withTenant(A.id, (db) =>
+        db.teacherAssignment.count({ where: { teacherId: t.id, isActive: true } }),
+      );
+      // Exactly the invariant: never (teacher role gone AND active duty).
+      expect(roles.includes("teacher") || activeDuties === 0).toBe(true);
+      expect(confirm.status === "fulfilled" || create.status === "rejected").toBe(true);
     });
   });
 });
