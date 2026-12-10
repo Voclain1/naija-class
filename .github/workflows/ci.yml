@@ -27,7 +27,10 @@ name: ci
 
 on:
   pull_request:
-    branches: [main, feat/unified-messaging-infrastructure]
+    # claude/** (owner, 2026-12-10): stacked development PRs, whose base is another
+    # development branch, get the same checks automatically. Nothing here deploys;
+    # deployment workflows keep their own triggers and gates.
+    branches: [main, feat/unified-messaging-infrastructure, "claude/**"]
   push:
     branches: [main]
   schedule:
@@ -65,7 +68,10 @@ jobs:
         id: c
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = pull_request ]; then
+          # A stacked PR (base is not main or the integration branch) runs everything: its
+          # diff against its base omits the changes it depends on, so a narrowed run
+          # could skip a job those combined changes affect.
+          if [ "${{ github.event_name }}" = pull_request ] && { [ "${{ github.base_ref }}" = main ] || [ "${{ github.base_ref }}" = feat/unified-messaging-infrastructure ]; }; then
             python3 scripts/ci/changes.py --base HEAD^1 --head HEAD | tee -a "$GITHUB_OUTPUT"
           else
             python3 scripts/ci/changes.py --all | tee -a "$GITHUB_OUTPUT"
