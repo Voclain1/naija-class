@@ -23,7 +23,13 @@ export const redisAuthProvider: FactoryProvider = {
         parsed.pathname && parsed.pathname.length > 1
           ? Number(parsed.pathname.slice(1))
           : 0,
-      maxRetriesPerRequest: null,
+      // Bounded, unlike BullMQ's connection: auth commands guard requests,
+      // so an unreachable Redis must fail promptly (callers fail closed or
+      // fall back to Postgres) instead of queueing offline and hanging the
+      // request until some outer proxy gives up.
+      maxRetriesPerRequest: 3,
+      commandTimeout: 2_000,
+      connectTimeout: 2_000,
     });
   },
 };

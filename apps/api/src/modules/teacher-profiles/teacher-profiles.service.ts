@@ -269,7 +269,7 @@ export class TeacherProfilesService {
         { reason: body.reason, currentPassword: body.currentPassword as string },
         reqCtx,
         null,
-        { legacySource: "teacher-profile-delete" },
+        { legacySource: "teacher-profile-delete", legacyProfile: { id, staffNumber: existing.staffNumber } },
       );
     } catch (e) {
       // Already switched off: the old route answered 204 every time.
@@ -277,24 +277,10 @@ export class TeacherProfilesService {
       throw e;
     }
 
-    await withTenant(authCtx.schoolId, (db) =>
-      db.auditLog.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          userId: authCtx.userId,
-          action: AUDIT.delete,
-          entityType: "teacher_profile",
-          entityId: id,
-          ipAddress: reqCtx.ipAddress,
-          metadata: {
-            profileUserId: existing.userId,
-            staffNumber: existing.staffNumber,
-            softDeleted: true, // user suspended; profile row preserved
-            deprecated: true,
-          },
-        },
-      }),
-    );
+    // The teacher-profile.delete audit row is written inside the
+    // suspension transaction (see confirmSuspend's legacyProfile option),
+    // so it can neither be lost after a committed suspension nor
+    // duplicated by a retry.
   }
 
   // ----------------------------------------------------------------------

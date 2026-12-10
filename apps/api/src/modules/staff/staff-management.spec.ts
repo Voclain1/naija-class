@@ -588,13 +588,18 @@ describe("suspension and reactivation", () => {
     expect(r.body.effects.sessionsEnded).toBe(2);
     expect(r.body.staff).toMatchObject({ lifecycleState: "SUSPENDED", access: { isActive: false, suspensionReason: "Under investigation", activeSessionCount: 0 } });
 
-    expect(await scoped.session.count({ where: { userId: t.id } })).toBe(0);
+    // Tombstoned, not deleted: no live session remains, and the rows carry
+    // revoked_at so the guard answers USER_INACTIVE, not "sign in again".
+    expect(await scoped.session.count({ where: { userId: t.id, revokedAt: null } })).toBe(0);
+    expect(await scoped.session.count({ where: { userId: t.id, revokedAt: { not: null } } })).toBe(2);
     expect(await redis.exists(`session:${hash(t.token)}`)).toBe(0);
     expect(await redis.exists(`session:${hash(mobile.rawToken)}`)).toBe(0);
     expect((await scoped.passwordResetToken.findFirst({ where: { userId: t.id } }))?.usedAt).not.toBeNull();
     expect(await scoped.deviceToken.count({ where: { userId: t.id } })).toBe(0);
-    // the credentials obtained before suspension are dead
-    expect((await api("get", "", t.token)).status).toBe(401);
+    // the credentials obtained before suspension are dead, and say why
+    const dead = await api("get", "", t.token);
+    expect(dead.status).toBe(401);
+    expect(dead.body.error.code).toBe("USER_INACTIVE");
     expect((await api("get", "", mobile.rawToken)).status).toBe(401);
     // the record is preserved and visible
     expect((await api("get", `/${t.id}`, A.admin.token)).body.lifecycleState).toBe("SUSPENDED");
@@ -663,7 +668,9 @@ describe("suspension and reactivation", () => {
     const r = await api("post", `/${t.id}/reactivate`, A.admin.token, { previewToken: p.body.previewToken, reason: "Cleared" });
     expect(r.status).toBe(200);
     expect(r.body.staff).toMatchObject({ lifecycleState: "ACTIVE", access: { isActive: true, suspendedAt: null, suspensionReason: null } });
-    expect((await api("get", "", t.token)).status).toBe(401); // old credentials stay dead: sign in again
+    const old = await api("get", "", t.token);
+    expect(old.status).toBe(401); // old credentials stay dead: sign in again
+    expect(old.body.error.code).toBe("INVALID_SESSION"); // no longer deactivated, just revoked
     expect((await auditRows(A.id, "staff.reactivate", t.id)).length).toBe(1);
   });
   it("will not reactivate someone who has no main role", async () => {
@@ -700,6 +707,20 @@ describe("signing a person out of every device", () => {
     expect(r.body.effects.sessionsEnded).toBe(1);
     expect((await api("get", "", t.token)).status).toBe(401);
     expect((await scoped.user.findUnique({ where: { id: t.id } }))?.isActive).toBe(true);
+    expect((await auditRows(A.id, "staff.sessions-revoke", t.id)).length).toBe(1);
+  });
+  it("a retry with the same Idempotency-Key does not sign out newer sessions", async () => {
+    const t = await makePerson(A.id, "signoutretry", ["teacher"]);
+    const key = `key-${runId}-revoke-1`;
+    const first = await api("post", `/${t.id}/sessions/revoke`, A.admin.token, { reason: "Lost phone" }, { "Idempotency-Key": key });
+    expect(first.body.replayed).toBe(false);
+    const fresh = await createSession(A.id, t.id, { ipAddress: "127.0.0.1", userAgent: "vitest" });
+    const replay = await api("post", `/${t.id}/sessions/revoke`, A.admin.token, { reason: "Lost phone" }, { "Idempotency-Key": key });
+    expect(replay.body.replayed).toBe(true);
+    expect(replay.body.effects.sessionsEnded).toBe(first.body.effects.sessionsEnded);
+    // The session created after the first call survives the retry
+    // (403 = authenticated teacher without user.read; 401 would be dead).
+    expect((await api("get", "", fresh.rawToken)).status).toBe(403);
     expect((await auditRows(A.id, "staff.sessions-revoke", t.id)).length).toBe(1);
   });
   it("cannot be used on yourself, an owner or another school's staff", async () => {
@@ -994,6 +1015,13 @@ describe("administrative email change is off by default", () => {
       expect(d.body.capabilities.updateEmail).toMatchObject({ allowed: false, reasonCode: "EMAIL_CHANGE_DISABLED" });
       // other profile edits still work
       expect((await api("patch", `/${t.id}`, A.admin.token, { jobTitle: "Maths teacher" })).status).toBe(200);
+      // Only the exact value "on" enables it; near-misses stay off.
+      for (const value of ["off", "true", "ON", "1", "yes"]) {
+        process.env.STAFF_ADMIN_EMAIL_CHANGE = value;
+        const r = await api("patch", `/${t.id}`, A.admin.token, { email: `nope2-${runId}@example.test`, reason: "Typo fix", currentPassword: PASSWORD });
+        expect(r.body.error.code).toBe("EMAIL_CHANGE_DISABLED");
+      }
+      delete process.env.STAFF_ADMIN_EMAIL_CHANGE;
     } finally {
       if (saved !== undefined) process.env.STAFF_ADMIN_EMAIL_CHANGE = saved;
       else process.env.STAFF_ADMIN_EMAIL_CHANGE = "on";
@@ -1039,7 +1067,7 @@ describe("legacy DELETE /teacher-profiles/:id is the secure suspension", () => {
     expect((await probe(t.token)).status).toBe(401);
     expect((await probe(mobile.rawToken)).status).toBe(401);
     expect(await scoped.deviceToken.count({ where: { userId: t.id } })).toBe(0);
-    expect(await scoped.session.count({ where: { userId: t.id } })).toBe(0);
+    expect(await scoped.session.count({ where: { userId: t.id, revokedAt: null } })).toBe(0);
     expect(await scoped.user.findUnique({ where: { id: t.id } })).toMatchObject({ isActive: false, suspensionReason: "Left the school" });
     expect(await scoped.teacherProfile.findUnique({ where: { id: t.profileId } })).not.toBeNull();
     const [s] = await auditRows(A.id, "staff.suspend", t.id);

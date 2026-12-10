@@ -12,10 +12,13 @@ import type Redis from "ioredis";
 // 30s TTL: short enough that any revocation path this module doesn't know
 // about self-heals within half a minute; long enough to absorb the several
 // requests a single page load/navigation typically fires. TTL is a safety
-// net, NOT the primary revocation mechanism — logout, password-reset "kill
-// all sessions", and user deactivation all call invalidateSessionCache
-// directly (see auth.service.ts and teacher-profiles.service.ts) so a
-// revoked session stops working immediately, not up to 30s later.
+// net, NOT the primary revocation mechanism — every revocation path
+// (logout, self-revoke, password reset, suspension, sign-out-everywhere,
+// email change) calls revokeUserSessionCache, which sets the per-user
+// marker below and deletes the known entries, so a revoked session stops
+// working immediately, not up to 30s later. Deleting keys alone is NOT
+// enough: a request that resolved the session just before the revocation
+// can re-write its stale row after the delete (see the marker).
 export const SESSION_CACHE_TTL_SECONDS = 30;
 
 function sessionCacheKey(tokenHash: string): string {
@@ -34,6 +37,10 @@ export interface CachedSessionRow {
   // Added 2026-10-07. Optional so an entry cached by the previous release
   // (no field) reads as not suspended for its remaining seconds.
   school_suspended?: boolean;
+  // Suspension tombstone (sessions.revoked_at). The guard never caches a
+  // revoked/inactive/suspended row, so this is present only on entries a
+  // future writer might add; the guard still honours it if seen.
+  session_revoked_at?: string | null;
   // Added 2026-12-10 (staff management hardening). The API clock, in ms, taken
   // BEFORE the database read that produced this entry. An entry resolved at or
   // before a user's revocation marker (below) is never trusted. Optional so an
@@ -119,11 +126,10 @@ export async function setCachedSession(
   );
 }
 
-// Called from every real revocation path: logout (one tokenHash),
-// password-reset's "kill all sessions" (every tokenHash for a user), and
-// user deactivation (every tokenHash for a user whose sessions rows are
-// NOT deleted — only isActive flips — so the cache is the only thing that
-// would otherwise keep serving them as active). Empty array is a safe no-op.
+// The delete half of revokeUserSessionCache. Do NOT call this alone from a
+// revocation path: without the marker, a concurrent request can repopulate
+// the entry it resolved before the revocation committed and resurrect the
+// session for up to 30s. Empty array is a safe no-op.
 export async function invalidateSessionCache(
   redis: Redis,
   tokenHashes: string[],

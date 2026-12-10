@@ -2,7 +2,7 @@
 
 **Status:** Stage A implemented and locally tested (see "Evidence" at the end). Stages B and C designed, not built.
 **Owner:** Claude Code (backend). Frontend: Codex (`feat/staff-management-frontend`).
-**Contract:** [`staff-management-v2-api-contract.md`](staff-management-v2-api-contract.md) (revision 1).
+**Contract:** [`staff-management-v2-api-contract.md`](staff-management-v2-api-contract.md) (revision 2).
 **Trigger:** a live owner could not change a staff member's role. The audit below shows why: there is no route that does it.
 
 This document is the audit, the gap analysis, the architecture and the migration plan. The contract is the interface Codex builds against.
@@ -172,8 +172,8 @@ Responsibility decisions: removing `teacher` from someone who is a class teacher
 On suspend (and later terminate, archive):
 
 1. `is_active = false`, lifecycle columns, `access_version + 1` in the transaction;
-2. `DELETE FROM sessions WHERE user_id = …` (web **and** mobile), unused password-reset and web-handoff tokens, and registered push device tokens;
-3. after commit, `invalidateSessionCache` for every deleted token hash;
+2. live sessions (web **and** mobile) are tombstoned (`sessions.revoked_at`, migration `20270301120000`) so the old token answers `USER_INACTIVE`, unused password-reset and web-handoff tokens are voided, and registered push device tokens are deleted;
+3. after commit, the per-user revocation marker is set and cached entries are deleted (`revokeUserSessionCache`);
 4. per-request fresh `is_active` in `PermissionsGuard` and service asserts is unchanged and is the backstop for the cache race.
 
 On role change: no session action is needed, since permissions are not in the session. Acceptance test: a token issued before the change loses access on the very next request without any logout. Background jobs that act "as" a user must re-read the user; the audit found none that cache roles (see §7 open items for the review still outstanding).
@@ -188,7 +188,7 @@ An administrator changing a login email is an account-takeover primitive, so it 
 - notifies the **old** address that the sign-in email changed (sandboxed in tests), and the new one;
 - the person signs in with the new email and their existing password, or uses forgot-password. The administrator never sees or sets a password.
 
-A pending-change flow with a verification link to the new address (so the change only takes effect once the new mailbox is proven) is Stage B. Until then the safeguards above (administrator's password, reason, session revocation, notice to the old address, audit) are the control. Staff rows exist only after an invitation was accepted, so correcting a mistyped address on a *pending invitation* is a separate Stage B route.
+A pending-change flow with a verification link to the new address (so the change only takes effect once the new mailbox is proven) is Stage B. **Until it exists, administrative email change is disabled** (`STAFF_ADMIN_EMAIL_CHANGE` unset; only the exact value `on` enables the direct-overwrite path, which must not be set in any environment): the safeguards above do not stop the new mailbox's owner taking the account through "Forgot password". The capability and the server both refuse with `EMAIL_CHANGE_DISABLED`. Staff rows exist only after an invitation was accepted, so correcting a mistyped address on a *pending invitation* is a separate Stage B route.
 
 ---
 
@@ -220,7 +220,7 @@ Verified locally: full chain applied clean on PostgreSQL 16.15 (CI and productio
 | `packages/types/src/staff/*`, `index.ts` | new directory; one export line | backend owns; contract-versioned |
 | `apps/api/src/app.module.ts` | one import line | shared; trivial |
 | `apps/api/src/modules/staff/*` | new | backend |
-| `apps/api/src/common/auth/*` | **not modified** | auth surface untouched |
+| `apps/api/src/common/auth/*` | modified in hardening | session tombstone, revocation marker on logout/reset, bounded Redis commands, atomic session creation; claimed in the PR update |
 | `packages/db/src/seeds/system-roles.ts`, `packages/types/src/permissions.ts` | **not modified** | no new permission or role grant in Stage A; existing `user.read/update/deactivate`, `role.read/update` are used |
 | `class-arms`, `teacher-assignments` modules | **not modified** in Stage A | the role-change RELEASE decision writes `class_arms.class_teacher_id` and `teacher_assignments.is_active` from the staff module, using the same columns and semantics as their own services; Stage B moves this behind a shared assignment service after review with the academic owner |
 | CBT, grading, report-card code | not touched | |
@@ -255,7 +255,7 @@ Open items not closed by Stage A: audit of BullMQ workers that act for a user; m
 
 ## 8. Compatibility
 
-No existing route changes shape. `GET /users`, `GET /users/invitations`, resend and revoke, teacher-profile routes behave as before. The old `DELETE /teacher-profiles/:id` keeps deactivating (and the staff detail shows such a person as `SUSPENDED`), but it is now flagged in `docs/deferred.md`-style follow-up as superseded by `POST /staff/:id/suspend`; it is deliberately not changed here because it is also used by the existing web UI.
+Contract revision 2 changes two existing behaviours, both announced in PR #603: `DELETE /teacher-profiles/:id` is deprecated and now requires `{reason, currentPassword}`, running the secure suspension (no deployed client called it; searched web/portal/mobile/CBT 2026-12-10); and only an owner may invite or resend an invitation for a new `admin`. Everything else keeps its shape.
 
 ## 9. Evidence
 

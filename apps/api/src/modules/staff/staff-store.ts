@@ -194,7 +194,7 @@ export async function loadResponsibilities(db: PrismaClient, userId: string): Pr
 }
 
 export async function countLiveSessions(db: PrismaClient, userId: string): Promise<number> {
-  return db.session.count({ where: { userId, expiresAt: { gt: new Date() } } });
+  return db.session.count({ where: { userId, revokedAt: null, expiresAt: { gt: new Date() } } });
 }
 
 export async function buildDetail(

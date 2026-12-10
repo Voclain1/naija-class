@@ -54,7 +54,7 @@ async function bootstrap() {
     callback(null, {
       origin: schoolOrigin && origin ? [...corsOrigins, origin] : corsOrigins,
       methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization", "X-CBT-Signature"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-CBT-Signature", "Idempotency-Key"],
       // A cross-origin page can read only the response headers listed here.
       // Without it every file download (report exports, import reports) lost
       // the file name the API chose and fell back to the page's default.

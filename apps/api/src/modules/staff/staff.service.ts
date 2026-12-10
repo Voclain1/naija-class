@@ -405,7 +405,7 @@ export class StaffService {
     });
 
     const warnings: StaffOperationOutcomeDto["warnings"] = [];
-    if (!(await this.afterCommit(id, result.endedTokens))) warnings.push("SESSION_CACHE_NOT_CLEARED");
+    if (result.emailAfter && !(await this.afterCommit(id, result.endedTokens))) warnings.push("SESSION_CACHE_NOT_CLEARED");
     if (result.emailAfter && !(await this.notifyEmailChange(result.emailBefore, result.emailAfter))) {
       warnings.push("NOTIFICATION_NOT_SENT");
     }
@@ -426,9 +426,12 @@ export class StaffService {
     };
   }
 
-  /** Post-commit: forget cached sessions. Never fails the committed operation. */
+  /**
+   * Post-commit: mark the person revoked and forget cached sessions. The
+   * marker is set even when no session rows ended, so a stale cache entry
+   * cannot survive an email change. Never fails the committed operation.
+   */
   private async afterCommit(userId: string, tokenHashes: string[]): Promise<boolean> {
-    if (tokenHashes.length === 0) return true;
     const ok = await revokeUserSessionCache(this.redis, userId, tokenHashes);
     if (!ok) this.logger.error(`session cache could not be cleared for a revoked user; entries expire within ${SESSION_CACHE_TTL_SECONDS}s`);
     return ok;

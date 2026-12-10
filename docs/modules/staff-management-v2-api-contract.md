@@ -1,13 +1,14 @@
 # Staff Management 2.0 — API contract
 
-**Contract revision: 1** (`STAFF_CONTRACT_REVISION` in `packages/types/src/staff/staff.dto.ts`)
-**Backend owner:** Claude Code, branch `feat/staff-management-backend`. **Frontend owner:** Codex.
+**Contract revision: 2** (`STAFF_CONTRACT_REVISION` in `packages/types/src/staff/staff.dto.ts`)
+**Backend owner:** Claude Code, branch `feat/staff-management-backend` (temporary takeover by Lord Cipher, 2026-12-10, recorded in the scoped journal). **Frontend owner:** Codex.
 **Source of truth for types:** `@school-kit/types` → `packages/types/src/staff/staff.dto.ts`. Import the Zod schemas and TypeScript types from there; do not retype them.
 **Background and design:** [`staff-management-v2.md`](staff-management-v2.md).
 
 Rules of this document:
 
-- Within revision 1, backend may only **add optional response fields**. Anything else (a renamed field, a changed code, a new required request field, a changed state rule) is revision 2 and is announced in the PR before it lands. The backend does not change this contract silently.
+- Within a revision, backend may only **add optional response fields**. Anything else (a renamed field, a changed code, a new required request field, a changed state rule) is a new revision and is announced in the PR before it lands. The backend does not change this contract silently.
+- **Revision 2 changes** (announced in PR #603): outcome `warnings[]` (`SESSION_CACHE_NOT_CLEARED`, `NOTIFICATION_NOT_SENT`); legacy `DELETE /teacher-profiles/:id` requires `{reason, currentPassword}` and is the secure suspension (§6); administrative email change is **disabled** (`EMAIL_CHANGE_DISABLED`, §3.4); idempotent replays are re-authorised against current authority and the reason is part of the recorded request; `POST /staff/:id/sessions/revoke` accepts an optional `Idempotency-Key`; re-authentication is throttled (`LOGIN_LOCKED` / `REAUTH_BUSY` / `REAUTH_UNAVAILABLE`); only an owner may invite or resend an invitation for a new `admin` (`ADMIN_OWNER_ONLY`).
 - **Never recompute permissions in the client.** Show or hide actions from `capabilities` on the detail response. If an action is `allowed: false`, `reasonCode` says why and you may show it as disabled.
 - Mock success is not integration evidence. The backend is implemented and tested for everything marked **Implemented** below; everything marked **Planned** does not exist and must not be called.
 
@@ -30,7 +31,7 @@ Base URL: `/api/v1`. All routes need the staff session (cookie or `Authorization
 | Staff number / qualifications for people with **no** professional profile | — | **Planned**, needs owner decision D2 |
 | Dependency-aware deletion, bulk actions, custom roles | — | **Planned** (Stage C), custom roles need owner decision D1 |
 
-Existing routes that keep working unchanged: `GET /users`, `GET /users/invitations`, `POST /users/invite`, `POST /users/invitations/:id/resend`, `POST /users/invitations/:id/revoke`, all `/teacher-profiles`, `POST /users/:id/photo`, `/users/photo-urls`. `GET /users` still omits the caller and is unpaginated; **new screens should use `GET /staff`**.
+Existing routes: `GET /users`, `GET /users/invitations`, `POST /users/invite`, `POST /users/invitations/:id/resend`, `POST /users/invitations/:id/revoke`, `/teacher-profiles`, `POST /users/:id/photo`, `/users/photo-urls` — with the two revision-2 changes above (admin invitations are owner-only; legacy teacher-profile DELETE needs reason + password). No deployed web, portal, mobile or CBT client calls that DELETE (searched 2026-12-10); the only callers were tests, now updated. `GET /users` still omits the caller and is unpaginated; **new screens should use `GET /staff`**.
 
 ---
 
@@ -53,7 +54,7 @@ Branch on `error.code`, never on `message`. HTTP status is secondary.
 | 400 | `INVALID_PREVIEW` | `previewToken` is not one the server issued | |
 | 400 | `INVALID_IDEMPOTENCY_KEY` | header malformed | |
 | 400 | `UNKNOWN_ROLE`, `NO_CHANGE`, `NO_BASE_ROLE` | role change is not meaningful | `{ code, roleKeys? }` |
-| 401 | `MISSING_BEARER_TOKEN`, `INVALID_SESSION`, `SESSION_EXPIRED`, `USER_INACTIVE` | the **caller's** session. Treat as "sign in again". A suspended person's old token yields `INVALID_SESSION` or `USER_INACTIVE`. | |
+| 401 | `MISSING_BEARER_TOKEN`, `INVALID_SESSION`, `SESSION_EXPIRED`, `USER_INACTIVE` | the **caller's** session. A suspended person's old token yields `USER_INACTIVE` (never tell them signing in again will help); after reactivation the same old token yields `INVALID_SESSION`; sign-out-everywhere, logout and password reset yield `INVALID_SESSION`. | |
 | 403 | `FORBIDDEN` | the caller lacks the permission for the route (not an owner/admin) | |
 | 403 | `SELF` | acting on your own access (use capabilities to hide) | |
 | 403 | `PROTECTED_OWNER` | target holds `owner` | |
@@ -61,7 +62,10 @@ Branch on `error.code`, never on `message`. HTTP status is secondary.
 | 403 | `NO_AUTHORITY` | caller is neither owner nor admin | |
 | 403 | `OWNER_ROLE_NOT_ASSIGNABLE` | tried to grant or remove `owner` | |
 | 403 | `ROLE_NOT_DELEGABLE` | the change involves a permission the caller does not hold | `{ roleKeys }` |
-| 403 | `REAUTHENTICATION_REQUIRED` / `REAUTHENTICATION_FAILED` | the caller's own password is missing / wrong | |
+| 403 | `REAUTHENTICATION_REQUIRED` / `REAUTHENTICATION_FAILED` | the caller's own password is missing / wrong |
+| 403 | `EMAIL_CHANGE_DISABLED` | `email` was sent in a PATCH while administrative email change is disabled (the current state) |
+| 429 | `LOGIN_LOCKED` / `REAUTH_BUSY` | re-authentication throttled; `details.retryAfterSeconds` | 
+| 502 | `REAUTH_UNAVAILABLE` | re-authentication could not be checked safely; nothing was changed | |
 | 404 | `NOT_FOUND` | person does not exist **in your school** (also for another school's id, and for a platform administrator) | |
 | 409 | `STALE_PREVIEW` | preview expired or the person/duties/caller changed since | `{ reason: "EXPIRED" \| "MISMATCH" }` |
 | 409 | `BLOCKED` | preview had blockers or an undecided decision | `{ blockers, requiredDecisions }` |
@@ -83,7 +87,7 @@ Offset pagination, because staff lists are school-sized: `?page=1&pageSize=25` (
 
 ### Idempotency
 
-Confirm routes accept an optional `Idempotency-Key` header (8–128 chars of `A–Z a–z 0–9 - _`). Generate one per **user intention** (one click of the final confirm button) and **reuse it on network retry**. A retry returns the original result with `"replayed": true` and writes nothing twice. The same key with a different body is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails safely (`NO_CHANGE`, `INVALID_LIFECYCLE_TRANSITION` or `STALE_PREVIEW`) and changes nothing.
+Confirm routes (roles, suspend, reactivate, sessions/revoke) accept an optional `Idempotency-Key` header (8–128 chars of `A–Z a–z 0–9 - _`; the API's CORS preflight allows it — a same-origin preview proxy must forward it). Generate one per **user intention** (one click of the final confirm button) and **reuse it on network retry**. A retry returns the recorded effects with the person's **current** detail, flagged `"replayed": true`, and writes nothing twice. A replay is a new request: it is re-authorised against the caller's and target's current state, and re-authentication still applies where the operation needs it. The same key with a different body **or reason** is `409 IDEMPOTENCY_KEY_REUSED`. Without a key, a retry after success fails safely (`NO_CHANGE`, `INVALID_LIFECYCLE_TRANSITION` or `STALE_PREVIEW`) and changes nothing. `PATCH /staff/:id` does not accept a key yet.
 
 ### Preview → confirm (all reviewed operations)
 
@@ -150,7 +154,7 @@ Permission: `user.read`. Response `StaffDetailDto` = list item plus:
   "academic": { "classTeacherArms": [ { "armId": "…", "armName": "JSS 1A", "levelName": "JSS 1" } ], "activeTeachingAssignmentCount": 3 },
   "capabilities": {
     "updateProfile":  { "allowed": true },
-    "updateEmail":    { "allowed": true, "requiresReason": true, "requiresReauthentication": true },
+    "updateEmail":    { "allowed": false, "reasonCode": "EMAIL_CHANGE_DISABLED" },
     "changeRoles":    { "allowed": true },
     "suspend":        { "allowed": true, "requiresReason": true, "requiresReauthentication": true },
     "reactivate":     { "allowed": false, "reasonCode": "WRONG_STATE" },
@@ -178,15 +182,15 @@ Permission: `user.update`. Body `updateStaffSchema` (strict; unknown fields are 
 |---|---|---|
 | `firstName`, `lastName` | string 1–60 | |
 | `middleName` | string ≤60 or `null` | `null`/empty clears |
-| `email` | email | **sensitive**: needs `reason` and `currentPassword`; see below |
+| `email` | email | **disabled**: any presence of `email` is `403 EMAIL_CHANGE_DISABLED`; see below |
 | `phone` | `+?[0-9]{10,15}` or `null` | resets `phoneVerified` |
 | `department`, `jobTitle` | string ≤80 or `null` | |
 | `employmentType` | `FULL_TIME` \| `PART_TIME` \| `CONTRACT` \| `VOLUNTEER` or `null` | |
 | `employmentStartDate` | `YYYY-MM-DD` or `null` | |
 | `professionalProfile` | `{ staffNumber?, qualifications?, specialty?, nutNumber? }` | only when a profile exists, else `409 NO_PROFESSIONAL_PROFILE` |
-| `reason`, `currentPassword` | | required when `email` is present |
+| `reason`, `currentPassword` | | accepted by the schema; not used while email change is disabled |
 
-Changing the **email**: the server (1) checks the caller's own password, (2) sets `emailVerified=false`, (3) ends **all** of that person's sessions and unused reset links, (4) emails a notice to the old and the new address. The person then signs in with the new email and their existing password, or uses "Forgot password". Administrators never see or set a password. Not allowed on an owner, on yourself, or (for admins) on another admin.
+Changing the **email** is **disabled** until the pending-email verification workflow exists (Stage B): a direct overwrite would hand the account to whoever controls the new mailbox, through "Forgot password". The capability reports `allowed: false, reasonCode: "EMAIL_CHANGE_DISABLED"`, and the server refuses any PATCH containing `email` with that code, changing nothing. Do not build UI that offers it; when the verified workflow lands it will be announced as a contract revision. Administrators never see or set a password.
 
 Response `StaffOperationOutcomeDto` (`operation: "UPDATE_PROFILE"`) with the refreshed `staff` detail and `effects.fieldsChanged` (e.g. `["department","professionalProfile.specialty"]`, `"email"`, `"phone"`).
 
@@ -252,7 +256,7 @@ Rules the server enforces (see matrix, §4): nobody changes themselves; owners a
 
 **Confirm** `POST /staff/:id/suspend` — body `{ previewToken, reason (3–500), currentPassword }`. Header `Idempotency-Key`. Response `operation: "SUSPEND"`, `effects.sessionsEnded`.
 
-Effect, in one transaction: `lifecycleState` → `SUSPENDED`; every session (web **and** mobile) deleted; unused password-reset links and web-handoff tokens voided; push device registrations removed; after commit, cached sessions cleared. The old credentials stop working immediately. The staff record, roles and duties are kept.
+Effect, in one transaction: `lifecycleState` → `SUSPENDED`; every live session (web **and** mobile) ended (tombstoned, so the old token answers `USER_INACTIVE`); unused password-reset links and web-handoff tokens voided; push device registrations removed; after commit, cached sessions cleared. The old credentials stop working immediately. The staff record, roles and duties are kept. The outcome's `warnings` may contain `SESSION_CACHE_NOT_CLEARED`: the suspension committed and permission-guarded routes refuse at once, but a cached session may be honoured by AuthGuard-only routes for up to 30 seconds — show the warning, do not retry the suspension.
 
 ### 3.7 Reactivate
 
@@ -262,7 +266,7 @@ Effect: `ACTIVE`, may sign in again. **Nothing else is restored**: sessions are 
 
 ### 3.8 `POST /staff/:id/sessions/revoke` — sign out of all devices
 
-Permission `user.update`. Body `{ reason }` (3–500). No preview: reversible by the person signing in. Does not suspend and does not touch push devices. Response `operation: "REVOKE_SESSIONS"`. Not on yourself, owners, or (admin→admin).
+Permission `user.update`. Body `{ reason }` (3–500). Optional `Idempotency-Key` header: a retry with the same key does not sign out sessions created after the first call. No preview: reversible by the person signing in. Does not suspend and does not touch push devices. Response `operation: "REVOKE_SESSIONS"`. Not on yourself, owners, or (admin→admin).
 
 ### 3.9 `GET /staff/:id/activity`
 
@@ -290,7 +294,7 @@ Who may do what to whom. **Enforced server-side on every request**; the frontend
 | **Owner** — change roles | yes | yes | no `PROTECTED_OWNER` | no `SELF` |
 | **Owner** — suspend / reactivate / revoke sessions | yes | yes | no | no |
 | **Owner** — edit profile | yes | yes | yes (not email) | yes (not email) |
-| **Owner** — edit email | yes | yes | no | no |
+| **Owner/Admin** — edit email | disabled for everyone (`EMAIL_CHANGE_DISABLED`) | | | |
 | **Admin** — change roles | yes, any role they hold themselves, never `admin`/`owner` | no `ADMIN_OWNER_ONLY` | no | no |
 | **Admin** — suspend / reactivate / revoke | yes | no | no | no |
 | **Admin** — edit profile | yes | no | no | yes (not email) |
@@ -331,11 +335,11 @@ Transitions implemented: `ACTIVE → SUSPENDED` (suspend), `SUSPENDED → ACTIVE
 
 ## 6. Compatibility
 
-- No existing route, DTO or response field changed. A deployed web or mobile client keeps working without change.
-- `GET /users` is unchanged (still excludes the caller, still unpaginated). `UserListItemDto` is unchanged.
-- `DELETE /teacher-profiles/:id` still deactivates the user and is unchanged; prefer `suspend` for new UI. Its effect appears in the staff view as `SUSPENDED`.
-- The new database columns are all nullable or defaulted; the previous application release runs against the new schema.
-- Mobile staff companion: no change required; a suspended or signed-out person's mobile session is dead on the next request (`401 INVALID_SESSION` / `USER_INACTIVE`) which a client should treat as an ordinary expired session. (Not yet verified against `apps/mobile`; Codex or the mobile owner to confirm.)
+- Revision 2 is the compatibility statement; the changes are listed at the top. Everything not listed there is unchanged, including `GET /users` (still excludes the caller, still unpaginated) and `UserListItemDto`.
+- `DELETE /teacher-profiles/:id` is **deprecated**: it now runs the same secure suspension as `POST /staff/:id/suspend` without the preview step, so it requires `{reason (3–500), currentPassword}` and answers `204`; bodyless calls get `400 REASON_REQUIRED`, a missing password `403 REAUTHENTICATION_REQUIRED`. Authority, last-owner, session-ending and audit are identical to suspend. New UI must use `/staff/:id/suspend`. Removal criterion: after the staff frontend ships on `/staff` and one release with zero `source: "teacher-profile-delete"` audit rows, the alias is removed (or answers `410`) in a later revision.
+- Only an owner may invite a new `admin` or resend an admin invitation; admins inviting other roles are unaffected. The invite UI should hide the admin option for non-owners and handle `ADMIN_OWNER_ONLY`.
+- The new database columns are nullable or defaulted; the previous application release runs against the new schema.
+- Mobile staff companion: no change required; a suspended person's mobile session answers `401 USER_INACTIVE` on the next request (show the deactivated message, not "sign in again"), a signed-out one `401 INVALID_SESSION`.
 
 ## 7. What the frontend must handle
 
@@ -344,6 +348,7 @@ Transitions implemented: `ACTIVE → SUSPENDED` (suspend), `SUSPENDED → ACTIVE
 - `409 STALE_PREVIEW`: re-preview and re-show the impact; never auto-confirm.
 - Show `blockers` and `requiredDecisions` verbatim; do not paraphrase the safety text.
 - Never display or log `previewToken`, `currentPassword`, or anything from `Idempotency-Key`.
+- Show outcome `warnings` (`SESSION_CACHE_NOT_CLEARED`, `NOTIFICATION_NOT_SENT`) as warnings on a committed change; never present them as clean success and never auto-retry the operation.
 
 ## 8. Open questions for the owner (do not build UI that assumes an answer)
 

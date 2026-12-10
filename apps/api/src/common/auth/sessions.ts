@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 
 import { withTenant } from "@school-kit/db";
+import { UnauthorizedError } from "@school-kit/types";
 
 import { assertSchoolNotSuspended } from "./school-suspension";
 
@@ -21,6 +22,14 @@ export interface CreateSessionOptions {
   deviceId?: string;
   deviceName?: string;
   ttlMs?: number;
+  /**
+   * The user's access_version when their credential was proved (password
+   * lookup, 2FA challenge issue, web-handoff burn). Suspension, sign-out-
+   * everywhere, email change and password reset all bump it, so a login
+   * that proved its credential BEFORE such a revocation cannot mint a
+   * session that survives it, however the requests interleave.
+   */
+  expectedAccessVersion?: number;
 }
 
 // Mints a session row for {schoolId, userId} and returns the raw bearer
@@ -43,8 +52,24 @@ export async function createSession(
   const rawToken = crypto.randomBytes(32).toString("base64url");
   const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
 
-  await withTenant(schoolId, (db) =>
-    db.session.create({
+  await withTenant(schoolId, async (db) => {
+    // Serialise against revocation: staff operations lock the person's row
+    // (lockPeople) before ending their sessions, so taking the same lock
+    // here means either this session exists before the revocation (and is
+    // ended by it) or the revocation has already committed and the checks
+    // below refuse. Without it, a login in flight during a suspension
+    // could mint a session that outlives it.
+    const rows = await db.$queryRaw<Array<{ is_active: boolean; access_version: number }>>`
+      SELECT is_active, access_version FROM users WHERE id = ${userId} FOR UPDATE
+    `;
+    const user = rows[0];
+    if (!user || !user.is_active) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+    if (options.expectedAccessVersion !== undefined && user.access_version !== options.expectedAccessVersion) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+    await db.session.create({
       data: {
         userId,
         tokenHash,
@@ -55,8 +80,8 @@ export async function createSession(
         deviceName: options.deviceName,
         expiresAt: new Date(Date.now() + (options.ttlMs ?? SESSION_TTL_MS)),
       },
-    }),
-  );
+    });
+  });
 
   return { rawToken };
 }

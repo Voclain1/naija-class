@@ -182,10 +182,11 @@ export class StaffController {
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
     @Body(new ZodValidationPipe(revokeSessionsSchema)) body: RevokeSessionsInput,
+    @Headers("idempotency-key") key: string | undefined,
     @Ip() ip: string,
     @Req() req: Request,
   ): Promise<StaffOperationOutcomeDto> {
-    return this.access.revokeSessions(authCtx, id, body, ctxOf(ip, req));
+    return this.access.revokeSessions(authCtx, id, body, ctxOf(ip, req), key ?? null);
   }
 }
 

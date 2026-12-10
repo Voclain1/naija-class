@@ -91,6 +91,34 @@ describe("StaffReauthLimiter", () => {
     expect(await l.attempt(school, actor, right)).toBe(true);
   });
 
+  it("the hard lock does not slide: poking it cannot extend the administrator's lockout", async () => {
+    const { school, actor } = ids();
+    const l = limiter();
+    const lockKey = `login-lockout:lock:${lockoutIdentity("staff-reauth", school, actor)}`;
+    await redis.set(lockKey, "hard", "EX", 800);
+    await expect(l.attempt(school, actor, right)).rejects.toMatchObject({
+      code: "LOGIN_LOCKED",
+      details: { retryAfterSeconds: expect.any(Number) },
+    });
+    const ttl = await redis.ttl(lockKey);
+    expect(ttl).toBeLessThanOrEqual(800);
+    expect(ttl).toBeGreaterThan(700);
+  });
+
+  it("release never deletes another holder's slot", async () => {
+    const { school, actor } = ids();
+    const l = limiter();
+    const slotKey = `staff-reauth:slot:${lockoutIdentity("staff-reauth", school, actor)}`;
+    // Simulate the slot expiring mid-verify and a second holder taking it.
+    const ok = await l.attempt(school, actor, async () => {
+      await redis.set(slotKey, "second-holder", "PX", 60_000);
+      return true;
+    });
+    expect(ok).toBe(true);
+    expect(await redis.get(slotKey)).toBe("second-holder");
+    await redis.del(slotKey);
+  });
+
   it("fails closed when Redis is down: refuses, and never runs the verifier", async () => {
     const dead = new Redis({ host: "127.0.0.1", port: 1, lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null });
     dead.on("error", () => undefined);

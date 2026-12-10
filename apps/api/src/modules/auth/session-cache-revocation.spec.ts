@@ -224,14 +224,25 @@ describe("Session cache — revocation correctness (2026-07-31)", () => {
     expect(warm.status).toBe(200);
     expect(await redis.get(cacheKeyFor(teacherToken))).not.toBeNull();
 
-    const deactivate = await request(app.getHttpServer())
+    // Bodyless legacy delete is refused and changes nothing.
+    const bodyless = await request(app.getHttpServer())
       .delete(`/api/v1/teacher-profiles/${profileId}`)
       .set("Authorization", `Bearer ${ownerToken}`);
+    expect(bodyless.status).toBe(400);
+    expect(bodyless.body.error?.code).toBe("REASON_REQUIRED");
+    expect((await request(app.getHttpServer()).get("/api/v1/auth/me").set("Authorization", `Bearer ${teacherToken}`)).status).toBe(200);
+
+    // Contract rev 2: the legacy route is the secure suspension and needs
+    // the actor's reason and password, exactly like POST /staff/:id/suspend.
+    const deactivate = await request(app.getHttpServer())
+      .delete(`/api/v1/teacher-profiles/${profileId}`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ reason: "Left the school", currentPassword: password });
     expect(deactivate.status).toBe(204);
 
-    // Cache entry gone immediately — the session ROW itself is deliberately
-    // NOT deleted by this path (see TeacherProfilesService.delete's own
-    // comment), only its cached "is active" answer.
+    // Cache entry gone immediately. The session row is tombstoned
+    // (revoked_at), not deleted, so the guard can still answer
+    // USER_INACTIVE below instead of promising that signing in will help.
     expect(await redis.get(cacheKeyFor(teacherToken))).toBeNull();
 
     const retry = await request(app.getHttpServer())

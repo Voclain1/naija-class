@@ -1,3 +1,5 @@
+import * as crypto from "node:crypto";
+
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type Redis from "ioredis";
 
@@ -13,10 +15,13 @@ const SLOT_TTL_MS = 15_000;
  * Throttles the administrator's own password re-check that guards high-risk
  * staff actions (suspend, reactivate, admin grants, email change).
  *
- * Built on the existing {@link LoginLockoutService} (escalating locks, sliding
- * hard lock) under its own `staff-reauth` namespace keyed by school and actor,
- * so a stolen session cannot guess the password and a lock here never blocks a
- * real sign-in.
+ * Built on the existing {@link LoginLockoutService} (escalating locks) under
+ * its own `staff-reauth` namespace keyed by school and actor, so a stolen
+ * session cannot guess the password and a lock here never blocks a real
+ * sign-in. Unlike family sign-in, the hard lock does NOT slide: an attacker
+ * poking it must not be able to keep the legitimate administrator locked
+ * out of incident response indefinitely. A fresh sign-in or a password
+ * reset clears the namespace (see AuthService).
  *
  * Two properties beyond the shared service:
  *  - Attempts are SERIALISED per actor with a short Redis slot. Without it, N
@@ -41,17 +46,23 @@ export class StaffReauthLimiter {
   async attempt(schoolId: string, actorId: string, verify: () => Promise<boolean>): Promise<boolean> {
     const identity = lockoutIdentity("staff-reauth", schoolId, actorId);
     const slotKey = `staff-reauth:slot:${identity}`;
+    // Ownership token: release deletes only OUR slot, so a verify that
+    // outlives the slot TTL cannot delete a later holder's slot.
+    const slotToken = crypto.randomUUID();
     let held = false;
     try {
-      await this.lockout.check(identity);
-      const got = await this.redis.set(slotKey, "1", "PX", SLOT_TTL_MS, "NX");
+      const got = await this.redis.set(slotKey, slotToken, "PX", SLOT_TTL_MS, "NX");
       if (got !== "OK") {
         throw new RateLimitError("REAUTH_BUSY", "Another confirmation is in progress. Try again in a moment.", {
           retryAfterSeconds: 1,
         });
       }
       held = true;
+      // Checked INSIDE the slot: an attempt that queued behind the one
+      // whose failure set the lock must not slip a verifier run through it.
+      await this.lockout.check(identity, { slideHardLock: false, subject: "confirmation" });
     } catch (e) {
+      if (held) await this.releaseSlot(slotKey, slotToken);
       if (e instanceof RateLimitError) throw e;
       this.log.error(`reauth limiter unavailable: ${(e as Error).message}`);
       throw new UpstreamError("REAUTH_UNAVAILABLE", "Confirmation is temporarily unavailable. Try again shortly.");
@@ -69,7 +80,14 @@ export class StaffReauthLimiter {
       }
       return ok;
     } finally {
-      if (held) await this.redis.del(slotKey).catch(() => undefined);
+      if (held) await this.releaseSlot(slotKey, slotToken);
     }
+  }
+
+  /** Compare-and-delete: never releases another holder's slot. */
+  private async releaseSlot(slotKey: string, slotToken: string): Promise<void> {
+    await this.redis
+      .eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", 1, slotKey, slotToken)
+      .catch(() => undefined);
   }
 }

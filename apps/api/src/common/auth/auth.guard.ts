@@ -40,9 +40,15 @@ import { staffSessionToken } from "./staff-session-token.js";
 // EVERY call, not occasionally. Now checks the cache first; on a miss it
 // falls back to the exact same DB path and populates the cache before
 // returning. 30s TTL (session-cache.ts) is a safety net, not the primary
-// revocation mechanism — logout, password-reset, and user deactivation all
-// call invalidateSessionCache() directly so a revoked session stops working
-// immediately. See session-cache.ts for the full reasoning.
+// revocation mechanism — every revocation path sets the per-user marker in
+// session-cache.ts so a revoked session stops working immediately and a
+// concurrent stale write cannot resurrect it. See session-cache.ts.
+//
+// A suspension TOMBSTONES the session rows (sessions.revoked_at) instead of
+// deleting them, so this guard can still answer USER_INACTIVE ("your
+// account is no longer active") rather than INVALID_SESSION ("sign in
+// again") for a person the server will refuse at login. A tombstoned row
+// never authenticates: after reactivation it answers INVALID_SESSION.
 interface ResolveSessionRow {
   session_id: string;
   user_id: string;
@@ -50,6 +56,7 @@ interface ResolveSessionRow {
   expires_at: Date;
   user_is_active: boolean;
   school_suspended: boolean;
+  session_revoked_at: Date | null;
 }
 
 // A school address's code → its school id, for the check in canActivate. Remembered
@@ -89,10 +96,13 @@ export class AuthGuard implements CanActivate {
 
     let row: ResolveSessionRow | null = null;
 
-    let cached = await getCachedSession(this.redis, tokenHash);
+    // The cache is an optimisation, never a dependency: if Redis cannot be
+    // read, fall back to the database, which is the truth. (Serving a stale
+    // entry is impossible in that state — the read itself failed.)
+    let cached = await getCachedSession(this.redis, tokenHash).catch(() => null);
     // A user revoked after this entry was resolved (suspension, sign-out
     // everywhere): ignore it and read the database, which is the truth.
-    if (cached && (await isCacheEntryRevoked(this.redis, cached))) cached = null;
+    if (cached && (await isCacheEntryRevoked(this.redis, cached).catch(() => true))) cached = null;
     if (cached) {
       row = {
         session_id: cached.session_id,
@@ -101,6 +111,7 @@ export class AuthGuard implements CanActivate {
         expires_at: new Date(cached.expires_at),
         user_is_active: cached.user_is_active,
         school_suspended: cached.school_suspended ?? false,
+        session_revoked_at: cached.session_revoked_at ? new Date(cached.session_revoked_at) : null,
       };
     } else {
       // SECURITY DEFINER function — bypasses RLS for this lookup ONLY.
@@ -112,10 +123,10 @@ export class AuthGuard implements CanActivate {
         SELECT * FROM auth_resolve_session(${tokenHash})
       `;
       row = rows[0] ?? null;
-      if (row) {
-        // Only positive results are cached — an invalid/unknown token always
-        // re-checks the DB, so this cache can never mask a session that was
-        // never valid in the first place.
+      if (row && !row.session_revoked_at && row.user_is_active && !row.school_suspended) {
+        // Only live, active, unsuspended results are cached — an invalid,
+        // revoked or deactivated token always re-checks the DB, so the
+        // session-end reason can never be a stale cached one.
         await setCachedSession(this.redis, tokenHash, {
           session_id: row.session_id,
           user_id: row.user_id,
@@ -123,12 +134,24 @@ export class AuthGuard implements CanActivate {
           expires_at: row.expires_at.toISOString(),
           user_is_active: row.user_is_active,
           school_suspended: row.school_suspended,
+          session_revoked_at: null,
           resolved_at: resolvedAt,
-        });
+        }).catch(() => undefined);
       }
     }
 
     if (!row) {
+      throw new UnauthorizedError("INVALID_SESSION", "Session is invalid or has been revoked.");
+    }
+
+    if (row.session_revoked_at) {
+      // Ended by a suspension. While the account is still deactivated, say
+      // so — never promise that signing in again will help. After
+      // reactivation the old credential stays dead as an ordinary revoked
+      // session; only a fresh sign-in works.
+      if (!row.user_is_active) {
+        throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
+      }
       throw new UnauthorizedError("INVALID_SESSION", "Session is invalid or has been revoked.");
     }
 

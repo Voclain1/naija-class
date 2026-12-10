@@ -595,6 +595,11 @@ model Session {
   deviceName String?           @map("device_name")
   lastSeenAt DateTime          @default(now()) @map("last_seen_at")
   expiresAt  DateTime          @map("expires_at")
+  // Set when a suspension ends this session. The row is kept (until the
+  // sweeper removes it after expiry) so the guard can tell a deactivated
+  // account (USER_INACTIVE) from an ordinary sign-out (INVALID_SESSION);
+  // a revoked row never authenticates again, including after reactivation.
+  revokedAt  DateTime?         @map("revoked_at")
   createdAt  DateTime          @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

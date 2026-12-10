@@ -114,8 +114,9 @@ export class StaffAccessService {
     if (body.addRoleKeys.includes("admin")) await reauthenticate(authCtx, input.currentPassword, this.reauth);
 
     const out = await withTenant(authCtx.schoolId, async (db) => {
+      await lockIdempotencyKey(db, authCtx.schoolId, idempotencyKey);
       const l = await this.load(db, authCtx, id, true);
-      const inputDigest = digestOf({ op: "CHANGE_ROLES", body });
+      const inputDigest = digestOf({ op: "CHANGE_ROLES", body, reason: input.reason ?? null });
       const replay = await this.replay(db, authCtx, l, id, idempotencyKey, "CHANGE_ROLES", inputDigest);
       if (replay) return { replayed: true as const, ...replay, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
 
@@ -221,7 +222,7 @@ export class StaffAccessService {
     input: Omit<ConfirmSuspendInput, "previewToken"> & { previewToken?: string },
     reqCtx: StaffRequestContext,
     idempotencyKey: string | null,
-    options: { legacySource?: string } = {},
+    options: { legacySource?: string; legacyProfile?: { id: string; staffNumber: string | null } } = {},
   ): Promise<StaffOperationOutcomeDto> {
     await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
     assertKey(idempotencyKey);
@@ -230,6 +231,7 @@ export class StaffAccessService {
     await reauthenticate(authCtx, input.currentPassword, this.reauth);
 
     const out = await withTenant(authCtx.schoolId, async (db) => {
+      await lockIdempotencyKey(db, authCtx.schoolId, idempotencyKey);
       const l = await this.load(db, authCtx, id, true);
       const inputDigest = digestOf({ op: "SUSPEND", reason: input.reason });
       const replay = await this.replay(db, authCtx, l, id, idempotencyKey, "SUSPEND", inputDigest);
@@ -245,8 +247,10 @@ export class StaffAccessService {
         where: { id },
         data: { isActive: false, suspendedAt: new Date(), suspensionReason: input.reason, accessVersion: { increment: 1 } },
       });
-      // Immediate: the sessions go in the same transaction as the suspension.
-      const ended = await revokeAllAccess(db, id, { devices: true });
+      // Immediate: the sessions end in the same transaction as the
+      // suspension, tombstoned so the person is told their account is no
+      // longer active, not to sign in again.
+      const ended = await revokeAllAccess(db, id, { devices: true, tombstone: true });
 
       await writeStaffAudit(db, {
         schoolId: authCtx.schoolId,
@@ -258,6 +262,27 @@ export class StaffAccessService {
         idempotencyKey,
         metadata: { operation: "SUSPEND", inputDigest, sessionsEnded: ended.sessionsEnded, ...(options.legacySource ? { source: options.legacySource } : {}) },
       });
+      if (options.legacyProfile) {
+        // The legacy route's own audit row, in the SAME transaction: a
+        // committed suspension can never lose it, and a retry after
+        // success cannot duplicate it.
+        await db.auditLog.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            userId: authCtx.userId,
+            action: "teacher-profile.delete",
+            entityType: "teacher_profile",
+            entityId: options.legacyProfile.id,
+            ipAddress: reqCtx.ipAddress,
+            metadata: {
+              profileUserId: id,
+              staffNumber: options.legacyProfile.staffNumber,
+              softDeleted: true, // user suspended; profile row preserved
+              deprecated: true,
+            },
+          },
+        });
+      }
       const fresh = await requirePerson(db, id);
       return { replayed: false as const, tokenHashes: ended.tokenHashes, sessionsEnded: ended.sessionsEnded, detail: await buildDetail(db, { person: fresh, actorRow: l.actorRow, defs: l.defs }) };
     });
@@ -291,8 +316,9 @@ export class StaffAccessService {
     assertKey(idempotencyKey);
 
     const out = await withTenant(authCtx.schoolId, async (db) => {
+      await lockIdempotencyKey(db, authCtx.schoolId, idempotencyKey);
       const l = await this.load(db, authCtx, id, true);
-      const inputDigest = digestOf({ op: "REACTIVATE" });
+      const inputDigest = digestOf({ op: "REACTIVATE", reason: input.reason ?? null });
       const replay = await this.replay(db, authCtx, l, id, idempotencyKey, "REACTIVATE", inputDigest);
       if (replay) return { replayed: true as const, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
 
@@ -334,16 +360,28 @@ export class StaffAccessService {
     id: string,
     input: RevokeSessionsInput,
     reqCtx: StaffRequestContext,
+    idempotencyKey: string | null = null,
   ): Promise<StaffOperationOutcomeDto> {
     await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    assertKey(idempotencyKey);
     const out = await withTenant(authCtx.schoolId, async (db) => {
+      await lockIdempotencyKey(db, authCtx.schoolId, idempotencyKey);
       const l = await this.load(db, authCtx, id, true);
-      if (!holds(l.actor.permissions, "user.update")) {
+      if (!holds(l.actor.permissions, "user.update") || !holds(l.actor.permissions, "user.read")) {
         throw new ForbiddenError("This action requires the following permission(s): user.update.");
       }
       const denial = manageDenial(l.actor, l.target);
       if (denial) throw new ForbiddenError(denial, manageMessage(denial), { code: denial });
+      const inputDigest = digestOf({ op: "REVOKE_SESSIONS", reason: input.reason });
+      const replay = await this.replay(db, authCtx, l, id, idempotencyKey, "REVOKE_SESSIONS", inputDigest);
+      if (replay) {
+        // A retry must not sign out sessions created after the first call.
+        return { replayed: true as const, tokenHashes: [] as string[], sessionsEnded: replay.sessionsEnded, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
+      }
       const ended = await revokeAllAccess(db, id, { devices: false });
+      // Bump the credential epoch so a login proved before this revocation
+      // cannot mint a session that survives it.
+      await db.user.update({ where: { id }, data: { accessVersion: { increment: 1 } } });
       await writeStaffAudit(db, {
         schoolId: authCtx.schoolId,
         actorId: authCtx.userId,
@@ -351,12 +389,13 @@ export class StaffAccessService {
         targetId: id,
         ipAddress: reqCtx.ipAddress,
         reason: input.reason,
-        metadata: { sessionsEnded: ended.sessionsEnded },
+        idempotencyKey,
+        metadata: { operation: "REVOKE_SESSIONS", inputDigest, sessionsEnded: ended.sessionsEnded },
       });
-      return { ended, detail: await buildDetail(db, { person: await requirePerson(db, id), actorRow: l.actorRow, defs: l.defs }) };
+      return { replayed: false as const, tokenHashes: ended.tokenHashes, sessionsEnded: ended.sessionsEnded, detail: await buildDetail(db, { person: await requirePerson(db, id), actorRow: l.actorRow, defs: l.defs }) };
     });
-    const cleared = await this.forgetCached(id, out.ended.tokenHashes);
-    return this.outcome("REVOKE_SESSIONS", out.detail, false, { sessionsEnded: out.ended.sessionsEnded }, cleared ? [] : ["SESSION_CACHE_NOT_CLEARED"]);
+    const cleared = await this.forgetCached(id, out.tokenHashes);
+    return this.outcome("REVOKE_SESSIONS", out.detail, out.replayed, { sessionsEnded: out.sessionsEnded }, cleared ? [] : ["SESSION_CACHE_NOT_CLEARED"]);
   }
 
   // =========================================================================
@@ -524,8 +563,10 @@ export class StaffAccessService {
 
   /** A retry of an operation that already succeeded under this key. */
   private assertReplayAuthority(l: Loaded, operation: string): void {
-    const perm = operation === "CHANGE_ROLES" ? "role.update" : "user.deactivate";
-    if (!holds(l.actor.permissions, perm)) throw new ForbiddenError(`This action requires the following permission(s): ${perm}.`);
+    const perm = operation === "CHANGE_ROLES" ? "role.update" : operation === "REVOKE_SESSIONS" ? "user.update" : "user.deactivate";
+    // The replay response carries the person's current detail, so today's
+    // read permission is required as well as today's operation permission.
+    if (!holds(l.actor.permissions, perm) || !holds(l.actor.permissions, "user.read")) throw new ForbiddenError(`This action requires the following permission(s): ${perm}.`);
     const denial = manageDenial(l.actor, l.target);
     if (denial) throw new ForbiddenError(denial, manageMessage(denial), { code: denial });
   }
@@ -543,8 +584,8 @@ export class StaffAccessService {
     const prior = await findPriorByKey(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, targetId: id, key });
     if (!prior) return null;
     // A replay is a new request: the caller must hold today's authority over
-    // today's target, exactly as a fresh call would. Only then is the recorded
-    // outcome (never anything about the target's current state) returned.
+    // today's target, exactly as a fresh call would. Only then are the
+    // recorded effects and the target's current detail returned.
     this.assertReplayAuthority(l, operation);
     const m = prior.metadata;
     if (prior.action === "__OTHER__" || m.operation !== operation || m.inputDigest !== inputDigest) {
@@ -607,6 +648,18 @@ export class StaffAccessService {
     if (!ok) this.logger.error(`session cache could not be cleared for a revoked user; entries expire within ${SESSION_CACHE_TTL_SECONDS}s`);
     return ok;
   }
+}
+
+/**
+ * Serialises concurrent use of one Idempotency-Key within a school, even
+ * across different actor/target pairs that take no shared row lock. Taken
+ * before the people locks in every confirm, so lock order is consistent.
+ * Transaction-scoped: released on commit or rollback. The key itself is
+ * never stored by this lock (only its hash reaches Postgres).
+ */
+async function lockIdempotencyKey(db: PrismaClient, schoolId: string, key: string | null): Promise<void> {
+  if (!key) return;
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:${key}`}, 0))`;
 }
 
 function assertKey(key: string | null): void {
