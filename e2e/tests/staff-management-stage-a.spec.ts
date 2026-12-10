@@ -181,7 +181,7 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
   }
 });
 
-test("directory export and filtering include staff beyond the first API page", async ({ browser }) => {
+test("directory export, filtering and activity work across API pages", async ({ browser }) => {
   const admin = await loginAsAdmin(browser);
   const { page, api } = admin;
   try {
@@ -206,6 +206,19 @@ test("directory export and filtering include staff beyond the first API page", a
     await page.getByRole("searchbox", { name: "Search", exact: true }).fill("Test roster 101 Page fixture");
     await expect(page.getByRole("link", { name: "Test roster 101 Page fixture" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Staff pages" }).getByText("1–1 of 1")).toBeVisible();
+
+    for (let index = 1; index <= 26; index++) {
+      await expect(await api.patch(`staff/${admin.ownerUserId}`, {
+        data: { department: `Activity fixture ${index}` },
+      })).toBeOK();
+    }
+    await page.goto(`/staff/staff/${admin.ownerUserId}`);
+    await page.getByRole("tab", { name: "Activity" }).click();
+    const activity = page.getByRole("tabpanel");
+    await expect(activity.getByRole("listitem")).toHaveCount(25);
+    await activity.getByRole("button", { name: "Next" }).click();
+    await expect(activity.getByText("Page 2 of 2")).toBeVisible();
+    await expect(activity.getByRole("listitem")).toHaveCount(1);
   } finally {
     await Promise.all([admin.context.close(), api.dispose()]);
   }

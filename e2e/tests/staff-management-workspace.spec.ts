@@ -47,7 +47,7 @@ test("owner finds staff, edits their profile and manages an invitation", async (
     await search.fill(teacher.email);
     await expect(page.getByText("Second Fictional", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Clear filters" }).click();
-    await page.getByLabel("Account status").selectOption("active");
+    await page.getByLabel("Account status").selectOption("ACTIVE");
     await expect(page.getByRole("link", { name: "Mariam Fictional" })).toBeVisible();
     await expect(page.getByText("Second Fictional", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Clear filters" }).click();
@@ -98,7 +98,7 @@ test("owner finds staff, edits their profile and manages an invitation", async (
     await page.getByLabel("Class arm").selectOption(arm.id);
     await page.getByLabel("Subject", { exact: true }).selectOption(subject.id);
     await page.getByRole("button", { name: "Add assignment" }).click();
-    const removeAssignment = page.getByRole("button", { name: `Remove ${subject.name} in ${arm.name}` });
+    const removeAssignment = page.getByRole("button", { name: `Remove ${academic.subjectName} in ${arm.name}` });
     await expect(removeAssignment).toBeVisible();
     const confirmRemoval = page.waitForEvent("dialog").then((dialog) => dialog.accept());
     await removeAssignment.click();
