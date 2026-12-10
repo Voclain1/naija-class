@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { addExtraTime, choose, startAttempt, submit, type LocalAttempt } from "./attempt";
 import { createDurableWriter, isCommitted } from "./durable-writer";
-import { getAttempt, resetStoreConnection, saveAttempt } from "./store";
+import { conflictsFor, getAttempt, resetStoreConnection, saveAttempt } from "./store";
 
 // "Answered" and "Saved on this computer" may only describe what the store COMMITTED (docs/modules/cbt.md D6).
 
@@ -220,7 +220,12 @@ describe("the attempt store: committed or failed", () => {
     writer.write(choose(second, "i2", "o2"));
     expect(await writer.flush()).toMatchObject({ failed: true, failure: "conflict", saved: base });
     expect(await writer.retry()).toMatchObject({ failure: "conflict", pending: 0 });
+    resetStoreConnection();
     expect(await getAttempt(base.key)).toEqual(first);
+    const copies = await conflictsFor(base.sittingId);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]?.attempt).toEqual(choose(second, "i2", "o2"));
+    expect(await conflictsFor("another-sitting")).toEqual([]);
   });
 
   it("distinguishes competing final snapshots at the same sequence", async () => {

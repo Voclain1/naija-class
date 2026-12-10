@@ -33,7 +33,9 @@ export interface SentState {
 }
 
 const DB_NAME = "school-kit-cbt";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+
+export interface AttemptConflict { id: string; sittingId: string; attempt: LocalAttempt }
 
 let opening: Promise<IDBDatabase> | null = null;
 let device: Promise<string> | null = null;
@@ -41,12 +43,15 @@ let device: Promise<string> | null = null;
 function db(): Promise<IDBDatabase> {
   opening ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const d = req.result;
-      d.createObjectStore("packs", { keyPath: "sittingId" });
-      d.createObjectStore("attempts", { keyPath: "key" }).createIndex("sittingId", "sittingId");
-      d.createObjectStore("sent", { keyPath: "key" }).createIndex("sittingId", "sittingId");
-      d.createObjectStore("meta");
+      if (event.oldVersion < 1) {
+        d.createObjectStore("packs", { keyPath: "sittingId" });
+        d.createObjectStore("attempts", { keyPath: "key" }).createIndex("sittingId", "sittingId");
+        d.createObjectStore("sent", { keyPath: "key" }).createIndex("sittingId", "sittingId");
+        d.createObjectStore("meta");
+      }
+      d.createObjectStore("conflicts", { keyPath: "id" }).createIndex("sittingId", "sittingId");
     };
     req.onsuccess = () => {
       req.result.onclose = () => {
@@ -112,12 +117,12 @@ export function sameAttempt(a: LocalAttempt, b: LocalAttempt): boolean {
     Object.entries(a.answers).every(([key, value]) => b.answers[key] === value);
 }
 
-export async function saveAttempt(attempt: LocalAttempt, expected?: LocalAttempt | null): Promise<AttemptWrite> {
+export async function saveAttempt(attempt: LocalAttempt, expected?: LocalAttempt | null, conflictId?: string, archiveOnly = false): Promise<AttemptWrite> {
   const d = await db();
   return new Promise<AttemptWrite>((resolve, reject) => {
     let tx: IDBTransaction;
     try {
-      tx = d.transaction("attempts", "readwrite");
+      tx = d.transaction(["attempts", "conflicts"], "readwrite");
     } catch (e) {
       opening = null; // a closed connection: the next save opens a new one
       reject(e);
@@ -131,7 +136,9 @@ export async function saveAttempt(attempt: LocalAttempt, expected?: LocalAttempt
     const read = attempts.get(attempt.key);
     read.onsuccess = () => {
       const stored = read.result as LocalAttempt | undefined;
-      if (stored && stored.seq > attempt.seq) {
+      if (archiveOnly) {
+        outcome = "conflict";
+      } else if (stored && stored.seq > attempt.seq) {
         outcome = "ignored";
       } else if (stored && sameAttempt(stored, attempt)) {
         if (stored.current !== attempt.current && !stored.submittedAt) attempts.put(attempt);
@@ -144,8 +151,23 @@ export async function saveAttempt(attempt: LocalAttempt, expected?: LocalAttempt
       } else {
         attempts.put(attempt);
       }
+      if (conflictId && outcome !== "committed") {
+        const conflicts = tx.objectStore("conflicts");
+        const previous = conflicts.get(conflictId);
+        previous.onsuccess = () => {
+          const archived = previous.result as AttemptConflict | undefined;
+          if (!archived || archived.attempt.seq < attempt.seq) {
+            conflicts.put({ id: conflictId, sittingId: attempt.sittingId, attempt } satisfies AttemptConflict);
+          }
+        };
+      }
     };
   });
+}
+
+export async function conflictsFor(sittingId: string): Promise<AttemptConflict[]> {
+  const index = (await store("conflicts", "readonly")).index("sittingId");
+  return done(index.getAll(sittingId) as IDBRequest<AttemptConflict[]>);
 }
 
 export async function getAttempt(key: string): Promise<LocalAttempt | null> {

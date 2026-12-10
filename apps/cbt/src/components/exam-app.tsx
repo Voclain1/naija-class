@@ -170,6 +170,7 @@ function DoneScreen({
   const [sync, setSync] = useState<SyncState | null>(null);
   const [stored, setStored] = useState(savedAtFinish);
   const recoveryBase = useRef<LocalAttempt | null>(durableBase);
+  const recoveryId = useRef<string | null>(null);
   const [conflict, setConflict] = useState(failure === "conflict");
   const [retrying, setRetrying] = useState(false);
   useEffect(() => {
@@ -182,7 +183,8 @@ function DoneScreen({
     if (conflict) return;
     setRetrying(true);
     try {
-      const result = await saveAttempt(attempt, recoveryBase.current);
+      recoveryId.current ??= crypto.randomUUID();
+      const result = await saveAttempt(attempt, recoveryBase.current, recoveryId.current);
       setStored(result === "committed");
       setConflict(result !== "committed");
     } catch {
@@ -211,7 +213,7 @@ function DoneScreen({
         <div className="flex flex-col gap-2 rounded-md bg-red-50 p-4" role="alert">
           <p className="font-medium text-red-900">{candidate.displayName}, your answers could NOT be saved on this computer.</p>
           <p>Do not switch it off or close this page. Tell the invigilator now.</p>
-          {conflict ? <p className="font-medium text-red-900">Another tab changed this attempt. Keep both tabs open so the invigilator can investigate. This tab will not overwrite the saved copy.</p> : <Button variant="outline" className="self-start" disabled={retrying} onClick={() => void retrySave()}>
+          {conflict ? <p className="font-medium text-red-900">Another tab changed this attempt. This copy is stored separately. Ask the invigilator to open competing answer copies from the exam list and export it for review.</p> : <Button variant="outline" className="self-start" disabled={retrying} onClick={() => void retrySave()}>
             Try saving again
           </Button>}
         </div>

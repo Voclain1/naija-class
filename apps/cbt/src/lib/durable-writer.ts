@@ -31,7 +31,9 @@ export interface DurableWriter {
   state(): WriterState;
 }
 
-export function createDurableWriter(save: (attempt: LocalAttempt, expected: LocalAttempt | null) => Promise<AttemptWrite | void>, onChange: (s: WriterState) => void = () => {}, initial: LocalAttempt | null = null): DurableWriter {
+export function createDurableWriter(save: (attempt: LocalAttempt, expected: LocalAttempt | null, conflictId: string, archiveOnly: boolean) => Promise<AttemptWrite | void>, onChange: (s: WriterState) => void = () => {}, initial: LocalAttempt | null = null): DurableWriter {
+  const conflictId = crypto.randomUUID();
+  let conflictDetected = false;
   let ticket = 0;
   let savedTicket = 0;
   let failedTicket = 0;
@@ -50,12 +52,9 @@ export function createDurableWriter(save: (attempt: LocalAttempt, expected: Loca
     onChange(state());
     chain = chain.then(async () => {
       try {
-        if (failure === "conflict") {
-          failedTicket = mine;
-          return;
-        }
-        const outcome = await save(attempt, saved);
+        const outcome = await save(attempt, saved, conflictId, conflictDetected);
         if (outcome && outcome !== "committed") {
+          conflictDetected = true;
           failure = "conflict";
           failedTicket = mine;
           return;

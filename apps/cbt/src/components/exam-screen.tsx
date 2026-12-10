@@ -194,7 +194,7 @@ export function ExamScreen({
         <main className="flex min-w-0 flex-1 flex-col gap-5">
           {saveError === "conflict" ? <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 p-4">
             <p className="font-semibold">Another tab changed this attempt</p>
-            <p className="mt-1 text-sm">Stop answering and call the invigilator. Keep both tabs open and the computer on. The saved copy has been preserved; answers in this tab have not been saved.</p>
+            <p className="mt-1 text-sm">Stop answering and call the invigilator. Both copies remain on this computer. The invigilator can export the competing copy from the exam list for staff review.</p>
           </div> : null}
           {index === 0 || questions[index - 1]?.sectionTitle !== question.sectionTitle ? (
             <div className="rounded-md bg-muted/40 p-3">
