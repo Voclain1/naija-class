@@ -20,7 +20,7 @@ import { cbtStatusLabel, describeSittingTime, localMoment } from "@/lib/cbt/cbt-
 // questions are sat online; theory stays on paper (decision Q2).
 
 const SELECT =
-  "h-10 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+  "h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
 export default function CbtSittingsPage() {
   const router = useRouter();
@@ -86,7 +86,7 @@ export default function CbtSittingsPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+    <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-6">
       <header className="flex flex-col gap-1">
         <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Online exams</h1>
         <p className="text-sm text-muted-foreground">
@@ -98,7 +98,7 @@ export default function CbtSittingsPage() {
       {error ? <p className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</p> : null}
 
       {papers && papers.length > 0 ? (
-        <section className="rounded-lg border bg-card p-5 shadow-sm" aria-labelledby="schedule-heading">
+        <section className="min-w-0 rounded-xl border bg-card p-4 shadow-sm sm:p-6" aria-labelledby="schedule-heading">
           <h2 id="schedule-heading" className="mb-3 font-medium">
             Schedule an online exam
           </h2>

@@ -190,6 +190,10 @@ those; it doesn't replace them.
 
 ## Latest state (updated 2026-12-03)
 
+CBT frontend durability and recovery are under draft review. See [CBT durability](journal/2026-12-10-cbt-durability.md).
+
+Assistant frontend insights and voice handling are under draft review. See [Assistant frontend](journal/2026-12-10-assistant-frontend.md).
+
 ### Finance 2.0 implementation
 
 Draft #588 now includes a PostgreSQL-backed Playwright acceptance spec and a dedicated CI screenshot artifact. Confirm that run before relying on seeded coverage.

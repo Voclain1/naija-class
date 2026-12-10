@@ -1,3 +1,4 @@
+import { sameAttempt, type AttemptWrite } from "./store";
 import type { LocalAttempt } from "./attempt";
 
 // What the exam screen may CLAIM about an attempt (docs/modules/cbt.md D6). The screen follows the student's taps at once, but
@@ -18,7 +19,10 @@ export interface WriterState {
   pending: number;
   /** True while the newest failed write has not been superseded by a committed one. */
   failed: boolean;
+  failure: SaveFailure | null;
 }
+
+export type SaveFailure = "storage" | "conflict";
 
 export interface DurableWriter {
   write(attempt: LocalAttempt): void;
@@ -27,16 +31,19 @@ export interface DurableWriter {
   state(): WriterState;
 }
 
-export function createDurableWriter(save: (attempt: LocalAttempt) => Promise<unknown>, onChange: (s: WriterState) => void = () => {}): DurableWriter {
+export function createDurableWriter(save: (attempt: LocalAttempt, expected: LocalAttempt | null, conflictId: string, archiveOnly: boolean) => Promise<AttemptWrite | void>, onChange: (s: WriterState) => void = () => {}, initial: LocalAttempt | null = null): DurableWriter {
+  const conflictId = crypto.randomUUID();
+  let conflictDetected = false;
   let ticket = 0;
   let savedTicket = 0;
   let failedTicket = 0;
-  let saved: LocalAttempt | null = null;
+  let failure: SaveFailure | null = null;
+  let saved: LocalAttempt | null = initial;
   let latest: LocalAttempt | null = null;
   let pending = 0;
   let chain: Promise<void> = Promise.resolve();
 
-  const state = (): WriterState => ({ saved, latest, pending, failed: failedTicket > savedTicket });
+  const state = (): WriterState => ({ saved, latest, pending, failed: failedTicket > savedTicket, failure: failedTicket > savedTicket ? failure : null });
 
   function write(attempt: LocalAttempt): void {
     const mine = ++ticket;
@@ -45,12 +52,19 @@ export function createDurableWriter(save: (attempt: LocalAttempt) => Promise<unk
     onChange(state());
     chain = chain.then(async () => {
       try {
-        await save(attempt);
+        const outcome = await save(attempt, saved, conflictId, conflictDetected);
+        if (outcome && outcome !== "committed") {
+          conflictDetected = true;
+          failure = "conflict";
+          failedTicket = mine;
+          return;
+        }
         if (mine > savedTicket) {
           savedTicket = mine;
           saved = attempt;
         }
       } catch {
+        failure = "storage";
         failedTicket = Math.max(failedTicket, mine);
       } finally {
         pending -= 1;
@@ -65,7 +79,7 @@ export function createDurableWriter(save: (attempt: LocalAttempt) => Promise<unk
   }
 
   async function retry(): Promise<WriterState> {
-    if (latest && state().failed) write(latest);
+    if (latest && state().failure === "storage") write(latest);
     return flush();
   }
 
@@ -74,5 +88,5 @@ export function createDurableWriter(save: (attempt: LocalAttempt) => Promise<unk
 
 /** True only when the store holds this very attempt (or a later one) — the only thing "your answers are saved" may rest on. */
 export function isCommitted(s: WriterState, attempt: LocalAttempt): boolean {
-  return s.saved !== null && s.saved.seq >= attempt.seq && (!attempt.submittedAt || s.saved.submittedAt !== null);
+  return s.saved !== null && sameAttempt(s.saved, attempt);
 }

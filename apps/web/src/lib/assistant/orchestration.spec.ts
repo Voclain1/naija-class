@@ -188,6 +188,23 @@ describe("model turns from the panel", () => {
     expect(store.snapshot().messages).toEqual([]);
   });
 
+  it("an ended voice session cannot add a late reply or approval card to a new conversation turn", async () => {
+    const { store, api, replies } = setup();
+    const controller = new AbortController();
+    let release!: (v: AssistantTurnDto) => void;
+    const slow = { turn: () => new Promise<AssistantTurnDto>((resolve) => { release = resolve; }) };
+    const oldTurn = store.sendModel("Prepare invoices", caps(), slow, undefined, controller.signal);
+    expect(store.isThinking()).toBe(true);
+    controller.abort();
+    expect(store.isThinking()).toBe(false);
+    replies.push(answer({ reply: "New text reply" }));
+    await store.sendModel("Show school information", caps(), api);
+    release(answer({ actions: [{ kind: "invoices", handle: "t1", termId: T, classArmIds: [A], runId: R, problem: null }] }));
+    await oldTurn;
+    expect(store.snapshot().tasks).toEqual({});
+    expect(store.snapshot().messages.map((message) => "text" in message ? message.text : null)).toEqual(["Show school information", "New text reply"]);
+  });
+
   it("a blocked request never re-enters model history; later clean requests are not poisoned by it", async () => {
     const { store, api, sent, replies } = setup();
     replies.push(answer({ outcome: "blocked", reply: "", blockedCategories: ["roster-name"] }));
