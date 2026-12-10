@@ -51,3 +51,10 @@ See the PR body for the final counts. Commands: `pnpm exec vitest run src/module
 ## Stage B/C backlog (not started)
 
 Invitation correction and `revoked_at`; pending-email verification link; terminate/archive/restore; assignment management with replacement and transfer previews (needs the academic owner's read of #597/#598 first); profile for non-teachers (D2); admin-initiated reset link; deletion eligibility; bulk actions; custom roles (D1); ownership transfer (D3); review of BullMQ workers that act for a user.
+
+## Residual risks (known, accepted for Stage A, to be reviewed)
+
+- **Re-authentication has no attempt limiter.** `reauthenticate` verifies the caller's own password against a session that is already an administrator's; failures are audited (`staff.reauth-failed`) but not throttled. A stolen admin session could guess the password slowly. Stage B should reuse `LoginLockoutService`.
+- **Idempotent replay is not re-authorised.** A retry with the same key returns the first outcome even if the caller has since lost authority; it changes nothing, but reveals the person's current detail through the usual `buildDetail`. Acceptable because the caller held authority when the key was first used and the response contains only what `GET /staff/:id` would have shown them; revisit if detail ever includes anything more sensitive.
+- **Notification delivery is best-effort.** If the email provider is down the email-change notices are logged and skipped, the change still commits. Audit has the event.
+- **Local PostgreSQL is 16, production is 18.** Nothing in the migration is version-specific, but only CI can prove it.
