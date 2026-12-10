@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { withTenant } from "@school-kit/db";
 import type { LoginResponse, StaffDetailDto, StaffOperationPreviewDto } from "@school-kit/types";
@@ -177,5 +178,35 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
     await expect(page.getByText("Transferred to the school library", { exact: true })).toBeVisible();
   } finally {
     await Promise.all([mobile.dispose(), teacherWeb.dispose(), anonymous.dispose(), teacher.context.close(), admin.context.close(), api.dispose()]);
+  }
+});
+
+test("directory export and filtering include staff beyond the first API page", async ({ browser }) => {
+  const admin = await loginAsAdmin(browser);
+  const { page, api } = admin;
+  try {
+    await withTenant(admin.schoolId, (db) => db.user.createMany({
+      data: Array.from({ length: 102 }, (_, index) => ({
+        schoolId: admin.schoolId,
+        firstName: `Test roster ${String(index).padStart(3, "0")}`,
+        lastName: "Page fixture",
+      })),
+    }));
+    const response = await api.get("staff?page=2&pageSize=100");
+    await expect(response).toBeOK();
+    expect((await response.json()).meta.total).toBe(103);
+    await page.goto("/staff/staff");
+    await expect(page.getByRole("navigation", { name: "Staff pages" }).getByText("Page 1 of 5")).toBeVisible();
+    await page.getByRole("button", { name: "Export" }).click();
+    const file = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "CSV" }).click();
+    const path = await (await file).path();
+    if (!path) throw new Error("Expected a CSV file.");
+    expect(await readFile(path, "utf8")).toContain("Test roster 101 Page fixture");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("Test roster 101 Page fixture");
+    await expect(page.getByRole("link", { name: "Test roster 101 Page fixture" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Staff pages" }).getByText("1–1 of 1")).toBeVisible();
+  } finally {
+    await Promise.all([admin.context.close(), api.dispose()]);
   }
 });
