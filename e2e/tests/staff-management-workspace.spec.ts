@@ -174,3 +174,70 @@ test("directory pages pending invitations without narrowing search to the curren
     await admin.context.close();
   }
 });
+
+test("only owners can create or resend administrator invitations", async ({ browser }) => {
+  const owner = await loginAsAdmin(browser);
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const suffix = uniqueSuffix();
+  const adminInvitation = {
+    email: `qa-admin-${suffix}@school-kit.test`,
+    firstName: "Fictional",
+    lastName: "Administrator",
+    roleKey: "admin",
+  };
+
+  try {
+    await owner.page.goto("/staff/staff/invite");
+    await expect(owner.page.getByLabel("Role", { exact: true }).locator('option[value="admin"]')).toHaveCount(1);
+
+    const invite = await owner.api.post("users/invite", { data: adminInvitation });
+    await expect(invite).toBeOK();
+    const { token } = await invite.json() as { token: string };
+    await page.goto(`/invitations/${token}`);
+    await page.getByLabel("First name").fill(adminInvitation.firstName);
+    await page.getByLabel("Last name").fill(adminInvitation.lastName);
+    await page.getByLabel("Password", { exact: true }).fill("FictionalPassword1!");
+    await page.getByLabel("Confirm password").fill("FictionalPassword1!");
+    await page.getByRole("checkbox", { name: /I accept the Terms of Service/i }).check();
+    await page.getByRole("button", { name: "Accept invitation" }).click();
+    await page.waitForURL(/\/dashboard$/);
+
+    const pending = { ...adminInvitation, email: `qa-pending-${suffix}@school-kit.test`, firstName: "Pending" };
+    const pendingResponse = await owner.api.post("users/invite", { data: pending });
+    await expect(pendingResponse).toBeOK();
+    const { invitation } = await pendingResponse.json() as { invitation: { id: string } };
+
+    await page.goto("/staff/staff/invite");
+    const role = page.getByLabel("Role", { exact: true });
+    await expect(role).toBeVisible();
+    await expect(role.locator('option[value="admin"]')).toHaveCount(0);
+
+    await page.goto("/staff/staff");
+    await page.getByRole("button", { name: "Actions for Pending Administrator" }).click();
+    await page.getByRole("menuitem", { name: "Manage invitation" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("button", { name: "Revoke invitation" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "New link" })).toHaveCount(0);
+
+    const cookie = (await context.cookies()).find(({ name }) => name === "sk_session");
+    if (!cookie) throw new Error("Expected an administrator session.");
+    const adminApi = await createApiContext(cookie.value);
+    try {
+      const create = await adminApi.post("users/invite", {
+        data: { ...pending, email: `qa-blocked-${suffix}@school-kit.test` },
+      });
+      const resend = await adminApi.post(`users/invitations/${invitation.id}/resend`);
+      for (const response of [create, resend]) {
+        expect(response.status()).toBe(403);
+        expect(await response.json()).toMatchObject({ error: { code: "ADMIN_OWNER_ONLY" } });
+      }
+    } finally {
+      await adminApi.dispose();
+    }
+  } finally {
+    await context.close();
+    await owner.context.close();
+    await owner.api.dispose();
+  }
+});
