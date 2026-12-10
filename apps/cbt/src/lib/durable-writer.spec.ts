@@ -207,6 +207,21 @@ describe("the attempt store: committed or failed", () => {
     expect((await getAttempt(a1.key))?.submittedAt).not.toBeNull();
   });
 
+  it("rejects competing equal sequences and a later write based on the losing tab", async () => {
+    const base = fresh();
+    await expect(saveAttempt(base, null)).resolves.toBe("committed");
+    const first = choose(base, "i1", "o1");
+    const second = choose(base, "i1", "o2");
+    await expect(saveAttempt(first, base)).resolves.toBe("committed");
+    await expect(saveAttempt(second, base)).resolves.toBe("conflict");
+    await expect(saveAttempt(base)).resolves.toBe("ignored");
+    const writer = createDurableWriter(saveAttempt, undefined, base);
+    writer.write(second);
+    writer.write(choose(second, "i2", "o2"));
+    expect(await writer.flush()).toMatchObject({ failed: true, saved: base });
+    expect(await getAttempt(base.key)).toEqual(first);
+  });
+
   it("reload recovery: what was committed before the power cut is what the next sign-in resumes from", async () => {
     const w = createDurableWriter(saveAttempt);
     let a = fresh();

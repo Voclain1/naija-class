@@ -254,9 +254,25 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
       // 35 of the 40 minutes: still sitting.
       await p3.clock.fastForward("35:00");
       await expect(p3.getByRole("timer", { name: "Time left" })).toHaveText(/^0?[45]:\d\d$/);
-      // Past 40: it submits by itself.
+      // The final write fails on this computer. The next student must wait
+      // until the invigilator restores storage and the actual retry commits.
+      await p3.evaluate(() => {
+        const put = IDBObjectStore.prototype.put;
+        const restore = () => { IDBObjectStore.prototype.put = put; };
+        window.addEventListener("cbt-test-restore-storage", restore, { once: true });
+        IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+          const request = put.apply(this, args);
+          if (this.name === "attempts") this.transaction.abort();
+          return request;
+        };
+      });
       await p3.clock.fastForward("06:00");
       await expect(p3.getByRole("heading", { name: "Time is up" })).toBeVisible({ timeout: 30_000 });
+      await expect(p3.getByText(/could NOT be saved/)).toBeVisible();
+      await expect(p3.getByRole("button", { name: "Next student" })).toBeDisabled();
+      await p3.evaluate(() => window.dispatchEvent(new Event("cbt-test-restore-storage")));
+      await p3.getByRole("button", { name: "Try saving again" }).click();
+      await expect(p3.getByRole("button", { name: "Next student" })).toBeEnabled();
       await expect(p3.getByText("All answers sent to the school")).toBeVisible({ timeout: 45_000 });
       const [attempt] = await attemptsOf("Chi");
       expect(attempt).toMatchObject({ answeredCount: 1, extraMinutes: 10 });

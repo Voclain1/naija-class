@@ -42,7 +42,7 @@ export function ExamScreen({
   candidate: CbtPackCandidate;
   initial: LocalAttempt;
   /** `saved` is false only when the school's computer could not store the final copy (time ran out while storage was failing). */
-  onDone: (attempt: LocalAttempt, timeUp: boolean, saved: boolean) => void;
+  onDone: (attempt: LocalAttempt, timeUp: boolean, saved: boolean, durableBase: LocalAttempt | null) => void;
 }) {
   const { pack, payload, key } = opened;
   const env = pack.envelope;
@@ -69,7 +69,7 @@ export function ExamScreen({
     if (s.saved) setSaved(s.saved);
     setSaveError(s.failed);
     setPending(s.pending > 0);
-  });
+  }, initial);
   const persist = useCallback((next: LocalAttempt) => {
     if (next === latest.current) return;
     latest.current = next;
@@ -97,8 +97,8 @@ export function ExamScreen({
         setFinishError(true);
         return;
       }
-      void runSync();
-      onDone(done, timeUp, committed);
+      if (committed) void runSync();
+      onDone(done, timeUp, committed, st.saved);
     },
     [persist, runSync, onDone],
   );
@@ -167,6 +167,7 @@ export function ExamScreen({
           </p>
         </div>
         <div className="text-right">
+          <span className="sr-only" aria-live="polite">{left > 0 && left <= 60_000 ? "One minute or less remaining" : left > 0 && left <= 300_000 ? "Five minutes or less remaining" : ""}</span>
           <p className="font-mono text-3xl tabular-nums" aria-label="Time left" role="timer">
             {formatClock(left)}
           </p>

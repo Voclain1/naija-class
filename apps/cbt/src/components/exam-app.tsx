@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useRef, useEffect, useState } from "react";
 
 import type { CbtPackCandidate } from "@school-kit/types";
 
@@ -30,7 +30,7 @@ type Stage =
   | { kind: "late"; candidate: CbtPackCandidate }
   | { kind: "already"; candidate: CbtPackCandidate }
   | { kind: "exam"; candidate: CbtPackCandidate; attempt: LocalAttempt }
-  | { kind: "done"; candidate: CbtPackCandidate; timeUp: boolean; attempt: LocalAttempt; saved: boolean };
+  | { kind: "done"; candidate: CbtPackCandidate; timeUp: boolean; attempt: LocalAttempt; saved: boolean; durableBase: LocalAttempt | null };
 
 export function ExamApp({ slug }: { slug: string }) {
   const [stage, setStage] = useState<Stage>({ kind: "home" });
@@ -63,7 +63,7 @@ export function ExamApp({ slug }: { slug: string }) {
     const attempt = resume ?? startAttempt(opened.pack.sittingId, candidate.studentId, candidate.version, new Date());
     if (!resume) {
       try {
-        await saveAttempt(attempt);
+        if (await saveAttempt(attempt, null) !== "committed") throw new Error("Another tab has started this attempt");
       } catch {
         // Never start a clock on an attempt this computer cannot keep.
         setStage({ kind: "signin", error: "This computer could not save your start, so the exam has not begun. Tell the invigilator, then sign in again." });
@@ -139,11 +139,11 @@ export function ExamApp({ slug }: { slug: string }) {
           opened={opened}
           candidate={stage.candidate}
           initial={stage.attempt}
-          onDone={(attempt, timeUp, saved) => setStage({ kind: "done", candidate: stage.candidate, timeUp, attempt, saved })}
+          onDone={(attempt, timeUp, saved, durableBase) => setStage({ kind: "done", candidate: stage.candidate, timeUp, attempt, saved, durableBase })}
         />
       );
     case "done":
-      return <DoneScreen opened={opened} candidate={stage.candidate} timeUp={stage.timeUp} attempt={stage.attempt} savedAtFinish={stage.saved} onNext={toSignIn} />;
+      return <DoneScreen opened={opened} candidate={stage.candidate} timeUp={stage.timeUp} attempt={stage.attempt} savedAtFinish={stage.saved} durableBase={stage.durableBase} onNext={toSignIn} />;
   }
 }
 
@@ -153,6 +153,7 @@ function DoneScreen({
   timeUp,
   attempt,
   savedAtFinish,
+  durableBase,
   onNext,
 }: {
   opened: OpenedPack;
@@ -160,16 +161,23 @@ function DoneScreen({
   timeUp: boolean;
   attempt: LocalAttempt;
   savedAtFinish: boolean;
+  durableBase: LocalAttempt | null;
   onNext: () => void;
 }) {
   const [sync, setSync] = useState<SyncState | null>(null);
   const [stored, setStored] = useState(savedAtFinish);
+  const recoveryBase = useRef<LocalAttempt | null>(durableBase);
   const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    if (stored) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [stored]);
   async function retrySave() {
     setRetrying(true);
     try {
-      await saveAttempt(attempt);
-      setStored(true);
+      setStored(await saveAttempt(attempt, recoveryBase.current) === "committed");
     } catch {
       setStored(false);
     }
@@ -212,7 +220,7 @@ function DoneScreen({
         </p>
       </Card>
       <p className="text-sm text-muted-foreground">Please leave the computer as it is and tell the invigilator you have finished.</p>
-      <Button variant="outline" className="self-start" onClick={onNext}>
+      <Button variant="outline" className="self-start" disabled={!stored || retrying} onClick={() => { if (stored && !retrying) onNext(); }}>
         Next student
       </Button>
     </Screen>

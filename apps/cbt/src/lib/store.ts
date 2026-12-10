@@ -101,9 +101,20 @@ export async function listPacks(slug: string): Promise<StoredPack[]> {
  * the transaction still abort (quota, a closed connection), and that must read as a failed save. A copy older than the one
  * already stored is not written over it: a later `seq` wins, a submitted attempt is never reopened.
  */
-export async function saveAttempt(attempt: LocalAttempt): Promise<void> {
+export type AttemptWrite = "committed" | "ignored" | "conflict";
+
+/** Navigation position is local UI state and can change without incrementing seq. */
+export function sameAttempt(a: LocalAttempt, b: LocalAttempt): boolean {
+  return a.key === b.key && a.sittingId === b.sittingId && a.studentId === b.studentId &&
+    a.version === b.version && a.seq === b.seq && a.startedAt === b.startedAt &&
+    a.submittedAt === b.submittedAt && a.extraMinutes === b.extraMinutes &&
+    a.focusLosses === b.focusLosses && Object.keys(a.answers).length === Object.keys(b.answers).length &&
+    Object.entries(a.answers).every(([key, value]) => b.answers[key] === value);
+}
+
+export async function saveAttempt(attempt: LocalAttempt, expected?: LocalAttempt | null): Promise<AttemptWrite> {
   const d = await db();
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<AttemptWrite>((resolve, reject) => {
     let tx: IDBTransaction;
     try {
       tx = d.transaction("attempts", "readwrite");
@@ -112,15 +123,24 @@ export async function saveAttempt(attempt: LocalAttempt): Promise<void> {
       reject(e);
       return;
     }
-    tx.oncomplete = () => resolve();
+    let outcome: AttemptWrite = "committed";
+    tx.oncomplete = () => resolve(outcome);
     tx.onabort = () => reject(tx.error ?? new Error("The attempt could not be saved (transaction aborted)."));
     tx.onerror = () => reject(tx.error ?? new Error("The attempt could not be saved."));
     const attempts = tx.objectStore("attempts");
     const read = attempts.get(attempt.key);
     read.onsuccess = () => {
       const stored = read.result as LocalAttempt | undefined;
-      const older = stored && (stored.seq > attempt.seq || (stored.submittedAt !== null && attempt.submittedAt === null));
-      if (!older) attempts.put(attempt);
+      if (stored && (stored.seq > attempt.seq || (stored.submittedAt && !sameAttempt(stored, attempt)))) {
+        outcome = "ignored";
+      } else if (stored && sameAttempt(stored, attempt)) {
+        if (stored.current !== attempt.current && !stored.submittedAt) attempts.put(attempt);
+      } else if ((stored && stored.seq === attempt.seq) ||
+        (expected !== undefined && (expected ? !stored || !sameAttempt(stored, expected) : Boolean(stored)))) {
+        outcome = "conflict";
+      } else {
+        attempts.put(attempt);
+      }
     };
   });
 }

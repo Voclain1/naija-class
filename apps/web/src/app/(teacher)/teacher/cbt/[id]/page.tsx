@@ -2,6 +2,9 @@
 
 import { ArrowLeft, ClipboardCheck, Loader2, Printer, RefreshCw } from "lucide-react";
 import Link from "next/link";
+import { CbtRecoveryPanel } from "@/components/cbt-recovery-panel";
+import { useAuth } from "@/lib/auth/use-auth";
+import { hasPermission } from "@/lib/auth/has-permission";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -30,6 +33,7 @@ type Busy = "publish" | "unpublish" | "close" | "delete" | null;
 export default function CbtSittingPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const { permissions } = useAuth();
   const [sitting, setSitting] = useState<CbtSittingDto | null>(null);
   const [candidates, setCandidates] = useState<CbtCandidateRowDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -116,6 +120,9 @@ export default function CbtSittingPage() {
           </p>
         </div>
       </section>
+
+      {sitting.status !== "DRAFT" && hasPermission(permissions, "cbt.manage") &&
+        <CbtRecoveryPanel key={id} id={id} onImported={load} />}
 
       <section className="flex flex-wrap gap-2" aria-label="Actions">
         {sitting.status === "DRAFT" ? (
