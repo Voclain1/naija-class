@@ -843,7 +843,9 @@ describe("session revocation reaches AuthGuard-only routes (stale cache, races)"
     await injectEntry(t.token, cachedBefore);
     const r = await probe(t.token);
     expect(r.status).toBe(401);
-    expect(r.body.error.code).toBe("INVALID_SESSION");
+    // Tombstoned session + deactivated account: USER_INACTIVE, never a
+    // false "sign in again" promise.
+    expect(r.body.error.code).toBe("USER_INACTIVE");
   });
 
   it("an entry from the previous release (no resolved_at) is not trusted while a revocation marker exists", async () => {
