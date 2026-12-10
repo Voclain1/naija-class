@@ -23,6 +23,10 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
     lastName: "Example",
   });
   const path = `staff/${teacher.userId}`;
+  const previewTransport = process.env.E2E_STAFF_PREVIEW_PROXY === "1";
+  const browserApi = previewTransport
+    ? new URL("/staff/api/preview-api/", process.env.E2E_WEB_URL ?? "http://localhost:3001").href
+    : process.env.E2E_API_URL ?? "http://localhost:4000/api/v1/";
   const webToken = (await teacher.context.cookies()).find((cookie) => cookie.name === "sk_session")?.value;
   if (!webToken) throw new Error("Expected a web staff session.");
   const teacherWeb = await createApiContext(webToken);
@@ -101,7 +105,7 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
 
     // Commit once on the real API, then discard the response before the browser sees it.
     // The UI must replay the same intention using its original key.
-    const confirmUrl = `**/api/v1/${path}/roles`;
+    const confirmUrl = new URL(`${path}/roles`, browserApi).href;
     await page.route(confirmUrl, async (route) => {
       const response = await route.fetch({ maxRedirects: 0 });
       expect(response.ok()).toBeTruthy();
@@ -109,7 +113,7 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
     }, { times: 1 });
     await dialog.getByRole("button", { name: "Confirm role change" }).click();
     await expect(dialog.getByRole("button", { name: "Retry confirmation" })).toBeVisible();
-    const retry = page.waitForResponse((response) => response.url().endsWith(`/${path}/roles`) && response.ok());
+    const retry = page.waitForResponse((response) => response.url() === confirmUrl && response.ok());
     await dialog.getByRole("button", { name: "Retry confirmation" }).click();
     expect((await (await retry).json()).replayed).toBe(true);
     await expect(dialog).toBeHidden();
@@ -119,6 +123,12 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
     expect((await mobileAfterRoleChange.json()).roles.map((role: { key: string }) => role.key)).toEqual(
       expect.arrayContaining(["teacher", "librarian", "bursar"]),
     );
+
+    const professional = await api.post("teacher-profiles", {
+      data: { userId: teacher.userId, staffNumber: "TRANSPORT-QA" },
+    });
+    await expect(professional).toBeOK();
+    const { id: profileId } = await professional.json() as { id: string };
 
     const academic = await setupAcademicStructure(api);
     const arm = academic.arms[0]!;
@@ -188,6 +198,28 @@ test("Stage A reviews role and lifecycle changes, retries safely, and ends web a
     await expect(page.getByText("Account reactivated", { exact: true })).toBeVisible();
     await expect(page.getByText("Signed out of all devices", { exact: true })).toBeVisible();
     await expect(page.getByText("Transferred to the school library", { exact: true })).toBeVisible();
+
+    const legacyMobile = await mobileLogin();
+    try {
+      const response = await page.evaluate(async ({ url, password }) => {
+        const result = await fetch(url, {
+          method: "DELETE",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "Legacy compatibility check", currentPassword: password }),
+        });
+        return result.status;
+      }, { url: new URL(`teacher-profiles/${profileId}`, browserApi).href, password: admin.password });
+      expect(response).toBe(204);
+      const revocation = await legacyMobile.get("auth/me");
+      expect(revocation.status()).toBe(401);
+      expect((await revocation.json()).error.code).toBe("USER_INACTIVE");
+      const updated = await (await api.get(path)).json() as StaffDetailDto;
+      expect(updated.lifecycleState).toBe("SUSPENDED");
+      expect(updated.professionalProfile?.profileId).toBe(profileId);
+    } finally {
+      await legacyMobile.dispose();
+    }
   } finally {
     await Promise.all([mobile.dispose(), teacherWeb.dispose(), anonymous.dispose(), teacher.context.close(), admin.context.close(), api.dispose()]);
   }
