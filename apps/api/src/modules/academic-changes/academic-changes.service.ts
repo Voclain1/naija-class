@@ -32,6 +32,7 @@ import { lockAcademicConfigExclusive, tryLockAcademicConfigExclusive, type Tenan
 import { newId } from "./grading-change.analysis";
 import { gradingOverrideHandler } from "./grading-override.handler";
 import { resultReopenHandler } from "./result-reopen.handler";
+import { enrolmentReassignHandler, structureArchiveHandler, structureRemoveHandler, termSetCurrentHandler } from "./academic-structure.handlers";
 import { gradeBoundaryHandler } from "./boundary-change.handler";
 import type { ChangeHandler } from "./change-handler";
 import { gradingSchemeHandler } from "./grading-handler";
@@ -89,6 +90,10 @@ export class AcademicChangesService {
       GRADE_BOUNDARY_CHANGE: gradeBoundaryHandler,
       RESULT_REOPEN: resultReopenHandler,
       GRADING_OVERRIDE_CHANGE: gradingOverrideHandler,
+      ENROLMENT_REASSIGN: enrolmentReassignHandler,
+      STRUCTURE_ARCHIVE: structureArchiveHandler,
+      TERM_SET_CURRENT: termSetCurrentHandler,
+      STRUCTURE_REMOVE: structureRemoveHandler,
     };
   }
 

@@ -37,6 +37,7 @@ const EXEMPT: Record<string, string> = {
   "modules/academic-changes/grading-change.apply.ts": "runs under the exclusive lock taken by the executor",
   "modules/academic-changes/boundary-change.handler.ts": "runs under the exclusive lock taken by the executor",
   "modules/academic-changes/result-reopen.handler.ts": "runs under the exclusive lock taken by the executor",
+  "modules/academic-changes/academic-structure.handlers.ts": "runs under the exclusive lock taken by the executor",
   "modules/academic-changes/boundary-restore.ts": "runs under the exclusive lock taken by the executor",
   "modules/academic-changes/snapshot-restore.ts": "runs under the exclusive lock taken by the executor",
   "modules/exam-papers/exam-papers.service.ts": "links go through assertComponentsInTermScheme, which takes the shared lock",
