@@ -2,8 +2,10 @@
 
 import { Mic, MicOff, PhoneOff, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { normaliseVoiceProviderEvent, type VoiceSessionStartDto } from "@school-kit/types";
+import { normaliseVoiceProviderEvent, type VoiceBlocker, type VoiceSessionStartDto } from "@school-kit/types";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth/use-auth";
+import { voiceReadinessCopy } from "@/lib/assistant/voice-readiness";
 import { assistantVoiceApi } from "@/lib/assistant/voice-api";
 
 /**
@@ -12,6 +14,10 @@ import { assistantVoiceApi } from "@/lib/assistant/voice-api";
  * Transcripts are passed to the parent Assistant for its shared conversation.
  */
 export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: string, sessionId: string) => Promise<{ turnId: string; token: string; text: string } | null> }) {
+  const { roles } = useAuth();
+  const canManage = roles.some((role) => role.key === "owner");
+  const [blockers, setBlockers] = useState<VoiceBlocker[]>([]);
+  const [unsupported, setUnsupported] = useState(false);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [phase, setPhase] = useState<"idle" | "connecting" | "listening" | "user-speaking" | "thinking" | "speaking" | "error">("idle");
   const [muted, setMuted] = useState(false);
@@ -33,11 +39,14 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   useEffect(() => {
     let alive = true;
     if (typeof RTCPeerConnection === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setUnsupported(true);
       setAvailable(false);
       return;
     }
     void assistantVoiceApi.capabilities().then((cap) => {
-      if (alive) setAvailable(cap.available && cap.blockers.length === 0 && cap.transports.includes("webrtc"));
+      if (!alive) return;
+      setBlockers(cap.blockers);
+      setAvailable(cap.available && cap.blockers.length === 0 && cap.transports.includes("webrtc"));
     }).catch(() => { if (alive) setAvailable(false); });
     return () => { alive = false; };
   }, []);
@@ -47,6 +56,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     heartbeat.current = null;
     connectingGeneration.current += 1;
     interrupted.current = true;
+    processing.current = false;
     speechAbort.current?.abort();
     speechAbort.current = null;
     playback.current?.pause();
@@ -83,29 +93,40 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   const processTranscript = useCallback(async (text: string) => {
     const id = session.current?.session.sessionId;
     if (!id || processing.current) return;
+    const generation = connectingGeneration.current;
+    const current = () => generation === connectingGeneration.current && session.current?.session.sessionId === id;
     processing.current = true;
     interrupted.current = false;
     setPhase("thinking");
     try {
       const speech = await onTranscript(text, id);
-      if (!speech || interrupted.current || session.current?.session.sessionId !== id) return;
+      if (!speech || interrupted.current || !current()) return;
       const controller = new AbortController();
       speechAbort.current = controller;
       const response = await assistantVoiceApi.speech(id, { turnId: speech.turnId, token: speech.token, text: speech.text }, controller.signal);
       const blob = await response.blob();
-      if (controller.signal.aborted || interrupted.current || session.current?.session.sessionId !== id) return;
+      if (controller.signal.aborted || interrupted.current || !current()) return;
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       playback.current = audio;
-      audio.onended = () => { URL.revokeObjectURL(url); playback.current = null; setPhase("listening"); };
-      audio.onerror = () => { URL.revokeObjectURL(url); playback.current = null; setError("Could not play the voice reply. The text reply is available."); setPhase("listening"); };
+      const finishPlayback = (failed: boolean) => {
+        if (!current() || playback.current !== audio) return;
+        URL.revokeObjectURL(url);
+        playback.current = null;
+        if (failed) setError("Could not play the voice reply. The text reply is available.");
+        setPhase("listening");
+      };
+      audio.onended = () => finishPlayback(false);
+      audio.onerror = () => finishPlayback(true);
       setPhase("speaking");
-      await audio.play();
+      await audio.play().catch(() => finishPlayback(true));
     } catch {
-      if (session.current && !interrupted.current) setError("Spoken reply unavailable. The text reply is still in the conversation.");
+      if (current() && !interrupted.current) setError("Spoken reply unavailable. The text reply is still in the conversation.");
     } finally {
-      processing.current = false;
-      if (session.current && !playback.current) setPhase("listening");
+      if (current()) {
+        processing.current = false;
+        if (!playback.current) setPhase("listening");
+      }
     }
   }, [onTranscript]);
 
@@ -173,7 +194,10 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
           stop();
         }
       };
-      await pc.setLocalDescription(await pc.createOffer());
+      const offer = await pc.createOffer();
+      if (generation !== connectingGeneration.current) return;
+      await pc.setLocalDescription(offer);
+      if (generation !== connectingGeneration.current) return;
       let answer: string;
       if (started.credential) {
         const response = await fetch(started.credential.connectUrl, {
@@ -214,7 +238,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   }, [processTranscript, stop]);
 
   if (!available) return <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-    {available === null ? "Checking voice availability…" : "Voice is unavailable. You can continue in text chat."}
+    {available === null ? "Checking voice availability…" : voiceReadinessCopy(blockers, canManage, unsupported)}
   </p>;
   return (
     <section aria-label="Voice assistant" className="border-t border-border px-4 py-2">
@@ -235,6 +259,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
             <Button type="button" variant="outline" size="sm" onClick={stop} aria-label="End voice session"><PhoneOff className="h-4 w-4" /></Button>
           </>
         )}
+        {!connected && phase === "connecting" && <Button type="button" variant="ghost" size="sm" onClick={stop}>Cancel connection</Button>}
       </div>
       {connected && remaining !== null && remaining < 120 && <p role="status" className="mt-2 text-xs text-muted-foreground">About {Math.max(1, Math.ceil(remaining / 60))} minute(s) remaining</p>}
       {caption && <p role="status" className="mt-2 text-xs text-muted-foreground">{caption}</p>}

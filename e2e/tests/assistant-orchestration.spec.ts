@@ -244,7 +244,7 @@ test("insight cards use staff reports and keep restricted figures hidden", async
       { id: termId, title: "Fictional science exam", status: "PUBLISHED", candidateCount: 3 },
     ] }));
     await page.route("**/assistant/voice/capabilities", (route) => route.fulfill({ json: {
-      available: false, blockers: ["PROVIDER_NOT_VERIFIED"], transports: ["webrtc"], connection: "server-mediated",
+      available: false, blockers: ["APPROVAL_PENDING"], transports: ["webrtc"], connection: "server-mediated",
     } }));
     await page.goto("/finance/invoices");
     const panel = await open(page);
@@ -255,7 +255,7 @@ test("insight cards use staff reports and keep restricted figures hidden", async
     await expect(panel.getByText("Your account can’t see this report.")).toBeVisible();
     await expect(panel.getByText("fewer than 5 candidates")).toBeVisible();
     await expect(panel.getByText("₦1,672.00")).toHaveCount(0);
-    await expect(panel.getByText(/Voice is unavailable/)).toBeVisible();
+    await expect(panel.getByText(/Contact SchoolKit about voice approval/)).toBeVisible();
     await expect(panel.getByRole("button", { name: "Start voice" })).toHaveCount(0);
     for (const width of [360, 390, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 950 });
@@ -265,6 +265,50 @@ test("insight cards use staff reports and keep restricted figures hidden", async
       }
     }
   } finally {
+    await admin.context.close();
+    await admin.api.dispose();
+  }
+});
+
+test("ending voice during session creation cleans up the late session without asking for the microphone", async ({ browser }) => {
+  const { admin, page } = await setup(browser);
+  const ended: string[] = [];
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  try {
+    await page.addInitScript(() => {
+      document.addEventListener("DOMContentLoaded", () => {
+        document.documentElement.dataset.microphoneRequests ??= "0";
+      });
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: () => {
+          document.documentElement.dataset.microphoneRequests = "1";
+          return Promise.reject(new Error("Unexpected microphone request"));
+        },
+      });
+    });
+    await page.route("**/assistant/voice/capabilities", (route) => route.fulfill({ json: {
+      available: true, blockers: [], transports: ["webrtc"],
+    } }));
+    await page.route("**/assistant/voice/sessions", async (route) => {
+      await delayed;
+      await route.fulfill({ json: { session: { sessionId: "late-session" } } });
+    });
+    await page.route("**/assistant/voice/sessions/*/end", async (route) => {
+      ended.push(route.request().url());
+      await route.fulfill({ json: {} });
+    });
+    await page.goto("/finance/invoices");
+    const panel = await open(page);
+    await panel.getByRole("button", { name: "Start voice" }).click();
+    await panel.getByRole("button", { name: "Cancel connection" }).click();
+    release();
+    await expect.poll(() => ended.length).toBe(1);
+    expect(ended[0]).toContain("/late-session/end");
+    await expect(page.locator("html")).toHaveAttribute("data-microphone-requests", "0");
+    await expect(panel.getByRole("button", { name: "Start voice" })).toBeEnabled();
+  } finally {
+    release();
     await admin.context.close();
     await admin.api.dispose();
   }

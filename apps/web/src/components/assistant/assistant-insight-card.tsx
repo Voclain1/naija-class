@@ -24,10 +24,10 @@ const cards = {
 async function loadInsight(kind: AssistantInsightKind, termId: string | null): Promise<ReactNode> {
   if (kind === "exams") {
     const exams = (await listCbtSittings()).slice(0, 5);
-    return exams.length ? <ul className="divide-y">{exams.map((exam) => <li key={exam.id} className="py-2">
+    return exams.length ? <><p className="text-muted-foreground">Recent school sittings across terms</p><ul className="divide-y">{exams.map((exam) => <li key={exam.id} className="py-2">
       <Link className="font-medium text-primary underline" href={`/teacher/cbt/${encodeURIComponent(exam.id)}/results`}>{exam.title}</Link>
-      <p className="text-muted-foreground">{cbtStatusLabel(exam.status)} · {visibleInsightCount(exam.candidateCount)} candidates</p>
-    </li>)}</ul> : "No online exams are available.";
+      <p className="text-muted-foreground">{exam.termName && `${exam.termName} · `}{cbtStatusLabel(exam.status)} · {visibleInsightCount(exam.candidateCount)} candidates</p>
+    </li>)}</ul></> : "No online exams are available.";
   }
   if (kind === "attendance") {
     const report = await getAttendanceReport(termId ?? undefined);

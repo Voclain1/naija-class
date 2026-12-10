@@ -105,7 +105,7 @@ function Panel({ caps, onMinimise }: { caps: AssistantCapabilitiesDto; onMinimis
       aria-labelledby={titleId}
       onKeyDown={onKeyDown}
       data-sentry-mask
-      className="ph-no-capture fixed inset-0 z-50 flex h-[100dvh] flex-col bg-card text-card-foreground shadow-2xl motion-safe:animate-in motion-safe:slide-in-from-right-8 print:hidden sm:inset-y-0 sm:left-auto sm:right-0 sm:w-[min(30rem,100vw)] sm:border-l sm:border-border"
+      className="ph-no-capture fixed inset-0 z-50 flex h-[100dvh] flex-col bg-card text-card-foreground shadow-2xl motion-safe:animate-in motion-safe:slide-in-from-right-8 print:hidden sm:inset-y-0 sm:left-auto sm:right-0 sm:w-[min(34rem,100vw)] sm:border-l sm:border-border"
     >
       <header className="flex items-start gap-3 border-b border-border px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] sm:px-5">
         <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary" aria-hidden>
@@ -182,8 +182,8 @@ function Welcome({ caps }: { caps: AssistantCapabilitiesDto }) {
   const { store } = useAssistant();
   const any = ASSISTANT_WORKFLOWS.some((w) => caps.workflows[w].available);
   return (
-    <div className="space-y-3 text-sm">
-      <p className="text-lg font-semibold">Hello! How can I help you today?</p>
+    <div className="space-y-4 py-3 text-sm sm:py-6">
+      <p className="text-xl font-semibold tracking-tight">Hello! How can I help you today?</p>
       <p className="text-muted-foreground">
         {any
           ? "Ask about your school, look up a student, or describe a task. I’ll help you work through it, and you’ll review any changes before they happen."
