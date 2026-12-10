@@ -40,6 +40,7 @@ import {
 import { STAFF_AUDIT, findPriorByKey, writeStaffAudit } from "./staff-audit";
 import { STAFF_PREVIEW_TTL_MS, digestOf, signPreview, verifyPreview } from "./staff-preview-token";
 import { revokeAllAccess } from "./staff-sessions";
+import { StaffReauthLimiter } from "./staff-reauth-limiter";
 import { reauthenticate, requireActor, type StaffRequestContext } from "./staff.service";
 import {
   buildDetail,
@@ -73,7 +74,10 @@ interface Loaded {
 export class StaffAccessService {
   private readonly logger = new Logger(StaffAccessService.name);
 
-  constructor(@Inject(REDIS_AUTH_CLIENT) private readonly redis: Redis) {}
+  constructor(
+    @Inject(REDIS_AUTH_CLIENT) private readonly redis: Redis,
+    private readonly reauth: StaffReauthLimiter,
+  ) {}
 
   // =========================================================================
   // Role changes
@@ -107,7 +111,7 @@ export class StaffAccessService {
     // Adding admin is the one grant that can reach everything: re-check the
     // administrator's own password. Needed whenever the plan says so; decided
     // from the request alone so the check happens before any locks are held.
-    if (body.addRoleKeys.includes("admin")) await reauthenticate(authCtx, input.currentPassword);
+    if (body.addRoleKeys.includes("admin")) await reauthenticate(authCtx, input.currentPassword, this.reauth);
 
     const out = await withTenant(authCtx.schoolId, async (db) => {
       const l = await this.load(db, authCtx, id, true);
@@ -219,7 +223,7 @@ export class StaffAccessService {
   ): Promise<StaffOperationOutcomeDto> {
     await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
     assertKey(idempotencyKey);
-    await reauthenticate(authCtx, input.currentPassword);
+    await reauthenticate(authCtx, input.currentPassword, this.reauth);
 
     const out = await withTenant(authCtx.schoolId, async (db) => {
       const l = await this.load(db, authCtx, id, true);

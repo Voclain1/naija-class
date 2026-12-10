@@ -42,6 +42,7 @@ import {
   STAFF_AUDIT,
   writeStaffAudit,
 } from "./staff-audit";
+import { StaffReauthLimiter } from "./staff-reauth-limiter";
 import { revokeAllAccess } from "./staff-sessions";
 import {
   PERSON_SELECT,
@@ -71,6 +72,7 @@ export class StaffService {
   constructor(
     @Inject(REDIS_AUTH_CLIENT) private readonly redis: Redis,
     private readonly email: EmailService,
+    private readonly reauth: StaffReauthLimiter,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -248,7 +250,7 @@ export class StaffService {
     const emailChange = input.email !== undefined;
     if (emailChange) {
       if (!input.reason) throw new ValidationError("REASON_REQUIRED", "Changing a sign-in email needs a reason.");
-      await reauthenticate(authCtx, input.currentPassword);
+      await reauthenticate(authCtx, input.currentPassword, this.reauth);
     }
 
     const result = await withTenant(authCtx.schoolId, async (db) => {
@@ -460,7 +462,11 @@ export async function requireActor(db: PrismaClient, userId: string): Promise<Pe
  * action. The response never says anything about the target. Failures are
  * audited so repeated guessing by a stolen session is visible.
  */
-export async function reauthenticate(authCtx: AuthContext, password: string | undefined): Promise<void> {
+export async function reauthenticate(
+  authCtx: AuthContext,
+  password: string | undefined,
+  limiter: StaffReauthLimiter,
+): Promise<void> {
   if (!password) {
     throw new ForbiddenError("REAUTHENTICATION_REQUIRED", "Enter your password to confirm this action.");
   }
@@ -468,7 +474,9 @@ export async function reauthenticate(authCtx: AuthContext, password: string | un
     (await db.user.findUnique({ where: { id: authCtx.userId }, select: { passwordHash: true, isActive: true } })) ?? null,
   );
   if (!hash || !hash.isActive) throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
-  const ok = hash.passwordHash ? await verifyPassword(hash.passwordHash, password) : false;
+  const ok = await limiter.attempt(authCtx.schoolId, authCtx.userId, async () =>
+    hash.passwordHash ? verifyPassword(hash.passwordHash, password) : false,
+  );
   if (!ok) {
     await withTenant(authCtx.schoolId, (db) =>
       writeStaffAudit(db, {

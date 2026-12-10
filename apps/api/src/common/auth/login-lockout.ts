@@ -71,7 +71,7 @@ export function isHardLock(failures: number): boolean {
  * `checker` and `result-pin` (Phase 8c / CP6b, §21.4–21.5) count wrong result
  * PINs on the public checker and inside the portals.
  */
-export type LockoutPrincipal = "student" | "guardian" | "checker" | "result-pin";
+export type LockoutPrincipal = "student" | "guardian" | "checker" | "result-pin" | "staff-reauth";
 
 /**
  * The key for an identity AS TYPED. Normalised only enough that trivial

@@ -22,6 +22,8 @@ import { EmailService } from "../../common/email/email.service";
 import { HttpExceptionFilter } from "../../common/http-exception.filter";
 import { StaffAccessService } from "./staff-access.service";
 import { StaffController } from "./staff.controller";
+import { LoginLockoutService } from "../../common/auth/login-lockout";
+import { StaffReauthLimiter } from "./staff-reauth-limiter";
 import { StaffService } from "./staff.service";
 
 const PASSWORD = "Correct-Horse-9";
@@ -39,6 +41,8 @@ class RealRedisModule {}
   providers: [
     StaffService,
     StaffAccessService,
+    StaffReauthLimiter,
+    LoginLockoutService,
     AuthGuard,
     PermissionsGuard,
     { provide: EmailService, useValue: { send: async (m: { to: string; subject: string; html: string }) => void sent.push(m) } },
@@ -728,5 +732,56 @@ describe("audit completeness", () => {
     expect((await auditRows(A.id, "staff.roles-change", t.id)).length).toBe(0);
     expect((await auditRows(A.id, "staff.suspend", A.owner.id)).length).toBe(0);
     expect(await roleKeys(t.id)).toEqual(["teacher"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("re-authentication throttling (HTTP)", () => {
+  async function throwaway(label: string) {
+    const admin = await makePerson(A.id, label, ["admin"]);
+    const t = await makePerson(A.id, `${label}-target`, ["teacher"]);
+    const p = await api("post", `/${t.id}/suspend/preview`, admin.token, {});
+    const body = { previewToken: p.body.previewToken, reason: "Under review", currentPassword: "wrong-wrong-1" };
+    return { admin, t, body };
+  }
+
+  it("locks repeated wrong passwords with 429 and Retry-After, refuses the right one while locked, and leaves the target untouched", async () => {
+    const { admin, t, body } = await throwaway("throttle");
+    for (let i = 0; i < 6; i++) expect((await api("post", `/${t.id}/suspend`, admin.token, body)).body.error.code).toBe("REAUTHENTICATION_FAILED");
+    const locked = await api("post", `/${t.id}/suspend`, admin.token, { ...body, currentPassword: PASSWORD });
+    expect(locked.status).toBe(429);
+    expect(locked.body.error.code).toBe("LOGIN_LOCKED");
+    expect(Number(locked.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await scoped.user.findUnique({ where: { id: t.id } }))?.isActive).toBe(true);
+    // The lock is per administrator: a colleague is unaffected, and the locked admin's sign-in is untouched.
+    expect((await api("post", `/${t.id}/suspend/preview`, A.owner.token, {})).status).toBe(200);
+    expect((await api("get", "", admin.token)).status).toBe(200);
+  });
+
+  it("recovers once the lock lapses, and a correct password then clears the count", async () => {
+    const { admin, t, body } = await throwaway("recover");
+    for (let i = 0; i < 6; i++) await api("post", `/${t.id}/suspend`, admin.token, body);
+    const id = `staff-reauth:${A.id}:${admin.id}`.toLowerCase();
+    await redis.del(`login-lockout:lock:${id}`);
+    const ok = await api("post", `/${t.id}/suspend`, admin.token, { ...body, currentPassword: PASSWORD });
+    expect(ok.status).toBe(200);
+    expect(await redis.get(`login-lockout:fail:${id}`)).toBeNull();
+  });
+
+  it("a burst of concurrent wrong passwords cannot exceed the budget", async () => {
+    const { admin, t, body } = await throwaway("burst");
+    const rs = await Promise.all(Array.from({ length: 25 }, () => api("post", `/${t.id}/suspend`, admin.token, body)));
+    const codes = rs.map((r) => r.body.error?.code);
+    expect(codes.filter((c) => c === "REAUTHENTICATION_FAILED").length).toBeLessThanOrEqual(3);
+    expect(codes.every((c) => ["REAUTHENTICATION_FAILED", "REAUTH_BUSY", "LOGIN_LOCKED"].includes(c))).toBe(true);
+    expect((await scoped.user.findUnique({ where: { id: t.id } }))?.isActive).toBe(true);
+  });
+
+  it("applies to the email-change path as well as suspension", async () => {
+    const admin = await makePerson(A.id, "pathcheck", ["admin"]);
+    const t = await makePerson(A.id, "pathcheck-target", ["teacher"]);
+    for (let i = 0; i < 6; i++) await api("patch", `/${t.id}`, admin.token, { email: `n${i}-${runId}@example.test`, reason: "Typo fix", currentPassword: "wrong-wrong-1" });
+    const r = await api("patch", `/${t.id}`, admin.token, { email: `z-${runId}@example.test`, reason: "Typo fix", currentPassword: PASSWORD });
+    expect(r.status).toBe(429);
   });
 });
