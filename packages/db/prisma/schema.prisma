@@ -2434,6 +2434,31 @@ model ReportCardRevision {
   @@map("report_card_revisions")
 }
 
+// "For this session / class level / subject, use this saved revision." The most
+// specific active match wins. Ended, never edited (trigger grading_override_guard).
+model GradingOverride {
+  id              String    @id @default(uuid())
+  schoolId        String    @map("school_id")
+  academicYearId  String?   @map("academic_year_id")
+  termId          String?   @map("term_id")
+  classLevelId    String?   @map("class_level_id")
+  subjectId       String?   @map("subject_id")
+  revisionId      String    @map("revision_id")
+  version         Int
+  active          Boolean   @default(true)
+  reason          String?
+  operationId     String?   @map("operation_id")
+  createdBy       String    @map("created_by")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  endedAt         DateTime? @map("ended_at")
+  endedBy         String?   @map("ended_by")
+  endedOperationId String?  @map("ended_operation_id")
+
+  @@index([schoolId, active])
+  @@index([revisionId])
+  @@map("grading_overrides")
+}
+
 model AcademicSnapshot {
   id           String    @id @default(uuid())
   schoolId     String    @map("school_id")
@@ -2545,6 +2570,7 @@ model Assessment {
   remark              String?
   subjectPosition     Int?      @map("subject_position")
   classPosition       Int?      @map("class_position")
+  gradingRevisionId   String?   @map("grading_revision_id") // revision the total was computed under
   subjectComment      String?   @map("subject_comment") // per-subject; AI-hook-ready (Phase 5), plain text
   subjectSignedOffAt  DateTime? @map("subject_signed_off_at")
   subjectSignedOffBy  String?   @map("subject_signed_off_by") // users.id

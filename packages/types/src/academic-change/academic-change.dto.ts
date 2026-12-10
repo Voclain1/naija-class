@@ -17,6 +17,7 @@ export const ACADEMIC_CHANGE_KINDS = [
   "GRADE_BOUNDARY_CHANGE",
   "SNAPSHOT_RESTORE",
   "RESULT_REOPEN",
+  "GRADING_OVERRIDE_CHANGE",
 ] as const;
 export type AcademicChangeKind = (typeof ACADEMIC_CHANGE_KINDS)[number];
 

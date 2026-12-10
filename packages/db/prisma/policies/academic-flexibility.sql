@@ -17,3 +17,10 @@ ALTER TABLE report_card_revisions FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON report_card_revisions
   USING (school_id = current_setting('app.current_school_id', true))
   WITH CHECK (school_id = current_setting('app.current_school_id', true));
+
+-- Grading overrides (Stage 2): history rows, tenant isolated.
+ALTER TABLE grading_overrides ENABLE ROW LEVEL SECURITY;
+ALTER TABLE grading_overrides FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON grading_overrides
+  USING (school_id = current_setting('app.current_school_id', true))
+  WITH CHECK (school_id = current_setting('app.current_school_id', true));

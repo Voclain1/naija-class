@@ -1,5 +1,5 @@
 import { hashOf } from "./grading-change.rules";
-import type { TenantDb } from "../grading/grading-resolution";
+import { loadResolutionContext, resolveCellIn, type ResolutionContext, type TenantDb } from "../grading/grading-resolution";
 
 // Content digests of the records an academic change or a restore depends on.
 //
@@ -40,40 +40,53 @@ export async function termDigest(db: TenantDb, termIds: readonly string[]): Prom
     db.$queryRaw<Row[]>`SELECT count(*)::int AS n, md5(string_agg(id || ':' || coalesce(component_id, '') || ':' || status::text || ':' || extract(epoch FROM updated_at)::text, ',' ORDER BY id)) AS h FROM exam_papers WHERE term_id = ANY(${ids})`,
     db.$queryRaw<Row[]>`SELECT count(*)::int AS n, md5(string_agg(id || ':' || coalesce(grading_revision_id, '-'), ',' ORDER BY id)) AS h FROM terms WHERE id = ANY(${ids})`,
   ]);
+  const ov = await db.$queryRaw<Row[]>`SELECT count(*)::int AS n, md5(string_agg(id || ':' || active::text || ':' || revision_id, ',' ORDER BY id)) AS h FROM grading_overrides`;
+  const termBindings = toDigest(terms[0]);
+  if ((ov[0]?.n ?? 0) > 0) termBindings.hash = `${termBindings.hash}+${ov[0]!.h}`;
   return {
     scores: toDigest(scores[0]),
     summaries: toDigest(summaries[0]),
     reportCards: toDigest(cards[0]),
     examPapers: toDigest(papers[0]),
-    termBindings: toDigest(terms[0]),
+    termBindings,
   };
 }
 
 export const digestKey = (d: TermDigest): string => hashOf(d);
 
-// Terms whose scores belong to a column of a revision the term does not resolve to.
-// This must be empty after every change and every restore.
-export async function findIncompatibleTerms(db: TenantDb): Promise<string[]> {
-  const rows = await db.$queryRaw<{ term_id: string }[]>`
-    SELECT DISTINCT s.term_id
+// Cells (term x class level x subject) holding a score in a column of a revision the
+// cell does not resolve to under `ctx`. Empty after every change and every restore.
+// Checked per distinct (term, class level, subject, revision), so its cost follows
+// the number of distinct cells, not the number of scores.
+export interface MismatchedCell { termId: string; subjectId: string; classLevelId: string | null }
+
+export async function findIncompatibleCells(db: TenantDb, ctx?: ResolutionContext): Promise<MismatchedCell[]> {
+  const rows = await db.$queryRaw<{ term_id: string; subject_id: string; class_level_id: string | null; revision_id: string }[]>`
+    SELECT DISTINCT s.term_id, s.subject_id, a.class_level_id, c.revision_id
     FROM assessment_scores s
     JOIN grading_components c ON c.id = s.component_id
-    JOIN terms t ON t.id = s.term_id
-    CROSS JOIN grading_schemes g
-    WHERE c.revision_id <> COALESCE(t.grading_revision_id, g.current_revision_id)`;
-  return rows.map((r) => r.term_id);
+    LEFT JOIN enrollments e ON e.student_id = s.student_id AND e.term_id = s.term_id
+    LEFT JOIN class_arms a ON a.id = e.class_arm_id`;
+  if (rows.length === 0) return [];
+  const resolved = ctx ?? (await loadResolutionContext(db));
+  return rows
+    .filter((r) => resolveCellIn(resolved, { termId: r.term_id, classLevelId: r.class_level_id, subjectId: r.subject_id }).revisionId !== r.revision_id)
+    .map((r) => ({ termId: r.term_id, subjectId: r.subject_id, classLevelId: r.class_level_id }));
 }
 
-// Exam papers linked to a column the paper's term does not use.
-export async function findIncompatiblePapers(db: TenantDb): Promise<string[]> {
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    SELECT p.id
+export async function findIncompatibleTerms(db: TenantDb, ctx?: ResolutionContext): Promise<string[]> {
+  return [...new Set((await findIncompatibleCells(db, ctx)).map((c) => c.termId))];
+}
+
+// Exam papers linked to a column the paper's cell does not use.
+export async function findIncompatiblePapers(db: TenantDb, ctx?: ResolutionContext): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string; term_id: string; subject_id: string; class_level_id: string; revision_id: string }[]>`
+    SELECT p.id, p.term_id, p.subject_id, p.class_level_id, c.revision_id
     FROM exam_papers p
-    JOIN grading_components c ON c.id = p.component_id
-    JOIN terms t ON t.id = p.term_id
-    CROSS JOIN grading_schemes g
-    WHERE c.revision_id <> COALESCE(t.grading_revision_id, g.current_revision_id)`;
-  return rows.map((r) => r.id);
+    JOIN grading_components c ON c.id = p.component_id`;
+  if (rows.length === 0) return [];
+  const resolved = ctx ?? (await loadResolutionContext(db));
+  return rows.filter((r) => resolveCellIn(resolved, { termId: r.term_id, classLevelId: r.class_level_id, subjectId: r.subject_id }).revisionId !== r.revision_id).map((r) => r.id);
 }
 
 // Draft report cards are rebuilt from live scores, so their stamp follows the
@@ -83,12 +96,17 @@ export async function findIncompatiblePapers(db: TenantDb): Promise<string[]> {
 // alter one is blocked until an administrator reopens it.
 export async function restampDraftCards(db: TenantDb, termIds: string[]): Promise<number> {
   if (termIds.length === 0) return 0;
-  return db.$executeRaw`
-    UPDATE report_cards c
-       SET grading_revision_id = COALESCE(t.grading_revision_id, g.current_revision_id),
-           boundary_set_id = COALESCE(t.boundary_set_id, g.current_boundary_set_id),
-           config_stamp_basis = 'BUILT'
-      FROM terms t, grading_schemes g
-     WHERE c.term_id = t.id AND g.school_id = c.school_id
-       AND c.status = 'DRAFT' AND c.term_id = ANY(${termIds}::text[])`;
+  const ctx = await loadResolutionContext(db);
+  let updated = 0;
+  for (const termId of termIds) {
+    const revisionId = resolveCellIn(ctx, { termId }).revisionId;
+    updated += await db.$executeRaw`
+      UPDATE report_cards c
+         SET grading_revision_id = ${revisionId},
+             boundary_set_id = COALESCE(t.boundary_set_id, g.current_boundary_set_id),
+             config_stamp_basis = 'BUILT'
+        FROM terms t, grading_schemes g
+       WHERE c.term_id = t.id AND t.id = ${termId} AND g.school_id = c.school_id AND c.status = 'DRAFT'`;
+  }
+  return updated;
 }

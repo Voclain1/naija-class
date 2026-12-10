@@ -8,6 +8,7 @@ import {
   type AcademicRestorePreview,
   type AcademicSnapshotDto,
   type ExecuteAcademicChangeInput,
+  type GradingOverrideDto,
   type ReportCardRevisionHistoryDto,
 } from "@school-kit/types";
 import type { Request } from "express";
@@ -72,6 +73,13 @@ export class AcademicChangesController {
   @Permissions("grading-scheme.update")
   previewRestore(@Param("snapshotId", new ParseUUIDPipe()) snapshotId: string, @CurrentUser() authCtx: AuthContext): Promise<AcademicRestorePreview> {
     return this.service.previewRestore(authCtx, snapshotId);
+  }
+
+  // Overrides, active or with their history (?history=1). Declared before ":id".
+  @Get("grading-overrides")
+  @Permissions("grading-scheme.update")
+  gradingOverrides(@CurrentUser() authCtx: AuthContext, @Query("history") history?: string): Promise<GradingOverrideDto[]> {
+    return this.service.listGradingOverrides(authCtx, { includeEnded: history === "1" || history === "true" });
   }
 
   // The saved versions of one report card, newest last. Declared before ":id".

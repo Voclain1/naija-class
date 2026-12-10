@@ -19,15 +19,18 @@ import {
   type ConfirmationRequirements,
   type ExecuteAcademicChangeInput,
   type AcademicChangeProposal,
+  type GradingOverrideDto,
   type ReportCardRevisionHistoryDto,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
+import { overrideSpecificity } from "../grading/grading-resolution";
 import { assertReauthenticated } from "./reauthenticate";
 import { getActiveUserRoleKeys } from "../../common/auth/role-check";
 import { AggregationService } from "../assessment/aggregation.service";
 import { lockAcademicConfigExclusive, tryLockAcademicConfigExclusive, type TenantDb } from "../grading/grading-resolution";
 import { newId } from "./grading-change.analysis";
+import { gradingOverrideHandler } from "./grading-override.handler";
 import { resultReopenHandler } from "./result-reopen.handler";
 import { gradeBoundaryHandler } from "./boundary-change.handler";
 import type { ChangeHandler } from "./change-handler";
@@ -85,6 +88,7 @@ export class AcademicChangesService {
       GRADING_SCHEME_CHANGE: gradingSchemeHandler(aggregation),
       GRADE_BOUNDARY_CHANGE: gradeBoundaryHandler,
       RESULT_REOPEN: resultReopenHandler,
+      GRADING_OVERRIDE_CHANGE: gradingOverrideHandler,
     };
   }
 
@@ -469,6 +473,34 @@ export class AcademicChangesService {
           { revisionNumber: card.revisionNumber, state: "CURRENT" as const, status: card.status, issued: card.status === "RELEASED", archivedAt: null, reason: null, operationId: null },
         ],
       };
+    });
+  }
+
+  async listGradingOverrides(authCtx: AuthContext, opts: { includeEnded?: boolean } = {}): Promise<GradingOverrideDto[]> {
+    await this.requireAdminRole(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const rows = await db.gradingOverride.findMany({ where: opts.includeEnded ? {} : { active: true }, orderBy: [{ createdAt: "desc" }] });
+      const [years, terms, levels, subjects, revisions] = await Promise.all([
+        db.academicYear.findMany({ select: { id: true, label: true } }),
+        db.term.findMany({ select: { id: true, name: true } }),
+        db.classLevel.findMany({ select: { id: true, name: true } }),
+        db.subject.findMany({ select: { id: true, name: true } }),
+        db.gradingSchemeRevision.findMany({ select: { id: true, version: true, summary: true } }),
+      ]);
+      const by = <T extends { id: string }>(list: T[]) => new Map(list.map((x) => [x.id, x]));
+      const y = by(years), t = by(terms), l = by(levels), sj = by(subjects), r = by(revisions);
+      return rows.map((o) => ({
+        id: o.id,
+        scope: {
+          academicYearId: o.academicYearId, academicYearLabel: o.academicYearId ? (y.get(o.academicYearId)?.label ?? null) : null,
+          termId: o.termId, termName: o.termId ? (t.get(o.termId)?.name ?? null) : null,
+          classLevelId: o.classLevelId, classLevelName: o.classLevelId ? (l.get(o.classLevelId)?.name ?? null) : null,
+          subjectId: o.subjectId, subjectName: o.subjectId ? (sj.get(o.subjectId)?.name ?? null) : null,
+        },
+        version: o.version, active: o.active, revisionId: o.revisionId,
+        revisionVersion: r.get(o.revisionId)?.version ?? 0, revisionSummary: r.get(o.revisionId)?.summary ?? "",
+        reason: o.reason, operationId: o.operationId, createdAt: o.createdAt, endedAt: o.endedAt, specificity: overrideSpecificity(o),
+      }));
     });
   }
 

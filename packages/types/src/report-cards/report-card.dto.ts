@@ -84,6 +84,8 @@ export interface ReportCardSubjectRowDto {
   subjectPosition: number | null;
   subjectComment: string | null;
   components: { componentId: string; label: string; score: number | null; maxScore?: number }[];
+  /** The grading revision this subject's result was computed under (null on results written before it was recorded). */
+  gradingRevisionId?: string | null;
   /** Phase 8c / CP5a — this subject's year average in hundredths, final term only. */
   cumulativeAverage: number | null;
   cumulativeTerms: number | null;

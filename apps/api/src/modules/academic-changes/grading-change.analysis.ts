@@ -14,8 +14,8 @@ import {
   type ScoreStrategy,
 } from "@school-kit/types";
 
-import { type TenantDb } from "../grading/grading-resolution";
-import { termDigest } from "./config-digest";
+import { loadResolutionContext, type TenantDb } from "../grading/grading-resolution";
+import { findIncompatibleCells, termDigest } from "./config-digest";
 import {
   generateComponentKey,
   hashOf,
@@ -284,6 +284,25 @@ export async function analyseGradingChange(
   // ---- counts over the terms this change decides about ---------------------------
   const touchedTermIds = [...new Set([...applyTermIds, ...pinToPrevious.keys(), ...bindToNew])];
   const counts = await readCounts(db, touchedTermIds, applyTermIds, rebindPaperTermIds);
+
+  // ---- blockers: a term pin must not pull a cell away from the override its marks were entered under ----
+  if (pinToPrevious.size > 0) {
+    const ctx = await loadResolutionContext(db);
+    const after = { ...ctx, terms: new Map(ctx.terms) };
+    for (const [termId, revisionId] of pinToPrevious) {
+      const t = after.terms.get(termId);
+      if (t) after.terms.set(termId, { ...t, pin: revisionId });
+    }
+    const mixed = (await findIncompatibleCells(db, after)).filter((m) => pinToPrevious.has(m.termId));
+    if (mixed.length > 0) {
+      blockers.push({
+        code: "MIXED_SCHEMES_IN_TERM",
+        message: "Some classes or subjects in these terms use their own override, so keeping the whole term on its previous scheme would move their marks into the wrong columns.",
+        remedy: "Remove or change the override for those classes and subjects first (Grading overrides), then run this change again.",
+        termIds: [...new Set(mixed.map((m) => m.termId))],
+      });
+    }
+  }
 
   // ---- blockers: approved or released results in terms whose scores change -----
   if (applyTermIds.length > 0) {

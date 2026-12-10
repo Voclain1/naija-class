@@ -29,7 +29,7 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 // Slice 6 — released-card immutability gate + SUBJECT_REVIEWED cascade. Plain
 // functions (not Nest providers) so there's no AssessmentModule ↔
 // ReportCardsModule DI cycle; the files they live in import only db + types.
-import { assertComponentsInTermScheme, lockAcademicConfigShared, termBoundaries, termColumnIds } from "../grading/grading-resolution";
+import { assertComponentsInTermScheme, classLevelsOf, createCellResolver, lockAcademicConfigShared, termBoundaries, termColumnIds } from "../grading/grading-resolution";
 import { assertNoReleasedCards } from "../report-cards/workflow/released-guard";
 import { cascadeSubjectReviewedIfComplete } from "../report-cards/workflow/subject-reviewed-cascade";
 import { getTeacherScope } from "../teacher-scope/teacher-scope.helper";
@@ -88,7 +88,7 @@ export class AssessmentService {
       const scoped = this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId));
 
       // a) component (RLS-scoped) → live weight is the strict ceiling.
-      const weight = await this.requireComponentWeight(db, authCtx.schoolId, input.componentId, input.termId);
+      const weight = await this.requireComponentWeight(db, authCtx.schoolId, input.componentId, input.termId, { subjectId: input.subjectId, studentId: input.studentId });
       // b) strict 0..weight against the live component.
       this.assertScore(input.score, weight);
       // c) the student's enrollment for the term → classArmId + academicYearId.
@@ -176,7 +176,7 @@ export class AssessmentService {
       });
       if (!existing) throw new NotFoundError("Assessment score not found.");
 
-      const weight = await this.requireComponentWeight(db, authCtx.schoolId, existing.componentId, existing.termId);
+      const weight = await this.requireComponentWeight(db, authCtx.schoolId, existing.componentId, existing.termId, { subjectId: existing.subjectId, studentId: existing.studentId });
       this.assertScore(input.score, weight);
       const enrollment = await this.requireEnrollment(db, authCtx.schoolId, existing.studentId, existing.termId);
       // Released-card immutability (slice 6).
@@ -298,7 +298,7 @@ export class AssessmentService {
       // c) components: a column save spans several components (CA1/CA2/Exam) —
       // resolve every referenced one ONCE; RLS scopes the lookup to this school.
       const componentIds = [...new Set(input.rows.map((r) => r.componentId))];
-      await assertComponentsInTermScheme(db, input.termId, componentIds);
+      await assertComponentsInTermScheme(db, input.termId, componentIds, { subjectId: input.subjectId, studentIds: input.rows.map((r) => r.studentId) });
       const components = await db.gradingComponent.findMany({
         where: { id: { in: componentIds } },
         select: { id: true, weight: true },
@@ -537,7 +537,8 @@ export class AssessmentService {
       await assertNoReleasedCards(db, input.termId, studentIds);
 
       // Every enrolled student's column must be fully scored before sign-off.
-      const componentIds = await termColumnIds(db, input.termId);
+      const [armLevelId] = await classLevelsOf(db, input.termId, { classArmId: input.classArmId });
+      const componentIds = await termColumnIds(db, input.termId, { classLevelId: armLevelId ?? null, subjectId: input.subjectId });
       const scores = await db.assessmentScore.findMany({
         where: { termId: input.termId, subjectId: input.subjectId, studentId: { in: studentIds } },
         select: { studentId: true, componentId: true },
@@ -695,7 +696,8 @@ export class AssessmentService {
     subjectId: string,
     termId: string,
   ): Promise<void> {
-    const componentIds = await termColumnIds(db, termId);
+    const [levelId] = await classLevelsOf(db, termId, { studentIds: [studentId] });
+    const componentIds = await termColumnIds(db, termId, { classLevelId: levelId ?? null, subjectId });
     const scored = new Set(
       (
         await db.assessmentScore.findMany({
@@ -721,8 +723,9 @@ export class AssessmentService {
     schoolId: string,
     componentId: string,
     termId: string,
+    scope?: { subjectId: string; studentId: string },
   ): Promise<number> {
-    await assertComponentsInTermScheme(db, termId, [componentId]);
+    await assertComponentsInTermScheme(db, termId, [componentId], scope ? { subjectId: scope.subjectId, studentIds: [scope.studentId] } : undefined);
     const component = await db.gradingComponent.findUnique({
       where: { id: componentId },
       select: { schoolId: true, weight: true },
@@ -810,6 +813,7 @@ export class AssessmentService {
     });
     const clearedSignOff = Boolean(existing?.subjectSignedOffAt);
 
+    const stamp = await createCellResolver(db).revisionForArm(termId, classArmId, subjectId);
     const assessment = await this.upsertAssessment(db, {
       schoolId,
       studentId,
@@ -820,6 +824,7 @@ export class AssessmentService {
       totalScore,
       letterGrade,
       remark,
+      gradingRevisionId: stamp.revisionId,
     });
 
     return { assessment: toAssessmentDto(assessment), clearedSignOff };
@@ -868,6 +873,7 @@ export class AssessmentService {
       existingAssessments.map((a) => [a.studentId, Boolean(a.subjectSignedOffAt)]),
     );
 
+    const resolver = createCellResolver(db);
     let clearedSignOffCount = 0;
     for (const studentId of studentIds) {
       const { classArmId, academicYearId } = enrollByStudent.get(studentId)!;
@@ -887,6 +893,7 @@ export class AssessmentService {
         totalScore,
         letterGrade,
         remark,
+        gradingRevisionId: (await resolver.revisionForArm(termId, classArmId, subjectId)).revisionId,
       });
     }
 
@@ -908,9 +915,10 @@ export class AssessmentService {
       totalScore: number;
       letterGrade: string | null;
       remark: string | null;
+      gradingRevisionId: string | null;
     },
   ): Promise<AssessmentRow> {
-    const { schoolId, studentId, subjectId, termId, classArmId, academicYearId, totalScore, letterGrade, remark } =
+    const { schoolId, studentId, subjectId, termId, classArmId, academicYearId, totalScore, letterGrade, remark, gradingRevisionId } =
       params;
     return db.assessment.upsert({
       where: { schoolId_studentId_subjectId_termId: { schoolId, studentId, subjectId, termId } },
@@ -924,12 +932,14 @@ export class AssessmentService {
         totalScore,
         letterGrade,
         remark,
+        gradingRevisionId,
         computedAt: new Date(),
       },
       update: {
         totalScore,
         letterGrade,
         remark,
+        gradingRevisionId,
         classArmId,
         academicYearId,
         computedAt: new Date(),

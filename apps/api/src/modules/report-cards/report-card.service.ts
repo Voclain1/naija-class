@@ -740,6 +740,7 @@ export class ReportCardService {
         remark: true,
         subjectPosition: true,
         subjectComment: true,
+        gradingRevisionId: true,
       },
     });
     // A subject hidden from this arm's results does not show (subjects-by-class.md).
@@ -760,8 +761,21 @@ export class ReportCardService {
     // The columns the card was BUILT under (its stamp), so an issued card keeps
     // reading as it was issued whatever the school's grading says today. A card
     // with no stamp (none exist after the backfill) falls back to its term's.
-    const components = stampedRevisionId ? await columnsOfRevision(db, stampedRevisionId) : await termColumns(db, termId);
-    const componentLabel = new Map(components.map((c) => [c.id, c.label]));
+    // Each subject reads the columns of the revision ITS total was computed under
+    // (overrides can give two subjects of one card different columns); a result
+    // written before that was recorded reads the card's stamp, as it always did.
+    const fallbackRevisionId = stampedRevisionId;
+    const termFallback = stampedRevisionId ? null : await termColumns(db, termId);
+    const columnsByRevision = new Map<string, Awaited<ReturnType<typeof columnsOfRevision>>>();
+    const columnsFor = async (revisionId: string | null) => {
+      if (!revisionId) return termFallback ?? [];
+      if (!columnsByRevision.has(revisionId)) columnsByRevision.set(revisionId, await columnsOfRevision(db, revisionId));
+      return columnsByRevision.get(revisionId)!;
+    };
+    const subjectRevision = new Map(assessments.map((a) => [a.subjectId, a.gradingRevisionId ?? fallbackRevisionId]));
+    for (const rev of new Set(subjectRevision.values())) await columnsFor(rev);
+    const componentLabel = new Map<string, string>();
+    for (const cols of [...columnsByRevision.values(), ...(termFallback ? [termFallback] : [])]) for (const c of cols) componentLabel.set(c.id, c.label);
 
     const scoresBySubject = new Map<string, { componentId: string; label: string; score: number }[]>();
     for (const s of scores) {
@@ -770,9 +784,11 @@ export class ReportCardService {
       scoresBySubject.set(s.subjectId, list);
     }
 
-    return assessments
-      .sort((a, b) => (subjectName.get(a.subjectId) ?? "").localeCompare(subjectName.get(b.subjectId) ?? ""))
-      .map((a) => ({
+    const rows: ReportCardDetailDto["subjects"] = [];
+    for (const a of [...assessments].sort((x, y) => (subjectName.get(x.subjectId) ?? "").localeCompare(subjectName.get(y.subjectId) ?? ""))) {
+      const components = await columnsFor(subjectRevision.get(a.subjectId) ?? null);
+      rows.push({
+        gradingRevisionId: a.gradingRevisionId,
         subjectId: a.subjectId,
         subjectName: subjectName.get(a.subjectId) ?? "",
         totalScore: a.totalScore,
@@ -786,7 +802,9 @@ export class ReportCardService {
         })),
         cumulativeAverage: cumulativeBySubject.get(a.subjectId)?.average ?? null,
         cumulativeTerms: cumulativeBySubject.get(a.subjectId)?.terms ?? null,
-      }));
+      });
+    }
+    return rows;
   }
 
   private async writeAudit(
