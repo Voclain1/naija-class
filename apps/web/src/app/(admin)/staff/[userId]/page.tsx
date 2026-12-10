@@ -192,6 +192,7 @@ export default function StaffDetailPage() {
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-md border bg-card p-4 empty:hidden sm:grid-cols-2">
             <BooksOutField kind="STAFF" id={userId} />
           </dl>
+          <SalarySection userId={userId} />
         </TabsContent>
 
         <TabsContent value="access" className="space-y-3">
@@ -236,7 +237,6 @@ export default function StaffDetailPage() {
             )}
           </section>}
           <BvnSection mode="other" userId={userId} />
-          <SalarySection userId={userId} />
         </TabsContent>
 
         <TabsContent value="assignments" className="space-y-5">
