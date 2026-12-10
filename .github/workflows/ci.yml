@@ -72,6 +72,16 @@ jobs:
           fi
 
   # ---------------------------------------------------------------------------------------------
+  # Always runs, on every pull request and push, whatever changed: a database
+  # dump or key file must never ride in on a change that looks like docs.
+  sensitive-artifacts:
+    name: no dumps or keys tracked
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/ci/check-sensitive-artifacts.sh
+
   static:
     name: lint + typecheck + frontend tests
     needs: changes
