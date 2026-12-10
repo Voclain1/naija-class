@@ -97,7 +97,7 @@ export default function StaffRosterPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const { permissions } = useAuth();
+  const { permissions, roles } = useAuth();
   const canInvite = hasPermission(permissions, "user.invite");
   const canReadClasses = hasPermission(permissions, "class-arm.read");
   const [page, setPage] = useState(1);
@@ -390,6 +390,7 @@ export default function StaffRosterPage() {
       {canInvite && selectedInvitation && (
         <StaffInvitationDialog
           invitation={selectedInvitation}
+          canResend={selectedInvitation.roleKey !== "admin" || roles.some((role) => role.key === "owner")}
           onClose={() => setSelectedInvitationId(null)}
           onResent={(oldId, next) => {
             setInvitations((items) => items.map((item) => item.id === oldId ? next : item));

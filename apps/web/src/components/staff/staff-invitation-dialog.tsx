@@ -10,8 +10,9 @@ import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api-client";
 import { resendInvitation, revokeInvitation } from "@/lib/users/users-api";
 
-export function StaffInvitationDialog({ invitation, onClose, onResent, onRevoked }: {
+export function StaffInvitationDialog({ invitation, canResend, onClose, onResent, onRevoked }: {
   invitation: PendingInvitationDto;
+  canResend: boolean;
   onClose: () => void;
   onResent: (id: string, next: PendingInvitationDto) => void;
   onRevoked: (id: string) => void;
@@ -24,7 +25,7 @@ export function StaffInvitationDialog({ invitation, onClose, onResent, onRevoked
   const [copied, setCopied] = useState(false);
 
   async function confirm() {
-    if (pending.current || !operation) return;
+    if (pending.current || !operation || (operation === "resend" && !canResend)) return;
     pending.current = true;
     setBusy(true);
     setError(null);
@@ -90,7 +91,7 @@ export function StaffInvitationDialog({ invitation, onClose, onResent, onRevoked
           ) : (
             <>
               <Button variant="outline" onClick={() => { setOperation("revoke"); setError(null); }}>Revoke invitation</Button>
-              <Button onClick={() => { setOperation("resend"); setError(null); }}>New link</Button>
+              {canResend && <Button onClick={() => { setOperation("resend"); setError(null); }}>New link</Button>}
             </>
           )}
         </DialogFooter>
