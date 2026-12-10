@@ -614,7 +614,7 @@ async function uniqueOr<T>(code: string, message: string, fn: () => Promise<T>):
   }
 }
 
-async function audit(db: Db, authCtx: AuthContext, req: RequestContext, action: string, entityId: string, metadata: Record<string, string | number | null>) {
+async function audit(db: Db, authCtx: AuthContext, req: RequestContext, action: string, entityId: string, metadata: Prisma.InputJsonValue) {
   await db.auditLog.create({
     data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action, entityType: "hostel", entityId, ipAddress: req.ipAddress, metadata },
   });
