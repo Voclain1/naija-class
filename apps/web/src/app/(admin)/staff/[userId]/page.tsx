@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Loader2, Pencil, UserPlus } from "lucide-react";
+import { ArrowLeft, Pencil, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -16,25 +16,16 @@ import { PhotoField } from "@/components/photos/photo-field";
 import { BvnSection } from "@/components/staff/bvn-section";
 import { SalarySection } from "@/components/staff/salary-section";
 import { TeacherAssignmentsSection } from "@/components/staff/teacher-assignments-section";
+import { StaffAvatar } from "@/components/staff/staff-avatar";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePhotoUrls } from "@/lib/photos/use-photo-urls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
-import { listStaff, listTeacherProfiles } from "@/lib/staff/staff-api";
-
-// /staff/[userId] — Slice 10 cp3 staff detail.
-//
-// Detail pages are for ACCEPTED staff (User rows). Pending invitations have
-// no userId, so they aren't reachable here — they're surfaced inline on the
-// roster instead. There is no resend-invitation endpoint in Phase 0 (the raw
-// token isn't stored), so a "resend" affordance can't exist yet; re-issue is
-// already on the roadmap (docs/deferred.md).
-//
-// No GET /users/:id or GET /teacher-profiles?userId=… endpoint exists, so we
-// resolve both from their list endpoints client-side (the documented pattern
-// — same as class-arm classTeacherId reverse-lookup). Fine at pilot scale.
+import { getTeacherProfile, listStaff } from "@/lib/staff/staff-api";
 
 function fullName(first: string | null, last: string | null): string {
   return [first, last].filter(Boolean).join(" ").trim() || "(no name)";
@@ -62,25 +53,32 @@ export default function StaffDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { permissions } = useAuth();
+  const photoUrls = usePhotoUrls("staff", user?.hasPhoto ? [user.id] : []);
+  const canReadProfile = hasPermission(permissions, "teacher-profile.read");
+  const canReadClasses = hasPermission(permissions, "class-arm.read");
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [classError, setClassError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setNotFound(false);
     try {
-      const [staff, profiles, arms] = await Promise.all([
-        listStaff(),
-        listTeacherProfiles({ limit: 200 }),
-        listClassArms({ includeInactive: true }),
-      ]);
+      const staff = await listStaff();
       const found = staff.find((u) => u.id === userId) ?? null;
       if (!found) {
         setNotFound(true);
         return;
       }
+      const [profileResult, classesResult] = await Promise.allSettled([
+        found.teacherProfileId && canReadProfile ? getTeacherProfile(found.teacherProfileId) : Promise.resolve(null),
+        canReadClasses ? listClassArms({ includeInactive: true }) : Promise.resolve([]),
+      ]);
       setUser(found);
-      setProfile(profiles.data.find((p) => p.userId === userId) ?? null);
-      setClassArms(arms.filter((a) => a.classTeacherId === userId));
+      setProfile(profileResult.status === "fulfilled" ? profileResult.value : null);
+      setProfileError(profileResult.status === "rejected" ? "Could not load the teacher profile." : null);
+      setClassArms(classesResult.status === "fulfilled" ? classesResult.value.filter((arm) => arm.classTeacherId === userId) : []);
+      setClassError(classesResult.status === "rejected" ? "Could not load class-teacher appointments." : null);
     } catch (e) {
       setError(
         e instanceof ApiError ? e.message : "Could not load this staff member.",
@@ -88,7 +86,7 @@ export default function StaffDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [userId]);
+  }, [userId, canReadProfile, canReadClasses]);
 
   useEffect(() => {
     void load();
@@ -96,9 +94,10 @@ export default function StaffDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto flex w-full max-w-3xl items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading…
+      <div role="status" className="mx-auto w-full max-w-5xl space-y-4">
+        <span className="sr-only">Loading staff profile</span>
+        <div aria-hidden className="h-28 rounded-xl bg-muted motion-safe:animate-pulse" />
+        <div aria-hidden className="h-44 rounded-xl bg-muted motion-safe:animate-pulse" />
       </div>
     );
   }
@@ -124,7 +123,8 @@ export default function StaffDetailPage() {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          {error ?? "Could not load this staff member."}
+          <p role="alert">{error ?? "Could not load this staff member."}</p>
+          <Button className="mt-3" variant="outline" onClick={() => void load()}>Try again</Button>
         </div>
         <Button asChild variant="outline">
           <Link href="/staff">
@@ -136,152 +136,161 @@ export default function StaffDetailPage() {
     );
   }
 
-  const roleLabel =
-    user.roles.map((r) => r.name).join(", ") || "—";
+  const name = fullName(user.firstName, user.lastName);
+  const canEditProfile = user.teacherProfileId
+    ? hasPermission(permissions, "teacher-profile.update")
+    : user.roles.some((role) => role.key === "teacher") && hasPermission(permissions, "teacher-profile.create");
+  const canViewEmployment = canReadProfile
+    || hasPermission(permissions, "payroll.process")
+    || hasPermission(permissions, "staff-bvn.manage-others")
+    || hasPermission(permissions, "staff-bvn.reveal");
+  const canReadAssignments = hasPermission(permissions, "teacher-assignment.read");
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <div>
-        <Link
-          href="/staff"
-          className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-2 hover:underline"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to staff
-        </Link>
-      </div>
+    <div className="schoolkit-workspace mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-5">
+      <Link href="/staff" className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground underline-offset-2 hover:underline">
+        <ArrowLeft className="h-4 w-4" />
+        Back to staff
+      </Link>
 
-      <header className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-1">
-          <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">
-            {fullName(user.firstName, user.lastName)}
-          </h1>
-          <p className="text-sm text-muted-foreground">{user.email ?? "—"}</p>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <Badge variant="muted">{roleLabel}</Badge>
-            <Badge variant="success">Invitation accepted</Badge>
-            {user.isActive ? (
-              <Badge variant="success">Active</Badge>
-            ) : (
-              <Badge variant="muted">Inactive</Badge>
-            )}
+      <header className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-start sm:justify-between sm:p-6">
+        <div className="flex min-w-0 items-start gap-3">
+          <StaffAvatar name={name} url={photoUrls[userId]} large />
+          <div className="min-w-0">
+            <h1 className="break-words font-serif text-2xl font-medium tracking-tight">{name}</h1>
+            {profile && <p className="break-words text-sm text-muted-foreground">{profile.staffNumber}{profile.specialty ? ` · ${profile.specialty}` : ""}</p>}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Badge variant={user.isActive ? "success" : "muted"}>{user.isActive ? "Active" : "Inactive"}</Badge>
+              {user.roles.map((role) => <Badge key={role.key} variant="muted">{role.name}</Badge>)}
+            </div>
           </div>
         </div>
-        <Button asChild variant={profile ? "outline" : "default"}>
-          <Link href={`/staff/${userId}/edit`}>
-            {profile ? (
-              <>
-                <Pencil className="h-4 w-4" />
-                Edit profile
-              </>
-            ) : (
-              <>
-                <UserPlus className="h-4 w-4" />
-                Create profile
-              </>
-            )}
-          </Link>
-        </Button>
+        {canEditProfile && (
+          <Button asChild variant="outline" className="w-fit">
+            <Link href={`/staff/${userId}/edit`}>
+              {user.teacherProfileId ? <Pencil className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
+              {user.teacherProfileId ? "Edit profile" : "Create profile"}
+            </Link>
+          </Button>
+        )}
       </header>
 
-      {/* 2026-10-19 — passport photo, for the staff ID card. */}
-      <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Passport photo</h2>
-        <div className="rounded-md border bg-card p-4">
-          <PhotoField
-            kind="staff"
-            id={userId}
-            name={fullName(user.firstName, user.lastName)}
-            hasPhoto={user.hasPhoto}
-            canEdit={hasPermission(permissions, "user.update")}
-            onChange={(hasPhoto) => setUser((prev) => (prev ? { ...prev, hasPhoto } : prev))}
-          />
-        </div>
-      </section>
+      <Tabs defaultValue="overview">
+        <TabsList aria-label="Staff profile sections" className="max-w-full">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="access">Roles and access</TabsTrigger>
+          {(canReadClasses || canReadAssignments) && <TabsTrigger value="assignments">Classes and subjects</TabsTrigger>}
+          {canViewEmployment && <TabsTrigger value="employment">Employment</TabsTrigger>}
+          <TabsTrigger value="security">Security</TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview" className="space-y-5">
+          <section className="space-y-3">
+            <h2 className="font-semibold">Contact details</h2>
+            <dl className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2">
+              <Field label="Email" value={user.email} />
+              <Field label="Phone" value={user.phone} />
+            </dl>
+          </section>
 
-      {/* BVN — staff-wide payroll identifier, not teacher-specific */}
-      <BvnSection mode="other" userId={userId} />
+          <section className="space-y-3">
+            <h2 className="font-semibold">Passport photo</h2>
+            <div className="rounded-xl border bg-card p-4">
+              <PhotoField
+                kind="staff"
+                id={userId}
+                name={name}
+                hasPhoto={user.hasPhoto}
+                canEdit={hasPermission(permissions, "user.update")}
+                onChange={(hasPhoto) => setUser((previous) => previous ? { ...previous, hasPhoto } : previous)}
+              />
+            </div>
+          </section>
 
-      {/* 2026-10-19 — saved monthly salary, read by Finance → Payroll (payroll.process only). */}
-      <SalarySection userId={userId} />
-
-      {/* Phase 9 / CP6.1 — library books this person has out (library.read only). */}
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-md border bg-card p-4 empty:hidden sm:grid-cols-2">
-        <BooksOutField kind="STAFF" id={userId} />
-      </dl>
-
-      {/* Teacher profile */}
-      <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-          Teacher profile
-        </h2>
-        {profile ? (
-          <dl className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-md border bg-card p-4 sm:grid-cols-2">
-            <Field label="Staff number" value={profile.staffNumber} />
-            <Field label="Specialty" value={profile.specialty} />
-            <Field
-              label="Qualifications"
-              value={profile.qualifications}
-              span
-            />
-            <Field label="NUT number" value={profile.nutNumber} />
-            <Field label="Joined" value={formatDate(profile.joinedAt)} />
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-md border bg-card p-4 empty:hidden sm:grid-cols-2">
+            <BooksOutField kind="STAFF" id={userId} />
           </dl>
-        ) : (
-          <div className="flex flex-col items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-            <p className="font-medium">No teacher profile yet.</p>
-            <p className="text-xs">
-              This staff member has accepted their invitation but doesn&apos;t
-              have an HR profile (staff number, specialty, qualifications). Add
-              one to complete their record.
-            </p>
-            <Button asChild size="sm" className="mt-1">
-              <Link href={`/staff/${userId}/edit`}>
-                <UserPlus className="h-4 w-4" />
-                Create profile
-              </Link>
-            </Button>
-          </div>
-        )}
-      </section>
+        </TabsContent>
 
-      {/* Class-teacher assignments */}
-      <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-          Class-teacher assignments
-        </h2>
-        {classArms.length === 0 ? (
-          <div className="rounded-md border border-dashed bg-muted/20 p-4 text-sm text-muted-foreground">
-            Not assigned as class teacher for any arm. Assign a class teacher
-            from{" "}
-            <Link
-              href="/settings/academic"
-              className="text-foreground underline underline-offset-2"
-            >
-              Academics → class arms
-            </Link>
-            .
+        <TabsContent value="access" className="space-y-3">
+          <h2 className="font-semibold">System access roles</h2>
+          <div className="space-y-3 rounded-xl border bg-card p-4">
+            <p className="text-sm text-muted-foreground">These roles govern access to SchoolKit. Class-teacher and subject-teacher appointments appear under Classes and subjects.</p>
+            <p className="text-sm font-medium">{user.roles.map((role) => role.name).join(", ") || "No roles assigned"}</p>
           </div>
-        ) : (
-          <ul className="flex flex-col divide-y rounded-md border">
-            {classArms.map((arm) => (
-              <li
-                key={arm.id}
-                className="flex items-center justify-between px-4 py-2 text-sm"
-              >
-                <span className="font-medium">{arm.name}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {arm.code}
-                  {!arm.isActive ? " · inactive" : ""}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        </TabsContent>
 
-      {/* Teaching assignments (slice 11 — subject × arm × year/term) */}
-      <TeacherAssignmentsSection teacherId={userId} />
+        <TabsContent value="employment" className="space-y-5">
+          {canReadProfile && <section className="space-y-3">
+            <h2 className="font-semibold">Teacher profile</h2>
+            {profileError ? (
+              <div className="space-y-2 rounded-xl border bg-card p-4">
+                <p role="alert" className="text-sm text-destructive">{profileError}</p>
+                <Button variant="outline" onClick={() => void load()}>Try again</Button>
+              </div>
+            ) : profile ? (
+              <dl className="grid gap-x-6 gap-y-3 rounded-xl border bg-card p-4 sm:grid-cols-2">
+                <Field label="Staff number" value={profile.staffNumber} />
+                <Field label="Specialty" value={profile.specialty} />
+                <Field label="Qualifications" value={profile.qualifications} span />
+                <Field label="NUT number" value={profile.nutNumber} />
+                <Field label="Joined" value={formatDate(profile.joinedAt)} />
+              </dl>
+            ) : (
+              <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">No teacher profile is on file.</p>
+            )}
+          </section>}
+          <BvnSection mode="other" userId={userId} />
+          <SalarySection userId={userId} />
+        </TabsContent>
+
+        <TabsContent value="assignments" className="space-y-5">
+          {canReadClasses && (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">Class-teacher appointments</h2>
+                {hasPermission(permissions, "class-arm.update") && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link href="/settings/academic">Manage class arms</Link>
+                  </Button>
+                )}
+              </div>
+              {classError ? (
+                <div className="space-y-2 rounded-xl border bg-card p-4">
+                  <p role="alert" className="text-sm text-destructive">{classError}</p>
+                  <Button variant="outline" onClick={() => void load()}>Try again</Button>
+                </div>
+              ) : classArms.length === 0 ? (
+                <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">No class-teacher appointments.</p>
+              ) : (
+                <ul className="divide-y rounded-xl border bg-card">
+                  {classArms.map((arm) => (
+                    <li key={arm.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+                      <span className="break-words font-medium">{arm.name}</span>
+                      <span className="break-all text-xs text-muted-foreground">{arm.code}{!arm.isActive && " · Inactive"}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+          {canReadAssignments && (
+            <TeacherAssignmentsSection
+              teacherId={userId}
+              canCreate={hasPermission(permissions, "teacher-assignment.create")}
+              canRemove={hasPermission(permissions, "teacher-assignment.delete")}
+            />
+          )}
+        </TabsContent>
+        <TabsContent value="security" className="space-y-3">
+          <h2 className="font-semibold">Account security</h2>
+          <dl className="grid gap-x-6 gap-y-3 rounded-xl border bg-card p-4 sm:grid-cols-2">
+            <Field label="Account status" value={user.isActive ? "Active" : "Inactive"} />
+            <Field label="Last sign-in" value={user.lastLoginAt ? formatDate(user.lastLoginAt) : "No sign-in recorded"} />
+            {user.email && <Field label="Email verification" value={user.emailVerified ? "Verified" : "Unverified"} />}
+            {user.phone && <Field label="Phone verification" value={user.phoneVerified ? "Verified" : "Unverified"} />}
+          </dl>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
@@ -300,7 +309,7 @@ function Field({
       <dt className="text-xs uppercase tracking-wide text-muted-foreground">
         {label}
       </dt>
-      <dd className="text-sm">{value || "—"}</dd>
+      <dd className="break-words text-sm">{value || "—"}</dd>
     </div>
   );
 }
