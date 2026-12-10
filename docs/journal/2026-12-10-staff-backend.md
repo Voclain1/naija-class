@@ -1,0 +1,53 @@
+# 2026-12-10 — Staff Management 2.0, backend (Stage A)
+
+Scoped journal for the backend workstream (`feat/staff-management-backend`, Claude Code). Per `docs/development/parallel-development-protocol.md` §4 this is the authoritative handoff for this workstream; `docs/CODEX_HANDOFF.md` and `docs/deferred.md` are not touched (documentation integrator's job).
+
+## Why
+
+A live school owner could not change a staff member's role. The audit (`docs/modules/staff-management-v2.md` §1) found why: no route does it. `user.update`, `user.deactivate`, `role.read`, `role.update` exist as permissions and are wired to nothing; the only way to deactivate someone was a side effect of deleting a teacher profile, impossible for anyone without one.
+
+## Preflight record (protocol §1)
+
+- Base: `main` @ `6b78378`. Branch cut from it. No stacking.
+- Protocol read from PR #601 (`docs/parallel-development-protocol`, still draft/unmerged).
+- Open workstreams at start, files inspected:
+  - #597 `claude/new-session-122v8p` (academic flexibility, draft): schema, academic-changes, grading, report-cards. Migrations `20270208…`–`20270209…`.
+  - #598 `claude/academic-flexibility-stage2` (stacked on #597, draft): migrations through `20270214120000_grading_overrides`; touches `ci.yml`, `rbac-two-gate-conformance.spec.ts`, `audit-coverage.spec.ts`.
+  - #599 `fix/cbt-frontend-durability` (draft): `apps/cbt`, one web CBT page, `CODEX_HANDOFF.md`, e2e. No overlap.
+  - Staff frontend (Codex): `feat/staff-management-frontend`, not yet visible on the remote.
+- Shared-file claims: see the PR body. In short: `model User` in `schema.prisma`; migration `20270220120000_staff_management_stage_a`; `packages/types/src/staff/*` + one `index.ts` line; one `app.module.ts` line. **Not touched:** auth guards, role seeds, permissions list, class-arms, teacher-assignments, grading, report cards, CBT, `audit-coverage.spec.ts`, `rbac-two-gate-conformance.spec.ts`, CI.
+- Test resources: isolated PostgreSQL 16.15 cluster on port 5544 (own data dir, own roles), Redis on 6390. Nothing shared, nothing production. No real email or SMS: `EmailService` replaced by a recorder in specs.
+
+## What was built (Stage A)
+
+- Migration (additive, nullable/defaulted, constraints, one index) on `users`: middle name, department, job title, employment type/start/end/status/end reason, suspension fields, `archived_at`, `access_version`.
+- `apps/api/src/modules/staff/`: `StaffController` (`/staff`), `StaffService` (directory, detail, role catalogue, activity, profile edit), `StaffAccessService` (role change, suspend, reactivate, sign-out, all preview→confirm), pure `staff-authority.ts` (authority matrix, delegation ceiling, lifecycle, capabilities), `staff-preview-token.ts` (HMAC seal), `staff-sessions.ts` (revocation), `staff-audit.ts`.
+- Contract and DTOs: `docs/modules/staff-management-v2-api-contract.md` (revision 1), `packages/types/src/staff/`.
+
+## Decisions taken (recorded so they can be challenged)
+
+1. **`is_active` stays the one enforcement signal**; new columns explain it. No second access flag.
+2. **Roles are edited as add/remove sets, not replaced**, so the Messaging and Admissions settings screens, which also write `user_roles`, are never silently overwritten and concurrent edits to different roles do not clobber each other.
+3. **No new permission and no role-seed change.** Existing `user.*` / `role.*` permissions (owner, admin only) are used; the authority matrix in code does the per-target decision.
+4. **Preview token keyed with `RESULT_PIN_HMAC_KEY`** under its own label (the admission-tracking-link precedent), so no new production secret to forget to set.
+5. **Admin may grant any role it holds every permission of**; the only exception to "subset" is `timetable.own.read` ⊂ `timetable.read` (the unit test found that the seeded admin lacked it, which would otherwise have made `teacher` ungrantable by admins).
+6. **`teacher` removal with duties needs an explicit RELEASE decision**; release switches off, never deletes.
+7. Offset pagination for the directory (school-sized lists); stable order.
+
+## Findings worth keeping
+
+- Permissions and `is_active` are re-read per request by `PermissionsGuard` and the service asserts, so role changes and suspensions are immediate for every guarded route. The only stale window was `AuthGuard`'s 30 s Redis copy; closed by deleting session rows and clearing the cache after commit, and proven with a test that flips `is_active` **without** touching the cache and still gets `USER_INACTIVE`.
+- There is no refresh token and no JWT; sessions are opaque rows. "Revoking refresh tokens" is deleting the rows.
+- `DELETE /teacher-profiles/:id` deactivates a user without ending sessions or recording a reason. Left unchanged (the existing web UI uses it); superseded by `suspend`. Follow-up for Stage B: route it through the lifecycle service.
+- The pre-existing `prisma migrate diff` on a freshly migrated database reports drift on `subject_hides` foreign keys, unrelated to this change (no `users` drift).
+- `audit_logs` has only a `(school_id, created_at)` index; the activity read filters by entity id within a school's range. Fine at school scale; an index is a Stage B/C item that needs partition-aware care.
+
+## Evidence (this branch, locally, PostgreSQL 16.15 / Redis 7)
+
+See the PR body for the final counts. Commands: `pnpm exec vitest run src/modules/staff …` in `apps/api` with `DATABASE_URL`/`DIRECT_URL` pointing at the isolated cluster; `tsc --noEmit` (api, types, db); `eslint src/modules/staff --max-warnings=0`; clean-install and upgrade migration runs.
+
+**Not done / not claimed:** CI has not run on this branch; PostgreSQL 18 (production's major) has not been used locally (only 16 was installable here); release qualification (`scripts/release-qualification/run.sh`) not run; no web/mobile consumer has been exercised; the preview flow has not been tried from a browser.
+
+## Stage B/C backlog (not started)
+
+Invitation correction and `revoked_at`; pending-email verification link; terminate/archive/restore; assignment management with replacement and transfer previews (needs the academic owner's read of #597/#598 first); profile for non-teachers (D2); admin-initiated reset link; deletion eligibility; bulk actions; custom roles (D1); ownership transfer (D3); review of BullMQ workers that act for a user.

@@ -1,0 +1,619 @@
+import { Inject, Injectable, Logger } from "@nestjs/common";
+import type Redis from "ioredis";
+
+import { withTenant, type PrismaClient } from "@school-kit/db";
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+  roleChangeBodySchema,
+  type ConfirmReactivateInput,
+  type ConfirmRoleChangeInput,
+  type ConfirmSuspendInput,
+  type RevokeSessionsInput,
+  type RoleChangeBody,
+  type StaffBlockerDto,
+  type StaffOperation,
+  type StaffOperationOutcomeDto,
+  type StaffOperationPreviewDto,
+  type StaffRequiredDecisionDto,
+} from "@school-kit/types";
+
+import type { AuthContext } from "../../common/auth/auth-context";
+import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider.js";
+import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
+import { invalidateSessionCache } from "../../common/auth/session-cache.js";
+import {
+  STAFF_POLICY_VERSION,
+  classifyRole,
+  holds,
+  lifecycleDenial,
+  manageDenial,
+  manageMessage,
+  resolveRoleChange,
+  unionPermissions,
+  type PolicyActor,
+  type PolicyTarget,
+  type RoleChangeDenial,
+} from "./staff-authority";
+import { STAFF_AUDIT, findPriorByKey, writeStaffAudit } from "./staff-audit";
+import { STAFF_PREVIEW_TTL_MS, digestOf, signPreview, verifyPreview } from "./staff-preview-token";
+import { revokeAllAccess } from "./staff-sessions";
+import { reauthenticate, requireActor, type StaffRequestContext } from "./staff.service";
+import {
+  buildDetail,
+  countLiveSessions,
+  isUuid,
+  loadResponsibilities,
+  loadRoleDefs,
+  lockPeople,
+  requirePerson,
+  roleKeysOf,
+  toActor,
+  toTarget,
+  type PersonRow,
+  type Responsibilities,
+  type RoleRow,
+} from "./staff-store";
+
+const STAFF_ROLES = ["owner", "admin"] as const;
+const KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
+
+interface Loaded {
+  actorRow: PersonRow;
+  actor: PolicyActor;
+  person: PersonRow;
+  target: PolicyTarget;
+  defs: Map<string, RoleRow>;
+  resp: Responsibilities;
+}
+
+@Injectable()
+export class StaffAccessService {
+  private readonly logger = new Logger(StaffAccessService.name);
+
+  constructor(@Inject(REDIS_AUTH_CLIENT) private readonly redis: Redis) {}
+
+  // =========================================================================
+  // Role changes
+  // =========================================================================
+
+  async previewRoleChange(authCtx: AuthContext, id: string, body: RoleChangeBody): Promise<StaffOperationPreviewDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    const parsed = roleChangeBodySchema.parse(body);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const l = await this.load(db, authCtx, id);
+      const plan = this.planRoles(l, parsed);
+      return this.rolePreview(authCtx, l, parsed, plan);
+    });
+  }
+
+  async confirmRoleChange(
+    authCtx: AuthContext,
+    id: string,
+    input: ConfirmRoleChangeInput,
+    reqCtx: StaffRequestContext,
+    idempotencyKey: string | null,
+  ): Promise<StaffOperationOutcomeDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    const body = roleChangeBodySchema.parse({
+      addRoleKeys: input.addRoleKeys,
+      removeRoleKeys: input.removeRoleKeys,
+      responsibilityDecision: input.responsibilityDecision,
+    });
+    assertKey(idempotencyKey);
+
+    // Adding admin is the one grant that can reach everything: re-check the
+    // administrator's own password. Needed whenever the plan says so; decided
+    // from the request alone so the check happens before any locks are held.
+    if (body.addRoleKeys.includes("admin")) await reauthenticate(authCtx, input.currentPassword);
+
+    const out = await withTenant(authCtx.schoolId, async (db) => {
+      const l = await this.load(db, authCtx, id, true);
+      const inputDigest = digestOf({ op: "CHANGE_ROLES", body });
+      const replay = await this.replay(db, authCtx, id, idempotencyKey, "CHANGE_ROLES", inputDigest);
+      if (replay) return { replayed: true as const, ...replay, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
+
+      const plan = this.planRoles(l, body);
+      const preview = this.rolePreview(authCtx, l, body, plan);
+      this.checkProof(input.previewToken, this.roleDigest(authCtx, l, body));
+      if (!preview.canConfirm) {
+        throw new ConflictError("BLOCKED", "This change cannot go ahead yet.", {
+          blockers: preview.blockers,
+          requiredDecisions: preview.requiredDecisions,
+        });
+      }
+      if (preview.requiresReason && !input.reason) {
+        throw new ValidationError("REASON_REQUIRED", "Give a reason for this change.");
+      }
+
+      const roleRows = await db.role.findMany({
+        where: { schoolId: null, isSystem: true, key: { in: [...plan.added, ...plan.removed] } },
+        select: { id: true, key: true },
+      });
+      const idOf = new Map(roleRows.map((r) => [r.key, r.id]));
+      if (plan.removed.length) {
+        await db.userRole.deleteMany({ where: { userId: id, roleId: { in: plan.removed.map((k) => idOf.get(k)!) } } });
+      }
+      if (plan.added.length) {
+        await db.userRole.createMany({ data: plan.added.map((k) => ({ userId: id, roleId: idOf.get(k)! })), skipDuplicates: true });
+      }
+
+      let armsReleased = 0;
+      let assignmentsReleased = 0;
+      if (body.responsibilityDecision === "RELEASE" && plan.removed.includes("teacher")) {
+        // Released, never deleted: the arm keeps no class teacher, and the
+        // teaching assignments stay on record, switched off. Marks, results and
+        // attendance entered under them are untouched.
+        armsReleased = (await db.classArm.updateMany({ where: { classTeacherId: id }, data: { classTeacherId: null } })).count;
+        assignmentsReleased = (await db.teacherAssignment.updateMany({ where: { teacherId: id, isActive: true }, data: { isActive: false } })).count;
+      }
+
+      await this.assertOwnerRemains(db);
+      await db.user.update({ where: { id }, data: { accessVersion: { increment: 1 } } });
+
+      const effects = {
+        rolesAdded: plan.added,
+        rolesRemoved: plan.removed,
+        classTeacherArmsReleased: armsReleased,
+        teachingAssignmentsReleased: assignmentsReleased,
+      };
+      await writeStaffAudit(db, {
+        schoolId: authCtx.schoolId,
+        actorId: authCtx.userId,
+        action: STAFF_AUDIT.rolesChange,
+        targetId: id,
+        ipAddress: reqCtx.ipAddress,
+        reason: input.reason ?? null,
+        idempotencyKey,
+        metadata: {
+          operation: "CHANGE_ROLES",
+          inputDigest,
+          rolesBefore: roleKeysOf(l.person).sort(),
+          rolesAfter: [...plan.resulting].sort(),
+          ...effects,
+          releasedArmIds: armsReleased ? l.resp.classTeacherArms.map((a) => a.armId) : [],
+          releasedAssignmentIds: assignmentsReleased ? l.resp.assignmentIds : [],
+        },
+      });
+
+      const fresh = await requirePerson(db, id);
+      return { replayed: false as const, effects, detail: await buildDetail(db, { person: fresh, actorRow: l.actorRow, defs: l.defs }) };
+    });
+
+    return {
+      operation: "CHANGE_ROLES",
+      staff: out.detail,
+      replayed: out.replayed,
+      effects: {
+        sessionsEnded: 0,
+        rolesAdded: out.effects.rolesAdded,
+        rolesRemoved: out.effects.rolesRemoved,
+        classTeacherArmsReleased: out.effects.classTeacherArmsReleased,
+        teachingAssignmentsReleased: out.effects.teachingAssignmentsReleased,
+        fieldsChanged: [],
+      },
+    };
+  }
+
+  // =========================================================================
+  // Suspend
+  // =========================================================================
+
+  async previewSuspend(authCtx: AuthContext, id: string): Promise<StaffOperationPreviewDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const l = await this.load(db, authCtx, id);
+      this.assertLifecycle(l, "SUSPEND");
+      return this.lifecyclePreview(db, authCtx, l, "SUSPEND");
+    });
+  }
+
+  async confirmSuspend(
+    authCtx: AuthContext,
+    id: string,
+    input: ConfirmSuspendInput,
+    reqCtx: StaffRequestContext,
+    idempotencyKey: string | null,
+  ): Promise<StaffOperationOutcomeDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    assertKey(idempotencyKey);
+    await reauthenticate(authCtx, input.currentPassword);
+
+    const out = await withTenant(authCtx.schoolId, async (db) => {
+      const l = await this.load(db, authCtx, id, true);
+      const inputDigest = digestOf({ op: "SUSPEND", reason: input.reason });
+      const replay = await this.replay(db, authCtx, id, idempotencyKey, "SUSPEND", inputDigest);
+      if (replay) return { replayed: true as const, tokenHashes: [] as string[], sessionsEnded: replay.sessionsEnded, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
+
+      this.assertLifecycle(l, "SUSPEND");
+      const preview = await this.lifecyclePreview(db, authCtx, l, "SUSPEND");
+      this.checkProof(input.previewToken, this.lifecycleDigest(authCtx, l, "SUSPEND"));
+      void preview;
+
+      await this.assertNotLastOwner(db, id);
+      await db.user.update({
+        where: { id },
+        data: { isActive: false, suspendedAt: new Date(), suspensionReason: input.reason, accessVersion: { increment: 1 } },
+      });
+      // Immediate: the sessions go in the same transaction as the suspension.
+      const ended = await revokeAllAccess(db, id, { devices: true });
+
+      await writeStaffAudit(db, {
+        schoolId: authCtx.schoolId,
+        actorId: authCtx.userId,
+        action: STAFF_AUDIT.suspend,
+        targetId: id,
+        ipAddress: reqCtx.ipAddress,
+        reason: input.reason,
+        idempotencyKey,
+        metadata: { operation: "SUSPEND", inputDigest, sessionsEnded: ended.sessionsEnded },
+      });
+      const fresh = await requirePerson(db, id);
+      return { replayed: false as const, tokenHashes: ended.tokenHashes, sessionsEnded: ended.sessionsEnded, detail: await buildDetail(db, { person: fresh, actorRow: l.actorRow, defs: l.defs }) };
+    });
+
+    await this.forgetCached(out.tokenHashes);
+    return this.outcome("SUSPEND", out.detail, out.replayed, { sessionsEnded: out.sessionsEnded });
+  }
+
+  // =========================================================================
+  // Reactivate
+  // =========================================================================
+
+  async previewReactivate(authCtx: AuthContext, id: string): Promise<StaffOperationPreviewDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const l = await this.load(db, authCtx, id);
+      this.assertLifecycle(l, "REACTIVATE");
+      return this.lifecyclePreview(db, authCtx, l, "REACTIVATE");
+    });
+  }
+
+  async confirmReactivate(
+    authCtx: AuthContext,
+    id: string,
+    input: ConfirmReactivateInput,
+    reqCtx: StaffRequestContext,
+    idempotencyKey: string | null,
+  ): Promise<StaffOperationOutcomeDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    assertKey(idempotencyKey);
+
+    const out = await withTenant(authCtx.schoolId, async (db) => {
+      const l = await this.load(db, authCtx, id, true);
+      const inputDigest = digestOf({ op: "REACTIVATE" });
+      const replay = await this.replay(db, authCtx, id, idempotencyKey, "REACTIVATE", inputDigest);
+      if (replay) return { replayed: true as const, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
+
+      this.assertLifecycle(l, "REACTIVATE");
+      const preview = await this.lifecyclePreview(db, authCtx, l, "REACTIVATE");
+      this.checkProof(input.previewToken, this.lifecycleDigest(authCtx, l, "REACTIVATE"));
+      if (!preview.canConfirm) {
+        throw new ConflictError("BLOCKED", "This person cannot be reactivated yet.", { blockers: preview.blockers });
+      }
+
+      // Reactivation restores the ability to sign in, nothing else: no session
+      // comes back, and responsibilities released earlier are not restored.
+      await db.user.update({
+        where: { id },
+        data: { isActive: true, suspendedAt: null, suspensionReason: null, accessVersion: { increment: 1 } },
+      });
+      await writeStaffAudit(db, {
+        schoolId: authCtx.schoolId,
+        actorId: authCtx.userId,
+        action: STAFF_AUDIT.reactivate,
+        targetId: id,
+        ipAddress: reqCtx.ipAddress,
+        reason: input.reason ?? null,
+        idempotencyKey,
+        metadata: { operation: "REACTIVATE", inputDigest, rolesAfter: roleKeysOf(l.person).sort() },
+      });
+      const fresh = await requirePerson(db, id);
+      return { replayed: false as const, detail: await buildDetail(db, { person: fresh, actorRow: l.actorRow, defs: l.defs }) };
+    });
+    return this.outcome("REACTIVATE", out.detail, out.replayed, {});
+  }
+
+  // =========================================================================
+  // Revoke sessions (sign out everywhere), no preview: reversible by signing in
+  // =========================================================================
+
+  async revokeSessions(
+    authCtx: AuthContext,
+    id: string,
+    input: RevokeSessionsInput,
+    reqCtx: StaffRequestContext,
+  ): Promise<StaffOperationOutcomeDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    const out = await withTenant(authCtx.schoolId, async (db) => {
+      const l = await this.load(db, authCtx, id, true);
+      if (!holds(l.actor.permissions, "user.update")) {
+        throw new ForbiddenError("This action requires the following permission(s): user.update.");
+      }
+      const denial = manageDenial(l.actor, l.target);
+      if (denial) throw new ForbiddenError(denial, manageMessage(denial), { code: denial });
+      const ended = await revokeAllAccess(db, id, { devices: false });
+      await writeStaffAudit(db, {
+        schoolId: authCtx.schoolId,
+        actorId: authCtx.userId,
+        action: STAFF_AUDIT.sessionsRevoke,
+        targetId: id,
+        ipAddress: reqCtx.ipAddress,
+        reason: input.reason,
+        metadata: { sessionsEnded: ended.sessionsEnded },
+      });
+      return { ended, detail: await buildDetail(db, { person: await requirePerson(db, id), actorRow: l.actorRow, defs: l.defs }) };
+    });
+    await this.forgetCached(out.ended.tokenHashes);
+    const res = this.outcome("REVOKE_SESSIONS", out.detail, false, { sessionsEnded: out.ended.sessionsEnded });
+    return res;
+  }
+
+  // =========================================================================
+  // internals
+  // =========================================================================
+
+  private async load(db: PrismaClient, authCtx: AuthContext, id: string, lock = false): Promise<Loaded> {
+    if (!isUuid(id)) throw new NotFoundError("Staff member not found.");
+    if (lock) await lockPeople(db, [authCtx.userId, id]);
+    const defs = await loadRoleDefs(db);
+    const person = await requirePerson(db, id);
+    const actorRow = await requireActor(db, authCtx.userId);
+    const resp = await loadResponsibilities(db, id);
+    return { actorRow, actor: toActor(actorRow, defs), person, target: toTarget(person), defs, resp };
+  }
+
+  private planRoles(l: Loaded, body: RoleChangeBody) {
+    if (!holds(l.actor.permissions, "role.update")) {
+      throw new ForbiddenError("This action requires the following permission(s): role.update.");
+    }
+    const r = resolveRoleChange({
+      actor: l.actor,
+      target: l.target,
+      add: body.addRoleKeys ?? [],
+      remove: body.removeRoleKeys ?? [],
+      defs: l.defs,
+    });
+    if (r.denial) throw denialError(r.denial);
+    return r;
+  }
+
+  private rolePreview(
+    authCtx: AuthContext,
+    l: Loaded,
+    body: RoleChangeBody,
+    plan: ReturnType<StaffAccessService["planRoles"]>,
+  ): StaffOperationPreviewDto {
+    const removingTeacher = plan.removed.includes("teacher");
+    const hasDuties = l.resp.classTeacherArms.length > 0 || l.resp.assignmentIds.length > 0;
+    const blockers: StaffBlockerDto[] = [];
+    const requiredDecisions: StaffRequiredDecisionDto[] = [];
+    if (removingTeacher && hasDuties && body.responsibilityDecision !== "RELEASE") {
+      blockers.push({
+        code: "ACTIVE_TEACHING_RESPONSIBILITIES",
+        message: "This person is a class teacher or has active teaching assignments that need the teacher role.",
+        details: { classTeacherArms: l.resp.classTeacherArms, activeTeachingAssignmentCount: l.resp.assignmentIds.length },
+      });
+      requiredDecisions.push({
+        key: "responsibilityDecision",
+        options: ["RELEASE"],
+        message: "RELEASE removes them as class teacher and switches off their teaching assignments. Marks, results and attendance are kept.",
+      });
+    }
+    const before = unionPermissions(roleKeysOf(l.person).map((k) => l.defs.get(k)!).filter(Boolean));
+    const after = unionPermissions(plan.resulting.map((k) => l.defs.get(k)!).filter(Boolean));
+    const adminGrant = plan.added.includes("admin");
+    const { token, expiresAt } = signPreview(this.roleDigest(authCtx, l, body));
+    return {
+      operation: "CHANGE_ROLES",
+      previewToken: token,
+      expiresAt: expiresAt.toISOString(),
+      target: { id: l.person.id, displayName: displayOf(l.person) },
+      canConfirm: blockers.length === 0,
+      blockers,
+      requiredDecisions,
+      requiresReason: plan.removed.length > 0 || adminGrant,
+      requiresReauthentication: adminGrant,
+      impact: {
+        rolesBefore: roleKeysOf(l.person).sort(),
+        rolesAfter: [...plan.resulting].sort(),
+        permissionsGained: [...after].filter((p) => !before.has(p)).sort(),
+        permissionsLost: [...before].filter((p) => !after.has(p)).sort(),
+        sessionsToEnd: 0,
+        classTeacherArms: l.resp.classTeacherArms,
+        activeTeachingAssignmentCount: l.resp.assignmentIds.length,
+        lifecycleBefore: l.target.lifecycle,
+        lifecycleAfter: l.target.lifecycle,
+      },
+    };
+  }
+
+  private roleDigest(authCtx: AuthContext, l: Loaded, body: RoleChangeBody): string {
+    return digestOf({
+      v: STAFF_POLICY_VERSION,
+      op: "CHANGE_ROLES",
+      school: authCtx.schoolId,
+      actor: { id: l.actorRow.id, version: l.actorRow.accessVersion, roles: [...l.actor.roleKeys].sort() },
+      target: { id: l.person.id, version: l.person.accessVersion, roles: roleKeysOf(l.person).sort() },
+      add: [...(body.addRoleKeys ?? [])].sort(),
+      remove: [...(body.removeRoleKeys ?? [])].sort(),
+      decision: body.responsibilityDecision ?? null,
+      arms: l.resp.classTeacherArms.map((a) => a.armId).sort(),
+      assignments: [...l.resp.assignmentIds].sort(),
+    });
+  }
+
+  private assertLifecycle(l: Loaded, op: "SUSPEND" | "REACTIVATE"): void {
+    const holdsPerm = holds(l.actor.permissions, "user.deactivate");
+    if (!holdsPerm) throw new ForbiddenError("This action requires the following permission(s): user.deactivate.");
+    const denial = lifecycleDenial(l.actor, l.target, op);
+    if (denial === "WRONG_STATE") {
+      throw new ConflictError(
+        "INVALID_LIFECYCLE_TRANSITION",
+        op === "SUSPEND" ? `Only active staff can be suspended (this person is ${l.target.lifecycle}).` : `Only suspended staff can be reactivated (this person is ${l.target.lifecycle}).`,
+        { from: l.target.lifecycle, operation: op },
+      );
+    }
+    if (denial) throw new ForbiddenError(denial, manageMessage(denial), { code: denial });
+  }
+
+  private async lifecyclePreview(db: PrismaClient, authCtx: AuthContext, l: Loaded, op: "SUSPEND" | "REACTIVATE"): Promise<StaffOperationPreviewDto> {
+    const blockers: StaffBlockerDto[] = [];
+    if (op === "REACTIVATE" && !roleKeysOf(l.person).some((k) => classifyRole(k) === "BASE")) {
+      blockers.push({ code: "NO_BASE_ROLE", message: "This person holds no main role. Give them one first, then reactivate." });
+    }
+    const sessions = op === "SUSPEND" ? await countLiveSessions(db, l.person.id) : 0;
+    const { token, expiresAt } = signPreview(this.lifecycleDigest(authCtx, l, op));
+    const keys = roleKeysOf(l.person).sort();
+    return {
+      operation: op,
+      previewToken: token,
+      expiresAt: expiresAt.toISOString(),
+      target: { id: l.person.id, displayName: displayOf(l.person) },
+      canConfirm: blockers.length === 0,
+      blockers,
+      requiredDecisions: [],
+      requiresReason: op === "SUSPEND",
+      requiresReauthentication: op === "SUSPEND",
+      impact: {
+        rolesBefore: keys,
+        rolesAfter: keys,
+        permissionsGained: [],
+        permissionsLost: [],
+        sessionsToEnd: sessions,
+        classTeacherArms: l.resp.classTeacherArms,
+        activeTeachingAssignmentCount: l.resp.assignmentIds.length,
+        lifecycleBefore: l.target.lifecycle,
+        lifecycleAfter: op === "SUSPEND" ? "SUSPENDED" : "ACTIVE",
+      },
+    };
+  }
+
+  private lifecycleDigest(authCtx: AuthContext, l: Loaded, op: StaffOperation): string {
+    return digestOf({
+      v: STAFF_POLICY_VERSION,
+      op,
+      school: authCtx.schoolId,
+      actor: { id: l.actorRow.id, version: l.actorRow.accessVersion, roles: [...l.actor.roleKeys].sort() },
+      target: { id: l.person.id, version: l.person.accessVersion, state: l.target.lifecycle },
+    });
+  }
+
+  private checkProof(token: string, expectedDigest: string): void {
+    const verdict = verifyPreview(token, expectedDigest);
+    if (verdict === "OK") return;
+    if (verdict === "INVALID") throw new ValidationError("INVALID_PREVIEW", "That preview is not valid. Start again.");
+    throw new ConflictError(
+      "STALE_PREVIEW",
+      verdict === "EXPIRED"
+        ? `That preview expired after ${STAFF_PREVIEW_TTL_MS / 60000} minutes. Review it again.`
+        : "Something changed since you reviewed this. Review it again.",
+      { reason: verdict },
+    );
+  }
+
+  /** A retry of an operation that already succeeded under this key. */
+  private async replay(
+    db: PrismaClient,
+    authCtx: AuthContext,
+    id: string,
+    key: string | null,
+    operation: string,
+    inputDigest: string,
+  ): Promise<{ effects: { rolesAdded: string[]; rolesRemoved: string[]; classTeacherArmsReleased: number; teachingAssignmentsReleased: number }; sessionsEnded: number } | null> {
+    if (!key) return null;
+    const prior = await findPriorByKey(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, targetId: id, key });
+    if (!prior) return null;
+    const m = prior.metadata;
+    if (prior.action === "__OTHER__" || m.operation !== operation || m.inputDigest !== inputDigest) {
+      throw new ConflictError("IDEMPOTENCY_KEY_REUSED", "That Idempotency-Key was already used for a different request.");
+    }
+    return {
+      effects: {
+        rolesAdded: asStrings(m.rolesAdded),
+        rolesRemoved: asStrings(m.rolesRemoved),
+        classTeacherArmsReleased: Number(m.classTeacherArmsReleased ?? 0),
+        teachingAssignmentsReleased: Number(m.teachingAssignmentsReleased ?? 0),
+      },
+      sessionsEnded: Number(m.sessionsEnded ?? 0),
+    };
+  }
+
+  /** Defence in depth: a school never ends up with no active owner. */
+  private async assertOwnerRemains(db: PrismaClient): Promise<void> {
+    const owners = await db.userRole.count({ where: { role: { key: "owner", schoolId: null }, user: { isActive: true } } });
+    if (owners < 1) throw new ConflictError("LAST_OWNER", "A school must always keep at least one active owner.");
+  }
+
+  private async assertNotLastOwner(db: PrismaClient, targetId: string): Promise<void> {
+    const owners = await db.userRole.findMany({
+      where: { role: { key: "owner", schoolId: null }, user: { isActive: true } },
+      select: { userId: true },
+    });
+    if (owners.length > 0 && owners.every((o) => o.userId === targetId)) {
+      throw new ConflictError("LAST_OWNER", "A school must always keep at least one active owner.");
+    }
+  }
+
+  private outcome(
+    operation: StaffOperationOutcomeDto["operation"],
+    staff: StaffOperationOutcomeDto["staff"],
+    replayed: boolean,
+    effects: Partial<StaffOperationOutcomeDto["effects"]>,
+  ): StaffOperationOutcomeDto {
+    return {
+      operation,
+      staff,
+      replayed,
+      effects: {
+        sessionsEnded: 0,
+        rolesAdded: [],
+        rolesRemoved: [],
+        classTeacherArmsReleased: 0,
+        teachingAssignmentsReleased: 0,
+        fieldsChanged: [],
+        ...effects,
+      },
+    };
+  }
+
+  private async forgetCached(tokenHashes: string[]): Promise<void> {
+    if (tokenHashes.length === 0) return;
+    try {
+      await invalidateSessionCache(this.redis, tokenHashes);
+    } catch (e) {
+      this.logger.warn(`session cache invalidation failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
+function assertKey(key: string | null): void {
+  if (key !== null && !KEY_RE.test(key)) {
+    throw new ValidationError("INVALID_IDEMPOTENCY_KEY", "Idempotency-Key must be 8–128 characters of letters, digits, '-' or '_'.");
+  }
+}
+
+function denialError(d: RoleChangeDenial): Error {
+  const details = { code: d.code, ...(d.roleKeys ? { roleKeys: d.roleKeys } : {}) };
+  switch (d.code) {
+    case "UNKNOWN_ROLE":
+    case "NO_CHANGE":
+    case "NO_BASE_ROLE":
+      return new ValidationError(d.code, d.message, details);
+    case "TARGET_NOT_ACTIVE_STAFF":
+    case "WRONG_STATE":
+      return new ConflictError("INVALID_LIFECYCLE_TRANSITION", d.message, details);
+    default:
+      return new ForbiddenError(d.code, d.message, details);
+  }
+}
+
+function displayOf(p: PersonRow): string {
+  return [p.firstName, p.middleName, p.lastName].filter(Boolean).join(" ");
+}
+
+function asStrings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}

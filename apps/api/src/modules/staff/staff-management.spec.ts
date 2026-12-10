@@ -1,0 +1,732 @@
+// Staff Management 2.0, Stage A — proven at the HTTP boundary through the real
+// AuthGuard (with a real Redis session cache), the real PermissionsGuard, the
+// real services and a real database. Role changes and suspensions are checked
+// with credentials obtained BEFORE the change, which is the scenario the work
+// exists for: no logout, no waiting out a cache.
+import { Global, Module, type INestApplication } from "@nestjs/common";
+import { APP_FILTER } from "@nestjs/core";
+import { Test } from "@nestjs/testing";
+import { createHash } from "node:crypto";
+import Redis from "ioredis";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { basePrisma, withTenant } from "@school-kit/db";
+
+import { AuthGuard } from "../../common/auth/auth.guard";
+import { hashPassword } from "../../common/auth/password";
+import { PermissionsGuard } from "../../common/auth/permissions.guard";
+import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider";
+import { createSession } from "../../common/auth/sessions";
+import { EmailService } from "../../common/email/email.service";
+import { HttpExceptionFilter } from "../../common/http-exception.filter";
+import { StaffAccessService } from "./staff-access.service";
+import { StaffController } from "./staff.controller";
+import { StaffService } from "./staff.service";
+
+const PASSWORD = "Correct-Horse-9";
+const runId = Math.random().toString(36).slice(2, 8);
+const sent: Array<{ to: string; subject: string; html: string }> = [];
+const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379");
+
+@Global()
+@Module({ providers: [{ provide: REDIS_AUTH_CLIENT, useValue: redis }], exports: [REDIS_AUTH_CLIENT] })
+class RealRedisModule {}
+
+@Module({
+  imports: [RealRedisModule],
+  controllers: [StaffController],
+  providers: [
+    StaffService,
+    StaffAccessService,
+    AuthGuard,
+    PermissionsGuard,
+    { provide: EmailService, useValue: { send: async (m: { to: string; subject: string; html: string }) => void sent.push(m) } },
+    { provide: APP_FILTER, useClass: HttpExceptionFilter },
+  ],
+})
+class StaffTestModule {}
+
+interface Person {
+  id: string;
+  token: string;
+  email: string;
+}
+interface School {
+  id: string;
+  owner: Person;
+  admin: Person;
+  admin2: Person;
+  teacher: Person;
+  bursar: Person;
+  teacher2: Person;
+}
+
+let app: INestApplication;
+const schoolIds: string[] = [];
+let A: School;
+let B: School;
+
+async function makePerson(schoolId: string, label: string, roleKeys: string[]): Promise<Person> {
+  const email = `${label}-${runId}@example.test`;
+  const roles = await basePrisma.role.findMany({ where: { schoolId: null, isSystem: true, key: { in: roleKeys } }, select: { id: true } });
+  const passwordHash = await hashPassword(PASSWORD);
+  const user = await withTenant(schoolId, (db) =>
+    db.user.create({
+      data: {
+        schoolId,
+        email,
+        firstName: label,
+        lastName: `Spec${runId}`,
+        passwordHash,
+        emailVerified: true,
+        roles: { create: roles.map((r) => ({ roleId: r.id })) },
+      },
+      select: { id: true },
+    }),
+  );
+  const { rawToken } = await createSession(schoolId, user.id, { ipAddress: "127.0.0.1", userAgent: "vitest" });
+  return { id: user.id, token: rawToken, email };
+}
+
+async function makeSchool(tag: string): Promise<School> {
+  const school = await basePrisma.school.create({
+    data: { name: `Staff Spec ${tag} ${runId}`, slug: `staff-${tag}-${runId}`, status: "ACTIVE" },
+    select: { id: true },
+  });
+  schoolIds.push(school.id);
+  const id = school.id;
+  return {
+    id,
+    owner: await makePerson(id, `owner${tag}`, ["owner"]),
+    admin: await makePerson(id, `admin${tag}`, ["admin"]),
+    admin2: await makePerson(id, `adminb${tag}`, ["admin"]),
+    teacher: await makePerson(id, `teacher${tag}`, ["teacher"]),
+    bursar: await makePerson(id, `bursar${tag}`, ["bursar"]),
+    teacher2: await makePerson(id, `teachertwo${tag}`, ["teacher"]),
+  };
+}
+
+type M = "get" | "post" | "patch";
+function api(method: M, path: string, token: string | null, body?: unknown, headers: Record<string, string> = {}) {
+  let r = request(app.getHttpServer())[method](`/staff${path}`);
+  if (token) r = r.set("Authorization", `Bearer ${token}`);
+  for (const [k, v] of Object.entries(headers)) r = r.set(k, v);
+  return body === undefined ? r : r.send(body as object);
+}
+
+/** A prisma-shaped client that always runs under one school's tenant GUC (FORCE RLS applies to the test too). */
+function scopedTo(schoolId: () => string) {
+  return new Proxy({} as Record<string, Record<string, (a?: unknown) => Promise<unknown>>>, {
+    get: (_t, model: string) =>
+      new Proxy({}, { get: (_m, method: string) => (args?: unknown) => withTenant(schoolId(), (db) => (db as never as Record<string, Record<string, (a?: unknown) => Promise<unknown>>>)[model][method](args)) }),
+  }) as unknown as import("@school-kit/db").PrismaClient;
+}
+const scoped = scopedTo(() => A.id);
+const scopedB = scopedTo(() => B.id);
+
+const hash = (t: string) => createHash("sha256").update(t).digest("hex");
+const auditRows = (schoolId: string, action: string, targetId: string) =>
+  withTenant(schoolId, (db) => db.auditLog.findMany({ where: { action, entityId: targetId }, orderBy: { createdAt: "asc" } }));
+const roleKeys = async (userId: string) =>
+  (await scoped.userRole.findMany({ where: { userId }, select: { role: { select: { key: true } } } })).map((r) => r.role.key).sort();
+
+/** preview → confirm for a role change, returning the confirm response. */
+async function changeRoles(s: { token: string }, targetId: string, body: { addRoleKeys?: string[]; removeRoleKeys?: string[]; responsibilityDecision?: "RELEASE" }, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
+  const prev = await api("post", `/${targetId}/roles/preview`, s.token, body);
+  if (prev.status !== 200) return prev;
+  return api("post", `/${targetId}/roles`, s.token, { ...body, previewToken: prev.body.previewToken, ...extra }, headers);
+}
+
+beforeAll(async () => {
+  const mod = await Test.createTestingModule({ imports: [StaffTestModule] }).compile();
+  app = mod.createNestApplication();
+  await app.init();
+  A = await makeSchool("a");
+  B = await makeSchool("b");
+});
+
+afterAll(async () => {
+  for (const id of schoolIds) await basePrisma.school.delete({ where: { id } }).catch(() => undefined);
+  await app.close();
+  redis.disconnect();
+  await basePrisma.$disconnect();
+});
+
+// ---------------------------------------------------------------------------
+describe("access to the staff tools", () => {
+  it("needs a session", async () => {
+    expect((await api("get", "", null)).status).toBe(401);
+  });
+  it("is closed to teachers and bursars, even for the directory", async () => {
+    expect((await api("get", "", A.teacher.token)).status).toBe(403);
+    expect((await api("get", "", A.bursar.token)).status).toBe(403);
+    expect((await api("get", `/${A.teacher2.id}`, A.teacher.token)).status).toBe(403);
+    expect((await api("post", `/${A.teacher2.id}/suspend/preview`, A.teacher.token, {})).status).toBe(403);
+  });
+  it("class-teacher status grants nothing", async () => {
+    const level = await withTenant(A.id, (db) => db.classLevel.create({ data: { schoolId: A.id, name: "JSS 1", code: "jss1", stage: "JSS", orderIndex: 1 } }));
+    await withTenant(A.id, (db) => db.classArm.create({ data: { schoolId: A.id, classLevelId: level.id, name: "JSS 1A", code: "jss1-a", classTeacherId: A.teacher2.id } }));
+    expect((await api("get", "", A.teacher2.token)).status).toBe(403);
+    expect((await api("post", `/${A.teacher.id}/roles/preview`, A.teacher2.token, { addRoleKeys: ["bursar"] })).status).toBe(403);
+    await withTenant(A.id, (db) => db.classArm.deleteMany({ where: { classTeacherId: A.teacher2.id } }));
+  });
+});
+
+describe("directory and detail", () => {
+  it("lists this school only, paginated, with the caller included", async () => {
+    const r = await api("get", "?pageSize=3&page=1", A.owner.token);
+    expect(r.status).toBe(200);
+    expect(r.body.meta).toMatchObject({ page: 1, pageSize: 3, total: 6 });
+    expect(r.body.data).toHaveLength(3);
+    const all = await api("get", "?pageSize=100", A.owner.token);
+    const ids = all.body.data.map((p: { id: string }) => p.id);
+    expect(ids).toContain(A.owner.id);
+    expect(ids).not.toContain(B.owner.id);
+    expect(all.body.data.find((p: { id: string }) => p.id === A.owner.id).isCurrentUser).toBe(true);
+    expect(JSON.stringify(all.body)).not.toMatch(/passwordHash|password_hash|totp/i);
+  });
+  it("searches and filters by role and lifecycle", async () => {
+    const byName = await api("get", `?search=bursar${"a"}-${runId}`, A.owner.token);
+    expect(byName.body.data.map((p: { id: string }) => p.id)).toEqual([A.bursar.id]);
+    const byRole = await api("get", "?role=bursar&pageSize=100", A.owner.token);
+    expect(byRole.body.data.every((p: { roles: Array<{ key: string }> }) => p.roles.some((x) => x.key === "bursar"))).toBe(true);
+    expect((await api("get", "?lifecycle=SUSPENDED", A.owner.token)).body.meta.total).toBe(0);
+  });
+  it("rejects malformed queries", async () => {
+    expect((await api("get", "?pageSize=1000", A.owner.token)).status).toBe(400);
+    expect((await api("get", "?lifecycle=BOGUS", A.owner.token)).status).toBe(400);
+  });
+  it("returns a detail with capabilities, permissions and academic duties", async () => {
+    const r = await api("get", `/${A.teacher.id}`, A.admin.token);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ id: A.teacher.id, lifecycleState: "ACTIVE", capabilities: { changeRoles: { allowed: true }, suspend: { allowed: true, requiresReauthentication: true } } });
+    expect(r.body.effectivePermissions.length).toBeGreaterThan(5);
+    expect(r.body.academic).toEqual({ classTeacherArms: [], activeTeachingAssignmentCount: 0 });
+    expect(r.body.capabilities.assignableRoleKeys).not.toContain("admin");
+  });
+  it("shows an owner as protected to an administrator", async () => {
+    const r = await api("get", `/${A.owner.id}`, A.admin.token);
+    expect(r.body.capabilities.changeRoles).toMatchObject({ allowed: false, reasonCode: "PROTECTED_OWNER" });
+    expect(r.body.effectivePermissions).toEqual(["*"]);
+  });
+  it("another school's person is simply not found", async () => {
+    expect((await api("get", `/${B.teacher.id}`, A.owner.token)).status).toBe(404);
+    expect((await api("get", `/${B.teacher.id}/activity`, A.owner.token)).status).toBe(404);
+    expect((await api("post", `/${B.teacher.id}/suspend/preview`, A.owner.token, {})).status).toBe(404);
+    expect((await api("get", "/not-a-uuid", A.owner.token)).status).toBe(404);
+  });
+  it("lists the roles the caller may hand out", async () => {
+    const asAdmin = await api("get", "/roles", A.admin.token);
+    expect(asAdmin.status).toBe(200);
+    const get = (k: string) => asAdmin.body.data.find((x: { key: string }) => x.key === k);
+    expect(get("owner").assignable).toBe(false);
+    expect(get("admin")).toMatchObject({ assignable: false, reasonCode: "ADMIN_OWNER_ONLY" });
+    expect(get("teacher").assignable).toBe(true);
+    const asOwner = await api("get", "/roles", A.owner.token);
+    expect(asOwner.body.data.find((x: { key: string }) => x.key === "admin").assignable).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("profile and identity edits", () => {
+  it("updates identity and employment details and audits the fields, not the names", async () => {
+    const r = await api("patch", `/${A.teacher.id}`, A.admin.token, {
+      middleName: "Chidi",
+      department: "Sciences",
+      jobTitle: "Senior Teacher",
+      employmentType: "FULL_TIME",
+      employmentStartDate: "2024-09-01",
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.effects.fieldsChanged.sort()).toEqual(["department", "employmentStartDate", "employmentType", "jobTitle", "middleName"]);
+    expect(r.body.staff).toMatchObject({ middleName: "Chidi", department: "Sciences", employment: { type: "FULL_TIME", startDate: "2024-09-01" } });
+    const [row] = await auditRows(A.id, "staff.profile-update", A.teacher.id);
+    expect(row.userId).toBe(A.admin.id);
+    expect(JSON.stringify(row.metadata)).not.toContain("Chidi");
+    expect((row.metadata as { fieldsChanged: string[] }).fieldsChanged).toContain("middleName");
+  });
+  it("keeps the person's id and relationships", async () => {
+    const before = await roleKeys(A.teacher.id);
+    await api("patch", `/${A.teacher.id}`, A.admin.token, { firstName: "Ngozi" });
+    expect((await scoped.user.findUnique({ where: { id: A.teacher.id } }))?.firstName).toBe("Ngozi");
+    expect(await roleKeys(A.teacher.id)).toEqual(before);
+  });
+  it("refuses an empty change and unknown fields", async () => {
+    expect((await api("patch", `/${A.teacher.id}`, A.admin.token, {})).status).toBe(400);
+    expect((await api("patch", `/${A.teacher.id}`, A.admin.token, { isActive: false })).status).toBe(400);
+    expect((await api("patch", `/${A.teacher.id}`, A.admin.token, { passwordHash: "x" })).status).toBe(400);
+    expect((await api("patch", `/${A.teacher.id}`, A.admin.token, { employmentStartDate: "2024-13-45" })).status).toBe(400);
+  });
+  it("reports a phone clash precisely", async () => {
+    await api("patch", `/${A.teacher.id}`, A.admin.token, { phone: `+23480${runId.replace(/\D/g, "1").padEnd(8, "1").slice(0, 8)}` });
+    const phone = (await scoped.user.findUnique({ where: { id: A.teacher.id } }))!.phone!;
+    const r = await api("patch", `/${A.teacher2.id}`, A.admin.token, { phone });
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("PHONE_TAKEN");
+  });
+  it("cannot edit a professional profile that does not exist yet", async () => {
+    const r = await api("patch", `/${A.teacher.id}`, A.admin.token, { professionalProfile: { specialty: "Physics" } });
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("NO_PROFESSIONAL_PROFILE");
+  });
+  it("edits staff number, qualifications and specialty when a profile exists", async () => {
+    await withTenant(A.id, (db) => db.teacherProfile.create({ data: { schoolId: A.id, userId: A.teacher.id, staffNumber: `T-${runId}-1` } }));
+    await withTenant(A.id, (db) => db.teacherProfile.create({ data: { schoolId: A.id, userId: A.teacher2.id, staffNumber: `T-${runId}-2` } }));
+    const ok = await api("patch", `/${A.teacher.id}`, A.admin.token, { professionalProfile: { specialty: "Physics", qualifications: "B.Ed" } });
+    expect(ok.status).toBe(200);
+    expect(ok.body.staff.professionalProfile).toMatchObject({ specialty: "Physics", qualifications: "B.Ed" });
+    const clash = await api("patch", `/${A.teacher.id}`, A.admin.token, { professionalProfile: { staffNumber: `T-${runId}-2` } });
+    expect(clash.status).toBe(409);
+    expect(clash.body.error.code).toBe("STAFF_NUMBER_TAKEN");
+  });
+  it("does not let an administrator edit an owner or another administrator", async () => {
+    const o = await api("patch", `/${A.owner.id}`, A.admin.token, { department: "X" });
+    expect(o.status).toBe(403);
+    expect(o.body.error.code).toBe("PROTECTED_OWNER");
+    const a = await api("patch", `/${A.admin2.id}`, A.admin.token, { department: "X" });
+    expect(a.body.error.code).toBe("ADMIN_OWNER_ONLY");
+  });
+
+  describe("changing a sign-in email", () => {
+    it("needs a reason and the administrator's password, and audits a failed password", async () => {
+      const email = `new-${runId}-1@example.test`;
+      expect((await api("patch", `/${A.teacher2.id}`, A.admin.token, { email })).body.error.code).toBe("REASON_REQUIRED");
+      const noPw = await api("patch", `/${A.teacher2.id}`, A.admin.token, { email, reason: "Typo fix" });
+      expect(noPw.body.error.code).toBe("REAUTHENTICATION_REQUIRED");
+      const wrong = await api("patch", `/${A.teacher2.id}`, A.admin.token, { email, reason: "Typo fix", currentPassword: "nope-nope-1" });
+      expect(wrong.status).toBe(403);
+      expect(wrong.body.error.code).toBe("REAUTHENTICATION_FAILED");
+      expect((await scoped.user.findUnique({ where: { id: A.teacher2.id } }))?.email).toBe(A.teacher2.email);
+      expect((await auditRows(A.id, "staff.reauth-failed", A.admin.id)).length).toBeGreaterThanOrEqual(1);
+    });
+    it("ends the person's sessions, unverifies the email and tells both addresses", async () => {
+      const victim = await makePerson(A.id, "emailvictim", ["teacher"]);
+      // warm the cache for the old session
+      await api("get", "", victim.token);
+      expect(await redis.exists(`session:${hash(victim.token)}`)).toBe(1);
+      sent.length = 0;
+      const email = `new-${runId}-2@example.test`;
+      const r = await api("patch", `/${victim.id}`, A.admin.token, { email, reason: "Staff asked to change address", currentPassword: PASSWORD });
+      expect(r.status).toBe(200);
+      expect(r.body.effects.sessionsEnded).toBe(1);
+      const row = await scoped.user.findUnique({ where: { id: victim.id } });
+      expect(row).toMatchObject({ email, emailVerified: false });
+      expect(await redis.exists(`session:${hash(victim.token)}`)).toBe(0);
+      expect((await api("get", "", victim.token)).status).toBe(401);
+      expect(sent.map((m) => m.to).sort()).toEqual([victim.email, email].sort());
+      expect(sent.every((m) => !m.html.includes(PASSWORD))).toBe(true);
+      const [audit] = await auditRows(A.id, "staff.profile-update", victim.id);
+      expect(audit.metadata).toMatchObject({ emailChanged: true, reason: "Staff asked to change address" });
+      expect(JSON.stringify(audit.metadata)).not.toContain(email); // redacted
+    });
+    it("refuses an address another account already uses", async () => {
+      const r = await api("patch", `/${A.teacher2.id}`, A.admin.token, { email: A.bursar.email, reason: "Duplicate check", currentPassword: PASSWORD });
+      expect(r.status).toBe(409);
+      expect(r.body.error.code).toBe("EMAIL_TAKEN");
+    });
+    it("is never allowed on an owner", async () => {
+      const r = await api("patch", `/${A.owner.id}`, A.admin.token, { email: `x-${runId}@example.test`, reason: "Not allowed", currentPassword: PASSWORD });
+      expect(r.body.error.code).toBe("PROTECTED_OWNER");
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("role changes", () => {
+  it("adds a secondary role and keeps the main one", async () => {
+    const t = await makePerson(A.id, "dualrole", ["teacher"]);
+    const r = await changeRoles(A.admin, t.id, { addRoleKeys: ["admission_officer"] });
+    expect(r.status).toBe(200);
+    expect(await roleKeys(t.id)).toEqual(["admission_officer", "teacher"]);
+    expect(r.body.staff.roles.map((x: { key: string }) => x.key).sort()).toEqual(["admission_officer", "teacher"]);
+    const [audit] = await auditRows(A.id, "staff.roles-change", t.id);
+    expect(audit).toMatchObject({ userId: A.admin.id });
+    expect(audit.metadata).toMatchObject({ rolesBefore: ["teacher"], rolesAfter: ["admission_officer", "teacher"], rolesAdded: ["admission_officer"] });
+  });
+  it("swaps a main role (the originally reported bug)", async () => {
+    const t = await makePerson(A.id, "swapper", ["bursar"]);
+    const r = await changeRoles(A.admin, t.id, { addRoleKeys: ["librarian"], removeRoleKeys: ["bursar"] }, { reason: "Moved to the library" });
+    expect(r.status).toBe(200);
+    expect(await roleKeys(t.id)).toEqual(["librarian"]);
+  });
+  it("shows impact in the preview and removes nothing by previewing", async () => {
+    const t = await makePerson(A.id, "previewer", ["bursar"]);
+    const p = await api("post", `/${t.id}/roles/preview`, A.admin.token, { addRoleKeys: ["teacher"], removeRoleKeys: ["bursar"] });
+    expect(p.status).toBe(200);
+    expect(p.body).toMatchObject({ operation: "CHANGE_ROLES", canConfirm: true, requiresReason: true, requiresReauthentication: false });
+    expect(p.body.impact.rolesAfter).toEqual(["teacher"]);
+    expect(p.body.impact.permissionsLost.length).toBeGreaterThan(0);
+    expect(await roleKeys(t.id)).toEqual(["bursar"]);
+  });
+  it("requires a reason when removing a role", async () => {
+    const t = await makePerson(A.id, "noreason", ["bursar", "teacher"]);
+    const r = await changeRoles(A.admin, t.id, { removeRoleKeys: ["bursar"] });
+    expect(r.status).toBe(400);
+    expect(r.body.error.code).toBe("REASON_REQUIRED");
+    expect(await roleKeys(t.id)).toEqual(["bursar", "teacher"]);
+  });
+  it("rejects a missing, malformed or foreign preview token", async () => {
+    const t = await makePerson(A.id, "tokens", ["teacher"]);
+    expect((await api("post", `/${t.id}/roles`, A.admin.token, { addRoleKeys: ["librarian"] })).status).toBe(400);
+    const bad = await api("post", `/${t.id}/roles`, A.admin.token, { addRoleKeys: ["librarian"], previewToken: "a".repeat(40) });
+    expect(bad.body.error.code).toBe("INVALID_PREVIEW");
+    // A genuine token for a DIFFERENT request is not an authorisation for this one.
+    const other = await api("post", `/${t.id}/roles/preview`, A.admin.token, { addRoleKeys: ["storekeeper"] });
+    const mismatch = await api("post", `/${t.id}/roles`, A.admin.token, { addRoleKeys: ["librarian"], previewToken: other.body.previewToken });
+    expect(mismatch.status).toBe(409);
+    expect(mismatch.body.error.code).toBe("STALE_PREVIEW");
+    // And another administrator cannot replay it either.
+    const mine = await api("post", `/${t.id}/roles/preview`, A.admin.token, { addRoleKeys: ["librarian"] });
+    const replayed = await api("post", `/${t.id}/roles`, A.owner.token, { addRoleKeys: ["librarian"], previewToken: mine.body.previewToken });
+    expect(replayed.body.error.code).toBe("STALE_PREVIEW");
+    expect(await roleKeys(t.id)).toEqual(["teacher"]);
+  });
+  it("a preview goes stale once the person's access changes", async () => {
+    const t = await makePerson(A.id, "stale", ["teacher"]);
+    const p = await api("post", `/${t.id}/roles/preview`, A.admin.token, { addRoleKeys: ["librarian"] });
+    expect((await changeRoles(A.admin2.id === "" ? A.admin : A.owner, t.id, { addRoleKeys: ["storekeeper"] })).status).toBe(200);
+    const r = await api("post", `/${t.id}/roles`, A.admin.token, { addRoleKeys: ["librarian"], previewToken: p.body.previewToken });
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("STALE_PREVIEW");
+    expect(await roleKeys(t.id)).toEqual(["storekeeper", "teacher"]);
+  });
+  it("two simultaneous changes: exactly one wins, the other is told to review again", async () => {
+    const t = await makePerson(A.id, "race", ["teacher"]);
+    const body1 = { addRoleKeys: ["librarian"] };
+    const body2 = { addRoleKeys: ["storekeeper"] };
+    const [p1, p2] = await Promise.all([api("post", `/${t.id}/roles/preview`, A.admin.token, body1), api("post", `/${t.id}/roles/preview`, A.owner.token, body2)]);
+    const [r1, r2] = await Promise.all([
+      api("post", `/${t.id}/roles`, A.admin.token, { ...body1, previewToken: p1.body.previewToken }),
+      api("post", `/${t.id}/roles`, A.owner.token, { ...body2, previewToken: p2.body.previewToken }),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([200, 409]);
+    const loser = r1.status === 409 ? r1 : r2;
+    expect(loser.body.error.code).toBe("STALE_PREVIEW");
+    expect((await roleKeys(t.id)).length).toBe(2);
+    expect((await auditRows(A.id, "staff.roles-change", t.id)).length).toBe(1);
+  });
+  it("a retry with the same Idempotency-Key returns the first outcome and writes nothing twice", async () => {
+    const t = await makePerson(A.id, "retry", ["teacher"]);
+    const key = `key-${runId}-retry-1`;
+    const body = { addRoleKeys: ["librarian"] };
+    const p = await api("post", `/${t.id}/roles/preview`, A.admin.token, body);
+    const first = await api("post", `/${t.id}/roles`, A.admin.token, { ...body, previewToken: p.body.previewToken }, { "Idempotency-Key": key });
+    const again = await api("post", `/${t.id}/roles`, A.admin.token, { ...body, previewToken: p.body.previewToken }, { "Idempotency-Key": key });
+    expect(first.body.replayed).toBe(false);
+    expect(again.status).toBe(200);
+    expect(again.body.replayed).toBe(true);
+    expect(again.body.effects.rolesAdded).toEqual(["librarian"]);
+    expect((await auditRows(A.id, "staff.roles-change", t.id)).length).toBe(1);
+    const reused = await api("post", `/${t.id}/roles`, A.admin.token, { addRoleKeys: ["house_master"], previewToken: p.body.previewToken }, { "Idempotency-Key": key });
+    expect(reused.body.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
+    // Without a key a retry fails safe: the change has already happened.
+    const bare = await api("post", `/${t.id}/roles`, A.admin.token, { ...body, previewToken: p.body.previewToken });
+    expect(bare.status).toBe(400);
+    expect(bare.body.error.code).toBe("NO_CHANGE");
+    expect((await api("post", `/${t.id}/roles`, A.admin.token, { ...body, previewToken: p.body.previewToken }, { "Idempotency-Key": "short" })).body.error.code).toBe("INVALID_IDEMPOTENCY_KEY");
+  });
+
+  describe("no privilege escalation", () => {
+    it("an administrator cannot grant admin, or make themselves one", async () => {
+      const r = await api("post", `/${A.teacher.id}/roles/preview`, A.admin.token, { addRoleKeys: ["admin"] });
+      expect(r.status).toBe(403);
+      expect(r.body.error.code).toBe("ADMIN_OWNER_ONLY");
+      const self = await api("post", `/${A.admin.id}/roles/preview`, A.admin.token, { addRoleKeys: ["bursar"] });
+      expect(self.body.error.code).toBe("SELF");
+    });
+    it("nobody can grant owner, and owners cannot be changed by anyone", async () => {
+      expect((await api("post", `/${A.teacher.id}/roles/preview`, A.owner.token, { addRoleKeys: ["owner"] })).body.error.code).toBe("OWNER_ROLE_NOT_ASSIGNABLE");
+      expect((await api("post", `/${A.owner.id}/roles/preview`, A.admin.token, { removeRoleKeys: ["owner"] })).body.error.code).toBe("PROTECTED_OWNER");
+      expect((await api("post", `/${A.owner.id}/roles/preview`, A.owner.token, { addRoleKeys: ["bursar"] })).body.error.code).toBe("SELF");
+      expect(await roleKeys(A.owner.id)).toEqual(["owner"]);
+    });
+    it("an administrator cannot change another administrator", async () => {
+      expect((await api("post", `/${A.admin2.id}/roles/preview`, A.admin.token, { addRoleKeys: ["bursar"] })).body.error.code).toBe("ADMIN_OWNER_ONLY");
+    });
+    it("an administrator cannot reach the owner through a person they may manage", async () => {
+      const bad = await api("post", `/${A.teacher.id}/roles/preview`, A.admin.token, { addRoleKeys: ["owner", "bursar"] });
+      expect(bad.status).toBe(403);
+    });
+    it("a person holding an appointment role alone cannot be left without a main role", async () => {
+      const t = await makePerson(A.id, "appointed", ["teacher", "principal"]);
+      const r = await api("post", `/${t.id}/roles/preview`, A.admin.token, { removeRoleKeys: ["teacher"] });
+      expect(r.body.error.code).toBe("NO_BASE_ROLE");
+    });
+    it("unknown roles, no-ops and conflicting requests are rejected", async () => {
+      expect((await api("post", `/${A.teacher.id}/roles/preview`, A.admin.token, { addRoleKeys: ["superuser"] })).status).toBe(400);
+      expect((await api("post", `/${A.teacher.id}/roles/preview`, A.admin.token, { addRoleKeys: ["teacher"] })).body.error.code).toBe("NO_CHANGE");
+      expect((await api("post", `/${A.teacher.id}/roles/preview`, A.admin.token, { addRoleKeys: ["bursar"], removeRoleKeys: ["bursar"] })).status).toBe(400);
+      expect((await api("post", `/${A.teacher.id}/roles/preview`, A.admin.token, {})).status).toBe(400);
+    });
+    it("granting admin needs the owner's password, and an administrator can then be demoted by an owner only", async () => {
+      const t = await makePerson(A.id, "promotee", ["teacher"]);
+      const p = await api("post", `/${t.id}/roles/preview`, A.owner.token, { addRoleKeys: ["admin"] });
+      expect(p.body).toMatchObject({ requiresReauthentication: true, requiresReason: true });
+      const noPw = await api("post", `/${t.id}/roles`, A.owner.token, { addRoleKeys: ["admin"], previewToken: p.body.previewToken, reason: "Deputy head" });
+      expect(noPw.body.error.code).toBe("REAUTHENTICATION_REQUIRED");
+      expect(await roleKeys(t.id)).toEqual(["teacher"]);
+      const ok = await api("post", `/${t.id}/roles`, A.owner.token, { addRoleKeys: ["admin"], previewToken: p.body.previewToken, reason: "Deputy head", currentPassword: PASSWORD });
+      expect(ok.status).toBe(200);
+      expect(await roleKeys(t.id)).toEqual(["admin", "teacher"]);
+      // the new administrator can now use the tools, but still cannot touch the owner
+      expect((await api("get", "", t.token)).status).toBe(200);
+      expect((await api("post", `/${A.owner.id}/roles/preview`, t.token, { addRoleKeys: ["bursar"] })).body.error.code).toBe("PROTECTED_OWNER");
+    });
+  });
+
+  describe("immediate enforcement, with credentials obtained before the change", () => {
+    it("a demoted administrator loses the staff tools on the very next request", async () => {
+      const t = await makePerson(A.id, "demoted", ["admin", "teacher"]);
+      expect((await api("get", "", t.token)).status).toBe(200); // also warms the session cache
+      expect(await redis.exists(`session:${hash(t.token)}`)).toBe(1);
+      const r = await changeRoles(A.owner, t.id, { removeRoleKeys: ["admin"] }, { reason: "Stepped down" });
+      expect(r.status).toBe(200);
+      const after = await api("get", "", t.token); // same token, no logout
+      expect(after.status).toBe(403);
+      expect((await api("post", `/${A.teacher.id}/roles/preview`, t.token, { addRoleKeys: ["bursar"] })).status).toBe(403);
+    });
+    it("a newly granted role works at once on an existing session", async () => {
+      const t = await makePerson(A.id, "promoted", ["teacher"]);
+      expect((await api("get", "", t.token)).status).toBe(403);
+      await changeRoles(A.owner, t.id, { addRoleKeys: ["admin"] }, { reason: "Acting head", currentPassword: PASSWORD });
+      expect((await api("get", "", t.token)).status).toBe(200);
+    });
+  });
+
+  describe("academic responsibilities", () => {
+    async function dutyFixture(tag: string) {
+      const t = await makePerson(A.id, tag, ["teacher", "librarian"]);
+      const level = await withTenant(A.id, (db) => db.classLevel.create({ data: { schoolId: A.id, name: `L ${tag}`, code: `l-${tag}-${runId}`, stage: "JSS", orderIndex: 3 } }));
+      const arm = await withTenant(A.id, (db) => db.classArm.create({ data: { schoolId: A.id, classLevelId: level.id, name: `Arm ${tag}`, code: `arm-${tag}-${runId}`, classTeacherId: t.id } }));
+      const subject = await withTenant(A.id, (db) => db.subject.create({ data: { schoolId: A.id, name: `Sub ${tag}`, code: `s-${tag}-${runId}` } }));
+      const year = await withTenant(A.id, (db) => db.academicYear.create({ data: { schoolId: A.id, label: `Y ${tag} ${runId}`, startDate: new Date("2026-09-01"), endDate: new Date("2027-07-31") } }));
+      const assignment = await withTenant(A.id, (db) =>
+        db.teacherAssignment.create({ data: { schoolId: A.id, teacherId: t.id, classArmId: arm.id, subjectId: subject.id, academicYearId: year.id } }),
+      );
+      return { t, arm, assignment };
+    }
+
+    it("blocks removing teacher from a class teacher until the responsibilities are decided", async () => {
+      const { t, arm } = await dutyFixture("dutya");
+      const p = await api("post", `/${t.id}/roles/preview`, A.admin.token, { removeRoleKeys: ["teacher"] });
+      expect(p.status).toBe(200);
+      expect(p.body.canConfirm).toBe(false);
+      expect(p.body.blockers[0].code).toBe("ACTIVE_TEACHING_RESPONSIBILITIES");
+      expect(p.body.requiredDecisions[0]).toMatchObject({ key: "responsibilityDecision", options: ["RELEASE"] });
+      expect(p.body.impact.classTeacherArms.map((a: { armId: string }) => a.armId)).toEqual([arm.id]);
+      const c = await api("post", `/${t.id}/roles`, A.admin.token, { removeRoleKeys: ["teacher"], previewToken: p.body.previewToken, reason: "Moved" });
+      expect(c.status).toBe(409);
+      expect(c.body.error.code).toBe("BLOCKED");
+      expect(await roleKeys(t.id)).toEqual(["librarian", "teacher"]);
+    });
+    it("RELEASE clears the arm and switches off assignments without deleting any record", async () => {
+      const { t, arm, assignment } = await dutyFixture("dutyb");
+      const r = await changeRoles(A.admin, t.id, { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" }, { reason: "Moved to library full-time" });
+      expect(r.status).toBe(200);
+      expect(r.body.effects).toMatchObject({ classTeacherArmsReleased: 1, teachingAssignmentsReleased: 1 });
+      expect(await roleKeys(t.id)).toEqual(["librarian"]);
+      expect((await withTenant(A.id, (db) => db.classArm.findUnique({ where: { id: arm.id } })))?.classTeacherId).toBeNull();
+      const kept = await withTenant(A.id, (db) => db.teacherAssignment.findUnique({ where: { id: assignment.id } }));
+      expect(kept).toMatchObject({ id: assignment.id, isActive: false });
+      const [audit] = await auditRows(A.id, "staff.roles-change", t.id);
+      expect(audit.metadata).toMatchObject({ releasedArmIds: [arm.id], releasedAssignmentIds: [assignment.id] });
+    });
+    it("a preview goes stale if the duties change before confirming", async () => {
+      const { t, arm } = await dutyFixture("dutyc");
+      const body = { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" as const };
+      const p = await api("post", `/${t.id}/roles/preview`, A.admin.token, body);
+      await withTenant(A.id, (db) => db.classArm.update({ where: { id: arm.id }, data: { classTeacherId: null } }));
+      const c = await api("post", `/${t.id}/roles`, A.admin.token, { ...body, previewToken: p.body.previewToken, reason: "x yz" });
+      expect(c.body.error.code).toBe("STALE_PREVIEW");
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("suspension and reactivation", () => {
+  async function suspend(actor: { token: string }, targetId: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
+    const p = await api("post", `/${targetId}/suspend/preview`, actor.token, {});
+    if (p.status !== 200) return p;
+    return api("post", `/${targetId}/suspend`, actor.token, { previewToken: p.body.previewToken, reason: "Under investigation", currentPassword: PASSWORD, ...extra }, headers);
+  }
+
+  it("ends every session at once: web, mobile, cache, reset links, devices", async () => {
+    const t = await makePerson(A.id, "suspendme", ["teacher"]);
+    const mobile = await createSession(A.id, t.id, { ipAddress: null, userAgent: null }, { clientType: "MOBILE", deviceId: `device-${runId}-0123456789`, deviceName: "Phone" });
+    await withTenant(A.id, (db) => db.deviceToken.create({ data: { schoolId: A.id, principalType: "STAFF", userId: t.id, expoPushToken: `ExponentPushToken[${runId}-${t.id}]`, platform: "ANDROID" } }));
+    await withTenant(A.id, (db) => db.passwordResetToken.create({ data: { schoolId: A.id, userId: t.id, tokenHash: `reset-${runId}-${t.id}`, expiresAt: new Date(Date.now() + 3_600_000) } }));
+    expect((await api("get", "", t.token)).status).toBe(403); // authenticated, just not an admin: warms the cache
+    expect(await redis.exists(`session:${hash(t.token)}`)).toBe(1);
+
+    const p = await api("post", `/${t.id}/suspend/preview`, A.admin.token, {});
+    expect(p.body).toMatchObject({ operation: "SUSPEND", canConfirm: true, requiresReason: true, requiresReauthentication: true, impact: { sessionsToEnd: 2, lifecycleBefore: "ACTIVE", lifecycleAfter: "SUSPENDED" } });
+    const r = await api("post", `/${t.id}/suspend`, A.admin.token, { previewToken: p.body.previewToken, reason: "Under investigation", currentPassword: PASSWORD });
+    expect(r.status).toBe(200);
+    expect(r.body.effects.sessionsEnded).toBe(2);
+    expect(r.body.staff).toMatchObject({ lifecycleState: "SUSPENDED", access: { isActive: false, suspensionReason: "Under investigation", activeSessionCount: 0 } });
+
+    expect(await scoped.session.count({ where: { userId: t.id } })).toBe(0);
+    expect(await redis.exists(`session:${hash(t.token)}`)).toBe(0);
+    expect(await redis.exists(`session:${hash(mobile.rawToken)}`)).toBe(0);
+    expect((await scoped.passwordResetToken.findFirst({ where: { userId: t.id } }))?.usedAt).not.toBeNull();
+    expect(await scoped.deviceToken.count({ where: { userId: t.id } })).toBe(0);
+    // the credentials obtained before suspension are dead
+    expect((await api("get", "", t.token)).status).toBe(401);
+    expect((await api("get", "", mobile.rawToken)).status).toBe(401);
+    // the record is preserved and visible
+    expect((await api("get", `/${t.id}`, A.admin.token)).body.lifecycleState).toBe("SUSPENDED");
+    expect((await api("get", "?lifecycle=SUSPENDED&pageSize=100", A.admin.token)).body.data.map((x: { id: string }) => x.id)).toContain(t.id);
+    const [audit] = await auditRows(A.id, "staff.suspend", t.id);
+    expect(audit).toMatchObject({ userId: A.admin.id });
+    expect(audit.metadata).toMatchObject({ reason: "Under investigation", sessionsEnded: 2 });
+  });
+  it("an account that is inactive is refused even if a cached copy still says active", async () => {
+    // Defence for the 30-second cache: PermissionsGuard re-reads the account.
+    const t = await makePerson(A.id, "cachedactive", ["admin"]);
+    expect((await api("get", "", t.token)).status).toBe(200);
+    await scoped.user.update({ where: { id: t.id }, data: { isActive: false } }); // no cache invalidation at all
+    expect(await redis.exists(`session:${hash(t.token)}`)).toBe(1);
+    const r = await api("get", "", t.token);
+    expect(r.status).toBe(401);
+    expect(r.body.error.code).toBe("USER_INACTIVE");
+  });
+  it("needs a reason, the administrator's password and a valid preview", async () => {
+    const t = await makePerson(A.id, "guarded", ["teacher"]);
+    const p = await api("post", `/${t.id}/suspend/preview`, A.admin.token, {});
+    expect((await api("post", `/${t.id}/suspend`, A.admin.token, { previewToken: p.body.previewToken, currentPassword: PASSWORD })).status).toBe(400);
+    expect((await api("post", `/${t.id}/suspend`, A.admin.token, { previewToken: p.body.previewToken, reason: "A reason" })).status).toBe(400);
+    expect((await api("post", `/${t.id}/suspend`, A.admin.token, { previewToken: p.body.previewToken, reason: "A reason", currentPassword: "wrong-wrong-1" })).body.error.code).toBe("REAUTHENTICATION_FAILED");
+    expect((await api("post", `/${t.id}/suspend`, A.admin.token, { previewToken: "z".repeat(40), reason: "A reason", currentPassword: PASSWORD })).body.error.code).toBe("INVALID_PREVIEW");
+    expect((await scoped.user.findUnique({ where: { id: t.id } }))?.isActive).toBe(true);
+  });
+  it("protects owners, administrators (from administrators) and yourself", async () => {
+    expect((await suspend(A.admin, A.owner.id)).body.error.code).toBe("PROTECTED_OWNER");
+    expect((await suspend(A.owner, A.owner.id)).body.error.code).toBe("SELF");
+    expect((await suspend(A.admin, A.admin.id)).body.error.code).toBe("SELF");
+    expect((await suspend(A.admin, A.admin2.id)).body.error.code).toBe("ADMIN_OWNER_ONLY");
+    const second = await makePerson(A.id, "secondowner", ["owner"]);
+    expect((await suspend(A.owner, second.id)).body.error.code).toBe("PROTECTED_OWNER");
+    expect((await scoped.user.findMany({ where: { schoolId: A.id, isActive: false, roles: { some: { role: { key: "owner" } } } } })).length).toBe(0);
+  });
+  it("an owner can suspend an administrator", async () => {
+    const t = await makePerson(A.id, "adminsusp", ["admin"]);
+    expect((await suspend(A.owner, t.id)).status).toBe(200);
+    expect((await api("get", "", t.token)).status).toBe(401);
+  });
+  it("rejects invalid transitions", async () => {
+    const t = await makePerson(A.id, "twice", ["teacher"]);
+    expect((await suspend(A.admin, t.id)).status).toBe(200);
+    const again = await api("post", `/${t.id}/suspend/preview`, A.admin.token, {});
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe("INVALID_LIFECYCLE_TRANSITION");
+    const active = await makePerson(A.id, "notsusp", ["teacher"]);
+    expect((await api("post", `/${active.id}/reactivate/preview`, A.admin.token, {})).body.error.code).toBe("INVALID_LIFECYCLE_TRANSITION");
+  });
+  it("a retried suspension with the same key does not repeat", async () => {
+    const t = await makePerson(A.id, "suspretry", ["teacher"]);
+    const key = `key-${runId}-susp-1`;
+    const p = await api("post", `/${t.id}/suspend/preview`, A.admin.token, {});
+    const payload = { previewToken: p.body.previewToken, reason: "Policy breach", currentPassword: PASSWORD };
+    const first = await api("post", `/${t.id}/suspend`, A.admin.token, payload, { "Idempotency-Key": key });
+    const second = await api("post", `/${t.id}/suspend`, A.admin.token, payload, { "Idempotency-Key": key });
+    expect([first.body.replayed, second.status, second.body.replayed]).toEqual([false, 200, true]);
+    expect((await auditRows(A.id, "staff.suspend", t.id)).length).toBe(1);
+  });
+  it("reactivates without bringing sessions or released duties back", async () => {
+    const t = await makePerson(A.id, "reactivated", ["teacher"]);
+    await suspend(A.admin, t.id);
+    const p = await api("post", `/${t.id}/reactivate/preview`, A.admin.token, {});
+    expect(p.body).toMatchObject({ operation: "REACTIVATE", canConfirm: true, requiresReauthentication: false, impact: { lifecycleBefore: "SUSPENDED", lifecycleAfter: "ACTIVE" } });
+    const r = await api("post", `/${t.id}/reactivate`, A.admin.token, { previewToken: p.body.previewToken, reason: "Cleared" });
+    expect(r.status).toBe(200);
+    expect(r.body.staff).toMatchObject({ lifecycleState: "ACTIVE", access: { isActive: true, suspendedAt: null, suspensionReason: null } });
+    expect((await api("get", "", t.token)).status).toBe(401); // old credentials stay dead: sign in again
+    expect((await auditRows(A.id, "staff.reactivate", t.id)).length).toBe(1);
+  });
+  it("will not reactivate someone who has no main role", async () => {
+    const t = await makePerson(A.id, "norole", ["teacher"]);
+    await suspend(A.admin, t.id);
+    await scoped.userRole.deleteMany({ where: { userId: t.id } });
+    const p = await api("post", `/${t.id}/reactivate/preview`, A.admin.token, {});
+    expect(p.body).toMatchObject({ canConfirm: false });
+    expect(p.body.blockers[0].code).toBe("NO_BASE_ROLE");
+    const r = await api("post", `/${t.id}/reactivate`, A.admin.token, { previewToken: p.body.previewToken });
+    expect(r.body.error.code).toBe("BLOCKED");
+    expect((await scoped.user.findUnique({ where: { id: t.id } }))?.isActive).toBe(false);
+  });
+  it("treats an account switched off the old way as suspended and reactivatable", async () => {
+    const t = await makePerson(A.id, "legacyoff", ["teacher"]);
+    await scoped.user.update({ where: { id: t.id }, data: { isActive: false } });
+    expect((await api("get", `/${t.id}`, A.admin.token)).body.lifecycleState).toBe("SUSPENDED");
+    const p = await api("post", `/${t.id}/reactivate/preview`, A.admin.token, {});
+    expect((await api("post", `/${t.id}/reactivate`, A.admin.token, { previewToken: p.body.previewToken })).status).toBe(200);
+  });
+  it("refuses role changes while suspended is fine, but not for the wrong person: cross-tenant stays closed", async () => {
+    expect((await suspend(A.owner, B.teacher.id)).status).toBe(404);
+    expect((await scopedB.user.findUnique({ where: { id: B.teacher.id } }))?.isActive).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("signing a person out of every device", () => {
+  it("revokes sessions with a reason, and nothing else about the account", async () => {
+    const t = await makePerson(A.id, "signout", ["teacher"]);
+    expect((await api("post", `/${t.id}/sessions/revoke`, A.admin.token, {})).status).toBe(400);
+    const r = await api("post", `/${t.id}/sessions/revoke`, A.admin.token, { reason: "Lost phone" });
+    expect(r.status).toBe(200);
+    expect(r.body.effects.sessionsEnded).toBe(1);
+    expect((await api("get", "", t.token)).status).toBe(401);
+    expect((await scoped.user.findUnique({ where: { id: t.id } }))?.isActive).toBe(true);
+    expect((await auditRows(A.id, "staff.sessions-revoke", t.id)).length).toBe(1);
+  });
+  it("cannot be used on yourself, an owner or another school's staff", async () => {
+    expect((await api("post", `/${A.admin.id}/sessions/revoke`, A.admin.token, { reason: "Self" })).body.error.code).toBe("SELF");
+    expect((await api("post", `/${A.owner.id}/sessions/revoke`, A.admin.token, { reason: "Owner" })).body.error.code).toBe("PROTECTED_OWNER");
+    expect((await api("post", `/${B.teacher.id}/sessions/revoke`, A.owner.token, { reason: "Other" })).status).toBe(404);
+    expect(await scopedB.session.count({ where: { userId: B.teacher.id } })).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("activity history", () => {
+  it("lists what happened to a person, newest first, paginated and redacted", async () => {
+    const t = await makePerson(A.id, "history", ["teacher"]);
+    await api("patch", `/${t.id}`, A.admin.token, { department: "Arts" });
+    await changeRoles(A.admin, t.id, { addRoleKeys: ["librarian"] });
+    await api("post", `/${t.id}/sessions/revoke`, A.admin.token, { reason: "Housekeeping" });
+    const r = await api("get", `/${t.id}/activity?pageSize=2`, A.owner.token);
+    expect(r.status).toBe(200);
+    expect(r.body.meta).toMatchObject({ page: 1, pageSize: 2, total: 3 });
+    expect(r.body.data.map((e: { action: string }) => e.action)).toEqual(["staff.sessions-revoke", "staff.roles-change"]);
+    expect(r.body.data[0]).toMatchObject({ label: "Signed out of all devices", reason: "Housekeeping" });
+    expect(r.body.data[0].actor).toMatchObject({ id: A.admin.id });
+    const page2 = await api("get", `/${t.id}/activity?pageSize=2&page=2`, A.owner.token);
+    expect(page2.body.data).toHaveLength(1);
+    const text = JSON.stringify(r.body) + JSON.stringify(page2.body);
+    expect(text).not.toMatch(/idempotency|inputDigest|ipAddress|token/i);
+  });
+  it("is closed to non-administrators and other schools", async () => {
+    expect((await api("get", `/${A.teacher2.id}/activity`, A.teacher.token)).status).toBe(403);
+    expect((await api("get", `/${B.teacher.id}/activity`, A.admin.token)).status).toBe(404);
+  });
+  it("shows the old teacher-profile deactivation too", async () => {
+    const t = await makePerson(A.id, "oldstyle", ["teacher"]);
+    await withTenant(A.id, (db) =>
+      db.auditLog.create({ data: { schoolId: A.id, userId: A.admin.id, action: "teacher-profile.delete", entityType: "teacher_profile", entityId: "00000000-0000-4000-8000-000000000000", metadata: { profileUserId: t.id } } }),
+    );
+    const r = await api("get", `/${t.id}/activity`, A.owner.token);
+    expect(r.body.data.map((e: { action: string }) => e.action)).toContain("teacher-profile.delete");
+  });
+});
+
+describe("audit completeness", () => {
+  it("a refused operation leaves no audit row and changes nothing", async () => {
+    const t = await makePerson(A.id, "refused", ["teacher"]);
+    await api("post", `/${t.id}/roles/preview`, A.admin.token, { addRoleKeys: ["admin"] });
+    await api("post", `/${A.owner.id}/suspend/preview`, A.admin.token, {});
+    expect((await auditRows(A.id, "staff.roles-change", t.id)).length).toBe(0);
+    expect((await auditRows(A.id, "staff.suspend", A.owner.id)).length).toBe(0);
+    expect(await roleKeys(t.id)).toEqual(["teacher"]);
+  });
+});

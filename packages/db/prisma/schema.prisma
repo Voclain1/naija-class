@@ -481,6 +481,28 @@ model User {
   bvnEncrypted Bytes?  @map("bvn_encrypted")
   bvnLast4     String? @map("bvn_last4")
 
+  // Staff Management 2.0, Stage A (docs/modules/staff-management-v2.md §4).
+  // Identity and employment detail the old model had nowhere to keep, plus the
+  // lifecycle that EXPLAINS isActive: isActive stays the single signal every
+  // guard reads; these columns say why it is what it is. All nullable or
+  // defaulted, so an old client and an old row are unaffected.
+  middleName          String?          @map("middle_name")
+  department          String?
+  jobTitle            String?          @map("job_title")
+  employmentType      EmploymentType?  @map("employment_type")
+  employmentStartDate DateTime?        @map("employment_start_date") @db.Date
+  employmentStatus    EmploymentStatus @default(ACTIVE) @map("employment_status")
+  employmentEndDate   DateTime?        @map("employment_end_date") @db.Date
+  employmentEndReason String?          @map("employment_end_reason")
+  suspendedAt         DateTime?        @map("suspended_at")
+  suspensionReason    String?          @map("suspension_reason")
+  archivedAt          DateTime?        @map("archived_at")
+  // Bumped by every change to who this person is allowed to be (roles,
+  // suspension). The freshness proof of a staff preview and the optimistic
+  // lock of its confirmation; NOT read by any request guard, which re-reads
+  // roles and isActive itself.
+  accessVersion       Int              @default(0) @map("access_version")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -518,7 +540,20 @@ model User {
 
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@index([schoolId])
+  @@index([schoolId, archivedAt])
   @@map("users")
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  ENDED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  VOLUNTEER
 }
 
 model Role {
