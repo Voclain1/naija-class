@@ -25,7 +25,7 @@ import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import { AiJobRegistry } from "../../common/ai/ai-jobs.registry.js";
 import { AI_ERROR_CODES } from "../../common/ai/ai.constants.js";
 import type { AuthContext } from "../../common/auth/auth-context.js";
-import { assertBackgroundAuthority } from "../../common/auth/background-authority.js";
+import { assertBackgroundTeachingScope } from "../teacher-scope/background-teaching-scope.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { assertPlanFeature } from "../../common/plans/plan-limits.js";
 import { AI_JOB_SUBJECT_COMMENT, AI_QUEUE, queueJobId } from "../../common/queue/index.js";
@@ -356,16 +356,11 @@ export class ReportCommentsService {
   //   3. write  — short tx
   // =========================================================================
   async generateForStudent(job: SubjectCommentJobData): Promise<void> {
-    await assertBackgroundAuthority({
-      schoolId: job.schoolId,
-      userId: job.userId,
-      allowedRoleKeys: ["owner", "admin", "teacher"],
-      jobLabel: "AI comment generation",
-    });
     // ---- 1. read ----------------------------------------------------------
     const context = await withTenant(job.schoolId, async (db) => {
+      await assertBackgroundTeachingScope(db, job);
       const assessment = await db.assessment.findFirst({
-        where: { studentId: job.studentId, subjectId: job.subjectId, termId: job.termId },
+        where: { studentId: job.studentId, subjectId: job.subjectId, termId: job.termId, classArmId: job.classArmId },
         select: {
           subjectSignedOffAt: true,
           totalScore: true,
@@ -464,6 +459,7 @@ export class ReportCommentsService {
     };
 
     await withTenant(job.schoolId, async (db) => {
+      await assertBackgroundTeachingScope(db, job);
       await db.aIInteractionLog.create({
         data: {
           schoolId: job.schoolId,

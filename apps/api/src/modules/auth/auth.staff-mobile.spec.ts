@@ -145,7 +145,7 @@ describe("staff mobile auth foundation (real Postgres + Redis)", () => {
     expect(await withTenant(disabledSchoolId, (db) => db.session.count({ where: { id: otherTenantSession.id } }))).toBe(1);
     await setCachedSession(redis, mobile.tokenHash, {
       session_id: mobile.id, user_id: enabledUserId, school_id: enabledSchoolId,
-      expires_at: mobile.expiresAt.toISOString(), user_is_active: true,
+      expires_at: mobile.expiresAt.toISOString(), user_is_active: true, resolved_at: Date.now(),
     });
     expect(await getCachedSession(redis, mobile.tokenHash)).not.toBeNull();
     await service.revokeSession(auth, mobile.id, ctx);

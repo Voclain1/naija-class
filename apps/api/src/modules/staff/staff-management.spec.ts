@@ -556,6 +556,27 @@ describe("role changes", () => {
       const [audit] = await auditRows(A.id, "staff.roles-change", t.id);
       expect(audit.metadata).toMatchObject({ releasedArmIds: [arm.id], releasedAssignmentIds: [assignment.id] });
     });
+    it("RELEASE removes all authorized teacher grants and preserves unrelated roles and records", async () => {
+      const { t, arm, assignment } = await dutyFixture("dupe-teacher");
+      await withTenant(A.id, async (db) => {
+        const scoped = await db.role.create({
+          data: { schoolId: A.id, key: "teacher", name: "Scoped teacher", permissions: ["attendance.mark"] },
+        });
+        await db.userRole.create({ data: { userId: t.id, roleId: scoped.id } });
+      });
+      const body = { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" as const };
+      const foreign = await api("post", `/${t.id}/roles/preview`, B.owner.token, body);
+      expect(foreign.status).toBe(404);
+      const result = await changeRoles(A.owner, t.id, body, { reason: "Moved to a non-teaching role" });
+      expect(result.status).toBe(200);
+      expect(await roleKeys(t.id)).toEqual(["librarian"]);
+      expect(await withTenant(A.id, (db) => db.classArm.findUnique({
+        where: { id: arm.id }, select: { classTeacherId: true },
+      }))).toEqual({ classTeacherId: null });
+      expect(await withTenant(A.id, (db) => db.teacherAssignment.findUnique({
+        where: { id: assignment.id }, select: { isActive: true },
+      }))).toEqual({ isActive: false });
+    });
     it("a preview goes stale if the duties change before confirming", async () => {
       const { t, arm } = await dutyFixture("dutyc");
       const body = { removeRoleKeys: ["teacher"], responsibilityDecision: "RELEASE" as const };

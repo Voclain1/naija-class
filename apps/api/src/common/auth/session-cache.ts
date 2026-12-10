@@ -43,9 +43,8 @@ export interface CachedSessionRow {
   session_revoked_at?: string | null;
   // Added 2026-12-10 (staff management hardening). The API clock, in ms, taken
   // BEFORE the database read that produced this entry. An entry resolved at or
-  // before a user's revocation marker (below) is never trusted. Optional so an
-  // entry written by the previous release reads as "unknown", which a marker
-  // treats as stale.
+  // before a user's revocation marker (below) is never trusted. Older entries
+  // without this timestamp are cache misses.
   resolved_at?: number;
 }
 
@@ -72,9 +71,19 @@ export const REVOCATION_SKEW_MARGIN_MS = 2_000;
 
 /** True when a cached entry must not be trusted because the user was revoked after it was resolved. */
 export async function isCacheEntryRevoked(redis: Redis, row: CachedSessionRow): Promise<boolean> {
+  const resolvedAt = row.resolved_at;
+  if (!isFreshResolution(resolvedAt)) return true;
   const marker = await redis.get(revocationKey(row.user_id));
   if (marker === null) return false;
-  return row.resolved_at === undefined || row.resolved_at <= Number(marker) + REVOCATION_SKEW_MARGIN_MS;
+  const revokedAt = Number(marker);
+  return !Number.isSafeInteger(revokedAt) || revokedAt <= 0
+    || resolvedAt <= revokedAt + REVOCATION_SKEW_MARGIN_MS;
+}
+
+function isFreshResolution(resolvedAt: unknown): resolvedAt is number {
+  if (typeof resolvedAt !== "number" || !Number.isSafeInteger(resolvedAt)) return false;
+  const age = Date.now() - resolvedAt;
+  return age >= -REVOCATION_SKEW_MARGIN_MS && age < SESSION_CACHE_TTL_SECONDS * 1000;
 }
 
 /**
@@ -105,7 +114,8 @@ export async function getCachedSession(
   const raw = await redis.get(sessionCacheKey(tokenHash));
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as CachedSessionRow;
+    const row = JSON.parse(raw) as CachedSessionRow | null;
+    return row && isFreshResolution(row.resolved_at) ? row : null;
   } catch {
     // Corrupt entry (shouldn't happen — we control every writer) — treat as
     // a miss rather than throw; the DB fallback is always correct.
@@ -118,12 +128,13 @@ export async function setCachedSession(
   tokenHash: string,
   row: CachedSessionRow,
 ): Promise<void> {
-  await redis.set(
-    sessionCacheKey(tokenHash),
-    JSON.stringify(row),
-    "EX",
-    SESSION_CACHE_TTL_SECONDS,
-  );
+  const resolvedAt = row.resolved_at;
+  if (!isFreshResolution(resolvedAt)) return;
+  // An old in-flight read cannot reset the lifetime of the row when it finally
+  // writes, including after the revocation marker itself has expired.
+  const ttl = SESSION_CACHE_TTL_SECONDS * 1000 - Math.max(0, Date.now() - resolvedAt);
+  if (ttl <= 0) return;
+  await redis.set(sessionCacheKey(tokenHash), JSON.stringify(row), "PX", ttl);
 }
 
 // The delete half of revokeUserSessionCache. Do NOT call this alone from a

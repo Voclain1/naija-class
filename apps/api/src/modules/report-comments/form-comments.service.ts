@@ -22,7 +22,7 @@ import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import { AiJobRegistry } from "../../common/ai/ai-jobs.registry.js";
 import { AI_ERROR_CODES } from "../../common/ai/ai.constants.js";
 import type { AuthContext } from "../../common/auth/auth-context.js";
-import { assertBackgroundAuthority } from "../../common/auth/background-authority.js";
+import { assertBackgroundTeachingScope } from "../teacher-scope/background-teaching-scope.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { assertPlanFeature } from "../../common/plans/plan-limits.js";
 import { AI_JOB_FORM_COMMENT, AI_QUEUE, queueJobId } from "../../common/queue/index.js";
@@ -233,16 +233,11 @@ export class FormCommentsService {
   // The generation. Called by the processor only. Three phases (D1).
   // =========================================================================
   async generateForStudent(job: FormCommentJobData): Promise<void> {
-    await assertBackgroundAuthority({
-      schoolId: job.schoolId,
-      userId: job.userId,
-      allowedRoleKeys: ["owner", "admin", "teacher"],
-      jobLabel: "AI comment generation",
-    });
     // ---- 1. read ----------------------------------------------------------
     const context = await withTenant(job.schoolId, async (db) => {
-      const card = await db.reportCard.findUnique({
-        where: { id: job.reportCardId },
+      await assertBackgroundTeachingScope(db, job);
+      const card = await db.reportCard.findFirst({
+        where: { id: job.reportCardId, schoolId: job.schoolId, studentId: job.studentId, termId: job.termId, classArmId: job.classArmId },
         select: { status: true, overallAverage: true, overallPosition: true },
       });
       // Locked between enqueue and execution — a real race on a batch that
@@ -344,6 +339,7 @@ export class FormCommentsService {
     };
 
     await withTenant(job.schoolId, async (db) => {
+      await assertBackgroundTeachingScope(db, job);
       await db.aIInteractionLog.create({
         data: {
           schoolId: job.schoolId,

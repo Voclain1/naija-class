@@ -27,6 +27,7 @@ import { revokeUserSessionCache, SESSION_CACHE_TTL_SECONDS } from "../../common/
 import {
   STAFF_POLICY_VERSION,
   classifyRole,
+  coversAll,
   holds,
   lifecycleDenial,
   manageDenial,
@@ -51,6 +52,7 @@ import {
   lockPeople,
   requirePerson,
   roleKeysOf,
+  roleGrantsOf,
   toActor,
   toTarget,
   type PersonRow,
@@ -134,12 +136,12 @@ export class StaffAccessService {
       }
 
       const roleRows = await db.role.findMany({
-        where: { schoolId: null, isSystem: true, key: { in: [...plan.added, ...plan.removed] } },
+        where: { schoolId: null, isSystem: true, key: { in: plan.added } },
         select: { id: true, key: true },
       });
       const idOf = new Map(roleRows.map((r) => [r.key, r.id]));
       if (plan.removed.length) {
-        await db.userRole.deleteMany({ where: { userId: id, roleId: { in: plan.removed.map((k) => idOf.get(k)!) } } });
+        await db.userRole.deleteMany({ where: { userId: id, roleId: { in: roleGrantsOf(l.person).filter((role) => plan.removed.includes(role.key)).map((role) => role.id) } } });
       }
       if (plan.added.length) {
         await db.userRole.createMany({ data: plan.added.map((k) => ({ userId: id, roleId: idOf.get(k)! })), skipDuplicates: true });
@@ -451,7 +453,7 @@ export class StaffAccessService {
     const person = await requirePerson(db, id);
     const actorRow = await requireActor(db, authCtx.userId);
     const resp = await loadResponsibilities(db, id);
-    return { actorRow, actor: toActor(actorRow, defs), person, target: toTarget(person), defs, resp };
+    return { actorRow, actor: toActor(actorRow), person, target: toTarget(person), defs, resp };
   }
 
   private planRoles(l: Loaded, body: RoleChangeBody) {
@@ -466,6 +468,14 @@ export class StaffAccessService {
       defs: l.defs,
     });
     if (r.denial) throw roleChangeDenialError(r.denial);
+    const denied = roleGrantsOf(l.person).filter((role) =>
+      r.removed.includes(role.key) && !coversAll(l.actor.permissions, role.permissions),
+    );
+    if (denied.length) throw roleChangeDenialError({
+      code: "ROLE_NOT_DELEGABLE",
+      message: "You can only remove roles whose permissions you hold yourself.",
+      roleKeys: [...new Set(denied.map((role) => role.key))],
+    });
     return r;
   }
 
@@ -491,8 +501,12 @@ export class StaffAccessService {
         message: "RELEASE removes them as class teacher and switches off their teaching assignments. Marks, results and attendance are kept.",
       });
     }
-    const before = unionPermissions(roleKeysOf(l.person).map((k) => l.defs.get(k)!).filter(Boolean));
-    const after = unionPermissions(plan.resulting.map((k) => l.defs.get(k)!).filter(Boolean));
+    const grants = roleGrantsOf(l.person);
+    const before = unionPermissions(grants);
+    const after = unionPermissions([
+      ...grants.filter((role) => !plan.removed.includes(role.key)),
+      ...plan.added.map((key) => l.defs.get(key)!),
+    ]);
     const adminGrant = plan.added.includes("admin");
     const { token, expiresAt } = signPreview(this.roleDigest(authCtx, l, body));
     return {
@@ -524,8 +538,8 @@ export class StaffAccessService {
       v: STAFF_POLICY_VERSION,
       op: "CHANGE_ROLES",
       school: authCtx.schoolId,
-      actor: { id: l.actorRow.id, version: l.actorRow.accessVersion, roles: [...l.actor.roleKeys].sort() },
-      target: { id: l.person.id, version: l.person.accessVersion, roles: roleKeysOf(l.person).sort() },
+      actor: { id: l.actorRow.id, version: l.actorRow.accessVersion, roles: roleGrantsOf(l.actorRow).sort((a, b) => a.id.localeCompare(b.id)) },
+      target: { id: l.person.id, version: l.person.accessVersion, roles: roleGrantsOf(l.person).sort((a, b) => a.id.localeCompare(b.id)) },
       add: [...(body.addRoleKeys ?? [])].sort(),
       remove: [...(body.removeRoleKeys ?? [])].sort(),
       decision: body.responsibilityDecision ?? null,
