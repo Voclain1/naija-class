@@ -202,6 +202,7 @@ test("only owners can create or resend administrator invitations", async ({ brow
     await page.getByRole("checkbox", { name: /I accept the Terms of Service/i }).check();
     await page.getByRole("button", { name: "Accept invitation" }).click();
     await page.waitForURL(/\/dashboard$/);
+    await page.getByRole("button", { name: "Skip tour", exact: true }).click();
 
     const pending = { ...adminInvitation, email: `qa-pending-${suffix}@school-kit.test`, firstName: "Pending" };
     const pendingResponse = await owner.api.post("users/invite", { data: pending });
