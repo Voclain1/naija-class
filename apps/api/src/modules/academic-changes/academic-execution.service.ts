@@ -239,13 +239,27 @@ export class AcademicExecutionService {
       async (db) => {
         await db.$executeRawUnsafe(`SET LOCAL lock_timeout = '${this.lockWaitMs}ms'`);
         await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"academic-config:" + schoolId}, 0))`;
-        // Decided by the database: only an operation still READY and still ours may commit.
-        const fresh = await db.academicChangeOperation.findFirst({ where: { id: operationId, status: "READY", leaseOwner: this.workerId } });
-        if (!fresh) {
-          const now = await db.academicChangeOperation.findUnique({ where: { id: operationId }, select: { status: true } });
-          throw now?.status === "CANCELLED" ? new Cancelled() : new LeaseLost();
+        // One conditional statement decides it, in the database: the operation must still be READY,
+        // the lease must still be ours and unexpired, and no cancel may have been requested. A cancel
+        // that lands first makes this update match nothing; one that lands after finds COMMITTING.
+        const now = new Date();
+        const flipped = await db.academicChangeOperation.updateMany({
+          where: { id: operationId, status: "READY", leaseOwner: this.workerId, leaseExpiresAt: { gt: now }, cancelRequestedAt: null },
+          data: { status: "COMMITTING", progress: { phase: "COMMITTING", done: 0, total: 1 } },
+        });
+        if (flipped.count !== 1) {
+          const seen = await db.academicChangeOperation.findUnique({ where: { id: operationId }, select: { status: true, cancelRequestedAt: true } });
+          throw seen?.status === "CANCELLED" || seen?.cancelRequestedAt ? new Cancelled() : new LeaseLost();
         }
-        await db.academicChangeOperation.update({ where: { id: operationId }, data: { status: "COMMITTING", progress: { phase: "COMMITTING", done: 0, total: 1 } } });
+        const fresh = await db.academicChangeOperation.findUniqueOrThrow({ where: { id: operationId } });
+        // Permission is judged at commit time too: whoever confirmed must still be an active owner or admin.
+        const confirmer = fresh.confirmedBy ?? fresh.actorId;
+        const person = await db.user.findUnique({ where: { id: confirmer }, select: { isActive: true } });
+        const grants = await db.userRole.findMany({ where: { userId: confirmer }, select: { role: { select: { key: true } } } });
+        const keys = grants.map((g) => g.role.key);
+        if (!person?.isActive || !(keys.includes("owner") || keys.includes("admin"))) {
+          throw new ForbiddenError("The person who confirmed this change no longer has permission to make it, so nothing was changed. Start it again from a current owner or administrator account.");
+        }
         const { result, snapshotId } = await this.changes.commitOperation(
           db,
           { schoolId, userId: fresh.confirmedBy ?? fresh.actorId },

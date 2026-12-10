@@ -23,7 +23,7 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
-import * as password from "../../common/auth/password";
+import { assertReauthenticated } from "./reauthenticate";
 import { getActiveUserRoleKeys } from "../../common/auth/role-check";
 import { AggregationService } from "../assessment/aggregation.service";
 import { lockAcademicConfigExclusive, tryLockAcademicConfigExclusive, type TenantDb } from "../grading/grading-resolution";
@@ -348,7 +348,7 @@ export class AcademicChangesService {
         if (prepared.impact.blockers.length > 0) {
           throw new ConflictError("CHANGE_BLOCKED", prepared.impact.blockers.map((b) => b.message).join(" "), { blockers: prepared.impact.blockers });
         }
-        const applied = await handler.apply(db, { schoolId: actor.schoolId, actorId: actor.userId, operationId: op.id, retentionDays: snapshotRetentionDays() }, proposal, prepared);
+        const applied = await handler.apply(db, { schoolId: actor.schoolId, actorId: actor.userId, operationId: op.id, retentionDays: snapshotRetentionDays(), reason }, proposal, prepared);
         snapshotId = applied.snapshotId;
         result = applied.result;
         await this.audit(db, actor, reqCtx, applied.auditAction, op.id, {
@@ -424,7 +424,7 @@ export class AcademicChangesService {
             confirmedBy: authCtx.userId, confirmationMethod: "NONE", executedAt: now,
           },
         });
-        const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, retentionDays: snapshotRetentionDays() }, proposal, prepared);
+        const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, retentionDays: snapshotRetentionDays(), reason: null }, proposal, prepared);
         const row = await db.academicChangeOperation.update({
           where: { id: operationId },
           data: { status: "COMPLETED", snapshotId: applied.snapshotId, result: applied.result as Prisma.InputJsonValue, completedAt: new Date() },
@@ -512,18 +512,7 @@ export class AcademicChangesService {
     throw new ForbiddenError("You do not have permission to change the school's academic configuration.");
   }
 
-  private async assertReauthenticated(authCtx: AuthContext, currentPassword: string | undefined): Promise<void> {
-    const fail = (): never => {
-      throw new ForbiddenError("REAUTHENTICATION_REQUIRED", "Enter your current password to confirm this change.");
-    };
-    if (!currentPassword) return fail();
-    const user = await withTenant(authCtx.schoolId, (db) =>
-      db.user.findUnique({ where: { id: authCtx.userId }, select: { passwordHash: true, isActive: true } }),
-    );
-    if (!user?.isActive || !user.passwordHash) return fail();
-    const ok = await password.verifyPassword(user.passwordHash, currentPassword).catch(() => false);
-    if (!ok) fail();
-  }
+  private assertReauthenticated = assertReauthenticated;
 
   private async audit(db: TenantDb, authCtx: { schoolId: string; userId: string }, reqCtx: RequestContext, action: string, entityId: string, metadata: Record<string, unknown>): Promise<void> {
     await db.auditLog.create({

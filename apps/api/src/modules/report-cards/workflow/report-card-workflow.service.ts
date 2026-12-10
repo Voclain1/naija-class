@@ -31,7 +31,8 @@ import { EventNotifierService } from "../../notifications/event-notifier.service
 import { isArmFullySignedOff } from "./subject-reviewed-cascade";
 import { assertAllInState, distinctStatuses } from "./transitions";
 import { lockAcademicConfigShared } from "../../grading/grading-resolution";
-import { archiveCardVersions } from "../report-card-revisions";
+import { assertReauthenticated } from "../../academic-changes/reauthenticate";
+import { archiveCardVersions, freezeIssuedSubjects } from "../report-card-revisions";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -193,6 +194,9 @@ export class ReportCardWorkflowService {
         data: { status: "RELEASED", releasedAt: new Date(), pdfStatus: "PENDING", accessMode },
       });
 
+      // Freeze exactly what is being issued, in the same transaction.
+      await freezeIssuedSubjects(db, authCtx.schoolId, input.termId, input.classArmId);
+
       // Compose the slice-5 enqueue in THIS tx. Throws here roll the release back.
       const enqueuedCount = await this.reportCards.enqueueArmRenderInTx(
         db,
@@ -259,6 +263,16 @@ export class ReportCardWorkflowService {
       });
       if (cards.length === 0) {
         throw new ConflictError("NO_REPORT_CARDS", "No report cards to reopen — build the arm first.");
+      }
+
+      // A release is what families see. Withdrawing it needs the same Danger Zone
+      // confirmation as the reviewed change, so this older endpoint cannot be the
+      // easy way around it.
+      if (cards.some((c) => c.status === "RELEASED")) {
+        if (input.typedPhrase !== "REOPEN RESULTS" || input.reason.length < 3) {
+          throw new ConflictError("DANGER_ZONE_CONFIRMATION_REQUIRED", 'Reopening released results needs the typed phrase "REOPEN RESULTS" and a reason of at least 3 characters.');
+        }
+        await assertReauthenticated(authCtx, input.currentPassword);
       }
 
       // Race guard: never reopen while a render is mid-flight (the worker would

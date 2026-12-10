@@ -1,8 +1,7 @@
-import { ConflictError, NotFoundError, ValidationError, resultReopenProposalSchema, type AcademicImpactBlocker, type AcademicImpactPreview, type AcademicImpactWarning, type AcademicRiskLevel, type ConfirmationRequirements, type ResultReopenProposal } from "@school-kit/types";
+import { ConflictError, NotFoundError, ValidationError, resultReopenProposalSchema, type AcademicImpactBlocker, type AcademicImpactCounts, type AcademicImpactPreview, type AcademicImpactWarning, type AcademicRiskLevel, type ConfirmationRequirements, type ResultReopenProposal } from "@school-kit/types";
 
 import type { ApplyContext, ChangeHandler, PreparedChange } from "./change-handler";
 import { hashOf } from "./grading-change.rules";
-import { readCounts } from "./grading-change.analysis";
 import { archiveCardVersions } from "../report-cards/report-card-revisions";
 import type { TenantDb } from "../grading/grading-resolution";
 
@@ -32,6 +31,22 @@ export interface ResultReopenPlan {
 }
 
 const ARCHIVABLE = ["SUBJECT_REVIEWED", "FORM_REVIEWED", "PRINCIPAL_APPROVED", "RELEASED"] as const;
+
+async function armCounts(db: TenantDb, termId: string, classArmId: string): Promise<AcademicImpactCounts> {
+  const cards = await db.reportCard.findMany({ where: { termId, classArmId }, select: { studentId: true, cumulativeAverage: true } });
+  const studentIds = cards.map((c) => c.studentId);
+  const [scores, summaries] = await Promise.all([
+    db.assessmentScore.count({ where: { termId, studentId: { in: studentIds } } }),
+    db.assessment.findMany({ where: { termId, classArmId }, select: { classPosition: true, subjectId: true } }),
+  ]);
+  return {
+    terms: 1, termsWithScores: summaries.length > 0 ? 1 : 0, classArms: 1, subjects: new Set(summaries.map((r) => r.subjectId)).size,
+    students: cards.length, teachers: 0, assessmentScores: scores, gradebookEntries: summaries.length, examPaperLinks: 0, cbtSittings: 0,
+    draftReportCards: 0, reviewedReportCards: 0, approvedReportCards: 0, releasedReportCards: 0,
+    rankings: summaries.filter((r) => r.classPosition !== null).length,
+    cumulativeResults: cards.filter((c) => c.cumulativeAverage !== null).length, promotionRecords: 0,
+  };
+}
 
 export async function analyseResultReopen(db: TenantDb, proposal: ResultReopenProposal): Promise<PreparedChange<ResultReopenPlan>> {
   const term = await db.term.findUnique({ where: { id: proposal.termId }, select: { id: true, name: true, academicYear: { select: { label: true } } } });
@@ -67,14 +82,13 @@ export async function analyseResultReopen(db: TenantDb, proposal: ResultReopenPr
       ? { typedPhrase: "REOPEN RESULTS", acknowledgementRequired: true, reasonRequired: true, reauthenticationRequired: true }
       : { typedPhrase: null, acknowledgementRequired: true, reasonRequired: false, reauthenticationRequired: false };
 
-  const counts = await readCounts(db, [proposal.termId], [], []);
+  // Counts are for THIS class arm only, never the whole term.
+  const counts = await armCounts(db, proposal.termId, proposal.classArmId);
   const by = (s: string[]) => cards.filter((c) => s.includes(c.status)).length;
   counts.draftReportCards = by(["DRAFT"]);
   counts.reviewedReportCards = by(["SUBJECT_REVIEWED", "FORM_REVIEWED"]);
   counts.approvedReportCards = by(["PRINCIPAL_APPROVED"]);
   counts.releasedReportCards = released;
-  counts.classArms = 1;
-  counts.students = cards.length;
 
   const warnings: AcademicImpactWarning[] = [];
   const consequences: string[] = [];
@@ -123,7 +137,7 @@ export const resultReopenHandler: ChangeHandler<ResultReopenProposal, ResultReop
     if (prepared.impact.blockers.length > 0) {
       throw new ConflictError("PREVIEW_BLOCKED", prepared.impact.blockers[0]!.message);
     }
-    const reason = proposal.note ?? null;
+    const reason = ctx.reason ?? proposal.note ?? null;
     const { archived, issued } = await archiveCardVersions(db, {
       schoolId: ctx.schoolId, termId: p.termId, classArmId: p.classArmId, actorId: ctx.actorId, reason, operationId: ctx.operationId,
       statuses: p.target === "DRAFT" ? [...ARCHIVABLE] : ["RELEASED"],

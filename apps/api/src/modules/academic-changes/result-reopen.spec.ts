@@ -130,7 +130,7 @@ describe("reopening results keeps the version families saw", () => {
     const { schoolId, ctx } = await h.makeSchool();
     const a = await releasedArm(schoolId, ctx);
     const workflow = new ReportCardWorkflowService(new ReportCardService(h.aggregation, stub, stub));
-    await workflow.reopen(ctx as never, { termId: a.termId, classArmId: a.armId, reason: "recheck" } as never, reqCtx as never);
+    await workflow.reopen(ctx as never, { termId: a.termId, classArmId: a.armId, reason: "recheck", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" } as never, reqCtx as never);
     expect(await cardOf(schoolId, a.cardId)).toMatchObject({ status: "DRAFT", revisionNumber: 2 });
     expect((await revisions(schoolId, a.cardId))[0]).toMatchObject({ revisionNumber: 1, wasIssued: true, reason: "recheck" });
   });
@@ -142,5 +142,64 @@ describe("reopening results keeps the version families saw", () => {
     const history = await h.service.cardVersions(ctx, a.cardId);
     expect(history.currentRevision).toBe(2);
     expect(history.versions.map((v) => [v.revisionNumber, v.state, v.issued])).toEqual([[1, "SUPERSEDED", true], [2, "CURRENT", false]]);
+  });
+
+  it("archives the exact issued subjects, not live data rebuilt later; legacy cards are labelled as reconstructed", async () => {
+    const { schoolId, ctx } = await h.makeSchool();
+    const a = await releasedArm(schoolId, ctx);
+    // What was issued, frozen at release; the live row is changed afterwards.
+    await withTenant(schoolId, async (db) => {
+      const live = await db.assessment.findFirstOrThrow({ where: { termId: a.termId }, select: { subjectId: true, totalScore: true } });
+      await db.reportCard.update({ where: { id: a.cardId }, data: { issuedSubjects: [{ subjectId: live.subjectId, totalScore: 77, letterGrade: "B", remark: "issued", scores: [] }] } });
+      await db.assessment.updateMany({ where: { termId: a.termId }, data: { totalScore: 12, letterGrade: "F" } });
+    });
+    await h.change(ctx, proposal(a.termId, a.armId));
+    const [issued] = await revisions(schoolId, a.cardId);
+    const snap = issued!.snapshot as { subjects: Array<{ totalScore: number; letterGrade: string }>; subjectsBasis: string };
+    expect(snap.subjectsBasis).toBe("ISSUED_AT_RELEASE");
+    expect(snap.subjects).toEqual([expect.objectContaining({ totalScore: 77, letterGrade: "B" })]);
+
+    const other = await h.makeSchool();
+    const legacy = await releasedArm(other.schoolId, other.ctx); // issuedSubjects never recorded
+    await h.change(other.ctx, proposal(legacy.termId, legacy.armId));
+    const [old] = await revisions(other.schoolId, legacy.cardId);
+    expect((old!.snapshot as { subjectsBasis: string }).subjectsBasis).toBe("RECONSTRUCTED_AT_REOPEN");
+  });
+
+  it("keeps the reason the administrator gave when confirming", async () => {
+    const { schoolId, ctx } = await h.makeSchool();
+    const a = await releasedArm(schoolId, ctx);
+    await h.change(ctx, proposal(a.termId, a.armId)); // the harness confirms with the reason "test change"
+    expect((await revisions(schoolId, a.cardId))[0]!.reason).toBe("test change");
+  });
+
+  it("previews count only the selected class arm", async () => {
+    const { schoolId, ctx } = await h.makeSchool();
+    const a = await releasedArm(schoolId, ctx);
+    await withTenant(schoolId, async (db) => {
+      const level = await db.classLevel.findFirstOrThrow({ select: { id: true } });
+      const arm2 = await db.classArm.create({ data: { schoolId, classLevelId: level.id, name: "Z", code: `z-${h.runId}` }, select: { id: true } });
+      const year = await db.term.findUniqueOrThrow({ where: { id: a.termId }, select: { academicYearId: true } });
+      for (let i = 0; i < 3; i += 1) {
+        const st = await db.student.create({ data: { schoolId, admissionNumber: `Z${i}-${h.runId}`, firstName: "S", lastName: "T", dateOfBirth: new Date("2014-01-01"), gender: "MALE" }, select: { id: true } });
+        await db.reportCard.create({ data: { schoolId, studentId: st.id, termId: a.termId, academicYearId: year.academicYearId, classArmId: arm2.id, status: "RELEASED" } });
+      }
+    });
+    const preview = await h.service.preview(ctx, proposal(a.termId, a.armId));
+    expect(preview.impact.counts.students).toBe(1);
+    expect(preview.impact.counts.classArms).toBe(1);
+  });
+
+  it("the owner's older Reopen endpoint cannot withdraw a release without the Danger Zone confirmation", async () => {
+    const { schoolId, ctx } = await h.makeSchool();
+    const a = await releasedArm(schoolId, ctx);
+    const workflow = new ReportCardWorkflowService(new ReportCardService(h.aggregation, stub, stub));
+    const base = { termId: a.termId, classArmId: a.armId, reason: "recheck marks" };
+    await expect(workflow.reopen(ctx as never, base as never, reqCtx as never)).rejects.toMatchObject({ code: "DANGER_ZONE_CONFIRMATION_REQUIRED" });
+    await expect(workflow.reopen(ctx as never, { ...base, typedPhrase: "REOPEN RESULTS" } as never, reqCtx as never)).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
+    await expect(workflow.reopen(ctx as never, { ...base, typedPhrase: "REOPEN RESULTS", currentPassword: "wrong-password-1" } as never, reqCtx as never)).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
+    expect((await cardOf(schoolId, a.cardId)).status).toBe("RELEASED");
+    await workflow.reopen(ctx as never, { ...base, typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" } as never, reqCtx as never);
+    expect((await cardOf(schoolId, a.cardId)).status).toBe("DRAFT");
   });
 });

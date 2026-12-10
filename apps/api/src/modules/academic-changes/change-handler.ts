@@ -30,6 +30,8 @@ export interface ApplyContext {
   actorId: string;
   operationId: string;
   retentionDays: number | undefined;
+  /** The reason the administrator gave when confirming (null when none was required). */
+  reason: string | null;
 }
 
 export interface AppliedChange {
