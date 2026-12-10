@@ -331,6 +331,26 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
       await expect(results.getByText("Choose which computer counts")).toBeVisible();
       await expect(results.getByText("Extra time added on this computer: 10 min")).toBeVisible();
       await expect(results.getByText("Ran over time")).toHaveCount(0);
+      const originalViewport = results.viewportSize();
+      try {
+        for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+          await results.setViewportSize({ width, height: 950 });
+          const theory = results.getByLabel("Theory mark for Ada Obi");
+          await theory.scrollIntoViewIfNeeded();
+          const box = await theory.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.x).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+          expect(await theory.evaluate((input) => {
+            const region = input.closest("table")?.parentElement?.getBoundingClientRect();
+            const field = input.getBoundingClientRect();
+            return !!region && field.x >= region.x && field.right <= region.right;
+          })).toBe(true);
+          await results.screenshot({ path: info.outputPath(`cbt-staff-results-${width}-preview.png`), fullPage: true });
+        }
+      } finally {
+        if (originalViewport) await results.setViewportSize(originalViewport);
+      }
       // Ada's second computer (1 of 2 right) is the one that counts.
       const buttons = results.getByRole("button", { name: "Use this one" });
       await expect(buttons).toHaveCount(2);

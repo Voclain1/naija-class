@@ -224,7 +224,17 @@ export default function CbtSittingPage() {
         {candidates === null ? null : candidates.length === 0 ? (
           <p className="rounded-md bg-muted/30 p-4 text-sm text-muted-foreground">No students.</p>
         ) : (
-          <div className="overflow-x-auto rounded-md border">
+          <>
+          <ul className="divide-y rounded-xl border bg-card sm:hidden">
+            {candidates.map((candidate) => (
+              <li key={candidate.studentId} className="space-y-1.5 p-3 text-sm [overflow-wrap:anywhere]">
+                <p className="font-semibold">{candidate.lastName}, {candidate.firstName}</p>
+                <p className="text-muted-foreground">{candidate.admissionNumber} · {candidate.armName} · Version {candidate.version}</p>
+                {sitting.status !== "DRAFT" ? <p>{cbtProgressLabel(candidate.progress, sitting.objectiveQuestionCount)}</p> : null}
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-md border sm:block" tabIndex={0} role="region" aria-label="Student register">
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
@@ -254,6 +264,7 @@ export default function CbtSittingPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
     </div>
