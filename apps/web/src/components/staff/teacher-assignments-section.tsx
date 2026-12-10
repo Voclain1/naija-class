@@ -56,9 +56,11 @@ type FormValues = z.infer<typeof assignmentFormSchema>;
 
 interface Props {
   teacherId: string;
+  canCreate: boolean;
+  canRemove: boolean;
 }
 
-export function TeacherAssignmentsSection({ teacherId }: Props) {
+export function TeacherAssignmentsSection({ teacherId, canCreate, canRemove }: Props) {
   const [assignments, setAssignments] = useState<TeacherAssignmentDto[]>([]);
   const [arms, setArms] = useState<ClassArmDto[]>([]);
   const [subjects, setSubjects] = useState<SubjectDto[]>([]);
@@ -153,6 +155,7 @@ export function TeacherAssignmentsSection({ teacherId }: Props) {
   }
 
   const onSubmit = form.handleSubmit(async (values) => {
+    if (!canCreate) return;
     try {
       const payload: CreateTeacherAssignmentInput = {
         teacherId,
@@ -204,7 +207,11 @@ export function TeacherAssignmentsSection({ teacherId }: Props) {
     }
   });
 
-  async function onDelete(id: string) {
+  async function onDelete(assignment: TeacherAssignmentDto) {
+    if (!canRemove || deletingId || !window.confirm(
+      `Remove the ${subjectName(assignment.subjectId)} assignment in ${armName(assignment.classArmId)}?`,
+    )) return;
+    const { id } = assignment;
     setDeletingId(id);
     try {
       await deleteTeacherAssignment(id);
@@ -219,15 +226,15 @@ export function TeacherAssignmentsSection({ teacherId }: Props) {
   }
 
   const selectClass =
-    "h-10 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
+    "h-10 min-w-0 max-w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
           Teaching assignments
         </h2>
-        {!showForm && !loading && (
+        {canCreate && !showForm && !loading && (
           <Button size="sm" variant="outline" onClick={openForm}>
             <Plus className="h-4 w-4" />
             Add assignment
@@ -241,16 +248,15 @@ export function TeacherAssignmentsSection({ teacherId }: Props) {
           Loading…
         </div>
       ) : error ? (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          {error}
+        <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-4">
+          <p role="alert" className="text-sm text-destructive">{error}</p>
+          <Button variant="outline" onClick={() => void load()}>Try again</Button>
         </div>
       ) : (
         <>
           {assignments.length === 0 ? (
             <div className="rounded-md border border-dashed bg-muted/20 p-4 text-sm text-muted-foreground">
-              No subject assignments yet. Use{" "}
-              <span className="font-medium text-foreground">Add assignment</span>{" "}
-              to record which subjects this teacher teaches, in which arm.
+              No subject assignments yet.
             </div>
           ) : (
             <ul className="flex flex-col divide-y rounded-md border">
@@ -264,15 +270,15 @@ export function TeacherAssignmentsSection({ teacherId }: Props) {
                       {armName(a.classArmId)} · {subjectName(a.subjectId)}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {yearLabel(a.academicYearId)} · {termName(a.termId)}
+                      {yearLabel(a.academicYearId)} · {termName(a.termId)}{!a.isActive && " · Inactive"}
                     </span>
                   </div>
-                  <Button
-                    size="sm"
+                  {canRemove && <Button
+                    size="icon"
                     variant="ghost"
-                    className="h-8 text-destructive hover:text-destructive"
-                    onClick={() => void onDelete(a.id)}
-                    disabled={deletingId === a.id}
+                    className="h-11 w-11 shrink-0 text-destructive hover:text-destructive"
+                    onClick={() => void onDelete(a)}
+                    disabled={deletingId !== null}
                     aria-label={`Remove ${subjectName(a.subjectId)} in ${armName(a.classArmId)}`}
                   >
                     {deletingId === a.id ? (
@@ -280,13 +286,13 @@ export function TeacherAssignmentsSection({ teacherId }: Props) {
                     ) : (
                       <Trash2 className="h-4 w-4" />
                     )}
-                  </Button>
+                  </Button>}
                 </li>
               ))}
             </ul>
           )}
 
-          {showForm && (
+          {canCreate && showForm && (
             <form
               onSubmit={onSubmit}
               className="flex flex-col gap-4 rounded-md border bg-card p-4"
