@@ -272,7 +272,7 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
     expect(audit.metadata).toMatchObject({ accessMode: "PIN" });
 
     // Fixed at release; the only way to change it is a reopen, which clears it.
-    await workflow.reopen(ctx(pin.schoolId, pin.ownerId), { termId: pin.termId, classArmId: pin.armId, reason: "Wrong mode" }, reqCtx);
+    await workflow.reopen(ctx(pin.schoolId, pin.ownerId), { termId: pin.termId, classArmId: pin.armId, reason: "Wrong mode", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx);
     expect(await modes(pin.schoolId, pin.termId, pin.armId)).toEqual([null, null]);
     await queue.obliterate({ force: true });
   }, 120_000);
@@ -308,7 +308,7 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
     );
     const before = await cardStates(f.schoolId, f.termId, f.armId);
 
-    const res = await workflow.reopen(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId, reason: "Maths CA2 was wrong" }, reqCtx);
+    const res = await workflow.reopen(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId, reason: "Maths CA2 was wrong", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx);
     expect(res).toEqual({ status: "DRAFT", cardCount: 2 });
 
     const after = await cardStates(f.schoolId, f.termId, f.armId);
@@ -327,12 +327,12 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
 
   it("reopen works from PRINCIPAL_APPROVED and FORM_REVIEWED too (target is DRAFT regardless)", async () => {
     const f1 = await seedApprovedArm("reo-pa");
-    await workflow.reopen(ctx(f1.schoolId, f1.ownerId), { termId: f1.termId, classArmId: f1.armId, reason: "redo" }, reqCtx);
+    await workflow.reopen(ctx(f1.schoolId, f1.ownerId), { termId: f1.termId, classArmId: f1.armId, reason: "redo", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx);
     expect((await cardStates(f1.schoolId, f1.termId, f1.armId)).every((c) => c.status === "DRAFT")).toBe(true);
 
     const f2 = await seedReviewedArm("reo-fr");
     await workflow.formReview(ctx(f2.schoolId, f2.ownerId), { termId: f2.termId, classArmId: f2.armId }, reqCtx);
-    await workflow.reopen(ctx(f2.schoolId, f2.ownerId), { termId: f2.termId, classArmId: f2.armId, reason: "redo" }, reqCtx);
+    await workflow.reopen(ctx(f2.schoolId, f2.ownerId), { termId: f2.termId, classArmId: f2.armId, reason: "redo", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx);
     expect((await cardStates(f2.schoolId, f2.termId, f2.armId)).every((c) => c.status === "DRAFT")).toBe(true);
   }, 90_000);
 
@@ -343,7 +343,7 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
       db.reportCard.updateMany({ where: { termId: f.termId, classArmId: f.armId }, data: { pdfStatus: "GENERATING" } }),
     );
     await expect(
-      workflow.reopen(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId, reason: "x" }, reqCtx),
+      workflow.reopen(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId, reason: "xyz", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx),
     ).rejects.toMatchObject({ code: "ARM_RENDER_IN_FLIGHT" });
   }, 90_000);
 
@@ -351,8 +351,8 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
     const f = await seedApprovedArm("reo-gate");
     await workflow.release(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId }, reqCtx);
     const adminId = await grantRole(f.schoolId, "reo-gate-admin", "admin");
-    await expect(workflow.reopen(ctx(f.schoolId, adminId), { termId: f.termId, classArmId: f.armId, reason: "x" }, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(workflow.reopen(ctx(f.schoolId, f.teacherId), { termId: f.termId, classArmId: f.armId, reason: "x" }, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(workflow.reopen(ctx(f.schoolId, adminId), { termId: f.termId, classArmId: f.armId, reason: "xyz", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(workflow.reopen(ctx(f.schoolId, f.teacherId), { termId: f.termId, classArmId: f.armId, reason: "xyz", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
   }, 90_000);
 
   it("reopen reason is required (schema): empty/missing reason rejected", () => {
@@ -365,7 +365,7 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
     const a = await seedApprovedArm("reo-ta");
     await workflow.release(ctx(a.schoolId, a.ownerId), { termId: a.termId, classArmId: a.armId }, reqCtx);
     const b = await makeSchool("reo-tb");
-    await expect(workflow.reopen(ctx(b.schoolId, b.ownerId), { termId: a.termId, classArmId: a.armId, reason: "x" }, reqCtx)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(workflow.reopen(ctx(b.schoolId, b.ownerId), { termId: a.termId, classArmId: a.armId, reason: "xyz", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx)).rejects.toBeInstanceOf(NotFoundError);
   }, 90_000);
 
   // ---- comments ----------------------------------------------------------
@@ -442,7 +442,7 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
 
   // ---- re-release after reopen ------------------------------------------
 
-  it("re-release after reopen: walk back to RELEASED, render advances generatedAt, same R2 path", async () => {
+  it("re-release after reopen: walk back to RELEASED, render advances generatedAt, a new revision-keyed file", async () => {
     const f = await seedApprovedArm("rerelease");
     await workflow.release(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId }, reqCtx);
 
@@ -462,7 +462,7 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
     expect(first.every((c) => c.pdfStatus === "GENERATED" && c.generatedAt !== null)).toBe(true);
 
     // Reopen → DRAFT (PDF preserved), then walk back and re-release.
-    await workflow.reopen(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId, reason: "fix a score" }, reqCtx);
+    await workflow.reopen(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId, reason: "fix a score", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx);
     await signColumn(f.schoolId, f.ownerId, { termId: f.termId, classArmId: f.armId, subjectId: f.subjectIds[0] });
     await signColumn(f.schoolId, f.ownerId, { termId: f.termId, classArmId: f.armId, subjectId: f.subjectIds[1] });
     await workflow.formReview(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId }, reqCtx);
@@ -472,8 +472,15 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
 
     const second = await cardStates(f.schoolId, f.termId, f.armId);
     expect(second.every((c) => c.pdfStatus === "GENERATED")).toBe(true);
-    // Same deterministic path; generatedAt advanced.
-    expect(second.map((c) => c.artifactUrl)).toEqual(first.map((c) => c.artifactUrl));
+    // The corrected release is a new revision with its own file: the issued one is not overwritten.
+    expect(first.every((c) => /\/r1\.pdf$/.test(c.artifactUrl ?? ""))).toBe(true);
+    expect(second.every((c) => /\/r2\.pdf$/.test(c.artifactUrl ?? ""))).toBe(true);
+    // And the issued revision-1 files are still there, byte for byte a PDF.
+    for (const c of first) {
+      const card = await withTenant(f.schoolId, (db) => db.reportCard.findUniqueOrThrow({ where: { id: c.id }, select: { studentId: true } }));
+      const bytes = await storage.get(f.schoolId, { kind: "report-card-revision", termId: f.termId, studentId: card.studentId, revision: 1 });
+      expect(bytes.subarray(0, 4).toString()).toBe("%PDF");
+    }
     for (let i = 0; i < second.length; i++) {
       expect(new Date(second[i].generatedAt!).getTime()).toBeGreaterThanOrEqual(new Date(first[i].generatedAt!).getTime());
     }

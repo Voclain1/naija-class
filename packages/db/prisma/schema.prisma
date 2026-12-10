@@ -32,6 +32,7 @@ model School {
   id                        String       @id @default(uuid())
   name                      String
   slug                      String       @unique // for subdomains: <slug>.schoolkit.ng
+  academicWorkPending       Boolean      @default(false) @map("academic_work_pending") // background academic change queued or running
   motto                     String?
   logoUrl                   String?      @map("logo_url")
   address                   String?
@@ -2348,7 +2349,7 @@ model AcademicChangeOperation {
   id                String    @id @default(uuid())
   schoolId          String    @map("school_id")
   kind              String // "GRADING_SCHEME_CHANGE"
-  status            String // PREVIEWED | EXECUTING | COMPLETED | FAILED | EXPIRED | RESTORED
+  status            String // PREVIEWED | QUEUED | STAGING | READY | COMMITTING | EXECUTING | COMPLETED | FAILED | CANCELLED | EXPIRED | RESTORED
   riskLevel         String    @map("risk_level") // ROUTINE | SIGNIFICANT | DANGER_ZONE
   actorId           String    @map("actor_id")
   actorRole         String    @map("actor_role")
@@ -2369,6 +2370,18 @@ model AcademicChangeOperation {
   result            Json?
   errorCode         String?   @map("error_code")
   progress          Json? // { phase, done, total } — observable while EXECUTING
+  // Durable execution (docs/modules/academic-execution.md)
+  executionMode     String    @default("SYNC") @map("execution_mode") // SYNC | ASYNC
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(3) @map("max_attempts")
+  nextAttemptAt     DateTime? @map("next_attempt_at")
+  leaseOwner        String?   @map("lease_owner")
+  leaseExpiresAt    DateTime? @map("lease_expires_at")
+  heartbeatAt       DateTime? @map("heartbeat_at")
+  cancelRequestedAt DateTime? @map("cancel_requested_at")
+  cancelledAt       DateTime? @map("cancelled_at")
+  stageCursor       Json?     @map("stage_cursor")
+  failure           Json? // { code, retryable, attempt, at } — never row data
   createdAt         DateTime  @default(now()) @map("created_at")
   executedAt        DateTime? @map("executed_at")
   completedAt       DateTime? @map("completed_at")
@@ -2383,6 +2396,92 @@ model AcademicChangeOperation {
 // configuration pointers, plus (as snapshot rows) the score and summary rows an
 // archive-and-reset or migration replaced. Tenant-scoped, counts-only in every
 // list view, and retained until expiresAt.
+model AcademicChangeStagedRow {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  operationId String   @map("operation_id")
+  bucket      String
+  key         String
+  payload     Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([operationId, bucket, key])
+  @@index([schoolId, operationId])
+  @@map("academic_change_staged_rows")
+}
+
+// An earlier version of a report card, kept whole when a reopen superseded it.
+// Immutable (trigger report_card_revision_immutable_guard).
+model ReportCardRevision {
+  id             String           @id @default(uuid())
+  schoolId       String           @map("school_id")
+  reportCardId   String           @map("report_card_id")
+  studentId      String           @map("student_id")
+  termId         String           @map("term_id")
+  classArmId     String           @map("class_arm_id")
+  revisionNumber Int              @map("revision_number")
+  status         ReportCardStatus
+  wasIssued      Boolean          @map("was_issued")
+  snapshot       Json
+  reason         String?
+  operationId    String?          @map("operation_id")
+  archivedBy     String           @map("archived_by")
+  archivedAt     DateTime         @default(now()) @map("archived_at")
+
+  @@unique([reportCardId, revisionNumber])
+  @@index([schoolId, termId, classArmId])
+  @@index([schoolId, studentId, termId])
+  @@map("report_card_revisions")
+}
+
+// "For this session / class level / subject, use this saved revision." The most
+// specific active match wins. Ended, never edited (trigger grading_override_guard).
+model GradingOverride {
+  id              String    @id @default(uuid())
+  schoolId        String    @map("school_id")
+  academicYearId  String?   @map("academic_year_id")
+  termId          String?   @map("term_id")
+  classLevelId    String?   @map("class_level_id")
+  subjectId       String?   @map("subject_id")
+  revisionId      String    @map("revision_id")
+  version         Int
+  active          Boolean   @default(true)
+  reason          String?
+  operationId     String?   @map("operation_id")
+  createdBy       String    @map("created_by")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  endedAt         DateTime? @map("ended_at")
+  endedBy         String?   @map("ended_by")
+  endedOperationId String?  @map("ended_operation_id")
+
+  @@index([schoolId, active])
+  @@index([revisionId])
+  @@map("grading_overrides")
+}
+
+model GradeBoundaryOverride {
+  id               String    @id @default(uuid())
+  schoolId         String    @map("school_id")
+  academicYearId   String?   @map("academic_year_id")
+  termId           String?   @map("term_id")
+  classLevelId     String?   @map("class_level_id")
+  subjectId        String?   @map("subject_id")
+  boundarySetId    String    @map("boundary_set_id")
+  version          Int
+  active           Boolean   @default(true)
+  reason           String?
+  operationId      String?   @map("operation_id")
+  createdBy        String    @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  endedAt          DateTime? @map("ended_at")
+  endedBy          String?   @map("ended_by")
+  endedOperationId String?   @map("ended_operation_id")
+
+  @@index([schoolId, active])
+  @@index([boundarySetId])
+  @@map("grade_boundary_overrides")
+}
+
 model AcademicSnapshot {
   id           String    @id @default(uuid())
   schoolId     String    @map("school_id")
@@ -2494,6 +2593,8 @@ model Assessment {
   remark              String?
   subjectPosition     Int?      @map("subject_position")
   classPosition       Int?      @map("class_position")
+  gradingRevisionId   String?   @map("grading_revision_id") // revision the total was computed under
+  boundarySetId       String?   @map("boundary_set_id") // boundary set the letter grade was computed under
   subjectComment      String?   @map("subject_comment") // per-subject; AI-hook-ready (Phase 5), plain text
   subjectSignedOffAt  DateTime? @map("subject_signed_off_at")
   subjectSignedOffBy  String?   @map("subject_signed_off_by") // users.id
@@ -2577,6 +2678,14 @@ model ReportCard {
   // BUILT: stamped when the card was built. BACKFILLED_AT_MIGRATION: the
   // configuration on record when versioning arrived, not verified history.
   configStampBasis     String?             @map("config_stamp_basis")
+  // Which version of this card the family sees. Starts at 1; a reopen of a card
+  // that had moved through review or release archives the held version in
+  // report_card_revisions and moves this on (Flexibility 2.0, Stage 2).
+  revisionNumber       Int                 @default(1) @map("revision_number")
+  // Subject rows exactly as shown when released (null before this was recorded).
+  issuedSubjects       Json?               @map("issued_subjects")
+  // The revision whose PDF is stored at the revision-keyed path; null = the older revision-less path.
+  pdfRevision          Int?                @map("pdf_revision")
   pdfStatus            ReportCardPdfStatus @default(PENDING) @map("pdf_status")
   artifactUrl          String?             @map("artifact_url") // R2: schools/<id>/report-cards/<termId>/<studentId>.pdf
   generatedAt          DateTime?           @map("generated_at")

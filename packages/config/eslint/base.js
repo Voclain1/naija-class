@@ -261,6 +261,10 @@ export const baseConfig = [
       // system cron listing schools (no RLS) by stored switch; each school's
       // campaigns are read and processed under withTenant.
       "**/modules/reminder-campaigns/reminder-campaign-runner.service.ts",
+      // academic-execution.service.ts (2026-12-09). Same category: a minute
+      // system sweep listing the schools (no RLS) flagged as having background
+      // academic work; every operation is read and run under withTenant.
+      "**/modules/academic-changes/academic-execution.service.ts",
       // parent-summaries.service.ts — Phase 5 / Slice 5. Same category again:
       // sweepWeeklySummaries is a weekly system cron that iterates every
       // ACTIVE school which has opted into parent summaries. basePrisma

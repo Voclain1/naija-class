@@ -13,6 +13,9 @@ export type StorageObjectKey =
   // Phase 2 / Slice 5 — the rendered report-card PDF. Layout:
   // schools/<schoolId>/report-cards/<termId>/<studentId>.pdf
   | { kind: "report-card"; termId: string; studentId: string }
+  // Flexibility 2.0 — one PDF per issued revision, never overwritten by a later
+  // revision. Layout: schools/<schoolId>/report-cards/<termId>/<studentId>/r<revision>.pdf
+  | { kind: "report-card-revision"; termId: string; studentId: string; revision: number }
   // Phase 3 / Slice 7 — HTML payment receipt. Layout:
   // schools/<schoolId>/receipts/<paymentId>.html
   | { kind: "payment-receipt"; paymentId: string }

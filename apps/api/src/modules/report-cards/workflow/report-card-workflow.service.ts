@@ -31,6 +31,8 @@ import { EventNotifierService } from "../../notifications/event-notifier.service
 import { isArmFullySignedOff } from "./subject-reviewed-cascade";
 import { assertAllInState, distinctStatuses } from "./transitions";
 import { lockAcademicConfigShared } from "../../grading/grading-resolution";
+import { assertReauthenticated } from "../../academic-changes/reauthenticate";
+import { archiveCardVersions, freezeIssuedSubjects } from "../report-card-revisions";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -192,6 +194,9 @@ export class ReportCardWorkflowService {
         data: { status: "RELEASED", releasedAt: new Date(), pdfStatus: "PENDING", accessMode },
       });
 
+      // Freeze exactly what is being issued, in the same transaction.
+      await freezeIssuedSubjects(db, authCtx.schoolId, input.termId, input.classArmId);
+
       // Compose the slice-5 enqueue in THIS tx. Throws here roll the release back.
       const enqueuedCount = await this.reportCards.enqueueArmRenderInTx(
         db,
@@ -260,6 +265,16 @@ export class ReportCardWorkflowService {
         throw new ConflictError("NO_REPORT_CARDS", "No report cards to reopen — build the arm first.");
       }
 
+      // A release is what families see. Withdrawing it needs the same Danger Zone
+      // confirmation as the reviewed change, so this older endpoint cannot be the
+      // easy way around it.
+      if (cards.some((c) => c.status === "RELEASED")) {
+        if (input.typedPhrase !== "REOPEN RESULTS" || input.reason.length < 3) {
+          throw new ConflictError("DANGER_ZONE_CONFIRMATION_REQUIRED", 'Reopening released results needs the typed phrase "REOPEN RESULTS" and a reason of at least 3 characters.');
+        }
+        await assertReauthenticated(authCtx, input.currentPassword);
+      }
+
       // Race guard: never reopen while a render is mid-flight (the worker would
       // otherwise write GENERATED onto a card we just rolled to DRAFT).
       if (cards.some((c) => c.pdfStatus === "GENERATING")) {
@@ -270,6 +285,12 @@ export class ReportCardWorkflowService {
       }
 
       const fromStatuses = [...new Set(cards.map((c) => c.status))].sort();
+      // Keep the version the card held before it goes back to draft.
+      await archiveCardVersions(db, {
+        schoolId: authCtx.schoolId, termId: input.termId, classArmId: input.classArmId, actorId: authCtx.userId,
+        reason: input.reason ?? null, operationId: null,
+        statuses: ["SUBJECT_REVIEWED", "FORM_REVIEWED", "PRINCIPAL_APPROVED", "RELEASED"],
+      });
       await db.reportCard.updateMany({
         where: { termId: input.termId, classArmId: input.classArmId },
         data: {

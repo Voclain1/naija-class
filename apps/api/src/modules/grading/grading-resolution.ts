@@ -1,33 +1,120 @@
 import { withTenant } from "@school-kit/db";
 import { ValidationError } from "@school-kit/types";
 
-// Which grading revision a term uses, and the one guard every score write goes
+// Which grading revision applies, and the one guard every score write goes
 // through (Academic & Results Flexibility 2.0, docs/modules/academic-flexibility.md).
 //
-// Resolution order, most specific first. Stage 1 implements the last two; the
-// function is the single place class-level and subject-level overrides will be
-// added, so no caller learns the order.
-//   (class level / subject: Stage 2)
-//   term pin  ->  school default
+// A "cell" is (term, class level, subject). Every cell resolves to exactly one
+// revision. Candidates, with their specificity (higher wins):
+//   subject 8 > class level 4 > term 2 > academic session 1 > school default 0
+// A candidate matches a cell when each part it names equals the cell's; a part it
+// leaves out matches anything. Specificity is a sum of distinct powers of two, so
+// two different scopes never tie, and two active rows of the same scope cannot
+// exist (unique index). The term pin (terms.grading_revision_id) is the term-only
+// candidate. This file is the one place the order lives; no caller learns it.
 //
 // Plain functions, not a Nest provider, so AssessmentService, ReportCardService
 // and ExamPapersService can import it without a module cycle.
 
 export type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
+export type RevisionSource = "SCHOOL_DEFAULT" | "TERM_PIN" | "OVERRIDE";
+
 export interface ResolvedRevision {
   revisionId: string;
-  from: "TERM_PIN" | "SCHOOL_DEFAULT";
+  from: "TERM_PIN" | "SCHOOL_DEFAULT" | "OVERRIDE";
+  overrideId: string | null;
 }
 
-export async function resolveRevisionForTerm(db: TenantDb, termId: string | null | undefined): Promise<ResolvedRevision> {
-  if (termId) {
-    const term = await db.term.findUnique({ where: { id: termId }, select: { gradingRevisionId: true } });
-    if (term?.gradingRevisionId) return { revisionId: term.gradingRevisionId, from: "TERM_PIN" };
-  }
+export interface CellScope {
+  termId: string;
+  classLevelId?: string | null;
+  subjectId?: string | null;
+}
+
+export const SPECIFICITY = { year: 1, term: 2, classLevel: 4, subject: 8 } as const;
+
+export interface OverrideRow {
+  id: string;
+  academicYearId: string | null;
+  termId: string | null;
+  classLevelId: string | null;
+  subjectId: string | null;
+  revisionId: string;
+}
+
+export interface ResolutionContext {
+  defaultRevisionId: string;
+  terms: Map<string, { academicYearId: string; pin: string | null }>;
+  overrides: OverrideRow[];
+}
+
+export function overrideSpecificity(o: Pick<OverrideRow, "academicYearId" | "termId" | "classLevelId" | "subjectId">): number {
+  return (o.academicYearId ? SPECIFICITY.year : 0) + (o.termId ? SPECIFICITY.term : 0) + (o.classLevelId ? SPECIFICITY.classLevel : 0) + (o.subjectId ? SPECIFICITY.subject : 0);
+}
+
+/** Loads what resolution needs once, for callers that resolve many cells. */
+export async function loadResolutionContext(db: TenantDb): Promise<ResolutionContext> {
   const scheme = await db.gradingScheme.findFirst({ select: { currentRevisionId: true } });
   if (!scheme) throw new ValidationError("This school has no grading scheme.");
-  return { revisionId: scheme.currentRevisionId, from: "SCHOOL_DEFAULT" };
+  const [terms, overrides] = await Promise.all([
+    db.term.findMany({ select: { id: true, academicYearId: true, gradingRevisionId: true } }),
+    db.gradingOverride.findMany({ where: { active: true }, select: { id: true, academicYearId: true, termId: true, classLevelId: true, subjectId: true, revisionId: true } }),
+  ]);
+  return { defaultRevisionId: scheme.currentRevisionId, terms: new Map(terms.map((t) => [t.id, { academicYearId: t.academicYearId, pin: t.gradingRevisionId }])), overrides };
+}
+
+/** Pure: which revision a cell uses under a loaded context. */
+export function resolveCellIn(ctx: ResolutionContext, cell: CellScope): ResolvedRevision {
+  const term = ctx.terms.get(cell.termId);
+  let best: { score: number; revisionId: string; from: ResolvedRevision["from"]; overrideId: string | null } = { score: -1, revisionId: ctx.defaultRevisionId, from: "SCHOOL_DEFAULT", overrideId: null };
+  if (term?.pin) best = { score: SPECIFICITY.term, revisionId: term.pin, from: "TERM_PIN", overrideId: null };
+  for (const o of ctx.overrides) {
+    if (o.academicYearId && o.academicYearId !== term?.academicYearId) continue;
+    if (o.termId && o.termId !== cell.termId) continue;
+    if (o.classLevelId && o.classLevelId !== (cell.classLevelId ?? null)) continue;
+    if (o.subjectId && o.subjectId !== (cell.subjectId ?? null)) continue;
+    const score = overrideSpecificity(o);
+    if (score > best.score) best = { score, revisionId: o.revisionId, from: "OVERRIDE", overrideId: o.id };
+  }
+  return { revisionId: best.revisionId, from: best.from, overrideId: best.overrideId };
+}
+
+export async function resolveRevisionForCell(db: TenantDb, cell: CellScope): Promise<ResolvedRevision> {
+  return resolveCellIn(await loadResolutionContext(db), cell);
+}
+
+/** The revision a whole term uses when no class level or subject is named. */
+export async function resolveRevisionForTerm(db: TenantDb, termId: string | null | undefined): Promise<ResolvedRevision> {
+  const ctx = await loadResolutionContext(db);
+  if (!termId) return { revisionId: ctx.defaultRevisionId, from: "SCHOOL_DEFAULT", overrideId: null };
+  return resolveCellIn(ctx, { termId });
+}
+
+/** Resolves many cells of one transaction with the context and arm levels loaded once. */
+export function createCellResolver(db: TenantDb) {
+  let ctx: Promise<ResolutionContext> | null = null;
+  const armLevel = new Map<string, Promise<string | null>>();
+  return {
+    async revisionForArm(termId: string, classArmId: string, subjectId: string): Promise<ResolvedRevision> {
+      ctx ??= loadResolutionContext(db);
+      if (!armLevel.has(classArmId)) armLevel.set(classArmId, db.classArm.findUnique({ where: { id: classArmId }, select: { classLevelId: true } }).then((a) => a?.classLevelId ?? null));
+      return resolveCellIn(await ctx, { termId, classLevelId: await armLevel.get(classArmId)!, subjectId });
+    },
+  };
+}
+
+/** The class levels of the students (or arm) of a term, for resolving per class level. */
+export async function classLevelsOf(
+  db: TenantDb,
+  termId: string,
+  who: { classLevelId?: string | null; classArmId?: string | null; studentIds?: readonly string[] },
+): Promise<string[]> {
+  if (who.classLevelId) return [who.classLevelId];
+  const where = who.classArmId ? { termId, classArmId: who.classArmId } : who.studentIds ? { termId, studentId: { in: [...who.studentIds] } } : null;
+  if (!where) return [];
+  const rows = await db.enrollment.findMany({ where, select: { classArm: { select: { classLevelId: true } } } });
+  return [...new Set(rows.map((r) => r.classArm.classLevelId))];
 }
 
 // The columns a term's gradebook has. Everything that used to read "every
@@ -39,8 +126,8 @@ export interface TermColumn {
   orderIndex: number;
 }
 
-export async function termColumns(db: TenantDb, termId: string | null | undefined): Promise<TermColumn[]> {
-  const { revisionId } = await resolveRevisionForTerm(db, termId);
+export async function termColumns(db: TenantDb, termId: string | null | undefined, cell?: { classLevelId?: string | null; subjectId?: string | null }): Promise<TermColumn[]> {
+  const { revisionId } = termId && cell ? await resolveRevisionForCell(db, { termId, ...cell }) : await resolveRevisionForTerm(db, termId);
   return db.gradingComponent.findMany({
     where: { revisionId },
     select: { id: true, label: true, weight: true, orderIndex: true },
@@ -58,8 +145,8 @@ export async function columnsOfRevision(db: TenantDb, revisionId: string): Promi
   });
 }
 
-export async function termColumnIds(db: TenantDb, termId: string | null | undefined): Promise<string[]> {
-  return (await termColumns(db, termId)).map((c) => c.id);
+export async function termColumnIds(db: TenantDb, termId: string | null | undefined, cell?: { classLevelId?: string | null; subjectId?: string | null }): Promise<string[]> {
+  return (await termColumns(db, termId, cell)).map((c) => c.id);
 }
 
 // A score may only be written against a column of the scheme its term uses.
@@ -69,22 +156,28 @@ export async function assertComponentsInTermScheme(
   db: TenantDb,
   termId: string,
   componentIds: readonly string[],
+  scope?: { subjectId?: string | null; classLevelId?: string | null; classArmId?: string | null; studentIds?: readonly string[] },
 ): Promise<void> {
   if (componentIds.length === 0) return;
   // Linking a column races a scheme change; serialise with it.
   await lockAcademicConfigSharedForCurrentSchool(db);
-  const { revisionId } = await resolveRevisionForTerm(db, termId);
+  const ctx = await loadResolutionContext(db);
+  const levels = scope ? await classLevelsOf(db, termId, scope) : [];
+  const revisions = new Set<string>();
+  if (levels.length === 0) revisions.add(resolveCellIn(ctx, { termId, subjectId: scope?.subjectId ?? null }).revisionId);
+  else for (const classLevelId of levels) revisions.add(resolveCellIn(ctx, { termId, classLevelId, subjectId: scope?.subjectId ?? null }).revisionId);
   const found = await db.gradingComponent.findMany({
-    where: { id: { in: [...new Set(componentIds)] }, revisionId },
+    where: { id: { in: [...new Set(componentIds)] }, revisionId: { in: [...revisions] } },
     select: { id: true },
   });
   const ok = new Set(found.map((c) => c.id));
+  // With several class levels in one write, a column must fit every one of them.
   const bad = [...new Set(componentIds)].filter((id) => !ok.has(id));
   if (bad.length > 0) {
     throw new ValidationError(
       "COMPONENT_NOT_IN_TERM_SCHEME",
-      "That column does not belong to the grading scheme this term uses. Reload the gradebook to see the term's current columns.",
-      { issues: bad.map((id) => ({ path: ["componentId"], code: "component_not_in_term_scheme", message: "Column not in this term's scheme.", componentId: id })) },
+      "That column does not belong to the grading scheme this class and subject use. Reload the gradebook to see the current columns.",
+      { issues: bad.map((id) => ({ path: ["componentId"], code: "component_not_in_term_scheme", message: "Column not in this scheme.", componentId: id })) },
     );
   }
 }

@@ -1,10 +1,12 @@
 import { Prisma } from "@school-kit/db";
 import type { AcademicRestorePreview } from "@school-kit/types";
 
-import { type TenantDb } from "../grading/grading-resolution";
+import { loadResolutionContext, resolveCellIn, type TenantDb } from "../grading/grading-resolution";
+import { cellDigest, cellKey, deleteRows, markedCells, rowsInCells, type Cell } from "./cell-scope";
 import { digestKey, findIncompatiblePapers, findIncompatibleTerms, restampDraftCards, termDigest } from "./config-digest";
 import { hashOf } from "./grading-change.rules";
 import { analyseBoundaryRestore, applyBoundaryRestore } from "./boundary-restore";
+import { analyseOverrideRestore, applyOverrideRestore } from "./override-restore";
 
 // Restoring a snapshot puts back what the change took away, and refuses (with
 // the reason) if anything it would overwrite has moved since. Nothing is merged
@@ -99,22 +101,31 @@ export async function planBindings(db: TenantDb, snapshot: RestoreAnalysis["snap
   const pinsAfter = new Map<string, Pin>();
   for (const t of terms) pinsAfter.set(t.id, t.id in previousPins ? previousPins[t.id]! : t.gradingRevisionId);
 
-  // Which revisions do the scores that will REMAIN (not restored from the snapshot) use?
-  const usage = await db.assessmentScore.findMany({
-    where: { termId: { notIn: [...applied] } },
-    select: { termId: true, component: { select: { revisionId: true } } },
-    distinct: ["termId", "componentId"],
-  });
+  // Which revisions do the marks that will REMAIN (not restored from the snapshot) use?
+  // Only cells governed by the term binding count: a cell an override wins keeps its
+  // override whatever the term is bound to. Snapshots taken before changes were
+  // cell-scoped restore whole terms.
+  const restoredCells = next.cells ? new Set((next.cells as Cell[]).map(cellKey)) : null;
+  const ctx = await loadResolutionContext(db);
   const revisionsByTerm = new Map<string, Set<string>>();
-  for (const u of usage) {
-    const set = revisionsByTerm.get(u.termId) ?? new Set<string>();
-    set.add(u.component.revisionId);
-    revisionsByTerm.set(u.termId, set);
+  for (const c of await markedCells(db)) {
+    if (restoredCells ? restoredCells.has(cellKey(c)) : applied.has(c.termId)) continue;
+    if (resolveCellIn(ctx, c).from === "OVERRIDE") continue;
+    const set = revisionsByTerm.get(c.termId) ?? new Set<string>();
+    set.add(c.revisionId);
+    revisionsByTerm.set(c.termId, set);
   }
   const keptOnNewScheme = new Map<string, string>();
   for (const [termId, revs] of revisionsByTerm) {
     const resolved = pinsAfter.get(termId) ?? restoredDefault;
     if (revs.size === 1 && revs.has(resolved)) continue;
+    if (applied.has(termId)) {
+      problems.push({
+        code: "MARKS_ENTERED_SINCE_ON_NEW_SCHEME",
+        message: "Marks were entered on the new scheme, in classes or subjects of these terms, after this change. Restoring would leave the term on two schemes.",
+      });
+      continue;
+    }
     if (revs.size === 1) {
       const only = [...revs][0]!;
       keptOnNewScheme.set(termId, only);
@@ -166,6 +177,7 @@ export async function analyseRestore(db: TenantDb, snapshotId: string): Promise<
   const view = { id: snap.id, operationId: snap.operationId, status: snap.status, previousState: previous, newState: next, scope, rowCount: snap.rowCount };
 
   if (previous.kind === "BOUNDARIES") return analyseBoundaryRestore(db, view);
+  if (previous.kind === "OVERRIDE") return analyseOverrideRestore(db, view);
 
   if (snap.status !== "AVAILABLE") {
     conflicts.push({ code: "SNAPSHOT_NOT_AVAILABLE", message: snap.status === "RESTORED" ? "This snapshot has already been restored." : "This snapshot is no longer available." });
@@ -184,7 +196,9 @@ export async function analyseRestore(db: TenantDb, snapshotId: string): Promise<
   const applied = (next.appliedTermIds as string[]) ?? [];
   if (applied.length > 0) {
     const digest = await termDigest(db, applied);
-    if (digestKey(digest) !== next.digest) {
+    // Cell-scoped changes compare only the cells they rewrote; older snapshots compare whole terms.
+    const changed = next.cellDigest ? (await cellDigest(db, next.cells as Cell[])) !== next.cellDigest : digestKey(digest) !== next.digest;
+    if (changed) {
       willSkip.scoresWithNewerEntries = digest.scores.rows;
       conflicts.push({
         code: "SCORES_CHANGED_SINCE",
@@ -192,7 +206,8 @@ export async function analyseRestore(db: TenantDb, snapshotId: string): Promise<
         count: digest.scores.rows,
       });
     }
-    const approved = await db.reportCard.count({ where: { termId: { in: applied }, status: { in: ["PRINCIPAL_APPROVED", "RELEASED"] } } });
+    const studentIds = await snapshotStudents(db, snapshotId);
+    const approved = await db.reportCard.count({ where: { termId: { in: applied }, studentId: { in: studentIds }, status: { in: ["PRINCIPAL_APPROVED", "RELEASED"] } } });
     if (approved > 0) conflicts.push({ code: "RESULTS_APPROVED_IN_SCOPE", message: "Report cards in these terms were approved or released after this change. Reopen them first.", count: approved });
     willRestore.scores = await db.academicSnapshotRow.count({ where: { snapshotId, tableName: "assessment_scores" } });
     willRestore.summaries = await db.academicSnapshotRow.count({ where: { snapshotId, tableName: "assessments" } });
@@ -216,7 +231,7 @@ export async function analyseRestore(db: TenantDb, snapshotId: string): Promise<
     willRestore,
     willPreserve,
     willSkip,
-    appliedDigest: applied.length ? digestKey(await termDigest(db, applied)) : null,
+    appliedDigest: applied.length ? (next.cells ? await cellDigest(db, next.cells as Cell[]) : digestKey(await termDigest(db, applied))) : null,
     // Every binding the restore would write, so a change to any of them (a term
     // scored, a paper relinked, a term created) between preview and execute
     // invalidates the preview.
@@ -228,14 +243,23 @@ export async function analyseRestore(db: TenantDb, snapshotId: string): Promise<
 
 const CHUNK = 2000;
 
+/** The students whose rows a snapshot holds (ids only), to scope approval checks. */
+export async function snapshotStudents(db: TenantDb, snapshotId: string): Promise<string[]> {
+  const rows = await db.$queryRaw<Array<{ id: string }>>`
+    SELECT DISTINCT payload->>'studentId' AS id FROM academic_snapshot_rows WHERE snapshot_id = ${snapshotId} AND payload ? 'studentId'`;
+  return rows.map((r) => r.id);
+}
+
 export async function applyRestore(
   db: TenantDb,
   schoolId: string,
   analysis: RestoreAnalysis,
   actorId: string,
+  operationId: string | null = null,
 ): Promise<{ scoresRestored: number; summariesRestored: number; papersRelinked: number; termsKeptOnNewScheme: number }> {
   const { snapshot, plan } = analysis;
   if (snapshot.previousState.kind === "BOUNDARIES") return applyBoundaryRestore(db, schoolId, analysis, actorId);
+  if (snapshot.previousState.kind === "OVERRIDE") return applyOverrideRestore(db, schoolId, analysis, actorId, operationId);
   if (!plan) throw new Error("a restore cannot run without its binding plan");
   const next = snapshot.newState;
   let scoresRestored = 0;
@@ -243,8 +267,12 @@ export async function applyRestore(
 
   const applied = (next.appliedTermIds as string[]) ?? [];
   if (applied.length > 0) {
-    await db.assessmentScore.deleteMany({ where: { termId: { in: applied } } });
-    await db.assessment.deleteMany({ where: { termId: { in: applied } } });
+    if (next.cells) {
+      await deleteRows(db, await rowsInCells(db, next.cells as Cell[]));
+    } else {
+      await db.assessmentScore.deleteMany({ where: { termId: { in: applied } } });
+      await db.assessment.deleteMany({ where: { termId: { in: applied } } });
+    }
     const rows = await db.academicSnapshotRow.findMany({ where: { snapshotId: snapshot.id }, select: { tableName: true, payload: true } });
     const scores = rows.filter((r) => r.tableName === "assessment_scores").map((r) => revivePayload(r.payload as Record<string, unknown>));
     const summaries = rows.filter((r) => r.tableName === "assessments").map((r) => revivePayload(r.payload as Record<string, unknown>));
