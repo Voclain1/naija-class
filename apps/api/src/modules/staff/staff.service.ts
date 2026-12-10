@@ -23,7 +23,7 @@ import type { AuthContext } from "../../common/auth/auth-context";
 import { verifyPassword } from "../../common/auth/password";
 import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
-import { invalidateSessionCache } from "../../common/auth/session-cache.js";
+import { revokeUserSessionCache, SESSION_CACHE_TTL_SECONDS } from "../../common/auth/session-cache.js";
 import { EmailService } from "../../common/email/email.service";
 import { redactEmail } from "../../common/redact";
 import {
@@ -42,6 +42,7 @@ import {
   STAFF_AUDIT,
   writeStaffAudit,
 } from "./staff-audit";
+import { adminEmailChangeEnabled } from "./staff-flags";
 import { StaffReauthLimiter } from "./staff-reauth-limiter";
 import { revokeAllAccess } from "./staff-sessions";
 import {
@@ -248,6 +249,9 @@ export class StaffService {
     if (!isUuid(id)) throw new NotFoundError("Staff member not found.");
 
     const emailChange = input.email !== undefined;
+    if (emailChange && !adminEmailChangeEnabled()) {
+      throw new ForbiddenError("EMAIL_CHANGE_DISABLED", "Changing a staff member's sign-in email is not available yet. Ask them to contact support, or invite them again with the correct address.");
+    }
     if (emailChange) {
       if (!input.reason) throw new ValidationError("REASON_REQUIRED", "Changing a sign-in email needs a reason.");
       await reauthenticate(authCtx, input.currentPassword, this.reauth);
@@ -400,15 +404,17 @@ export class StaffService {
       };
     });
 
-    await this.afterCommit(authCtx, result.endedTokens);
-    if (result.emailAfter) {
-      await this.notifyEmailChange(authCtx, result.emailBefore, result.emailAfter);
+    const warnings: StaffOperationOutcomeDto["warnings"] = [];
+    if (!(await this.afterCommit(id, result.endedTokens))) warnings.push("SESSION_CACHE_NOT_CLEARED");
+    if (result.emailAfter && !(await this.notifyEmailChange(result.emailBefore, result.emailAfter))) {
+      warnings.push("NOTIFICATION_NOT_SENT");
     }
 
     return {
       operation: "UPDATE_PROFILE",
       staff: result.outcomeDetail,
       replayed: false,
+      warnings,
       effects: {
         sessionsEnded: "sessionsEnded" in result ? (result.sessionsEnded ?? 0) : 0,
         rolesAdded: [],
@@ -421,30 +427,33 @@ export class StaffService {
   }
 
   /** Post-commit: forget cached sessions. Never fails the committed operation. */
-  private async afterCommit(_authCtx: AuthContext, tokenHashes: string[]): Promise<void> {
-    if (tokenHashes.length === 0) return;
-    try {
-      await invalidateSessionCache(this.redis, tokenHashes);
-    } catch (e) {
-      // The session rows are already deleted and every guarded route re-reads
-      // the account, so a cache that could not be cleared expires within 30 s.
-      this.logger.warn(`session cache invalidation failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
+  private async afterCommit(userId: string, tokenHashes: string[]): Promise<boolean> {
+    if (tokenHashes.length === 0) return true;
+    const ok = await revokeUserSessionCache(this.redis, userId, tokenHashes);
+    if (!ok) this.logger.error(`session cache could not be cleared for a revoked user; entries expire within ${SESSION_CACHE_TTL_SECONDS}s`);
+    return ok;
   }
 
-  private async notifyEmailChange(authCtx: AuthContext, before: string | null, after: string): Promise<void> {
+  /**
+   * Tells both addresses. Returns false when ANY notice could not be handed to
+   * the provider; the caller reports that as a warning, never as success. The
+   * address itself is never written to the log.
+   */
+  private async notifyEmailChange(before: string | null, after: string): Promise<boolean> {
     const subject = "Your SchoolKit sign-in email was changed";
+    let allSent = true;
     const send = async (to: string, html: string) => {
       try {
         await this.email.send({ to, subject, html, purpose: "staff-email-changed" });
       } catch (e) {
+        allSent = false;
         this.logger.warn(`email-change notice to ${redactEmail(to)} failed: ${e instanceof Error ? e.message : "error"}`);
       }
     };
     const note = "<p>An administrator at your school changed the email you use to sign in to SchoolKit. You have been signed out everywhere. If you did not expect this, contact your school administrator straight away.</p>";
     if (before) await send(before, `${note}<p>Your sign-in email is now ${escapeHtml(redactEmail(after) ?? "a new address")}.</p>`);
     await send(after, `${note}<p>Sign in with this address and your usual password, or use "Forgot password".</p>`);
-    void authCtx;
+    return allSent;
   }
 }
 

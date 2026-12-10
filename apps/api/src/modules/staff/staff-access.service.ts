@@ -23,7 +23,7 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context";
 import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
-import { invalidateSessionCache } from "../../common/auth/session-cache.js";
+import { revokeUserSessionCache, SESSION_CACHE_TTL_SECONDS } from "../../common/auth/session-cache.js";
 import {
   STAFF_POLICY_VERSION,
   classifyRole,
@@ -116,7 +116,7 @@ export class StaffAccessService {
     const out = await withTenant(authCtx.schoolId, async (db) => {
       const l = await this.load(db, authCtx, id, true);
       const inputDigest = digestOf({ op: "CHANGE_ROLES", body });
-      const replay = await this.replay(db, authCtx, id, idempotencyKey, "CHANGE_ROLES", inputDigest);
+      const replay = await this.replay(db, authCtx, l, id, idempotencyKey, "CHANGE_ROLES", inputDigest);
       if (replay) return { replayed: true as const, ...replay, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
 
       const plan = this.planRoles(l, body);
@@ -190,6 +190,7 @@ export class StaffAccessService {
       operation: "CHANGE_ROLES",
       staff: out.detail,
       replayed: out.replayed,
+      warnings: [],
       effects: {
         sessionsEnded: 0,
         rolesAdded: out.effects.rolesAdded,
@@ -228,7 +229,7 @@ export class StaffAccessService {
     const out = await withTenant(authCtx.schoolId, async (db) => {
       const l = await this.load(db, authCtx, id, true);
       const inputDigest = digestOf({ op: "SUSPEND", reason: input.reason });
-      const replay = await this.replay(db, authCtx, id, idempotencyKey, "SUSPEND", inputDigest);
+      const replay = await this.replay(db, authCtx, l, id, idempotencyKey, "SUSPEND", inputDigest);
       if (replay) return { replayed: true as const, tokenHashes: [] as string[], sessionsEnded: replay.sessionsEnded, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
 
       this.assertLifecycle(l, "SUSPEND");
@@ -258,8 +259,9 @@ export class StaffAccessService {
       return { replayed: false as const, tokenHashes: ended.tokenHashes, sessionsEnded: ended.sessionsEnded, detail: await buildDetail(db, { person: fresh, actorRow: l.actorRow, defs: l.defs }) };
     });
 
-    await this.forgetCached(out.tokenHashes);
-    return this.outcome("SUSPEND", out.detail, out.replayed, { sessionsEnded: out.sessionsEnded });
+    // Also on a replay: if the first attempt could not clear the cache, this one can.
+    const cleared = await this.forgetCached(id, out.tokenHashes);
+    return this.outcome("SUSPEND", out.detail, out.replayed, { sessionsEnded: out.sessionsEnded }, cleared ? [] : ["SESSION_CACHE_NOT_CLEARED"]);
   }
 
   // =========================================================================
@@ -288,7 +290,7 @@ export class StaffAccessService {
     const out = await withTenant(authCtx.schoolId, async (db) => {
       const l = await this.load(db, authCtx, id, true);
       const inputDigest = digestOf({ op: "REACTIVATE" });
-      const replay = await this.replay(db, authCtx, id, idempotencyKey, "REACTIVATE", inputDigest);
+      const replay = await this.replay(db, authCtx, l, id, idempotencyKey, "REACTIVATE", inputDigest);
       if (replay) return { replayed: true as const, detail: await buildDetail(db, { person: l.person, actorRow: l.actorRow, defs: l.defs }) };
 
       this.assertLifecycle(l, "REACTIVATE");
@@ -350,9 +352,8 @@ export class StaffAccessService {
       });
       return { ended, detail: await buildDetail(db, { person: await requirePerson(db, id), actorRow: l.actorRow, defs: l.defs }) };
     });
-    await this.forgetCached(out.ended.tokenHashes);
-    const res = this.outcome("REVOKE_SESSIONS", out.detail, false, { sessionsEnded: out.ended.sessionsEnded });
-    return res;
+    const cleared = await this.forgetCached(id, out.ended.tokenHashes);
+    return this.outcome("REVOKE_SESSIONS", out.detail, false, { sessionsEnded: out.ended.sessionsEnded }, cleared ? [] : ["SESSION_CACHE_NOT_CLEARED"]);
   }
 
   // =========================================================================
@@ -519,9 +520,17 @@ export class StaffAccessService {
   }
 
   /** A retry of an operation that already succeeded under this key. */
+  private assertReplayAuthority(l: Loaded, operation: string): void {
+    const perm = operation === "CHANGE_ROLES" ? "role.update" : "user.deactivate";
+    if (!holds(l.actor.permissions, perm)) throw new ForbiddenError(`This action requires the following permission(s): ${perm}.`);
+    const denial = manageDenial(l.actor, l.target);
+    if (denial) throw new ForbiddenError(denial, manageMessage(denial), { code: denial });
+  }
+
   private async replay(
     db: PrismaClient,
     authCtx: AuthContext,
+    l: Loaded,
     id: string,
     key: string | null,
     operation: string,
@@ -530,6 +539,10 @@ export class StaffAccessService {
     if (!key) return null;
     const prior = await findPriorByKey(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, targetId: id, key });
     if (!prior) return null;
+    // A replay is a new request: the caller must hold today's authority over
+    // today's target, exactly as a fresh call would. Only then is the recorded
+    // outcome (never anything about the target's current state) returned.
+    this.assertReplayAuthority(l, operation);
     const m = prior.metadata;
     if (prior.action === "__OTHER__" || m.operation !== operation || m.inputDigest !== inputDigest) {
       throw new ConflictError("IDEMPOTENCY_KEY_REUSED", "That Idempotency-Key was already used for a different request.");
@@ -566,11 +579,13 @@ export class StaffAccessService {
     staff: StaffOperationOutcomeDto["staff"],
     replayed: boolean,
     effects: Partial<StaffOperationOutcomeDto["effects"]>,
+    warnings: StaffOperationOutcomeDto["warnings"] = [],
   ): StaffOperationOutcomeDto {
     return {
       operation,
       staff,
       replayed,
+      warnings,
       effects: {
         sessionsEnded: 0,
         rolesAdded: [],
@@ -583,13 +598,11 @@ export class StaffAccessService {
     };
   }
 
-  private async forgetCached(tokenHashes: string[]): Promise<void> {
-    if (tokenHashes.length === 0) return;
-    try {
-      await invalidateSessionCache(this.redis, tokenHashes);
-    } catch (e) {
-      this.logger.warn(`session cache invalidation failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
+  /** Marks the person revoked and clears known entries. False when Redis could not be reached; never throws. */
+  private async forgetCached(userId: string, tokenHashes: string[]): Promise<boolean> {
+    const ok = await revokeUserSessionCache(this.redis, userId, tokenHashes);
+    if (!ok) this.logger.error(`session cache could not be cleared for a revoked user; entries expire within ${SESSION_CACHE_TTL_SECONDS}s`);
+    return ok;
   }
 }
 

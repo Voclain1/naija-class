@@ -3,13 +3,13 @@
 // real services and a real database. Role changes and suspensions are checked
 // with credentials obtained BEFORE the change, which is the scenario the work
 // exists for: no logout, no waiting out a cache.
-import { Global, Module, type INestApplication } from "@nestjs/common";
+import { Controller, Get, Global, Module, UseGuards, type INestApplication } from "@nestjs/common";
 import { APP_FILTER } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
 import { createHash } from "node:crypto";
 import Redis from "ioredis";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
 
@@ -35,9 +35,21 @@ const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379");
 @Module({ providers: [{ provide: REDIS_AUTH_CLIENT, useValue: redis }], exports: [REDIS_AUTH_CLIENT] })
 class RealRedisModule {}
 
+/** An endpoint guarded by AuthGuard ALONE: the surface where only the session cache stands between a revoked token and access. */
+@Controller("probe")
+@UseGuards(AuthGuard)
+class ProbeController {
+  @Get()
+  ping() {
+    return { ok: true };
+  }
+}
+
+let failSends = false;
+
 @Module({
   imports: [RealRedisModule],
-  controllers: [StaffController],
+  controllers: [StaffController, ProbeController],
   providers: [
     StaffService,
     StaffAccessService,
@@ -45,7 +57,7 @@ class RealRedisModule {}
     LoginLockoutService,
     AuthGuard,
     PermissionsGuard,
-    { provide: EmailService, useValue: { send: async (m: { to: string; subject: string; html: string }) => void sent.push(m) } },
+    { provide: EmailService, useValue: { send: async (m: { to: string; subject: string; html: string }) => { if (failSends) throw new Error("provider down"); sent.push(m); } } },
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
   ],
 })
@@ -142,7 +154,10 @@ async function changeRoles(s: { token: string }, targetId: string, body: { addRo
   return api("post", `/${targetId}/roles`, s.token, { ...body, previewToken: prev.body.previewToken, ...extra }, headers);
 }
 
+const probe = (token: string) => request(app.getHttpServer()).get("/probe").set("Authorization", `Bearer ${token}`);
+
 beforeAll(async () => {
+  process.env.STAFF_ADMIN_EMAIL_CHANGE = "on"; // the switch is off by default; its own describe turns it off
   const mod = await Test.createTestingModule({ imports: [StaffTestModule] }).compile();
   app = mod.createNestApplication();
   await app.init();
@@ -783,5 +798,218 @@ describe("re-authentication throttling (HTTP)", () => {
     for (let i = 0; i < 6; i++) await api("patch", `/${t.id}`, admin.token, { email: `n${i}-${runId}@example.test`, reason: "Typo fix", currentPassword: "wrong-wrong-1" });
     const r = await api("patch", `/${t.id}`, admin.token, { email: `z-${runId}@example.test`, reason: "Typo fix", currentPassword: PASSWORD });
     expect(r.status).toBe(429);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("session revocation reaches AuthGuard-only routes (stale cache, races)", () => {
+  async function suspendOnce(targetId: string, actor: { token: string } = A.admin) {
+    const p = await api("post", `/${targetId}/suspend/preview`, actor.token, {});
+    return api("post", `/${targetId}/suspend`, actor.token, { previewToken: p.body.previewToken, reason: "Under investigation", currentPassword: PASSWORD });
+  }
+  const injectEntry = (token: string, row: Record<string, unknown>) => redis.set(`session:${hash(token)}`, JSON.stringify(row), "EX", 30);
+
+  it("a cached entry written by a read that began before the revocation is discarded", async () => {
+    const t = await makePerson(A.id, "racer", ["teacher"]);
+    expect((await probe(t.token)).status).toBe(200);
+    const cachedBefore = JSON.parse((await redis.get(`session:${hash(t.token)}`))!);
+    expect(typeof cachedBefore.resolved_at).toBe("number");
+    expect((await suspendOnce(t.id)).status).toBe(200);
+    // The race: a slow request that read the database before the commit now writes its stale row.
+    await injectEntry(t.token, cachedBefore);
+    const r = await probe(t.token);
+    expect(r.status).toBe(401);
+    expect(r.body.error.code).toBe("INVALID_SESSION");
+  });
+
+  it("an entry from the previous release (no resolved_at) is not trusted while a revocation marker exists", async () => {
+    const t = await makePerson(A.id, "legacyentry", ["teacher"]);
+    expect((await probe(t.token)).status).toBe(200);
+    const { resolved_at: _drop, ...legacy } = JSON.parse((await redis.get(`session:${hash(t.token)}`))!);
+    void _drop;
+    await suspendOnce(t.id);
+    await injectEntry(t.token, legacy);
+    expect((await probe(t.token)).status).toBe(401);
+  });
+
+  it("the marker does not make the cache useless: a person who signs in again is cached normally", async () => {
+    const t = await makePerson(A.id, "resignin", ["teacher"]);
+    const revoke = await api("post", `/${t.id}/sessions/revoke`, A.admin.token, { reason: "Lost phone" });
+    expect(revoke.status).toBe(200);
+    expect((await probe(t.token)).status).toBe(401);
+    const { rawToken } = await createSession(A.id, t.id, { ipAddress: "127.0.0.1", userAgent: "vitest" });
+    await new Promise((r) => setTimeout(r, 2_100)); // past the skew margin, so the new entry is trusted
+    expect((await probe(rawToken)).status).toBe(200);
+    const entry = JSON.parse((await redis.get(`session:${hash(rawToken)}`))!);
+    const marker = Number(await redis.get(`session-revoked:${t.id}`));
+    expect(entry.resolved_at).toBeGreaterThan(marker + 2_000);
+    expect((await probe(rawToken)).status).toBe(200); // served from the cache
+  });
+
+  it("concurrent requests during a suspension: none succeeds once it has returned", async () => {
+    const t = await makePerson(A.id, "hammered", ["teacher"]);
+    expect((await probe(t.token)).status).toBe(200);
+    let stop = false;
+    const hammer = (async () => {
+      while (!stop) await Promise.all(Array.from({ length: 6 }, () => probe(t.token)));
+    })();
+    const r = await suspendOnce(t.id);
+    expect(r.status).toBe(200);
+    const after = await Promise.all(Array.from({ length: 30 }, () => probe(t.token)));
+    stop = true;
+    await hammer;
+    expect(after.map((x) => x.status)).toEqual(Array(30).fill(401));
+  });
+
+  it("mobile credentials are cut the same way", async () => {
+    const t = await makePerson(A.id, "mobileprobe", ["teacher"]);
+    const mobile = await createSession(A.id, t.id, { ipAddress: null, userAgent: null }, { clientType: "MOBILE", deviceId: `device-${runId}-probe-0123456789`, deviceName: "Phone" });
+    expect((await probe(mobile.rawToken)).status).toBe(200);
+    await suspendOnce(t.id);
+    expect((await probe(mobile.rawToken)).status).toBe(401);
+  });
+
+  it("rapid suspend → reactivate cycles never revive an old credential", async () => {
+    const t = await makePerson(A.id, "cycler", ["teacher"]);
+    const dead: string[] = [];
+    let live = t.token;
+    for (let i = 0; i < 3; i++) {
+      expect((await probe(live)).status).toBe(200); // warms the cache for this credential
+      expect((await suspendOnce(t.id)).status).toBe(200);
+      const p = await api("post", `/${t.id}/reactivate/preview`, A.admin.token, {});
+      expect((await api("post", `/${t.id}/reactivate`, A.admin.token, { previewToken: p.body.previewToken })).status).toBe(200);
+      dead.push(live);
+      for (const tok of dead) expect((await probe(tok)).status).toBe(401);
+      // a read that began before the suspension writing its entry late stays dead
+      await injectEntry(live, { session_id: "x", user_id: t.id, school_id: A.id, expires_at: new Date(Date.now() + 3_600_000).toISOString(), user_is_active: true, resolved_at: Date.now() - 60_000 });
+      expect((await probe(live)).status).toBe(401);
+      live = (await createSession(A.id, t.id, { ipAddress: "127.0.0.1", userAgent: "vitest" })).rawToken;
+    }
+    expect((await probe(live)).status).toBe(200);
+  });
+
+  it("a Redis failure while clearing is reported as a warning, not as a clean success", async () => {
+    const t = await makePerson(A.id, "cachefail", ["teacher"]);
+    const actor = await makePerson(A.id, "cachefail-admin", ["admin"]); // a failed del also strands this admin's re-auth slot for a few seconds
+    const spy = vi.spyOn(redis, "del").mockRejectedValue(new Error("redis down"));
+    try {
+      const r = await suspendOnce(t.id, actor);
+      expect(r.status).toBe(200); // the committed change is not undone
+      expect(r.body.warnings).toEqual(["SESSION_CACHE_NOT_CLEARED"]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await probe(t.token)).status).toBe(401); // sessions were deleted in the transaction regardless
+    const clean = await makePerson(A.id, "cacheok", ["teacher"]);
+    expect((await suspendOnce(clean.id)).body.warnings).toEqual([]);
+    await redis.del(`staff-reauth:slot:staff-reauth:${A.id}:${actor.id}`.toLowerCase());
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("idempotent replays are re-authorised", () => {
+  const key = (n: string) => `key-${runId}-${n}`;
+  async function suspendWithKey(actor: { token: string }, targetId: string, k: string) {
+    const p = await api("post", `/${targetId}/suspend/preview`, actor.token, {});
+    const payload = { previewToken: p.body.previewToken, reason: "Policy breach", currentPassword: PASSWORD };
+    return { payload, first: await api("post", `/${targetId}/suspend`, actor.token, payload, { "Idempotency-Key": k }) };
+  }
+
+  it("returns the recorded effects with the target's CURRENT state, flagged as replayed", async () => {
+    const t = await makePerson(A.id, "replaysem", ["teacher"]);
+    const k = key("sem");
+    const { payload, first } = await suspendWithKey(A.admin, t.id, k);
+    expect(first.body.error).toBeUndefined();
+    expect(first.status).toBe(200);
+    const p = await api("post", `/${t.id}/reactivate/preview`, A.admin.token, {});
+    await api("post", `/${t.id}/reactivate`, A.admin.token, { previewToken: p.body.previewToken });
+    const replay = await api("post", `/${t.id}/suspend`, A.admin.token, payload, { "Idempotency-Key": k });
+    expect(replay.status).toBe(200);
+    expect(replay.body.replayed).toBe(true);
+    expect(replay.body.effects.sessionsEnded).toBe(first.body.effects.sessionsEnded); // what the operation did
+    expect(replay.body.staff.lifecycleState).toBe("ACTIVE"); // what is true now
+    expect((await auditRows(A.id, "staff.suspend", t.id)).length).toBe(1); // nothing was repeated
+  });
+
+  it("is refused when the caller no longer has authority over the target", async () => {
+    const t = await makePerson(A.id, "replaypromoted", ["teacher"]);
+    const k = key("promoted");
+    const { payload, first } = await suspendWithKey(A.admin, t.id, k);
+    expect(first.status).toBe(200);
+    const adminRole = await basePrisma.role.findFirstOrThrow({ where: { schoolId: null, key: "admin" }, select: { id: true } });
+    await scoped.userRole.create({ data: { userId: t.id, roleId: adminRole.id } });
+    const replay = await api("post", `/${t.id}/suspend`, A.admin.token, payload, { "Idempotency-Key": k });
+    expect(replay.status).toBe(403);
+    expect(replay.body.error.code).toBe("ADMIN_OWNER_ONLY");
+    expect(JSON.stringify(replay.body)).not.toContain("sessionsEnded"); // nothing of the original outcome leaks
+  });
+
+  it("is refused when the caller has lost the permission, and still needs the password", async () => {
+    const actor = await makePerson(A.id, "replayactor", ["admin"]);
+    const t = await makePerson(A.id, "replaylost", ["teacher"]);
+    const k = key("lost");
+    const { payload, first } = await suspendWithKey(actor, t.id, k);
+    expect(first.status).toBe(200);
+    expect((await api("post", `/${t.id}/suspend`, actor.token, { ...payload, currentPassword: "wrong-wrong-1" }, { "Idempotency-Key": k })).body.error.code).toBe("REAUTHENTICATION_FAILED");
+    await scoped.userRole.deleteMany({ where: { userId: actor.id } });
+    const teacherRole = await basePrisma.role.findFirstOrThrow({ where: { schoolId: null, key: "teacher" }, select: { id: true } });
+    await scoped.userRole.create({ data: { userId: actor.id, roleId: teacherRole.id } });
+    const replay = await api("post", `/${t.id}/suspend`, actor.token, payload, { "Idempotency-Key": k });
+    expect(replay.status).toBe(403);
+    expect(replay.body.replayed).toBeUndefined();
+  });
+
+  it("a role-change replay is re-authorised too", async () => {
+    const t = await makePerson(A.id, "replayroles", ["teacher"]);
+    const k = key("roles");
+    const prev = await api("post", `/${t.id}/roles/preview`, A.admin.token, { addRoleKeys: ["bursar"] });
+    const body = { addRoleKeys: ["bursar"], previewToken: prev.body.previewToken, reason: "Also bursar" };
+    expect((await api("post", `/${t.id}/roles`, A.admin.token, body, { "Idempotency-Key": k })).status).toBe(200);
+    // another caller cannot ride on the first caller's key: the lookup is per caller
+    const other = await api("post", `/${t.id}/roles`, A.admin2.token, body, { "Idempotency-Key": k });
+    expect(other.body.replayed).toBeUndefined();
+    const adminRole = await basePrisma.role.findFirstOrThrow({ where: { schoolId: null, key: "admin" }, select: { id: true } });
+    await scoped.userRole.create({ data: { userId: t.id, roleId: adminRole.id } });
+    const replay = await api("post", `/${t.id}/roles`, A.admin.token, body, { "Idempotency-Key": k });
+    expect(replay.status).toBe(403);
+    expect(replay.body.error.code).toBe("ADMIN_OWNER_ONLY");
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("administrative email change is off by default", () => {
+  it("refuses the change, reports the capability as unavailable and changes nothing", async () => {
+    const saved = process.env.STAFF_ADMIN_EMAIL_CHANGE;
+    delete process.env.STAFF_ADMIN_EMAIL_CHANGE;
+    try {
+      const t = await makePerson(A.id, "noemailchange", ["teacher"]);
+      const r = await api("patch", `/${t.id}`, A.admin.token, { email: `nope-${runId}@example.test`, reason: "Typo fix", currentPassword: PASSWORD });
+      expect(r.status).toBe(403);
+      expect(r.body.error.code).toBe("EMAIL_CHANGE_DISABLED");
+      expect((await scoped.user.findUnique({ where: { id: t.id } }))?.email).toBe(t.email);
+      const d = await api("get", `/${t.id}`, A.admin.token);
+      expect(d.body.capabilities.updateEmail).toMatchObject({ allowed: false, reasonCode: "EMAIL_CHANGE_DISABLED" });
+      // other profile edits still work
+      expect((await api("patch", `/${t.id}`, A.admin.token, { jobTitle: "Maths teacher" })).status).toBe(200);
+    } finally {
+      if (saved !== undefined) process.env.STAFF_ADMIN_EMAIL_CHANGE = saved;
+      else process.env.STAFF_ADMIN_EMAIL_CHANGE = "on";
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("notification failures are never reported as success", () => {
+  it("a failed email-change notice is a warning on a committed change", async () => {
+    const t = await makePerson(A.id, "noticefail", ["teacher"]);
+    failSends = true;
+    try {
+      const r = await api("patch", `/${t.id}`, A.admin.token, { email: `nf-${runId}@example.test`, reason: "Staff asked to change address", currentPassword: PASSWORD });
+      expect(r.status).toBe(200);
+      expect(r.body.warnings).toEqual(["NOTIFICATION_NOT_SENT"]);
+      expect(JSON.stringify(r.body)).not.toContain("provider down");
+    } finally {
+      failSends = false;
+    }
   });
 });

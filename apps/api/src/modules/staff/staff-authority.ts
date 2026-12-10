@@ -262,6 +262,8 @@ export function deriveCapabilities(args: {
   actor: PolicyActor;
   target: PolicyTarget;
   defs: ReadonlyMap<string, RoleDefinition>;
+  /** Defaults to true; the service passes the live switch (staff-flags.ts). */
+  emailChangeEnabled?: boolean;
 }): {
   updateProfile: StaffCapabilityDto;
   updateEmail: StaffCapabilityDto;
@@ -286,7 +288,10 @@ export function deriveCapabilities(args: {
   // IN as someone (email) uses the strict gate instead.
   const profileDenial = need("user.update") ?? profileEditDenial(actor, target);
   const updateProfile = cap(profileDenial);
-  const updateEmail: StaffCapabilityDto = cap(manage, { requiresReason: true, requiresReauthentication: true });
+  const updateEmail: StaffCapabilityDto =
+    args.emailChangeEnabled === false
+      ? { allowed: false, reasonCode: "EMAIL_CHANGE_DISABLED" }
+      : cap(manage, { requiresReason: true, requiresReauthentication: true });
 
   const assignable = ended || roles
     ? []

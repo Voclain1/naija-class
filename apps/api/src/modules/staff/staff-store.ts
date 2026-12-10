@@ -1,4 +1,6 @@
 import { Prisma, type PrismaClient } from "@school-kit/db";
+
+import { adminEmailChangeEnabled } from "./staff-flags";
 import {
   NotFoundError,
   PERMISSION_WILDCARD,
@@ -203,7 +205,7 @@ export async function buildDetail(
   const [resp, sessions] = await Promise.all([loadResponsibilities(db, person.id), countLiveSessions(db, person.id)]);
   const keys = roleKeysOf(person);
   const perms = unionPermissions(keys.map((k) => defs.get(k)).filter((d): d is RoleRow => d !== undefined));
-  const caps = deriveCapabilities({ actor: toActor(actorRow, defs), target: toTarget(person), defs });
+  const caps = deriveCapabilities({ actor: toActor(actorRow, defs), target: toTarget(person), defs, emailChangeEnabled: adminEmailChangeEnabled() });
   const profile = person.teacherProfile;
   return {
     ...toListItem(person, defs, actorRow.id),

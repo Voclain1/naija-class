@@ -8,7 +8,7 @@ import { z } from "zod";
 // recorded, agreed revision; additive optional fields are the only change
 // allowed within a revision.
 
-export const STAFF_CONTRACT_REVISION = 1;
+export const STAFF_CONTRACT_REVISION = 2;
 
 // ---------------------------------------------------------------------------
 // Vocabulary
@@ -352,11 +352,20 @@ export interface StaffOperationPreviewDto {
   };
 }
 
+export const STAFF_OUTCOME_WARNINGS = ["SESSION_CACHE_NOT_CLEARED", "NOTIFICATION_NOT_SENT"] as const;
+export type StaffOutcomeWarning = (typeof STAFF_OUTCOME_WARNINGS)[number];
+
 export interface StaffOperationOutcomeDto {
   operation: StaffOperation | "UPDATE_PROFILE" | "REVOKE_SESSIONS";
   staff: StaffDetailDto;
   /** True when an Idempotency-Key retry returned the original result. */
   replayed: boolean;
+  /**
+   * Things that did NOT fully happen although the operation committed (rev 2).
+   * Empty on a clean success. The UI must show them; a committed change with a
+   * warning is not a silent success.
+   */
+  warnings: StaffOutcomeWarning[];
   effects: {
     sessionsEnded: number;
     rolesAdded: string[];

@@ -34,6 +34,61 @@ export interface CachedSessionRow {
   // Added 2026-10-07. Optional so an entry cached by the previous release
   // (no field) reads as not suspended for its remaining seconds.
   school_suspended?: boolean;
+  // Added 2026-12-10 (staff management hardening). The API clock, in ms, taken
+  // BEFORE the database read that produced this entry. An entry resolved at or
+  // before a user's revocation marker (below) is never trusted. Optional so an
+  // entry written by the previous release reads as "unknown", which a marker
+  // treats as stale.
+  resolved_at?: number;
+}
+
+// A per-user revocation marker closes the cache-repopulation race that deleting
+// keys cannot: a request that read the database BEFORE a revocation committed
+// can write its (now wrong) row into the cache AFTER the revocation deleted the
+// keys, and would be served for up to 30s. The marker carries the revocation's
+// time; the guard discards any entry resolved at or before it. It outlives
+// the longest an entry can survive, so it need not outlive anything else.
+export const REVOCATION_MARKER_TTL_SECONDS = 120;
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAYS_MS = [50, 150];
+
+function revocationKey(userId: string): string {
+  return `session-revoked:${userId}`;
+}
+
+/**
+ * Both the entry's `resolved_at` and the marker come from the API's own clock,
+ * so an entry resolved within this margin AFTER a revocation is also discarded:
+ * it costs one extra database read and covers clock skew between API instances.
+ */
+export const REVOCATION_SKEW_MARGIN_MS = 2_000;
+
+/** True when a cached entry must not be trusted because the user was revoked after it was resolved. */
+export async function isCacheEntryRevoked(redis: Redis, row: CachedSessionRow): Promise<boolean> {
+  const marker = await redis.get(revocationKey(row.user_id));
+  if (marker === null) return false;
+  return row.resolved_at === undefined || row.resolved_at <= Number(marker) + REVOCATION_SKEW_MARGIN_MS;
+}
+
+/**
+ * Called AFTER a revocation has committed: marks the user and deletes the known
+ * entries. Retries briefly; returns false (and never throws) when Redis stayed
+ * unreachable, so the caller can say so instead of reporting a clean success.
+ * The 30s entry TTL is then the only bound, and only for routes guarded by
+ * AuthGuard alone (permission-guarded routes re-read the database every time).
+ */
+export async function revokeUserSessionCache(redis: Redis, userId: string, tokenHashes: string[]): Promise<boolean> {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    try {
+      await redis.set(revocationKey(userId), String(Date.now()), "EX", REVOCATION_MARKER_TTL_SECONDS);
+      await invalidateSessionCache(redis, tokenHashes);
+      return true;
+    } catch {
+      const delay = RETRY_DELAYS_MS[attempt];
+      if (delay !== undefined) await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  return false;
 }
 
 export async function getCachedSession(

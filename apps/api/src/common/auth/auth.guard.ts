@@ -9,7 +9,7 @@ import { UnauthorizedError } from "@school-kit/types";
 import type { AuthContext } from "./auth-context";
 import { REDIS_AUTH_CLIENT } from "./redis-auth.provider.js";
 import { schoolSuspendedError } from "./school-suspension";
-import { getCachedSession, setCachedSession } from "./session-cache.js";
+import { getCachedSession, isCacheEntryRevoked, setCachedSession } from "./session-cache.js";
 import { resolveSchoolCode } from "../slug/school-code.js";
 import { staffSessionToken } from "./staff-session-token.js";
 
@@ -89,7 +89,10 @@ export class AuthGuard implements CanActivate {
 
     let row: ResolveSessionRow | null = null;
 
-    const cached = await getCachedSession(this.redis, tokenHash);
+    let cached = await getCachedSession(this.redis, tokenHash);
+    // A user revoked after this entry was resolved (suspension, sign-out
+    // everywhere): ignore it and read the database, which is the truth.
+    if (cached && (await isCacheEntryRevoked(this.redis, cached))) cached = null;
     if (cached) {
       row = {
         session_id: cached.session_id,
@@ -102,6 +105,9 @@ export class AuthGuard implements CanActivate {
     } else {
       // SECURITY DEFINER function — bypasses RLS for this lookup ONLY.
       // Returns at most one row.
+      // Taken BEFORE the read, so a revocation that commits after it always
+      // carries a later marker than this entry.
+      const resolvedAt = Date.now();
       const rows = await basePrisma.$queryRaw<ResolveSessionRow[]>`
         SELECT * FROM auth_resolve_session(${tokenHash})
       `;
@@ -117,6 +123,7 @@ export class AuthGuard implements CanActivate {
           expires_at: row.expires_at.toISOString(),
           user_is_active: row.user_is_active,
           school_suspended: row.school_suspended,
+          resolved_at: resolvedAt,
         });
       }
     }
