@@ -408,3 +408,8 @@ oversize batches (now 413) with size-aware client batching, per-student theory-m
 statement), a tighter throttle (now 1,200 / 3,000 per minute, env-overridable), and `release.yml` having no
 way to build the first `cbt` image (`with_cbt`). The load test is a staged, outcome-checking, accounting
 ramp with a normal-API probe, and `pnpm --filter @school-kit/api cbt:load-seed` makes the fictional tenant.
+
+## Final qualification (2026-12-10)
+
+- **Local save (D6).** `apps/cbt/src/lib/durable-writer.ts` is the only place that decides what the screen may claim. `saveAttempt` resolves on transaction `oncomplete`, not on the request; an abort or error is a failed save; an older copy (lower `seq`) or an un-submitted copy of a submitted attempt is never written over a stored one. A failed save shows a recoverable alert; a finish never confirms an unsaved attempt. Specs: `durable-writer.spec.ts` (failed writes, aborted transactions, rapid changes, submission during pending writes, reload recovery).
+- **Release qualification.** Scenarios s38–s40 pass with the other 37 (40 of 40). Causes found: the harness left an exam container behind between scenarios (`compose down` without `--profile cbt`); Caddy answers a host with no site with an empty 200, so acceptance now needs a non-empty body from the exam host; route accounting now treats an enabled exam app with no container yet as a declared front end (still needs the operator's written decision; writers can never be declared), so a failed first activation can roll back; an operator rollback renews Caddy's fingerprint at its start. Status: built and synthetic-qualified; **not** deployed, **not** capacity-qualified on the VPS, **no** laboratory dry run. Not production-ready.

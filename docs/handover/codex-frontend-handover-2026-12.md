@@ -30,7 +30,8 @@ unlock-code-derived key in the `x-cbt-signature` header over the exact bytes). R
 - `SENT` — everything the school has confirmed.
 - `PENDING` with reason `OFFLINE` (waiting for the internet), `NO_KEY` (unlock again to send), `ERROR` (server said no, message shown), `QUEUED` (changed while sending).
 - `REJECTED` — the school refused some answers. Never shown as sent. Red alert, reasons in plain words, **Send again** (after the cause is fixed) and **Save a copy**.
-- An answer is shown as answered only after it is written to the computer (fixed 2026-12-08: it used to show first).
+- **Local save states (exam screen, `apps/cbt/src/lib/durable-writer.ts`).** The tapped choice shows at once. "Answered" (navigator, count) and "Saved on this computer" follow only a COMMITTED IndexedDB transaction, never the request being accepted. States: `Saving…` while writes are pending; `Saved on this computer.`; and, after a failed or aborted write, a red `role="alert"` (**"This computer cannot save your answers right now."**, do not switch off, tell the invigilator) with **Try saving again**. Writes are ordered, an older copy never overwrites a newer one, and a submitted attempt is never reopened.
+- **Finishing.** If the final copy cannot be committed, a manual finish stays on the exam screen with an alert and **Try saving again** (one automatic retry first). If time runs out while storage is failing, the done screen says **"your answers could NOT be saved on this computer"**, hides the "saved" claim, offers **Try saving again**, and sends nothing until a copy is stored. A start that cannot be saved does not begin the exam (the sign-in screen says so).
 
 ### Rejected-answer recovery (the new authenticated path)
 1. On the computer: **Save a copy** produces one or more **signed** files (`kind: "school-kit-cbt-rejected-answers/2"`, `payload` string, `signature`). A computer that lost its unlock key refuses and says to unlock again; there is no unsigned file.
