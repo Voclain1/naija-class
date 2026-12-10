@@ -190,6 +190,16 @@ export const confirmSuspendSchema = z
   .strict();
 export type ConfirmSuspendInput = z.input<typeof confirmSuspendSchema>;
 
+/**
+ * Body of the legacy DELETE /teacher-profiles/:id (rev 2). Optional here so a
+ * missing field is answered with the specific REASON_REQUIRED /
+ * REAUTHENTICATION_REQUIRED code instead of a generic validation error.
+ */
+export const legacyDeactivateSchema = z
+  .object({ reason: reasonSchema.optional(), currentPassword: z.string().min(1).max(200).optional() })
+  .strict();
+export type LegacyDeactivateInput = z.input<typeof legacyDeactivateSchema>;
+
 export const reactivateBodySchema = z.object({}).strict();
 export const confirmReactivateSchema = z
   .object({

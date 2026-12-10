@@ -20,6 +20,8 @@ import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider";
 import { createSession } from "../../common/auth/sessions";
 import { EmailService } from "../../common/email/email.service";
 import { HttpExceptionFilter } from "../../common/http-exception.filter";
+import { TeacherProfilesController } from "../teacher-profiles/teacher-profiles.controller";
+import { TeacherProfilesService } from "../teacher-profiles/teacher-profiles.service";
 import { StaffAccessService } from "./staff-access.service";
 import { StaffController } from "./staff.controller";
 import { LoginLockoutService } from "../../common/auth/login-lockout";
@@ -49,10 +51,11 @@ let failSends = false;
 
 @Module({
   imports: [RealRedisModule],
-  controllers: [StaffController, ProbeController],
+  controllers: [StaffController, ProbeController, TeacherProfilesController],
   providers: [
     StaffService,
     StaffAccessService,
+    TeacherProfilesService,
     StaffReauthLimiter,
     LoginLockoutService,
     AuthGuard,
@@ -1011,5 +1014,73 @@ describe("notification failures are never reported as success", () => {
     } finally {
       failSends = false;
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("legacy DELETE /teacher-profiles/:id is the secure suspension", () => {
+  const del = (id: string, token: string, body?: unknown) => {
+    const r = request(app.getHttpServer()).delete(`/teacher-profiles/${id}`).set("Authorization", `Bearer ${token}`);
+    return body === undefined ? r : r.send(body as object);
+  };
+  async function withProfile(label: string, roleKeysFor: string[] = ["teacher"]) {
+    const t = await makePerson(A.id, label, roleKeysFor);
+    const profile = await withTenant(A.id, (db) => db.teacherProfile.create({ data: { schoolId: A.id, userId: t.id, staffNumber: `LD/${label}/${runId}` }, select: { id: true } }));
+    return { ...t, profileId: profile.id };
+  }
+
+  it("suspends exactly like the lifecycle route: sessions, mobile, devices, fields, both audit rows, profile kept", async () => {
+    const t = await withProfile("legacyok");
+    const mobile = await createSession(A.id, t.id, { ipAddress: null, userAgent: null }, { clientType: "MOBILE", deviceId: `device-${runId}-legacy-0123456789`, deviceName: "Phone" });
+    await withTenant(A.id, (db) => db.deviceToken.create({ data: { schoolId: A.id, principalType: "STAFF", userId: t.id, expoPushToken: `ExponentPushToken[${runId}-legacy]`, platform: "ANDROID" } }));
+    expect((await probe(t.token)).status).toBe(200);
+    const r = await del(t.profileId, A.admin.token, { reason: "Left the school", currentPassword: PASSWORD });
+    expect(r.status).toBe(204);
+    expect((await probe(t.token)).status).toBe(401);
+    expect((await probe(mobile.rawToken)).status).toBe(401);
+    expect(await scoped.deviceToken.count({ where: { userId: t.id } })).toBe(0);
+    expect(await scoped.session.count({ where: { userId: t.id } })).toBe(0);
+    expect(await scoped.user.findUnique({ where: { id: t.id } })).toMatchObject({ isActive: false, suspensionReason: "Left the school" });
+    expect(await scoped.teacherProfile.findUnique({ where: { id: t.profileId } })).not.toBeNull();
+    const [s] = await auditRows(A.id, "staff.suspend", t.id);
+    expect(s.metadata).toMatchObject({ source: "teacher-profile-delete" });
+    expect((await auditRows(A.id, "teacher-profile.delete", t.profileId)).length).toBe(1);
+    expect((await api("get", `/${t.id}`, A.admin.token)).body.lifecycleState).toBe("SUSPENDED");
+    expect((await del(t.profileId, A.admin.token, { reason: "Again", currentPassword: PASSWORD })).status).toBe(204); // idempotent like before
+  });
+
+  it("needs a reason and the administrator's password", async () => {
+    const t = await withProfile("legacyneeds");
+    expect((await del(t.profileId, A.admin.token)).body.error.code).toBe("REASON_REQUIRED");
+    expect((await del(t.profileId, A.admin.token, { reason: "Left" })).body.error.code).toBe("REAUTHENTICATION_REQUIRED");
+    expect((await del(t.profileId, A.admin.token, { reason: "Left", currentPassword: "wrong-wrong-1" })).body.error.code).toBe("REAUTHENTICATION_FAILED");
+    expect((await scoped.user.findUnique({ where: { id: t.id } }))?.isActive).toBe(true);
+  });
+
+  it("enforces the authority model it used to skip: owners, yourself, administrators", async () => {
+    const owner = await withProfile("legacyowner", ["owner"]);
+    const adm = await withProfile("legacyadm", ["admin"]);
+    const body = { reason: "Not allowed", currentPassword: PASSWORD };
+    expect((await del(owner.profileId, A.admin.token, body)).body.error.code).toBe("PROTECTED_OWNER");
+    expect((await del(adm.profileId, A.admin2.token, body)).body.error.code).toBe("ADMIN_OWNER_ONLY");
+    expect((await del(adm.profileId, adm.token, body)).body.error.code).toBe("SELF");
+    for (const p of [owner, adm]) expect((await scoped.user.findUnique({ where: { id: p.id } }))?.isActive).toBe(true);
+  });
+
+  it("is throttled with the same limiter", async () => {
+    const actor = await makePerson(A.id, "legacythrottle", ["admin"]);
+    const t = await withProfile("legacythrottled");
+    for (let i = 0; i < 6; i++) await del(t.profileId, actor.token, { reason: "Left", currentPassword: "wrong-wrong-1" });
+    expect((await del(t.profileId, actor.token, { reason: "Left", currentPassword: PASSWORD })).status).toBe(429);
+  });
+
+  it("stays closed to people without the permission", async () => {
+    const t = await withProfile("legacyforbidden");
+    expect((await del(t.profileId, A.teacher.token, { reason: "Left", currentPassword: PASSWORD })).status).toBe(403);
+  });
+
+  it("is school-scoped: another school's profile is not found", async () => {
+    const t = await withProfile("legacyscope");
+    expect((await del(t.profileId, B.admin.token, { reason: "Left", currentPassword: PASSWORD })).status).toBe(404);
   });
 });

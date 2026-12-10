@@ -218,12 +218,15 @@ export class StaffAccessService {
   async confirmSuspend(
     authCtx: AuthContext,
     id: string,
-    input: ConfirmSuspendInput,
+    input: Omit<ConfirmSuspendInput, "previewToken"> & { previewToken?: string },
     reqCtx: StaffRequestContext,
     idempotencyKey: string | null,
+    options: { legacySource?: string } = {},
   ): Promise<StaffOperationOutcomeDto> {
     await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
     assertKey(idempotencyKey);
+    // The legacy DELETE has no preview step, so it carries no proof token; it
+    // keeps everything else: reason, password, authority, last-owner guard.
     await reauthenticate(authCtx, input.currentPassword, this.reauth);
 
     const out = await withTenant(authCtx.schoolId, async (db) => {
@@ -234,7 +237,7 @@ export class StaffAccessService {
 
       this.assertLifecycle(l, "SUSPEND");
       const preview = await this.lifecyclePreview(db, authCtx, l, "SUSPEND");
-      this.checkProof(input.previewToken, this.lifecycleDigest(authCtx, l, "SUSPEND"));
+      if (!options.legacySource) this.checkProof(input.previewToken as string, this.lifecycleDigest(authCtx, l, "SUSPEND"));
       void preview;
 
       await this.assertNotLastOwner(db, id);
@@ -253,7 +256,7 @@ export class StaffAccessService {
         ipAddress: reqCtx.ipAddress,
         reason: input.reason,
         idempotencyKey,
-        metadata: { operation: "SUSPEND", inputDigest, sessionsEnded: ended.sessionsEnded },
+        metadata: { operation: "SUSPEND", inputDigest, sessionsEnded: ended.sessionsEnded, ...(options.legacySource ? { source: options.legacySource } : {}) },
       });
       const fresh = await requirePerson(db, id);
       return { replayed: false as const, tokenHashes: ended.tokenHashes, sessionsEnded: ended.sessionsEnded, detail: await buildDetail(db, { person: fresh, actorRow: l.actorRow, defs: l.defs }) };

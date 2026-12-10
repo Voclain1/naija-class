@@ -52,6 +52,8 @@ import { StudentsService } from "../modules/students/students.service";
 import { SubjectAttendanceService } from "../modules/subject-attendance/subject-attendance.service";
 import { SubjectsService } from "../modules/subjects/subjects.service";
 import { TeacherAssignmentsService } from "../modules/teacher-assignments/teacher-assignments.service";
+import { StaffAccessService } from "../modules/staff/staff-access.service";
+import { StaffReauthLimiter } from "../modules/staff/staff-reauth-limiter";
 import { TeacherProfilesService } from "../modules/teacher-profiles/teacher-profiles.service";
 import { TermsService } from "../modules/terms/terms.service";
 import { BvnService } from "../modules/users/bvn.service";
@@ -99,7 +101,10 @@ describe("Phase 1 audit coverage — every mutation writes one audit row", () =>
     { getEnabledChannels: async () => ({ email: false, sms: false }) } as never,
   );
   const enrollments = new EnrollmentsService();
-  const teacherProfiles = new TeacherProfilesService();
+  const staffRedis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379");
+  const teacherProfiles = new TeacherProfilesService(
+    new StaffAccessService(staffRedis, new StaffReauthLimiter(staffRedis, new LoginLockoutService(staffRedis))),
+  );
   const teacherAssignments = new TeacherAssignmentsService();
 
   let schoolId: string;
@@ -456,7 +461,7 @@ describe("Phase 1 audit coverage — every mutation writes one audit row", () =>
       { userId: teacherForDelete, staffNumber: `STAFF/${runId}/2` },
       reqCtx,
     );
-    await teacherProfiles.delete(ownerCtx, profileForDelete.id, reqCtx);
+    await teacherProfiles.delete(ownerCtx, profileForDelete.id, reqCtx, { reason: "Left the school", currentPassword: "Correct-Horse-9" });
     await expectOneAudit("teacher-profile.delete", profileForDelete.id);
   });
 
