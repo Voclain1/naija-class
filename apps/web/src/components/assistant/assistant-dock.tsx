@@ -157,20 +157,20 @@ function Panel({ caps, onMinimise }: { caps: AssistantCapabilitiesDto; onMinimis
       </div>
 
       <Suggestions caps={caps} expanded={showShortcuts} onToggle={() => setShowShortcuts((value) => !value)} />
-      <AssistantVoiceControls onTranscript={async (text, sessionId) => {
+      <AssistantVoiceControls onTranscript={async (text, sessionId, signal) => {
         if (!caps.modelRouting.available) return null;
         let spoken: { turnId: string; token: string; text: string } | null = null;
         await store.sendModel(text, caps, {
           turn: async (input) => {
             const result = await assistantVoiceApi.turn(sessionId, {
               turnId: crypto.randomUUID(), inputMode: "voice", turn: input,
-            });
+            }, signal);
             if (!result.interrupted && result.speech) {
               spoken = { turnId: result.turnId, token: result.speech.token, text: result.speech.text };
             }
             return result.turn;
           },
-        });
+        }, undefined, signal);
         return spoken;
       }} />
       <Composer caps={caps} inputRef={composerRef} />

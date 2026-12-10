@@ -336,8 +336,8 @@ export class AssistantStore {
    * account changed, or after a clear, is discarded. A lost answer is never
    * retried: any preview the server made is a preview, not a write.
    */
-  async sendModel(raw: string, caps: AssistantCapabilitiesDto | null, api: { turn(input: AssistantTurnInput): Promise<AssistantTurnDto> }, timeoutMs = 60_000): Promise<void> {
-    if (this.isThinking()) return;
+  async sendModel(raw: string, caps: AssistantCapabilitiesDto | null, api: { turn(input: AssistantTurnInput): Promise<AssistantTurnDto> }, timeoutMs = 60_000, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted || this.isThinking()) return;
     if (looksPasted(raw)) {
       this.pasteToIntake(raw, caps);
       return;
@@ -357,6 +357,11 @@ export class AssistantStore {
       notice: null,
     });
 
+    const discardCancelled = () => {
+      if (this.state.account !== account || this.generation !== generation) return;
+      this.set({ messages: this.state.messages.filter((m) => m.id !== pendingId && m.id !== userId) });
+    };
+    signal?.addEventListener("abort", discardCancelled, { once: true });
     let answer: AssistantTurnDto | null = null;
     let failed = false;
     try {
@@ -364,8 +369,9 @@ export class AssistantStore {
     } catch {
       failed = true;
     }
-    // Discard an answer for another account or an earlier conversation.
-    if (this.state.account !== account || this.generation !== generation) return;
+    signal?.removeEventListener("abort", discardCancelled);
+    // Discard an answer for another account, earlier conversation or ended call.
+    if (signal?.aborted || this.state.account !== account || this.generation !== generation) return;
     const drop = () => this.state.messages.filter((m) => m.id !== pendingId);
     if (failed || !answer) {
       this.set({ messages: [...drop(), { id: this.nextId(), role: "assistant", kind: "text", text: "I couldn’t get an answer from the assistant. Nothing was approved or changed. Try again, or use the task buttons below." }] });

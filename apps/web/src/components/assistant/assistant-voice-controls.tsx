@@ -13,7 +13,7 @@ import { assistantVoiceApi } from "@/lib/assistant/voice-api";
  * No browser speech-recognition fallback, persistence or analytics.
  * Transcripts are passed to the parent Assistant for its shared conversation.
  */
-export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: string, sessionId: string) => Promise<{ turnId: string; token: string; text: string } | null> }) {
+export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: string, sessionId: string, signal: AbortSignal) => Promise<{ turnId: string; token: string; text: string } | null> }) {
   const { roles } = useAuth();
   const canManage = roles.some((role) => role.key === "owner");
   const [blockers, setBlockers] = useState<VoiceBlocker[]>([]);
@@ -31,6 +31,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   const heartbeat = useRef<ReturnType<typeof setInterval> | null>(null);
   const connecting = useRef(false);
   const playback = useRef<HTMLAudioElement | null>(null);
+  const turnAbort = useRef<AbortController | null>(null);
   const speechAbort = useRef<AbortController | null>(null);
   const processing = useRef(false);
   const interrupted = useRef(false);
@@ -57,6 +58,8 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     connectingGeneration.current += 1;
     interrupted.current = true;
     processing.current = false;
+    turnAbort.current?.abort();
+    turnAbort.current = null;
     speechAbort.current?.abort();
     speechAbort.current = null;
     playback.current?.pause();
@@ -81,6 +84,8 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     // Stop capture synchronously on unmount, including account/school change.
     connectingGeneration.current += 1;
     interrupted.current = true;
+    turnAbort.current?.abort();
+    turnAbort.current = null;
     speechAbort.current?.abort();
     playback.current?.pause();
     if (playback.current?.src.startsWith("blob:")) URL.revokeObjectURL(playback.current.src);
@@ -98,8 +103,10 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     processing.current = true;
     interrupted.current = false;
     setPhase("thinking");
+    const turn = new AbortController();
+    turnAbort.current = turn;
     try {
-      const speech = await onTranscript(text, id);
+      const speech = await onTranscript(text, id, turn.signal);
       if (!speech || interrupted.current || !current()) return;
       const controller = new AbortController();
       speechAbort.current = controller;
@@ -124,6 +131,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       if (current() && !interrupted.current) setError("Spoken reply unavailable. The text reply is still in the conversation.");
     } finally {
       if (current()) {
+        turnAbort.current = null;
         processing.current = false;
         if (!playback.current) setPhase("listening");
       }
