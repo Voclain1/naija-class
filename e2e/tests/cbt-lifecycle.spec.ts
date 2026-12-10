@@ -28,7 +28,7 @@ const DURATION = 30;
 
 type Sheet = { accessCode: string; unlockCode: string; schoolSlug: string };
 
-test("an examination from creation to gradebook: versions, offline, power cut, two computers, extra time, auto-submit, late sync, marks, isolation", async ({ browser }) => {
+test("an examination from creation to gradebook: versions, offline, power cut, two computers, extra time, auto-submit, late sync, marks, isolation", async ({ browser }, info) => {
   test.setTimeout(600_000);
   const admin = await loginAsAdmin(browser);
   const other = await loginAsAdmin(browser); // another school, for the isolation checks
@@ -167,6 +167,21 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
       await start(page, pupils[0]!);
       await pick(page, "Solid");
       await expect(page.getByRole("button", { name: "Question 1, answered" })).toBeVisible();
+      const originalViewport = page.viewportSize();
+      try {
+        for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+          await page.setViewportSize({ width, height: 950 });
+          const timer = page.getByRole("timer", { name: "Time left" });
+          const bounds = await timer.boundingBox();
+          expect(bounds).not.toBeNull();
+          expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+          await expect(page.getByRole("progressbar", { name: "Questions answered" })).toHaveAttribute("value", "1");
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+          await page.screenshot({ path: info.outputPath(`cbt-active-exam-${width}-preview.png`) });
+        }
+      } finally {
+        if (originalViewport) await page.setViewportSize(originalViewport);
+      }
 
       await lab1.context.setOffline(true);
       await next(page);
