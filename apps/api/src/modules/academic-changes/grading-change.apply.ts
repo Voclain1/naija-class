@@ -14,6 +14,8 @@ import type { GradingChangeProposal } from "@school-kit/types";
 // default, no orphaned snapshot.
 
 const CHUNK = 2000;
+const SNAPSHOT_CHUNK = 1000;
+const BULK_CHUNK = 5000;
 
 export interface ApplyResult {
   snapshotId: string;
@@ -38,16 +40,14 @@ export async function insertSnapshotRows(
   tableName: "assessment_scores" | "assessments" | "report_cards" | "terms",
   rows: Array<{ id: string } & Record<string, unknown>>,
 ): Promise<void> {
-  for (let i = 0; i < rows.length; i += CHUNK) {
-    await db.academicSnapshotRow.createMany({
-      data: rows.slice(i, i + CHUNK).map((r) => ({
-        schoolId,
-        snapshotId,
-        tableName,
-        rowId: r.id,
-        payload: JSON.parse(JSON.stringify(r)) as Prisma.InputJsonValue,
-      })),
-    });
+  // One statement per chunk (unnest) rather than one row per bind: the payload is
+  // exactly what Prisma's JSON serialisation of the row produced before.
+  for (let i = 0; i < rows.length; i += SNAPSHOT_CHUNK) {
+    const part = rows.slice(i, i + SNAPSHOT_CHUNK);
+    await db.$executeRaw`
+      INSERT INTO academic_snapshot_rows (id, school_id, snapshot_id, table_name, row_id, payload)
+      SELECT gen_random_uuid()::text, ${schoolId}, ${snapshotId}, ${tableName}, x.rid, x.payload::jsonb
+      FROM unnest(${part.map((r) => r.id)}::text[], ${part.map((r) => JSON.stringify(r))}::text[]) AS x(rid, payload)`;
   }
 }
 
@@ -171,8 +171,14 @@ export async function applyGradingChange(
         enteredBy: actorId,
         enteredAt: now,
       }));
-      for (let i = 0; i < toInsert.length; i += CHUNK) {
-        await db.assessmentScore.createMany({ data: toInsert.slice(i, i + CHUNK) });
+      for (let i = 0; i < toInsert.length; i += BULK_CHUNK) {
+        const part = toInsert.slice(i, i + BULK_CHUNK);
+        await db.$executeRaw`
+          INSERT INTO assessment_scores (id, school_id, student_id, subject_id, term_id, component_id, score, entered_by, entered_at, updated_at)
+          SELECT x.id, ${schoolId}, x.student_id, x.subject_id, x.term_id, x.component_id, x.score, ${actorId}, ${now}, ${now}
+          FROM unnest(${part.map((r) => r.id)}::text[], ${part.map((r) => r.studentId)}::text[], ${part.map((r) => r.subjectId)}::text[],
+                      ${part.map((r) => r.termId)}::text[], ${part.map((r) => r.componentId)}::text[], ${part.map((r) => r.score)}::int[])
+               AS x(id, student_id, subject_id, term_id, component_id, score)`;
       }
       result.insertedScores = toInsert.length;
 
@@ -186,31 +192,34 @@ export async function applyGradingChange(
         list.push(r.score);
         cells.set(key, list);
       }
+      const updates: Array<{ id: string; total: number; letter: string | null; remark: string | null }> = [];
+      const orphans: string[] = [];
       for (const s of summaryRows) {
         const scores = cells.get(`${s.studentId}|${s.subjectId}|${s.termId}`);
         if (!scores) {
-          await db.assessment.delete({ where: { id: s.id } });
+          orphans.push(s.id);
           continue;
         }
         const total = sumComponentScores(scores);
         const boundaries = boundaryByTerm.get(s.termId) ?? [];
         const letter = resolveLetterGrade(total, boundaries);
-        await db.assessment.update({
-          where: { id: s.id },
-          data: {
-            totalScore: total,
-            letterGrade: letter,
-            remark: letter ? boundaries.find((b) => b.letter === letter)?.remark ?? null : null,
-            subjectPosition: null,
-            classPosition: null,
-            positionsComputedAt: null,
-            subjectSignedOffAt: null,
-            subjectSignedOffBy: null,
-            computedAt: now,
-          },
-        });
-        result.migratedCells += 1;
+        updates.push({ id: s.id, total, letter, remark: letter ? boundaries.find((b) => b.letter === letter)?.remark ?? null : null });
       }
+      for (let i = 0; i < orphans.length; i += BULK_CHUNK) {
+        await db.assessment.deleteMany({ where: { id: { in: orphans.slice(i, i + BULK_CHUNK) } } });
+      }
+      for (let i = 0; i < updates.length; i += BULK_CHUNK) {
+        const part = updates.slice(i, i + BULK_CHUNK);
+        // Summaries are recomputed from the new rows; the teacher's subject comment is kept.
+        await db.$executeRaw`
+          UPDATE assessments a SET total_score = v.total, letter_grade = v.letter, remark = v.remark,
+            subject_position = NULL, class_position = NULL, positions_computed_at = NULL,
+            subject_signed_off_at = NULL, subject_signed_off_by = NULL, computed_at = ${now}, updated_at = ${now}
+          FROM unnest(${part.map((u) => u.id)}::text[], ${part.map((u) => u.total)}::int[], ${part.map((u) => u.letter)}::text[], ${part.map((u) => u.remark)}::text[])
+               AS v(id, total, letter, remark)
+          WHERE a.id = v.id`;
+      }
+      result.migratedCells = updates.length;
     } else {
       // ARCHIVE_AND_RESET: the derived summaries go with the scores.
       await db.assessment.deleteMany({ where: { termId: { in: a.applyTermIds } } });
