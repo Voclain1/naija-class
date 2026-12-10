@@ -61,7 +61,7 @@ export async function archiveCardVersions(
              'cumulativeSubjects', rc.cumulative_subjects,
              'gradingRevisionId', rc.grading_revision_id, 'boundarySetId', rc.boundary_set_id, 'configStampBasis', rc.config_stamp_basis,
              'formReviewedAt', rc.form_reviewed_at, 'principalApprovedAt', rc.principal_approved_at, 'releasedAt', rc.released_at,
-             'pdfStatus', rc.pdf_status, 'artifactUrl', rc.artifact_url, 'generatedAt', rc.generated_at,
+             'pdfStatus', rc.pdf_status, 'pdfRevision', rc.pdf_revision, 'artifactUrl', rc.artifact_url, 'generatedAt', rc.generated_at,
              'subjects', coalesce(rc.issued_subjects, ${LIVE_SUBJECTS}),
              'subjectsBasis', CASE WHEN rc.issued_subjects IS NOT NULL THEN 'ISSUED_AT_RELEASE' ELSE 'RECONSTRUCTED_AT_REOPEN' END
            ),

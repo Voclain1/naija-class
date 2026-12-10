@@ -2634,6 +2634,8 @@ model ReportCard {
   revisionNumber       Int                 @default(1) @map("revision_number")
   // Subject rows exactly as shown when released (null before this was recorded).
   issuedSubjects       Json?               @map("issued_subjects")
+  // The revision whose PDF is stored at the revision-keyed path; null = the older revision-less path.
+  pdfRevision          Int?                @map("pdf_revision")
   pdfStatus            ReportCardPdfStatus @default(PENDING) @map("pdf_status")
   artifactUrl          String?             @map("artifact_url") // R2: schools/<id>/report-cards/<termId>/<studentId>.pdf
   generatedAt          DateTime?           @map("generated_at")

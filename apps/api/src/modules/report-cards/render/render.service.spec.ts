@@ -259,7 +259,7 @@ describe("RenderService (cp2 — PDF render)", () => {
 
     const after = await cardState(f.schoolId, f.cardId);
     expect(after.pdfStatus).toBe("GENERATED");
-    expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}.pdf`);
+    expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}/r1.pdf`);
     expect(after.generatedAt).not.toBeNull();
 
     const bytes = await readFile(join(storageRoot, after.artifactUrl!));
@@ -293,7 +293,7 @@ describe("RenderService (cp2 — PDF render)", () => {
     }
     const after = await cardState(f.schoolId, f.cardId);
     expect(after.pdfStatus).toBe("GENERATED");
-    expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}.pdf`);
+    expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}/r1.pdf`);
   }, 90_000);
 
   // ---- Plans (2026-10-11, docs/modules/plans.md D5) -----------------------
@@ -412,7 +412,7 @@ describe("RenderService (cp2 — PDF render)", () => {
     await render.renderCard({ schoolId: f.schoolId, userId: f.ownerId, reportCardId: f.cardId, attempt: 2 });
     const after = await cardState(f.schoolId, f.cardId);
     expect(after.pdfStatus).toBe("GENERATED");
-    expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}.pdf`);
+    expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}/r1.pdf`);
   }, 60_000);
 
   // ---- enqueue + signed URL (no Chromium) --------------------------------
@@ -493,7 +493,7 @@ describe("RenderService (cp2 — PDF render)", () => {
 
     await render.renderCard({ schoolId: f.schoolId, userId: f.ownerId, reportCardId: f.cardId, attempt: 1 });
     const url = await reportCards.getPdfUrl(ctx(f.schoolId, f.ownerId), f.cardId);
-    expect(url.signedUrl).toContain(`report-cards/${f.termId}/${f.studentId}.pdf`);
+    expect(url.signedUrl).toContain(`report-cards/${f.termId}/${f.studentId}/r1.pdf`);
     expect(url.expiresAt).toBeInstanceOf(Date);
   }, 60_000);
 
@@ -556,7 +556,7 @@ describe("RenderService (cp2 — PDF render)", () => {
 
       const after = await cardState(f.schoolId, f.cardId);
       expect(after.pdfStatus).toBe("GENERATED");
-      expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}.pdf`);
+      expect(after.artifactUrl).toBe(`schools/${f.schoolId}/report-cards/${f.termId}/${f.studentId}/r1.pdf`);
 
       const renderAudits = await withTenant(f.schoolId, (db) =>
         db.auditLog.count({ where: { action: "report-card.render", entityId: f.cardId } }),

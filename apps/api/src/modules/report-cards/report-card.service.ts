@@ -1,3 +1,5 @@
+import type { StorageObjectKey } from "../../common/storage/storage.types";
+import { currentPdfKey } from "./report-card-pdf-key";
 import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable } from "@nestjs/common";
 import type { Queue } from "bullmq";
@@ -520,7 +522,7 @@ export class ReportCardService {
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({
         where: { id },
-        select: { studentId: true, termId: true, classArmId: true, pdfStatus: true },
+        select: { studentId: true, termId: true, classArmId: true, pdfStatus: true, pdfRevision: true },
       });
       if (!card) throw new NotFoundError("Report card not found.");
       await this.assertCanReadArm(db, authCtx, card.classArmId);
@@ -530,9 +532,36 @@ export class ReportCardService {
 
       const signedUrl = await this.storage.signUrl(
         authCtx.schoolId,
-        { kind: "report-card", termId: card.termId, studentId: card.studentId },
+        currentPdfKey(card),
         PDF_URL_TTL_SECONDS,
       );
+      return { signedUrl, expiresAt: new Date(Date.now() + PDF_URL_TTL_SECONDS * 1000) };
+    });
+  }
+
+  // GET /report-cards/:id/versions/:revision/pdf — a saved version's PDF, signed on demand.
+  // Owner/admin only. A superseded version is read from its own file; the current
+  // version is the card's current file. 404 when that revision never had a PDF:
+  // nothing is regenerated or made up for a version that no longer exists.
+  async getRevisionPdfUrl(authCtx: AuthContext, id: string, revision: number): Promise<ReportCardPdfUrlDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const card = await db.reportCard.findUnique({ where: { id }, select: { studentId: true, termId: true, pdfStatus: true, pdfRevision: true, revisionNumber: true } });
+      if (!card) throw new NotFoundError("Report card not found.");
+      let key: StorageObjectKey | null = null;
+      if (revision === card.revisionNumber) {
+        // The file belongs to this revision only if it was rendered for it (an older card's
+        // revision-less file belongs to revision 1).
+        const ownFile = card.pdfRevision === card.revisionNumber || (card.pdfRevision === null && card.revisionNumber === 1);
+        key = card.pdfStatus === "GENERATED" && ownFile ? currentPdfKey(card) : null;
+      } else {
+        const saved = await db.reportCardRevision.findUnique({ where: { reportCardId_revisionNumber: { reportCardId: id, revisionNumber: revision } }, select: { snapshot: true } });
+        if (!saved) throw new NotFoundError("That version of the report card does not exist.");
+        const snap = saved.snapshot as { pdfStatus?: string; pdfRevision?: number | null };
+        if (snap.pdfStatus === "GENERATED") key = currentPdfKey({ termId: card.termId, studentId: card.studentId, pdfRevision: snap.pdfRevision ?? null });
+      }
+      if (!key) throw new NotFoundError("There is no PDF for that version.");
+      const signedUrl = await this.storage.signUrl(authCtx.schoolId, key, PDF_URL_TTL_SECONDS);
       return { signedUrl, expiresAt: new Date(Date.now() + PDF_URL_TTL_SECONDS * 1000) };
     });
   }

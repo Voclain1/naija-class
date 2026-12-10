@@ -442,7 +442,7 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
 
   // ---- re-release after reopen ------------------------------------------
 
-  it("re-release after reopen: walk back to RELEASED, render advances generatedAt, same R2 path", async () => {
+  it("re-release after reopen: walk back to RELEASED, render advances generatedAt, a new revision-keyed file", async () => {
     const f = await seedApprovedArm("rerelease");
     await workflow.release(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.armId }, reqCtx);
 
@@ -472,8 +472,15 @@ describe("ReportCardWorkflowService (cp2 — release / reopen / comments)", () =
 
     const second = await cardStates(f.schoolId, f.termId, f.armId);
     expect(second.every((c) => c.pdfStatus === "GENERATED")).toBe(true);
-    // Same deterministic path; generatedAt advanced.
-    expect(second.map((c) => c.artifactUrl)).toEqual(first.map((c) => c.artifactUrl));
+    // The corrected release is a new revision with its own file: the issued one is not overwritten.
+    expect(first.every((c) => /\/r1\.pdf$/.test(c.artifactUrl ?? ""))).toBe(true);
+    expect(second.every((c) => /\/r2\.pdf$/.test(c.artifactUrl ?? ""))).toBe(true);
+    // And the issued revision-1 files are still there, byte for byte a PDF.
+    for (const c of first) {
+      const card = await withTenant(f.schoolId, (db) => db.reportCard.findUniqueOrThrow({ where: { id: c.id }, select: { studentId: true } }));
+      const bytes = await storage.get(f.schoolId, { kind: "report-card-revision", termId: f.termId, studentId: card.studentId, revision: 1 });
+      expect(bytes.subarray(0, 4).toString()).toBe("%PDF");
+    }
     for (let i = 0; i < second.length; i++) {
       expect(new Date(second[i].generatedAt!).getTime()).toBeGreaterThanOrEqual(new Date(first[i].generatedAt!).getTime());
     }
