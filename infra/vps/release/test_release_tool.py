@@ -750,6 +750,24 @@ class RouteAccounting(unittest.TestCase):
         self.assertTrue(self.audit(landing, {"schoolkit.ng": [("accept-live", "marketing site")]})["ok"])
         self.assertTrue(self.audit(cbt, {"cbt.schoolkit.ng": [("accept-live", "exam app is offline-first")]})["ok"])
 
+    def test_an_enabled_exam_app_that_no_release_has_created_yet_is_a_declared_front_end_never_a_writer(self):
+        """The window between the operator's activation steps and the first release that creates the exam app: its site names
+        `cbt:3000` and nothing answers yet. A rollback (automatic or by hand) must still be able to close ingress."""
+        inv = [c for c in self.INV if c["service"] != "cbt"]
+        cfg = self.cfg(self.route("cbt.sk.test", "cbt:3000"))
+        decided = {"cbt.sk.test": [("accept-live", "exam app")]}
+        def run(declared, decisions):
+            return t.caddy_route_audit(cfg, set(self.MANAGED), decisions, [], [], t.declare_frontends(inv, declared))
+        self.assertFalse(run([], decided)["ok"])                  # not declared: fails closed as before
+        self.assertFalse(run(["cbt"], {})["ok"])                  # declared but undecided: still needs the written decision
+        self.assertTrue(run(["cbt"], decided)["ok"])
+        # only front ends can be declared; a writer name adds nothing and a route to it stays unresolved
+        wcfg = self.cfg(self.route("x.example", "api:4000"))
+        r = t.caddy_route_audit(wcfg, set(self.MANAGED), {}, [], [], t.declare_frontends([c for c in inv if c["service"] != "api"], ["api"]))
+        self.assertFalse(r["ok"])
+        # a service that already has a container is not duplicated
+        self.assertEqual(len(t.declare_frontends(self.INV, ["cbt"])), len(self.INV))
+
     def test_loopback_resolves_through_published_ports(self):
         self.assertFalse(self.audit(self.cfg(self.route("x.example", "127.0.0.1:4000")))["ok"])      # the API's published port
         self.assertTrue(self.audit(self.cfg(self.route("x.example", "localhost:9100")))["ok"])       # another project's port

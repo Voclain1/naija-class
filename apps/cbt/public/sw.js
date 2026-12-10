@@ -8,7 +8,7 @@
 // Never the API: exam packs and answers live in IndexedDB, handled by the app.
 // Bump CACHE to drop every old copy at the next visit.
 
-const CACHE = "school-kit-cbt-v1";
+const CACHE = "school-kit-cbt-v2";
 
 self.addEventListener("install", () => self.skipWaiting());
 
@@ -40,6 +40,31 @@ async function networkFirst(request) {
     throw e;
   }
 }
+
+// The page already open, and the files it loaded before this worker took control, are kept on request from the page.
+// Same-origin GETs only, and only the app's own pages and content-hashed files: never the API.
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "keep" || !Array.isArray(data.urls)) return;
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      for (const raw of data.urls.slice(0, 200)) {
+        try {
+          const url = new URL(String(raw), self.location.href);
+          if (url.origin !== self.location.origin) continue;
+          const isAsset = url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/brand/");
+          const isPage = !url.pathname.startsWith("/api") && !isAsset && !url.pathname.startsWith("/_next/");
+          if (!isAsset && !isPage) continue;
+          const res = await fetch(url.href);
+          if (res.ok) await cache.put(url.href, res);
+        } catch {
+          // Offline right now, or gone: the next visit will try again.
+        }
+      }
+    })(),
+  );
+});
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;

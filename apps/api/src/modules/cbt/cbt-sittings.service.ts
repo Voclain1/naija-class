@@ -4,6 +4,10 @@ import { Injectable, Optional } from "@nestjs/common";
 import { Prisma, withTenant } from "@school-kit/db";
 import {
   ConflictError,
+  UnauthorizedError,
+  cbtRecoveryPayloadSchema,
+  type CbtRecoveryFile,
+  type CbtRecoveryResultDto,
   NotFoundError,
   ValidationError,
   formatUnlockCode,
@@ -27,6 +31,12 @@ import {
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys } from "../../common/auth/role-check.js";
+import {
+  deriveSyncKeyBuffer,
+  ingestAttempts,
+  loadAnswerSheet,
+  verifySignature,
+} from "../cbt-delivery/cbt-attempt-ingest.js";
 import { QuestionBankService, type RequestMeta } from "../question-bank/question-bank.service.js";
 import { buildPackEnvelope, newAccessCode, newUnlockCode } from "./cbt-pack-crypto.js";
 
@@ -49,6 +59,8 @@ const AUDIT = {
   unpublish: "cbt-sitting.unpublish",
   close: "cbt-sitting.close",
   viewCodes: "cbt-sitting.view-codes",
+  recover: "cbt-sitting.recover-answers",
+  recoverRefused: "cbt-sitting.recover-answers-refused",
 } as const;
 
 const STAFF_ROLES = ["owner", "admin", "teacher"] as const;
@@ -479,6 +491,64 @@ export class CbtSittingsService {
       await this.audit(db, authCtx, AUDIT.close, id, meta, {});
       return this.toDto(await this.load(db, scope, id), undefined);
     });
+  }
+
+  /**
+   * Recovery of answers a lab computer saved because the server refused them
+   * (docs/runbooks/cbt-go-live.md section 12). Authenticated staff only
+   * (`cbt.manage`, re-checked here against the live user), tenant-scoped (the
+   * sitting is read under the caller's school, so another school's sitting or
+   * student simply does not exist here), and audited. The file must be signed
+   * by a computer unlocked for THIS sitting, and every row then goes through
+   * the same register and paper checks as a normal sync, into the same
+   * single-statement store: importing a file twice, or after the computer
+   * later syncs, stores nothing twice. The audit row holds counts and the
+   * export's id, never an answer.
+   */
+  async recoverRejectedAnswers(authCtx: AuthContext, id: string, file: CbtRecoveryFile, meta: RequestMeta): Promise<CbtRecoveryResultDto> {
+    const scope = await this.resolveScope(authCtx);
+    // A refusal is audited and COMMITTED, then thrown: throwing inside the transaction would roll the audit row back.
+    const outcome = await withTenant(authCtx.schoolId, async (db): Promise<CbtRecoveryResultDto | { refused: string }> => {
+      const row = await this.load(db, scope, id);
+      const refuse = async (why: string) => {
+        await this.audit(db, authCtx, AUDIT.recoverRefused, id, meta, { why });
+        return { refused: why };
+      };
+      if (row.status === "DRAFT") throw new ConflictError("SITTING_NOT_PUBLISHED", "This exam has not been published.");
+      const key = await deriveSyncKeyBuffer(row.unlockCode, row.id);
+      if (!verifySignature(key, Buffer.from(file.payload, "utf8"), file.signature)) return refuse("BAD_SIGNATURE");
+      let parsed;
+      try {
+        parsed = cbtRecoveryPayloadSchema.safeParse(JSON.parse(file.payload));
+      } catch {
+        return refuse("RECOVERY_FILE_INVALID");
+      }
+      if (!parsed.success) return refuse("RECOVERY_FILE_INVALID");
+      const payload = parsed.data;
+      if (payload.sittingId !== row.id) return refuse("RECOVERY_WRONG_SITTING");
+
+      const candidates = new Map(
+        (
+          await db.cbtCandidate.findMany({
+            where: { sittingId: id, studentId: { in: payload.attempts.map((a) => a.studentId) } },
+            select: { id: true, studentId: true },
+          })
+        ).map((c) => [c.studentId, c.id]),
+      );
+      const sheet = await loadAnswerSheet(db, row.paperId);
+      const snapshots = payload.attempts.map(({ reason: _reason, ...snapshot }) => snapshot);
+      const results = await ingestAttempts(db, authCtx.schoolId, id, payload.deviceId, snapshots, candidates, sheet);
+      const count = (o: string) => results.filter((r) => r.outcome === o).length;
+      const out = { exportId: payload.exportId, stored: count("STORED"), alreadyStored: count("ALREADY_STORED"), rejected: count("REJECTED") };
+      await this.audit(db, authCtx, AUDIT.recover, id, meta, { ...out, deviceId: payload.deviceId, savedAt: payload.savedAt });
+      return { ...out, results };
+    });
+    if ("refused" in outcome) {
+      throw outcome.refused === "BAD_SIGNATURE"
+        ? new UnauthorizedError("CBT_BAD_SIGNATURE", "This file was not saved by a computer unlocked for this exam, or it was changed.")
+        : new ConflictError(outcome.refused, "This file does not belong to this exam, or is not a recovery file.");
+    }
+    return outcome;
   }
 
   // -------------------------------------------------------------------------

@@ -379,7 +379,7 @@ function ResultCard({
               </Body>
               {a.flags.length ? (
                 <Text style={[styles.flags, { color: colors.warning }]}>
-                  {a.flags.map((f) => cbtFlagLabel(f, a.focusLosses)).join(" · ")}
+                  {a.flags.map((f) => cbtFlagLabel(f, a.focusLosses, a.extraMinutes)).join(" · ")}
                 </Text>
               ) : null}
               {many ? (

@@ -18,7 +18,7 @@ import { formatClock, remainingMs, type LocalAttempt } from "@/lib/attempt";
 import { describeWhen } from "@/lib/format";
 import { isUnlockCode } from "@/lib/invigilator";
 import { listPacks, saveSyncKey, savePack, type StoredPack } from "@/lib/store";
-import { describeSync, syncSitting, type SyncState } from "@/lib/sync";
+import { describeSync, NoSigningKeyError, rejectedAnswersFiles, retryRejected, syncSitting, type SyncState } from "@/lib/sync";
 
 import { Button, Card, ErrorNote, Input, Screen } from "./ui";
 
@@ -94,8 +94,11 @@ export function HomeScreen({ slug, onOpen }: { slug: string; onOpen: (pack: Stor
                   <p className="text-sm text-muted-foreground">
                     {p.envelope.classLevelName} {p.envelope.subjectName} · {describeWhen(p.envelope)}
                   </p>
-                  {sync[p.sittingId] ? <p className="mt-1 text-sm">{describeSync(sync[p.sittingId]!)}</p> : null}
+                  {sync[p.sittingId] && sync[p.sittingId]!.kind !== "REJECTED" ? <p className="mt-1 text-sm">{describeSync(sync[p.sittingId]!)}</p> : null}
                 </div>
+                {sync[p.sittingId]?.kind === "REJECTED" ? (
+                  <RejectedPanel sittingId={p.sittingId} state={sync[p.sittingId]!} onRetry={refresh} />
+                ) : null}
                 <Button onClick={() => onOpen(p)} className="self-start">
                   Start this exam
                 </Button>
@@ -344,5 +347,56 @@ export function InvigilatorCode({
         {busy ? "Checking…" : label}
       </Button>
     </form>
+  );
+}
+
+/**
+ * The school refused some saved answers. They are NOT counted as sent. The
+ * invigilator can send them again (after downloading the exam afresh or having
+ * the register fixed) or keep a copy as a file; nothing is ever deleted here.
+ */
+function RejectedPanel({ sittingId, state, onRetry }: { sittingId: string; state: SyncState; onRetry: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  async function retry() {
+    setBusy(true);
+    try {
+      await retryRejected(sittingId);
+      await onRetry();
+    } finally {
+      setBusy(false);
+    }
+  }
+  const [saveError, setSaveError] = useState<string | null>(null);
+  async function save() {
+    setSaveError(null);
+    try {
+      const files = await rejectedAnswersFiles(sittingId);
+      files.forEach((file, i) => {
+        const url = URL.createObjectURL(new Blob([file], { type: "application/json" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `exam-answers-not-accepted-${sittingId.slice(0, 8)}${files.length > 1 ? `-part-${i + 1}` : ""}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+    } catch (e) {
+      setSaveError(e instanceof NoSigningKeyError ? e.message : "Could not save a copy. The answers are still on this computer.");
+    }
+  }
+  return (
+    <div role="alert" className="flex flex-col gap-2 rounded-md bg-red-50 p-3 text-sm text-red-900">
+      <p className="font-medium">Some answers were not accepted by the school</p>
+      <p>{describeSync(state)}</p>
+      <p>To fix it: download the exam again with the access code below, then press “Send again”. If it keeps failing, save a copy and give it to the school.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => void retry()} disabled={busy}>
+          {busy ? "Sending…" : "Send again"}
+        </Button>
+        <Button variant="outline" onClick={() => void save()}>
+          Save a copy of these answers
+        </Button>
+      </div>
+      {saveError ? <p role="status">{saveError}</p> : null}
+    </div>
   );
 }

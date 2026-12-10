@@ -35,10 +35,12 @@ describe("cbt marking", () => {
     // Two minutes' grace either side of a machine clock.
     expect(attemptFlags(attempt({ startedAt: at(31), submittedAt: at(60) }), sitting)).toEqual([]);
     expect(attemptFlags(attempt({ submittedAt: at(48) }), sitting)).toEqual(["OVER_TIME"]);
-    expect(attemptFlags(attempt({ submittedAt: at(48), extraMinutes: 10 }), sitting)).toEqual([]);
+    expect(attemptFlags(attempt({ submittedAt: at(48), extraMinutes: 10 }), sitting)).toEqual(["EXTRA_TIME"]);
     expect(attemptFlags(attempt({ submittedAt: null }), sitting)).toEqual(["NOT_SUBMITTED"]);
     expect(attemptFlags(attempt({ lastReceivedAt: at(90) }), { ...sitting, closedAt: at(60) })).toEqual(["AFTER_CLOSE"]);
     expect(attemptFlags(attempt({ focusLosses: 3 }), sitting)).toEqual(["LEFT_WINDOW"]);
+    // Extra time is shown, so it cannot quietly hide an over-length sitting.
+    expect(attemptFlags(attempt({ extraMinutes: 10 }), sitting)).toEqual(["EXTRA_TIME"]);
   });
 
   it("measures time taken to the finish, or to the last answers for an unfinished attempt", () => {

@@ -56,6 +56,14 @@ services:
     image: ${IMAGE_PREFIX}/skq-portal:${APP_TAG:-none}
     environment: { STUB_ROLE: portal, STUB_PORT: "3000" }
     ports: ["127.0.0.1:${P_PORTAL}:3000"]
+  # Online exams: a profile, like the real compose file, so it only exists once CBT_ENABLED=true
+  # and a release names it.
+  cbt:
+    <<: *app
+    profiles: ["cbt"]
+    image: ${IMAGE_PREFIX}/skq-cbt:${APP_TAG:-none}
+    environment: { STUB_ROLE: cbt, STUB_PORT: "3000" }
+    ports: ["127.0.0.1:${P_CBT}:3000"]
   caddy:
     <<: *app
     image: caddy:2.10
@@ -63,6 +71,7 @@ services:
       API_HOST: ${API_HOST}
       WEB_HOST: ${WEB_HOST}
       PORTAL_HOST: ${PORTAL_HOST}
+      CBT_HOST: ${CBT_HOST:-}
       SCHOOL_ADDRESS_DOMAIN: ${SCHOOL_ADDRESS_DOMAIN:-}
     ports: ["127.0.0.1:${P_EDGE}:8080"]
     volumes:

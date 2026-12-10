@@ -47,7 +47,12 @@ check_images() {
   local s ref c img id want pass=0 restarts
   for s in $(enabled_services); do
     ref=$(manifest_ref "$s" 2>/dev/null || true)
-    [ -n "$ref" ] || { [ "$s" = cbt ] && continue; bad "image $s: the manifest has none"; pass=1; continue; }
+    if [ -z "$ref" ] && [ "$s" = cbt ] && [ "${ACCEPT_CBT_STOPPED:-0}" = 1 ]; then info "cbt: stopped by the rollback across the activation boundary (not removed); reverse the activation before the next release"; continue; fi
+    # The one transitional state: the operator has switched CBT_ENABLED on (runbook section 5 step 6) and the FIRST release that
+    # starts it has not run yet. At preflight only, and only while no exam app container has ever been created, the current
+    # release is judged without it; the release being applied must pin it (cbt_pin_guard) and its own acceptance verifies it.
+    if [ "$s" = cbt ] && [ "${PHASE:-}" = preflight ] && [ -z "$(cid_any cbt || true)" ]; then info "cbt: enabled but not created yet; this release is the first activation and must create it from its pinned image"; continue; fi
+    [ -n "$ref" ] || { if [ "$s" = cbt ]; then bad "image cbt: the exam app is enabled but this manifest does not pin it, so the running container is unmanaged (docs/runbooks/cbt-go-live.md section 8)"; else bad "image $s: the manifest has none"; fi; pass=1; continue; }
     c=$(cid "$s" || true)
     if [ -z "$c" ]; then bad "$s is not running"; pass=1; continue; fi
     img=$(docker inspect -f '{{.Config.Image}}' "$c"); id=$(docker inspect -f '{{.Image}}' "$c")
@@ -128,6 +133,7 @@ check_integrity() {
 check_health() { # mode
   local s fail=0 body
   for s in $(enabled_services); do
+    if [ "$s" = cbt ] && [ "${ACCEPT_CBT_STOPPED:-0}" = 1 ]; then info "cbt: stopped by the rollback across the activation boundary; not probed"; continue; fi
     if probe_service "$s"; then say "$1" ok "$s answers its health probe"; else say "$1" bad "$s does not answer its health probe"; fail=1; fi
   done
   body=$(curl -fsS -m 5 "${RELEASE_PROBE_API_DB:-http://127.0.0.1:4000/api/v1/health/db}" 2>/dev/null || true)
@@ -207,6 +213,17 @@ check_edge() { # mode
   ph=$(dvar PORTAL_HOST); ph=${ph#http://}; ph=${ph#https://}; ph=${ph%%:*}
   web=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' --resolve "$wh:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$wh:${RELEASE_EDGE_PORT:-443}/staff/login" 2>/dev/null || echo 000)
   portal=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' --resolve "$ph:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$ph:${RELEASE_EDGE_PORT:-443}/api/health" 2>/dev/null || echo 000)
+  if service_enabled cbt && [ "${ACCEPT_CBT_STOPPED:-0}" != 1 ]; then
+    local ch cbt; ch=$(dvar CBT_HOST); ch=${ch#http://}; ch=${ch#https://}; ch=${ch%%:*}
+    if [ -n "$ch" ]; then
+      # Caddy answers a host no site block matches with an EMPTY 200, so a status alone cannot tell the exam app from no site at all.
+      local cbt_body; cbt_body=$(mktemp)
+      cbt=$(curl -sS -o "$cbt_body" -m 10 -w '%{http_code}' --resolve "$ch:${RELEASE_EDGE_PORT:-443}:127.0.0.1" "${RELEASE_EDGE_SCHEME:-https}://$ch:${RELEASE_EDGE_PORT:-443}/" 2>/dev/null || echo 000)
+      [ "$cbt" != 200 ] || [ -s "$cbt_body" ] || cbt="200 with an empty body (no exam site is serving this host)"
+      rm -f "$cbt_body"
+      if [ "$cbt" = 200 ]; then say "$1" ok "the exam app answers 200 through Caddy"; else say "$1" bad "the exam app answers $cbt through Caddy"; fail=1; fi
+    else say "$1" bad "CBT_ENABLED is true but CBT_HOST is not set in deploy.env"; fail=1; fi
+  fi
   if [ "$web" = 200 ]; then say "$1" ok "the staff app answers 200 through Caddy"; else say "$1" bad "the staff app answers $web through Caddy"; fail=1; fi
   if [ "$portal" = 200 ]; then say "$1" ok "the parent portal answers 200 through Caddy"; else say "$1" bad "the parent portal answers $portal through Caddy"; fail=1; fi
   return $fail
@@ -267,7 +284,9 @@ check_route_accounting() {
   if [ -z "$proj" ] || ! { docker ps -aq | xargs -r docker inspect > "$inv" 2>/dev/null; } || [ ! -s "$inv" ]; then
     rm -f "$t" "$inv"; bad "route accounting: Docker's containers could not be inspected, so upstreams cannot be resolved"; return 1
   fi
-  rep=$(TOOL caddy-route-audit "$t" --env-file deploy.env --sites-dir sites --decisions "$D/caddy-route-decisions.conf" --containers "$inv" --project "$proj") || rc=$?
+  # The exam app, enabled by the operator but not yet created by a release, is a declared front end (its site may already be in place).
+  local declared=""; if service_enabled cbt && [ -z "$(cid_any cbt || true)" ]; then declared=cbt; fi
+  rep=$(TOOL caddy-route-audit "$t" --env-file deploy.env --sites-dir sites --decisions "$D/caddy-route-decisions.conf" --containers "$inv" --project "$proj" --declared-frontends "$declared") || rc=$?
   rm -f "$t" "$inv"
   if [ "$rc" = 0 ]; then
     ok "route accounting: $(python3 -c 'import json,sys; d=json.load(sys.stdin); print("%d closed by maintenance, %d unrelated, %d operator-accepted (front ends), %d accepted external" % (len(d["maintained"]), len(d["unrelated"]), len(d["accepted_live"]), len(d["accepted_external"])))' <<<"$rep")"

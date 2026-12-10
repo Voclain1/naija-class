@@ -776,6 +776,19 @@ def docker_inventory(inspected: list, project: str) -> list[dict]:
     return inv
 
 
+def declare_frontends(inv: list[dict], declared: list[str]) -> list[dict]:
+    """Add a School Kit FRONT END that is enabled but has no container yet (the exam app between the operator's activation
+    steps and the first release that creates it). Only names in SK_FRONTENDS can be declared, never a writer, and nothing is
+    added for a service that already has a container, so a route to anything else still fails closed as `unknown`.
+    A route to a declared front end still needs the operator's written decision; an absent container serves 502, never data."""
+    have = {c["service"] for c in inv}
+    out = list(inv)
+    for svc in sorted({d.strip().lower() for d in declared if d.strip()}):
+        if svc in SK_FRONTENDS and svc not in have:
+            out.append({"names": {svc}, "ips": set(), "ports": set(), "service": svc, "ours": True, "hostnet": False})
+    return out
+
+
 def resolve_dial(dial: str, inv: list[dict]) -> tuple[str, str]:
     """-> (class, detail). Fails closed: anything that cannot be tied to a known container is `unknown`."""
     if "{" in dial or dial.startswith(("unix", "/")) or "unix/" in dial:
@@ -1156,6 +1169,7 @@ def main(argv=None) -> int:
     ra.add_argument("adapted"); ra.add_argument("--env-file", required=True); ra.add_argument("--sites-dir", default="sites")
     ra.add_argument("--decisions"); ra.add_argument("--managed-site", default="school-addresses.caddy")
     ra.add_argument("--containers", required=True, help="docker inspect JSON of every container"); ra.add_argument("--project", required=True)
+    ra.add_argument("--declared-frontends", default="", help="comma-separated School Kit front ends that are enabled but have no container yet")
     mv2 = sub.add_parser("caddy-mount-verify", help="verify Caddy's bind mounts against the host files")
     mv2.add_argument("--mounts", required=True); mv2.add_argument("--cstat"); mv2.add_argument("--csha"); mv2.add_argument("--csites")
     mv2.add_argument("--caddyfile", default="Caddyfile"); mv2.add_argument("--sites", default="sites")
@@ -1270,7 +1284,8 @@ def main(argv=None) -> int:
                             decisions.setdefault(parts[0].lower(), []).append(("accept-external", parts[2], parts[3].strip()))
             with open(a.containers, encoding="utf-8") as fh:
                 inspected = json.load(fh)
-            rep = caddy_route_audit(load_manifest(a.adapted), managed, decisions, expected, unresolved, docker_inventory(inspected, a.project))
+            rep = caddy_route_audit(load_manifest(a.adapted), managed, decisions, expected, unresolved,
+                                    declare_frontends(docker_inventory(inspected, a.project), a.declared_frontends.split(",")))
             out(rep)
             return 0 if rep["ok"] else 3
         elif a.cmd == "caddy-mount-verify":

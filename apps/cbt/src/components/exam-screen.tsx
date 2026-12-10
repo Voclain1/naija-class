@@ -17,6 +17,7 @@ import {
   type LocalAttempt,
 } from "@/lib/attempt";
 import { optionLetter } from "@/lib/format";
+import { createDurableWriter, isCommitted, type DurableWriter } from "@/lib/durable-writer";
 import { saveAttempt } from "@/lib/store";
 import { describeSync, syncSitting, type SyncState } from "@/lib/sync";
 
@@ -40,12 +41,15 @@ export function ExamScreen({
   opened: OpenedPack;
   candidate: CbtPackCandidate;
   initial: LocalAttempt;
-  onDone: (attempt: LocalAttempt, timeUp: boolean) => void;
+  /** `saved` is false only when the school's computer could not store the final copy (time ran out while storage was failing). */
+  onDone: (attempt: LocalAttempt, timeUp: boolean, saved: boolean) => void;
 }) {
   const { pack, payload, key } = opened;
   const env = pack.envelope;
   const questions = useMemo(() => questionsFor(payload, initial.version), [payload, initial.version]);
   const [attempt, setAttempt] = useState(initial);
+  // What is already written to this computer's storage. The choice the student just made shows at once; "answered" only follows this.
+  const [saved, setSaved] = useState(initial);
   const latest = useRef(initial);
   const [now, setNow] = useState(() => new Date());
   const [sync, setSync] = useState<SyncState | null>(null);
@@ -54,17 +58,23 @@ export function ExamScreen({
   const [invigilator, setInvigilator] = useState<"closed" | "code" | "open">("closed");
   const finishing = useRef(false);
 
-  // Saved on this machine first, every time; the screen follows.
-  const persist = useCallback(async (next: LocalAttempt) => {
+  // The tapped choice shows at once. "Answered" and "Saved on this computer" follow the DURABLE copy only: they are shown once
+  // the store has committed the write (src/lib/durable-writer.ts: ordered writes, `saved` only moves forward, a failed write
+  // never advances it). Showing them first meant a power cut or reload between the tap and the write lost an answer the
+  // student had been told was kept.
+  const [pending, setPending] = useState(false);
+  const [finishError, setFinishError] = useState(false);
+  const writer = useRef<DurableWriter | null>(null);
+  writer.current ??= createDurableWriter(saveAttempt, (s) => {
+    if (s.saved) setSaved(s.saved);
+    setSaveError(s.failed);
+    setPending(s.pending > 0);
+  });
+  const persist = useCallback((next: LocalAttempt) => {
     if (next === latest.current) return;
     latest.current = next;
     setAttempt(next);
-    try {
-      await saveAttempt(next);
-      setSaveError(false);
-    } catch {
-      setSaveError(true);
-    }
+    writer.current?.write(next);
   }, []);
 
   const runSync = useCallback(async () => setSync(await syncSitting(pack.slug, pack.sittingId, key)), [pack.slug, pack.sittingId, key]);
@@ -73,10 +83,22 @@ export function ExamScreen({
     async (timeUp: boolean) => {
       if (finishing.current) return;
       finishing.current = true;
+      setFinishError(false);
       const done = submit(latest.current, new Date());
-      await persist(done);
+      persist(done);
+      const w = writer.current!;
+      let st = await w.flush();
+      if (st.failed || !isCommitted(st, done)) st = await w.retry(); // one more try before telling anyone it failed
+      const committed = isCommitted(st, done);
+      if (!committed && !timeUp) {
+        // Never say "finished, your answers are saved" over a copy this computer could not store: stay here and say so.
+        finishing.current = false;
+        setConfirming(false);
+        setFinishError(true);
+        return;
+      }
       void runSync();
-      onDone(done, timeUp);
+      onDone(done, timeUp, committed);
     },
     [persist, runSync, onDone],
   );
@@ -110,7 +132,7 @@ export function ExamScreen({
     const leave = () => {
       if (away || finishing.current) return;
       away = true;
-      void persist(noteFocusLoss(latest.current));
+      persist(noteFocusLoss(latest.current));
     };
     const back = () => {
       away = false;
@@ -128,7 +150,7 @@ export function ExamScreen({
 
   const index = Math.min(attempt.current, Math.max(0, questions.length - 1));
   const question = questions[index];
-  const answered = answeredCount(attempt);
+  const answered = answeredCount(saved);
   const block = (e: React.SyntheticEvent) => e.preventDefault();
 
   if (!question) {
@@ -184,7 +206,7 @@ export function ExamScreen({
                       name={`q-${question.itemId}`}
                       className="mt-1.5 h-5 w-5 accent-[hsl(var(--primary))]"
                       checked={picked}
-                      onChange={() => void persist(choose(latest.current, question.itemId, option.id))}
+                      onChange={() => persist(choose(latest.current, question.itemId, option.id))}
                     />
                     <span className="font-medium">{optionLetter(i)}.</span>
                     <span className="whitespace-pre-wrap">{option.text}</span>
@@ -195,11 +217,11 @@ export function ExamScreen({
           </fieldset>
 
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={index === 0} onClick={() => void persist(goTo(latest.current, index - 1))}>
+            <Button variant="outline" disabled={index === 0} onClick={() => persist(goTo(latest.current, index - 1))}>
               Previous
             </Button>
             {index < questions.length - 1 ? (
-              <Button onClick={() => void persist(goTo(latest.current, index + 1))}>Next</Button>
+              <Button onClick={() => persist(goTo(latest.current, index + 1))}>Next</Button>
             ) : null}
             <Button variant={index === questions.length - 1 ? "primary" : "outline"} className="ml-auto" onClick={() => setConfirming(true)}>
               Finish exam
@@ -233,14 +255,14 @@ export function ExamScreen({
             </p>
             <div className="grid grid-cols-6 gap-1.5 lg:grid-cols-5">
               {questions.map((q, i) => {
-                const done = Boolean(attempt.answers[q.itemId]);
+                const done = Boolean(saved.answers[q.itemId]);
                 return (
                   <button
                     key={q.itemId}
                     type="button"
                     aria-label={`Question ${i + 1}${done ? ", answered" : ""}`}
                     aria-current={i === index ? "step" : undefined}
-                    onClick={() => void persist(goTo(latest.current, i))}
+                    onClick={() => persist(goTo(latest.current, i))}
                     className={`h-9 rounded text-sm tabular-nums ${i === index ? "ring-2 ring-foreground" : ""} ${done ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                   >
                     {i + 1}
@@ -252,11 +274,26 @@ export function ExamScreen({
 
           <p className="text-xs text-muted-foreground" aria-live="polite">
             {saveError ? (
-              <span className="text-destructive">Could not save on this computer. Tell the invigilator.</span>
+              <span className="text-destructive">Your latest answer is NOT saved on this computer. Tell the invigilator.</span>
+            ) : pending ? (
+              <>Saving…</>
             ) : (
               <>Saved on this computer. {describeSync(sync)}</>
             )}
           </p>
+          {saveError || finishError ? (
+            <div className="flex flex-col gap-2 rounded-md bg-red-50 p-3 text-sm" role="alert">
+              <p className="font-medium text-red-900">
+                {finishError
+                  ? "The exam could not be finished because your answers could not be saved on this computer."
+                  : "This computer cannot save your answers right now."}
+              </p>
+              <p>Do not switch it off or close this page. Tell the invigilator, then try saving again.</p>
+              <Button variant="outline" className="h-9 self-start px-3 text-sm" onClick={() => void (finishError ? finish(false) : writer.current?.retry())}>
+                Try saving again
+              </Button>
+            </div>
+          ) : null}
 
           <div className="text-sm">
             {invigilator === "closed" ? (
@@ -275,7 +312,7 @@ export function ExamScreen({
                 <p>Add time for this student{attempt.extraMinutes ? ` (already +${attempt.extraMinutes} min)` : ""}:</p>
                 <div className="flex gap-2">
                   {[5, 10, 15].map((m) => (
-                    <Button key={m} variant="outline" className="h-9 px-3 text-sm" onClick={() => void persist(addExtraTime(latest.current, m))}>
+                    <Button key={m} variant="outline" className="h-9 px-3 text-sm" onClick={() => persist(addExtraTime(latest.current, m))}>
                       +{m} min
                     </Button>
                   ))}

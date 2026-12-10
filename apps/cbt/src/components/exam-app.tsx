@@ -30,7 +30,7 @@ type Stage =
   | { kind: "late"; candidate: CbtPackCandidate }
   | { kind: "already"; candidate: CbtPackCandidate }
   | { kind: "exam"; candidate: CbtPackCandidate; attempt: LocalAttempt }
-  | { kind: "done"; candidate: CbtPackCandidate; timeUp: boolean };
+  | { kind: "done"; candidate: CbtPackCandidate; timeUp: boolean; attempt: LocalAttempt; saved: boolean };
 
 export function ExamApp({ slug }: { slug: string }) {
   const [stage, setStage] = useState<Stage>({ kind: "home" });
@@ -61,7 +61,15 @@ export function ExamApp({ slug }: { slug: string }) {
   async function begin(candidate: CbtPackCandidate, resume: LocalAttempt | null) {
     if (!opened) return;
     const attempt = resume ?? startAttempt(opened.pack.sittingId, candidate.studentId, candidate.version, new Date());
-    if (!resume) await saveAttempt(attempt);
+    if (!resume) {
+      try {
+        await saveAttempt(attempt);
+      } catch {
+        // Never start a clock on an attempt this computer cannot keep.
+        setStage({ kind: "signin", error: "This computer could not save your start, so the exam has not begun. Tell the invigilator, then sign in again." });
+        return;
+      }
+    }
     setStage({ kind: "exam", candidate, attempt });
   }
 
@@ -131,11 +139,11 @@ export function ExamApp({ slug }: { slug: string }) {
           opened={opened}
           candidate={stage.candidate}
           initial={stage.attempt}
-          onDone={(_, timeUp) => setStage({ kind: "done", candidate: stage.candidate, timeUp })}
+          onDone={(attempt, timeUp, saved) => setStage({ kind: "done", candidate: stage.candidate, timeUp, attempt, saved })}
         />
       );
     case "done":
-      return <DoneScreen opened={opened} candidate={stage.candidate} timeUp={stage.timeUp} onNext={toSignIn} />;
+      return <DoneScreen opened={opened} candidate={stage.candidate} timeUp={stage.timeUp} attempt={stage.attempt} savedAtFinish={stage.saved} onNext={toSignIn} />;
   }
 }
 
@@ -143,17 +151,34 @@ function DoneScreen({
   opened,
   candidate,
   timeUp,
+  attempt,
+  savedAtFinish,
   onNext,
 }: {
   opened: OpenedPack;
   candidate: CbtPackCandidate;
   timeUp: boolean;
+  attempt: LocalAttempt;
+  savedAtFinish: boolean;
   onNext: () => void;
 }) {
   const [sync, setSync] = useState<SyncState | null>(null);
+  const [stored, setStored] = useState(savedAtFinish);
+  const [retrying, setRetrying] = useState(false);
+  async function retrySave() {
+    setRetrying(true);
+    try {
+      await saveAttempt(attempt);
+      setStored(true);
+    } catch {
+      setStored(false);
+    }
+    setRetrying(false);
+  }
   const { pack, key } = opened;
 
   useEffect(() => {
+    if (!stored) return; // nothing on this computer to send until the copy is stored
     const run = async () => setSync(await syncSitting(pack.slug, pack.sittingId, key));
     void run();
     const timer = setInterval(() => void run(), 15_000);
@@ -162,15 +187,28 @@ function DoneScreen({
       clearInterval(timer);
       window.removeEventListener("online", run);
     };
-  }, [pack.slug, pack.sittingId, key]);
+  }, [pack.slug, pack.sittingId, key, stored]);
 
   return (
     <Screen>
       <h1 className="font-serif text-3xl">{timeUp ? "Time is up" : "Exam finished"}</h1>
+      {stored ? null : (
+        <div className="flex flex-col gap-2 rounded-md bg-red-50 p-4" role="alert">
+          <p className="font-medium text-red-900">{candidate.displayName}, your answers could NOT be saved on this computer.</p>
+          <p>Do not switch it off or close this page. Tell the invigilator now.</p>
+          <Button variant="outline" className="self-start" disabled={retrying} onClick={() => void retrySave()}>
+            Try saving again
+          </Button>
+        </div>
+      )}
       <Card className="flex flex-col gap-2">
-        <p className="text-lg">{candidate.displayName}, your answers have been saved.</p>
-        <p className={sync?.kind === "SENT" ? "font-medium text-emerald-800" : "text-muted-foreground"} aria-live="polite">
-          {sync ? describeSync(sync) : "Sending your answers…"}
+        <p className="text-lg">{stored ? `${candidate.displayName}, your answers have been saved.` : "Your answers are not saved yet."}</p>
+        <p
+          className={sync?.kind === "SENT" ? "font-medium text-emerald-800" : sync?.kind === "REJECTED" ? "font-medium text-red-900" : "text-muted-foreground"}
+          role={sync?.kind === "REJECTED" ? "alert" : undefined}
+          aria-live="polite"
+        >
+          {!stored ? "Nothing can be sent until they are saved." : sync ? describeSync(sync) : "Sending your answers…"}
         </p>
       </Card>
       <p className="text-sm text-muted-foreground">Please leave the computer as it is and tell the invigilator you have finished.</p>
