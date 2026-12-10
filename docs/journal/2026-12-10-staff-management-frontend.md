@@ -87,3 +87,9 @@ Muse subsequently published `8c68baa85bcfba0633696cf54578e17b9e1ae740`, which re
 The preview browser suite runs with `VERCEL_ENV=preview` on the web server and `E2E_STAFF_PREVIEW_PROXY=1` in Playwright. The request interceptor discards the browser response after a real confirmation commits. The next browser request goes through the actual preview handler and must receive `replayed: true` from the backend. The legacy DELETE check runs through the selected browser transport and verifies that the profile is retained and the target's native session answers `USER_INACTIVE`.
 
 The Muse transport-only candidate on PostgreSQL 18.7 passed 4/4 Chromium scenarios over direct CORS and 4/4 through the running Next.js preview handler. The web suite passed 738/738, including 11 preview-route tests. The exact backend staff suites passed 134/134. The full release assignment supersedes this checkpoint for combined qualification.
+
+## Final qualification candidate
+
+Stage A retains the scoped preview proxy forwarding rule and owner-only controls for creating and resending administrator invitations. The browser suite now exercises both owner and administrator UI and API paths. Administrative email editing and future lifecycle actions remain unavailable.
+
+Backend #603 owns the shared Stage A DTOs. The frontend PR remains independently reviewable against main, and full CI runs against the temporary `integration/staff-management-v2` branch with #603 included. Standalone compilation against main requires the backend DTOs first. The component manifest and executed evidence are recorded with the qualification candidate.
