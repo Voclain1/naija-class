@@ -95,7 +95,26 @@ export class PushProcessor extends WorkerHost {
       return;
     }
 
-    const messages: ExpoPushMessage[] = data.tokens.map((to) => ({
+    // A queued send carries raw tokens and no principal. Suspension deletes
+    // the person's deviceToken rows, so re-checking registration at send
+    // time is what stops a queued push reaching a suspended staff member's
+    // phone (and any other deregistered device).
+    const liveTokens = await withTenant(data.schoolId, async (db) => {
+      const rows = await db.deviceToken.findMany({
+        where: { schoolId: data.schoolId, expoPushToken: { in: data.tokens } },
+        select: { expoPushToken: true },
+      });
+      const live = new Set(rows.map((r) => r.expoPushToken));
+      return data.tokens.filter((t) => live.has(t));
+    });
+    if (liveTokens.length < data.tokens.length) {
+      this.logger.log(
+        `Dropped ${data.tokens.length - liveTokens.length} deregistered push token(s) for school ${data.schoolId} at send time.`,
+      );
+    }
+    if (liveTokens.length === 0) return;
+
+    const messages: ExpoPushMessage[] = liveTokens.map((to) => ({
       to,
       title: data.title,
       body: data.body,
@@ -108,7 +127,7 @@ export class PushProcessor extends WorkerHost {
     const deadTokens: string[] = [];
 
     tickets.forEach((ticket, i) => {
-      const token = data.tokens[i];
+      const token = liveTokens[i];
       if (!token) return;
 
       if (ticket.status === "ok" && ticket.id) {

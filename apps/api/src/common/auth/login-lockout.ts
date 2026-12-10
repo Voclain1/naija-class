@@ -71,7 +71,7 @@ export function isHardLock(failures: number): boolean {
  * `checker` and `result-pin` (Phase 8c / CP6b, §21.4–21.5) count wrong result
  * PINs on the public checker and inside the portals.
  */
-export type LockoutPrincipal = "student" | "guardian" | "checker" | "result-pin";
+export type LockoutPrincipal = "student" | "guardian" | "checker" | "result-pin" | "staff-reauth";
 
 /**
  * The key for an identity AS TYPED. Normalised only enough that trivial
@@ -103,21 +103,27 @@ export class LoginLockoutService {
    * restarts it: the lock slides, so a script that keeps hammering stays
    * locked rather than getting a fresh batch every 15 minutes.
    */
-  async check(identity: string): Promise<void> {
+  async check(
+    identity: string,
+    options: { slideHardLock?: boolean; subject?: string } = {},
+  ): Promise<void> {
     const lockKey = this.lockKey(identity);
     const [kind, ttlMs] = await Promise.all([this.redis.get(lockKey), this.redis.pttl(lockKey)]);
-    if (kind === null || ttlMs <= 0) return;
+    // ttlMs -2: the key vanished between the two reads. ttlMs -1: a lock
+    // with no expiry (bookkeeping lost its TTL) — fail closed, never open.
+    if (kind === null || ttlMs === -2) return;
 
-    let retryAfterSeconds = Math.ceil(ttlMs / 1000);
-    if (kind === "hard") {
+    let retryAfterSeconds = ttlMs === -1 ? HARD_LOCK_SECONDS : Math.ceil(ttlMs / 1000);
+    if (kind === "hard" && options.slideHardLock !== false) {
       await this.redis.set(lockKey, "hard", "EX", HARD_LOCK_SECONDS);
       retryAfterSeconds = HARD_LOCK_SECONDS;
     }
+    const subject = options.subject ?? "sign-in";
     throw new RateLimitError(
       "LOGIN_LOCKED",
       kind === "hard"
-        ? "Too many sign-in attempts. Sign-in is paused for 15 minutes."
-        : `Too many sign-in attempts. Try again in ${retryAfterSeconds} seconds.`,
+        ? `Too many ${subject} attempts. ${subject === "sign-in" ? "Sign-in" : "Confirmation"} is paused for 15 minutes.`
+        : `Too many ${subject} attempts. Try again in ${retryAfterSeconds} seconds.`,
       { retryAfterSeconds },
     );
   }

@@ -221,7 +221,7 @@ describe("Messaging (integration)", () => {
     });
 
     it("once appointed: the principal for a JSS child, the head teacher for a primary child, and both in general", async () => {
-      await settings.setRoles(ctx(A.schoolId, A.adminId), { principalIds: [A.otherTeacherId], headTeacherIds: [A.adminId], inboxOfficerIds: [] }, reqCtx);
+      await settings.setRoles(ctx(A.schoolId, A.ownerId), { principalIds: [A.otherTeacherId], headTeacherIds: [A.adminId], inboxOfficerIds: [] }, reqCtx);
       try {
         expect((await portal.recipients(g(A), A.jssChildId)).map((o) => o.recipient)).toContain("PRINCIPAL");
         expect((await portal.recipients(g(A), A.jssChildId)).map((o) => o.recipient)).not.toContain("HEAD_TEACHER");
@@ -230,7 +230,7 @@ describe("Messaging (integration)", () => {
         expect(primary.map((o) => o.recipient)).toEqual(["CLASS_TEACHER", "BURSAR", "HEAD_TEACHER", "ADMIN", "OFFICE"]);
         expect((await portal.recipients(g(A), null)).map((o) => o.recipient)).toEqual(["BURSAR", "PRINCIPAL", "HEAD_TEACHER", "ADMIN", "OFFICE"]);
       } finally {
-        await settings.setRoles(ctx(A.schoolId, A.adminId), { principalIds: [], headTeacherIds: [], inboxOfficerIds: [] }, reqCtx);
+        await settings.setRoles(ctx(A.schoolId, A.ownerId), { principalIds: [], headTeacherIds: [], inboxOfficerIds: [] }, reqCtx);
       }
     });
 
@@ -406,6 +406,31 @@ describe("Messaging (integration)", () => {
     await expect(settings.staff(ctx(A.schoolId, A.formTeacherId))).rejects.toBeInstanceOf(ForbiddenError);
     const list = await settings.staff(ctx(A.schoolId, A.adminId));
     expect(list.find((s) => s.id === A.formTeacherId)).toMatchObject({ roles: ["Teacher"], principal: false });
+  });
+
+  it("appointment settings cannot bypass the staff authority matrix", async () => {
+    const empty = { principalIds: [], headTeacherIds: [], inboxOfficerIds: [] };
+    // Admin appointing the owner, another admin, or themselves: denied.
+    await expect(settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.ownerId] }, reqCtx)).rejects.toMatchObject({ code: "PROTECTED_OWNER" });
+    await expect(settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.adminId] }, reqCtx)).rejects.toMatchObject({ code: "SELF" });
+    // Owner appointing an admin works. A legacy owner-principal (seeded
+    // directly, as pre-matrix data could hold) is not re-judged while kept,
+    // but omitting them is a removal and is denied.
+    await settings.setRoles(ctx(A.schoolId, A.ownerId), { ...empty, principalIds: [A.adminId] }, reqCtx);
+    const principalRoleId = await withTenant(A.schoolId, async (db) => {
+      const role = await db.role.findFirstOrThrow({ where: { schoolId: null, key: "principal", isSystem: true }, select: { id: true } });
+      await db.userRole.create({ data: { userId: A.ownerId, roleId: role.id } });
+      return role.id;
+    });
+    await expect(settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.adminId] }, reqCtx)).rejects.toMatchObject({ code: "PROTECTED_OWNER" });
+    const kept = await settings.setRoles(ctx(A.schoolId, A.adminId), { ...empty, principalIds: [A.ownerId, A.adminId, A.otherTeacherId] }, reqCtx);
+    expect(kept.find((s) => s.id === A.otherTeacherId)).toMatchObject({ principal: true });
+    // Cross-tenant wanted id is rejected and writes nothing.
+    await expect(settings.setRoles(ctx(A.schoolId, A.ownerId), { ...empty, principalIds: [A.ownerId, A.adminId, A.otherTeacherId, B.otherTeacherId] }, reqCtx)).rejects.toBeInstanceOf(ValidationError);
+    // Cleanup for later tests: legacy owner grant removed directly, the
+    // rest through the governed path.
+    await withTenant(A.schoolId, (db) => db.userRole.deleteMany({ where: { userId: A.ownerId, roleId: principalRoleId } }));
+    await settings.setRoles(ctx(A.schoolId, A.ownerId), empty, reqCtx);
   });
 
   // ── CP8.2: photos, reports, flags, safeguarding words, deletion ─────────

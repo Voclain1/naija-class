@@ -22,6 +22,7 @@ import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import { AiJobRegistry } from "../../common/ai/ai-jobs.registry.js";
 import { AI_ERROR_CODES } from "../../common/ai/ai.constants.js";
 import type { AuthContext } from "../../common/auth/auth-context.js";
+import { assertBackgroundAuthority } from "../../common/auth/background-authority.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { assertPlanFeature } from "../../common/plans/plan-limits.js";
 import { AI_JOB_FORM_COMMENT, AI_QUEUE, queueJobId } from "../../common/queue/index.js";
@@ -92,7 +93,7 @@ export class FormCommentsService {
     // (common/ai). Optional so unit specs can build the service bare.
     @Optional() registry?: AiJobRegistry,
   ) {
-    registry?.register<FormCommentJobData>(AI_JOB_FORM_COMMENT, { required: ["schoolId", "studentId", "termId", "classArmId", "reportCardId"], run: (d) => this.generateForStudent(d) });
+    registry?.register<FormCommentJobData>(AI_JOB_FORM_COMMENT, { required: ["schoolId", "userId", "studentId", "termId", "classArmId", "reportCardId"], run: (d) => this.generateForStudent(d) });
   }
 
   // =========================================================================
@@ -232,6 +233,12 @@ export class FormCommentsService {
   // The generation. Called by the processor only. Three phases (D1).
   // =========================================================================
   async generateForStudent(job: FormCommentJobData): Promise<void> {
+    await assertBackgroundAuthority({
+      schoolId: job.schoolId,
+      userId: job.userId,
+      allowedRoleKeys: ["owner", "admin", "teacher"],
+      jobLabel: "AI comment generation",
+    });
     // ---- 1. read ----------------------------------------------------------
     const context = await withTenant(job.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({

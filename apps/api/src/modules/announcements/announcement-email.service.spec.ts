@@ -208,6 +208,21 @@ describe("Announcement emails (integration)", () => {
     expect(email.sent).toHaveLength(2);
   });
 
+  it("withdrawn after rows were prepared: remaining queued rows are skipped, nothing sent", async () => {
+    const a = await send({ audience: "EVERYONE" });
+    const sentBefore = email.sent.length;
+    // Re-queue a row as a later batch would see it, then withdraw.
+    await withTenant(A.schoolId, async (db) => {
+      await db.announcementEmail.updateMany({ where: { announcementId: a.id, status: "SENT" }, data: { status: "QUEUED", providerId: null, sentAt: null } });
+      await db.announcement.update({ where: { id: a.id }, data: { withdrawnAt: new Date() } });
+    });
+    await emails.run(A.schoolId, a.id);
+    expect(email.sent).toHaveLength(sentBefore);
+    const after = await rows(a.id);
+    expect(after.filter((r) => r.status === "QUEUED")).toHaveLength(0);
+    expect(after.some((r) => r.status === "SKIPPED" && r.skipReason === "EMAIL_OFF")).toBe(true);
+  });
+
   it("the school's email channel off: nothing is sent, and the outbox says why", async () => {
     preferences.channels = { email: false, sms: false, push: true };
     const a = await send({ audience: "EVERYONE" });

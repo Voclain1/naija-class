@@ -100,7 +100,7 @@ export class WebHandoffService {
 
     const schoolId = row.school_id;
 
-    await withTenant(schoolId, async (db) => {
+    const accessVersion = await withTenant(schoolId, async (db) => {
       // Burn it FIRST, atomically: "used once" must be a property of the
       // UPDATE, not a check followed by a hope. A second exchange of the
       // same token updates no rows and is refused below.
@@ -115,11 +115,11 @@ export class WebHandoffService {
       // out of it.
       const session = await db.session.findUnique({
         where: { id: row.session_id },
-        select: { id: true, expiresAt: true },
+        select: { id: true, expiresAt: true, revokedAt: true },
       });
-      // Sessions are DELETED on logout rather than flagged, so "gone" and
-      // "revoked" are the same condition here.
-      if (!session || session.expiresAt <= new Date()) {
+      // Gone (logout/sign-out), expired, or tombstoned by a suspension:
+      // none of them may mint a browser session.
+      if (!session || session.revokedAt || session.expiresAt <= new Date()) {
         throw new GoneError("HANDOFF_INVALID", "That link has expired. Please sign in.");
       }
 
@@ -127,17 +127,18 @@ export class WebHandoffService {
       // deactivated in those sixty seconds means no browser session.
       const user = await db.user.findUnique({
         where: { id: row.user_id },
-        select: { isActive: true },
+        select: { isActive: true, accessVersion: true },
       });
       if (!user?.isActive) {
         throw new UnauthorizedError("INVALID_CREDENTIALS", "That link is no longer valid. Please sign in.");
       }
+      return user.accessVersion;
     });
 
     // A NEW session, not a copy of the app's: its own id, expiry, IP and user
     // agent, so a school can see "this browser signed in from the app at
     // 10:42" and revoke it without touching the phone.
-    const { rawToken: sessionToken } = await createSession(schoolId, row.user_id, ctx);
+    const { rawToken: sessionToken } = await createSession(schoolId, row.user_id, ctx, { expectedAccessVersion: accessVersion });
 
     await withTenant(schoolId, (db) =>
       db.auditLog.create({

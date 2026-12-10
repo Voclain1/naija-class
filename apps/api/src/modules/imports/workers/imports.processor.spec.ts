@@ -369,6 +369,18 @@ describe("ImportsProcessor — validate handler (slice 6 cp3)", () => {
   // -----------------------------------------------------------------------
   // Retryable vs fatal
   // -----------------------------------------------------------------------
+  describe("background authority", () => {
+    it("refuses validate when the initiator has been deactivated", async () => {
+      const { schoolId, userId, jobId } = await uploadAndMapMessy("revoked");
+      await withTenant(schoolId, (db) => db.user.update({ where: { id: userId }, data: { isActive: false } }));
+      await expect(
+        processor.process(fakeJob({ schoolId, userId, jobId, type: "STUDENTS" })),
+      ).rejects.toThrow(/AUTHORITY_REVOKED/);
+      const row = await withTenant(schoolId, (db) => db.importJob.findUnique({ where: { id: jobId }, select: { status: true } }));
+      expect(row?.status).not.toBe("READY");
+    });
+  });
+
   describe("retryable vs fatal", () => {
     it("source.csv missing → UnrecoverableError (BullMQ skips retries)", async () => {
       const { schoolId, userId, jobId } = await uploadAndMapMessy("fatal");

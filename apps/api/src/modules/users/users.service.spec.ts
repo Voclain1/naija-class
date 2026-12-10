@@ -153,17 +153,25 @@ describe("UsersService (Slice 7)", () => {
       expect(JSON.stringify(meta)).not.toContain(result.token);
     });
 
-    it("admin invites — succeeds (owner+admin policy)", async () => {
+    it("admin invites a teacher — succeeds; an admin invitation is owner-only", async () => {
       const { schoolId } = await createActiveSchool("inv-admin");
       const { authCtx: adminCtx } = await createAdminUser(schoolId, "inv-admin");
 
       const result = await usersService.invite(
         adminCtx,
-        { email: `invitee-2-${runId}@example.test` },
+        { email: `invitee-2-${runId}@example.test`, roleKey: "teacher" },
         ctx,
       );
-
       expect(result.invitation.id).toBeDefined();
+
+      // Default roleKey is admin, and explicit admin alike: an admin must
+      // not mint another admin through invitations.
+      await expect(
+        usersService.invite(adminCtx, { email: `invitee-2b-${runId}@example.test` }, ctx),
+      ).rejects.toMatchObject({ code: "ADMIN_OWNER_ONLY" });
+      await expect(
+        usersService.invite(adminCtx, { email: `invitee-2c-${runId}@example.test`, roleKey: "admin" }, ctx),
+      ).rejects.toMatchObject({ code: "ADMIN_OWNER_ONLY" });
     });
 
     it("user without owner/admin grant — ForbiddenError", async () => {

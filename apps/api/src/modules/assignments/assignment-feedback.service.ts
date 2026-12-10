@@ -27,6 +27,7 @@ import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import { AiJobRegistry } from "../../common/ai/ai-jobs.registry.js";
 import { AI_ERROR_CODES } from "../../common/ai/ai.constants.js";
 import type { AuthContext } from "../../common/auth/auth-context.js";
+import { assertBackgroundAuthority } from "../../common/auth/background-authority.js";
 import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys } from "../../common/auth/role-check.js";
 import { currentPlanEnforcement } from "../../common/plans/plan-limits.js";
 import { AI_JOB_ASSIGNMENT_FEEDBACK, AI_QUEUE, queueJobId } from "../../common/queue/index.js";
@@ -271,6 +272,12 @@ export class AssignmentFeedbackService {
   // The queue job: read (tx) → call (no tx) → write (tx)
   // =========================================================================
   async generate(job: AssignmentFeedbackJobData): Promise<void> {
+    await assertBackgroundAuthority({
+      schoolId: job.schoolId,
+      userId: job.userId,
+      allowedRoleKeys: STAFF_ROLES,
+      jobLabel: "AI assignment feedback",
+    });
     const context = await withTenant(job.schoolId, async (db) => {
       const draft = await db.assignmentFeedbackDraft.findUnique({ where: { submissionId: job.submissionId } });
       // Discarded, or already done: nothing to do.

@@ -4,6 +4,11 @@ import { basePrisma, withTenant } from "@school-kit/db";
 import { NotFoundError, ValidationError } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
+import Redis from "ioredis";
+
+import { LoginLockoutService } from "../../common/auth/login-lockout";
+import { StaffAccessService } from "../staff/staff-access.service";
+import { StaffReauthLimiter } from "../staff/staff-reauth-limiter";
 import { TeacherProfilesService } from "./teacher-profiles.service";
 
 // Integration spec — real DB, real RLS, real audit. Mirrors the slice-9
@@ -30,13 +35,17 @@ describe("TeacherProfilesService", () => {
   const runId = Math.random().toString(36).slice(2, 8);
   const reqCtx = { ipAddress: "127.0.0.1", userAgent: "vitest" };
   const authService = new AuthService();
-  const service = new TeacherProfilesService();
+  const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379");
+  const service = new TeacherProfilesService(
+    new StaffAccessService(redis, new StaffReauthLimiter(redis, new LoginLockoutService(redis))),
+  );
   const schoolIdsToCleanup = new Set<string>();
 
   afterAll(async () => {
     for (const id of schoolIdsToCleanup) {
       await basePrisma.school.delete({ where: { id } }).catch(() => undefined);
     }
+    redis.disconnect();
     await basePrisma.$disconnect();
   });
 
@@ -356,7 +365,7 @@ describe("TeacherProfilesService", () => {
         reqCtx,
       );
 
-      await service.delete(f.ownerCtx, created.id, reqCtx);
+      await service.delete(f.ownerCtx, created.id, reqCtx, { reason: "Left the school", currentPassword: "Correct-Horse-9" });
 
       const { user, profile } = await withTenant(f.schoolId, async (db) => ({
         user: await db.user.findUnique({
