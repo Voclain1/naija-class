@@ -139,3 +139,9 @@ duties outside class-teacher/assignment tables; in-flight background
 jobs past a check; AI scope revalidation deferred; PATCH same-field lost
 update until revision 3; D1/D2/D3 and reactivate/admin-demotion reauth
 decisions still the owner's. Stage B not started. No merge, no deploy.
+
+## Release qualification handoff
+
+Muse stopped writing to #603 before Codex took ownership. The release qualification report was reviewed in full. Contract revision 2 retains its endpoint and DTO shapes. The changes enforce a finite lifetime for cache entries, treat entries lacking a valid resolution timestamp as misses, expire revoked rows for old guards on cold lookups, cover duplicate teacher-key grants, and recheck queued AI scope before reads, generation and output.
+
+A controlled cutover is required. Fence the old API and workers before migration, keep traffic fenced through cache clearance and smoke tests, then restore traffic to the new code. The forward migration protects old cold database lookups. Old caches and concurrent issuance still make mixed-version serving unsafe. Emergency return to old code requires fenced session invalidation, authentication cache clearance and smoke checks. See the Staff Stage A release runbook for recovery steps.
