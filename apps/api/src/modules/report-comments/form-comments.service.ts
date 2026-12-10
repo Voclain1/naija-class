@@ -312,6 +312,7 @@ export class FormCommentsService {
     }
 
     // ---- 2. generate (no transaction open) --------------------------------
+    await withTenant(job.schoolId, (db) => assertBackgroundTeachingScope(db, job));
     const result = await this.ai.generate({
       schoolId: job.schoolId,
       userId: job.userId,
