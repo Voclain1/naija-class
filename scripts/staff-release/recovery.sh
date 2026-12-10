@@ -106,7 +106,10 @@ recovery_after_migrate() {
   recovery_start_api "$STAFF_QUAL_OLD_API_DIR" "$old_port" "$scratch/old-mixed.log"
   recovery_ready "$old_port" "$scratch/old-mixed.log"
   local old_pid=$api_pid
+  # Refresh the legacy entry so setup time does not consume its 30-second TTL.
+  recovery_redis DEL "session:$token_hash" >/dev/null
   recovery_check "$old_port" "$token" 200
+  test "$(recovery_redis TTL "session:$token_hash")" -ge 25
   sql -qc "UPDATE users SET is_active = false WHERE id = '7cfe7e42-9497-460d-8c14-e469b1590001-owner'; UPDATE sessions SET revoked_at = now() WHERE id = '7cfe7e42-9497-460d-8c14-e469b1590001-session';"
   test "$(recovery_redis ACL SETUSER default -set -del)" = OK
   local invalidation_failure
