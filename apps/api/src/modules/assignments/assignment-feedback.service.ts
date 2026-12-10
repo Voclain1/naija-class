@@ -330,6 +330,11 @@ export class AssignmentFeedbackService {
       return;
     }
 
+    await withTenant(job.schoolId, async (db) => {
+      const target = await this.backgroundTarget(db, job);
+      if (!target) backgroundTeachingDenied();
+      await assertBackgroundTeachingScope(db, target);
+    });
     let parsed: ReturnType<typeof parseDraft> = null;
     try {
       const result = await this.ai.generate({
