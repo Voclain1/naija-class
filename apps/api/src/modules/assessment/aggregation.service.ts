@@ -14,6 +14,7 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 import { hiddenSubjectIds } from "../subject-hides/hidden-subjects";
+import { lockAcademicConfigShared } from "../grading/grading-resolution";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -42,6 +43,7 @@ export class AggregationService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       // Term + arm must exist in-school (RLS scopes the lookups → null = 404).
       const term = await db.term.findUnique({ where: { id: input.termId }, select: { id: true } });
       if (!term) throw new NotFoundError("Term not found.");

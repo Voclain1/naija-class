@@ -23,6 +23,7 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys } from "../../common/auth/role-check.js";
 import { QuestionBankService, type RequestMeta } from "../question-bank/question-bank.service.js";
+import { assertComponentsInTermScheme } from "../grading/grading-resolution.js";
 
 // ---------------------------------------------------------------------------
 // Phase 8c / CP5c — exam papers (docs/modules/phase-8.md §22.3).
@@ -164,7 +165,7 @@ export class ExamPapersService {
       if (!level) throw new NotFoundError("That class level could not be found.");
       if (!subject) throw new NotFoundError("That subject could not be found.");
       if (!term) throw new NotFoundError("That term could not be found.");
-      await this.assertComponent(db, input.componentId);
+      await this.assertComponent(db, input.componentId, input.termId);
 
       const created = await db.examPaper.create({
         data: {
@@ -195,7 +196,7 @@ export class ExamPapersService {
     const scope = await this.resolveScope(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const paper = await this.loadDraft(db, scope, id);
-      await this.assertComponent(db, input.componentId);
+      await this.assertComponent(db, input.componentId, paper.termId);
 
       // Every question must be this paper's subject and level, and APPROVED
       // now. (One retired since being added is caught at finalise instead, so
@@ -458,10 +459,12 @@ export class ExamPapersService {
   // Helpers
   // -------------------------------------------------------------------------
 
-  private async assertComponent(db: Db, componentId: string | null | undefined): Promise<void> {
+  private async assertComponent(db: Db, componentId: string | null | undefined, termId: string): Promise<void> {
     if (!componentId) return;
     const component = await db.gradingComponent.findUnique({ where: { id: componentId }, select: { id: true } });
     if (!component) throw new NotFoundError("That gradebook column could not be found.");
+    // The column must belong to the grading scheme this paper's term uses.
+    await assertComponentsInTermScheme(db, termId, [componentId]);
   }
 
   /** The questions a set of papers reference, as the bank shows them. */

@@ -30,6 +30,7 @@ import { assertNoReleasedCards } from "./released-guard";
 import { EventNotifierService } from "../../notifications/event-notifier.service.js";
 import { isArmFullySignedOff } from "./subject-reviewed-cascade";
 import { assertAllInState, distinctStatuses } from "./transitions";
+import { lockAcademicConfigShared } from "../../grading/grading-resolution";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -84,6 +85,7 @@ export class ReportCardWorkflowService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       await this.assertOwnerAdminOrFormTeacher(db, authCtx, input.classArmId);
 
       const cards = await this.loadArmCards(db, input);
@@ -120,6 +122,7 @@ export class ReportCardWorkflowService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
       if (!arm) throw new NotFoundError("Class arm not found.");
 
@@ -173,6 +176,7 @@ export class ReportCardWorkflowService {
     const accessMode: ResultAccessModeDto = input.accessMode ?? "FREE";
 
     const result: ReportCardTransitionResultDto = await withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const term = await db.term.findUnique({ where: { id: input.termId }, select: { id: true } });
       if (!term) throw new NotFoundError("Term not found.");
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
@@ -244,6 +248,7 @@ export class ReportCardWorkflowService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
       if (!arm) throw new NotFoundError("Class arm not found.");
 

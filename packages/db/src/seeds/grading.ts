@@ -12,6 +12,10 @@
 // against their unique indexes — so a hypothetical signup-tx retry inserts no
 // duplicates. Same belt-and-braces discipline as DEFAULT_CLASS_LEVELS.
 //
+import { randomUUID } from "node:crypto";
+
+import type { Prisma } from "../generated/prisma/client.js";
+
 // KEEP IN SYNC: the slice-1 migration
 // (20260602000000_phase_2_slice_1_grading_config) backfills existing schools
 // with these exact values via inline SQL VALUES lists. If you change a default
@@ -60,3 +64,77 @@ export const DEFAULT_GRADE_BOUNDARIES: readonly DefaultGradeBoundary[] = [
   { letter: "E8", minScore: 40, maxScore: 44, remark: "Pass", orderIndex: 8 },
   { letter: "F9", minScore: 0, maxScore: 39, remark: "Fail", orderIndex: 9 },
 ] as const;
+
+// Seeds a school's default scheme AS REVISION 1 (Academic & Results Flexibility
+// 2.0). Idempotent: a school that already has a scheme is left alone. The ids
+// are generated here because the scheme names its current revision and the
+// revision names its scheme (no FK between those two columns, so order is free).
+export async function seedDefaultGradingScheme(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+): Promise<{ schemeId: string; revisionId: string; boundarySetId: string }> {
+  const existing = await tx.gradingScheme.findUnique({
+    where: { schoolId },
+    select: { id: true, currentRevisionId: true, currentBoundarySetId: true },
+  });
+  if (existing) return { schemeId: existing.id, revisionId: existing.currentRevisionId, boundarySetId: existing.currentBoundarySetId };
+
+  const schemeId = randomUUID();
+  const revisionId = randomUUID();
+  const boundarySetId = randomUUID();
+  await tx.gradeBoundarySet.create({
+    data: { id: boundarySetId, schoolId, version: 1, summary: DEFAULT_GRADE_BOUNDARIES.map((b) => `${b.letter} ${b.minScore}-${b.maxScore}`).join(", ") },
+  });
+  await tx.gradeBoundary.createMany({
+    data: DEFAULT_GRADE_BOUNDARIES.map((b) => ({
+      schoolId,
+      setId: boundarySetId,
+      letter: b.letter,
+      minScore: b.minScore,
+      maxScore: b.maxScore,
+      remark: b.remark,
+      orderIndex: b.orderIndex,
+    })),
+  });
+  await tx.gradingScheme.create({
+    data: { id: schemeId, schoolId, name: DEFAULT_GRADING_SCHEME_NAME, currentRevisionId: revisionId, currentBoundarySetId: boundarySetId },
+  });
+  await tx.gradingSchemeRevision.create({
+    data: {
+      id: revisionId,
+      schoolId,
+      schemeId,
+      version: 1,
+      summary: DEFAULT_GRADING_COMPONENTS.map((c) => `${c.label} ${c.weight}`).join(" + "),
+    },
+  });
+  await tx.gradingComponent.createMany({
+    data: DEFAULT_GRADING_COMPONENTS.map((c) => ({
+      schoolId,
+      schemeId,
+      revisionId,
+      key: c.key,
+      label: c.label,
+      weight: c.weight,
+      orderIndex: c.orderIndex,
+    })),
+  });
+  return { schemeId, revisionId, boundarySetId };
+}
+
+// TEST/FIXTURE helper: a scheme row with its version-1 revision and no
+// components, for specs that build a school by hand. Components are added by the
+// caller with `revisionId` set to the returned id.
+export async function createSchemeFixture(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+  name: string,
+): Promise<{ id: string; revisionId: string; boundarySetId: string }> {
+  const id = randomUUID();
+  const revisionId = randomUUID();
+  const boundarySetId = randomUUID();
+  await tx.gradeBoundarySet.create({ data: { id: boundarySetId, schoolId, version: 1, summary: "No bands" } });
+  await tx.gradingScheme.create({ data: { id, schoolId, name, currentRevisionId: revisionId, currentBoundarySetId: boundarySetId } });
+  await tx.gradingSchemeRevision.create({ data: { id: revisionId, schoolId, schemeId: id, version: 1, summary: name } });
+  return { id, revisionId, boundarySetId };
+}

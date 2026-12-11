@@ -35,3 +35,4 @@ export { SYSTEM_ROLE_SEEDS, type SystemRoleSeed } from "./seeds/system-roles.js"
 // it has a GUC precondition and a transaction-timeout requirement that are
 // not visible from the call site.
 export { applySchoolDefaults } from "./seeds/school-defaults.js";
+export { createSchemeFixture, seedDefaultGradingScheme } from "./seeds/grading.js";

@@ -1,14 +1,14 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 
 import { Prisma, withTenant } from "@school-kit/db";
 import {
   NotFoundError,
   ValidationError,
-  findBoundaryTilingError,
   findWeightSumError,
   type CreateGradingComponentInput,
   type GradeBoundaryDto,
   type GradingComponentDto,
+  type GradingRevisionDto,
   type GradingSchemeDto,
   type ReplaceGradeBoundariesInput,
   type ReplaceGradingComponentsInput,
@@ -19,6 +19,8 @@ import {
 
 import type { AuthContext } from "../../common/auth/auth-context";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
+import { AcademicChangesService } from "../academic-changes/academic-changes.service";
+import { resolveRevisionForTerm } from "./grading-resolution";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -40,6 +42,10 @@ type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
 @Injectable()
 export class GradingService {
+  // Optional so read-only callers that build the service by hand (the assistant's
+  // settings tools) need no wiring; the write path below requires it.
+  constructor(@Optional() private readonly academicChanges?: AcademicChangesService) {}
+
   // =========================================================================
   // Scheme
   // =========================================================================
@@ -48,12 +54,45 @@ export class GradingService {
   // the scheme's components (column labels + weights) to render and validate
   // score entry. Scheme/component/boundary config is non-sensitive school setup,
   // not student PII. MUTATIONS below stay owner/admin-only (the settings UI).
-  async getScheme(authCtx: AuthContext): Promise<GradingSchemeDto> {
+  // `termId` resolves the scheme THAT TERM uses (a term can be kept on an earlier
+  // scheme when the school changes its grading); without it, the school default
+  // is returned, which is what a new term will use.
+  async getScheme(authCtx: AuthContext, termId?: string): Promise<GradingSchemeDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
     return withTenant(authCtx.schoolId, async (db) => {
-      const scheme = await db.gradingScheme.findFirst({ select: SCHEME_SELECT });
+      const scheme = await db.gradingScheme.findFirst({ select: { id: true, name: true, isActive: true, createdAt: true, updatedAt: true, currentRevisionId: true } });
       if (!scheme) throw new NotFoundError("Grading scheme not found.");
-      return toSchemeDto(scheme);
+      const resolved = await resolveRevisionForTerm(db, termId);
+      const revision = await db.gradingSchemeRevision.findUniqueOrThrow({
+        where: { id: resolved.revisionId },
+        select: { id: true, version: true, summary: true, createdAt: true },
+      });
+      const components = await db.gradingComponent.findMany({
+        where: { revisionId: revision.id },
+        select: COMPONENT_SELECT,
+        orderBy: { orderIndex: "asc" },
+      });
+      return {
+        id: scheme.id,
+        name: scheme.name,
+        isActive: scheme.isActive,
+        components: components.map(toComponentDto),
+        revision: { id: revision.id, version: revision.version, summary: revision.summary, createdAt: revision.createdAt, isCurrent: revision.id === scheme.currentRevisionId },
+        ...(termId ? { resolvedForTermId: termId } : {}),
+        resolvedFrom: resolved.from,
+        createdAt: scheme.createdAt,
+        updatedAt: scheme.updatedAt,
+      };
+    });
+  }
+
+  // The scheme change history: every revision the school has had, newest first.
+  async listRevisions(authCtx: AuthContext): Promise<GradingRevisionDto[]> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const scheme = await db.gradingScheme.findFirst({ select: { currentRevisionId: true } });
+      const rows = await db.gradingSchemeRevision.findMany({ orderBy: { version: "desc" }, select: { id: true, version: true, summary: true, createdAt: true } });
+      return rows.map((r) => ({ ...r, isCurrent: r.id === scheme?.currentRevisionId }));
     });
   }
 
@@ -71,18 +110,13 @@ export class GradingService {
       if (input.name !== undefined) data.name = input.name;
       if (input.isActive !== undefined) data.isActive = input.isActive;
 
-      const updated = await db.gradingScheme.update({
-        where: { id: scheme.id },
-        data,
-        select: SCHEME_SELECT,
-      });
+      await db.gradingScheme.update({ where: { id: scheme.id }, data });
 
       await this.writeAudit(db, authCtx, reqCtx, AUDIT.schemeUpdate, "grading_scheme", scheme.id, {
         changed: Object.keys(data),
       });
 
-      return toSchemeDto(updated);
-    });
+    }).then(() => this.getScheme(authCtx));
   }
 
   // =========================================================================
@@ -92,7 +126,9 @@ export class GradingService {
   async listComponents(authCtx: AuthContext): Promise<GradingComponentDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
     return withTenant(authCtx.schoolId, async (db) => {
+      const { revisionId } = await resolveRevisionForTerm(db, undefined);
       const rows = await db.gradingComponent.findMany({
+        where: { revisionId },
         select: COMPONENT_SELECT,
         orderBy: { orderIndex: "asc" },
       });
@@ -100,177 +136,110 @@ export class GradingService {
     });
   }
 
-  async createComponent(
-    authCtx: AuthContext,
-    input: CreateGradingComponentInput,
-    reqCtx: RequestContext,
-  ): Promise<GradingComponentDto> {
+  // Single-column edits are kept for existing clients. Each one builds the
+  // WHOLE resulting column set and applies it as a grading change, so the same
+  // rules hold: the marks must total 100 (checked first, exactly as before), a
+  // changed column never has its history rewritten, and a school whose scores
+  // would be affected gets 409 ACADEMIC_CHANGE_REQUIRES_REVIEW instead of a
+  // silent edit.
+  async createComponent(authCtx: AuthContext, input: CreateGradingComponentInput, reqCtx: RequestContext): Promise<GradingComponentDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    return withTenant(authCtx.schoolId, async (db) => {
-      await this.assertSchemeNotFrozen(db);
-      const scheme = await this.requireSchemeId(db);
+    const scheme = await this.editSet(authCtx, reqCtx, (current) => [
+      ...current,
+      { continuesComponentId: undefined, id: "", key: input.key, label: input.label, weight: input.weight, orderIndex: input.orderIndex },
+    ]);
+    const created = scheme.components.find((c) => c.label === input.label);
+    if (!created) throw new NotFoundError("Grading component not found.");
+    return created;
+  }
 
-      let created;
-      try {
-        created = await db.gradingComponent.create({
-          data: {
-            schoolId: authCtx.schoolId,
-            schemeId: scheme,
-            key: input.key,
-            label: input.label,
-            weight: input.weight,
-            orderIndex: input.orderIndex,
-          },
-          select: COMPONENT_SELECT,
-        });
-      } catch (e) {
-        throw mapDuplicateKey(e);
-      }
-
-      // Re-validate the WHOLE set; a throw rolls the create back.
-      await this.assertWeightsValid(db);
-
-      await this.writeAudit(
-        db,
-        authCtx,
-        reqCtx,
-        AUDIT.componentCreate,
-        "grading_component",
-        created.id,
-        { key: created.key },
+  async updateComponent(authCtx: AuthContext, id: string, input: UpdateGradingComponentInput, reqCtx: RequestContext): Promise<GradingComponentDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    const scheme = await this.editSet(authCtx, reqCtx, (current) => {
+      if (!current.some((c) => c.id === id)) throw new NotFoundError("Grading component not found.");
+      return current.map((c) =>
+        c.id === id
+          ? { ...c, label: input.label ?? c.label, weight: input.weight ?? c.weight, orderIndex: input.orderIndex ?? c.orderIndex }
+          : c,
       );
+    });
+    const updated = scheme.components.find((c) => c.sourceComponentId === id || c.id === id);
+    if (!updated) throw new NotFoundError("Grading component not found.");
+    return updated;
+  }
 
-      return toComponentDto(created);
+  async deleteComponent(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<void> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await this.editSet(authCtx, reqCtx, (current) => {
+      if (!current.some((c) => c.id === id)) throw new NotFoundError("Grading component not found.");
+      return current.filter((c) => c.id !== id);
     });
   }
 
-  async updateComponent(
+  private async editSet(
     authCtx: AuthContext,
-    id: string,
-    input: UpdateGradingComponentInput,
     reqCtx: RequestContext,
-  ): Promise<GradingComponentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    return withTenant(authCtx.schoolId, async (db) => {
-      await this.assertSchemeNotFrozen(db);
-      const existing = await db.gradingComponent.findUnique({
-        where: { id },
-        select: { id: true },
-      });
-      if (!existing) throw new NotFoundError("Grading component not found.");
-
-      const data: Prisma.GradingComponentUpdateInput = {};
-      if (input.key !== undefined) data.key = input.key;
-      if (input.label !== undefined) data.label = input.label;
-      if (input.weight !== undefined) data.weight = input.weight;
-      if (input.orderIndex !== undefined) data.orderIndex = input.orderIndex;
-
-      let updated;
-      try {
-        updated = await db.gradingComponent.update({
-          where: { id },
-          data,
-          select: COMPONENT_SELECT,
-        });
-      } catch (e) {
-        throw mapDuplicateKey(e);
-      }
-
-      await this.assertWeightsValid(db);
-
-      await this.writeAudit(
-        db,
-        authCtx,
-        reqCtx,
-        AUDIT.componentUpdate,
-        "grading_component",
-        id,
-        { changed: Object.keys(data) },
-      );
-
-      return toComponentDto(updated);
+    mutate: (current: Array<{ id: string; key: string; label: string; weight: number; orderIndex: number; continuesComponentId: string | undefined }>) => Array<{ id: string; key: string; label: string; weight: number; orderIndex: number; continuesComponentId: string | undefined }>,
+  ): Promise<GradingSchemeDto> {
+    if (!this.academicChanges) throw new Error("GradingService was built without AcademicChangesService");
+    const current = await withTenant(authCtx.schoolId, async (db) => {
+      const scheme = await db.gradingScheme.findFirst({ select: { currentRevisionId: true } });
+      if (!scheme) throw new NotFoundError("Grading scheme not found.");
+      const rows = await db.gradingComponent.findMany({ where: { revisionId: scheme.currentRevisionId }, select: COMPONENT_SELECT, orderBy: { orderIndex: "asc" } });
+      return { revisionId: scheme.currentRevisionId, rows };
     });
+    const next = mutate(current.rows.map((c) => ({ id: c.id, key: c.key, label: c.label, weight: c.weight, orderIndex: c.orderIndex, continuesComponentId: c.id })));
+    const sumError = findWeightSumError(next.map((c) => c.weight));
+    if (sumError) {
+      throw new ValidationError(sumError, { issues: [{ path: "components", code: "weights_sum", message: sumError }] });
+    }
+    const ordered = [...next].sort((x, y) => x.orderIndex - y.orderIndex);
+    await this.academicChanges.applyRoutine(
+      authCtx,
+      {
+        kind: "GRADING_SCHEME_CHANGE",
+        baseRevisionId: current.revisionId,
+        components: ordered.map((c) => ({ ...(c.continuesComponentId ? { continuesComponentId: c.continuesComponentId } : {}), label: c.label, weight: c.weight })),
+        target: { type: "SCHOOL_DEFAULT" },
+        existingScores: { strategy: "PRESERVE", applyToTermIds: [], mappings: [], rounding: "HALF_UP" },
+      },
+      reqCtx,
+    );
+    return this.getScheme(authCtx);
   }
 
-  async deleteComponent(
-    authCtx: AuthContext,
-    id: string,
-    reqCtx: RequestContext,
-  ): Promise<void> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    await withTenant(authCtx.schoolId, async (db) => {
-      await this.assertSchemeNotFrozen(db);
-      const existing = await db.gradingComponent.findUnique({
-        where: { id },
-        select: { id: true, key: true },
-      });
-      if (!existing) throw new NotFoundError("Grading component not found.");
-
-      await db.gradingComponent.delete({ where: { id } });
-
-      // Removing a component usually breaks the sum — reject (and roll back)
-      // unless the remaining set still totals 100.
-      await this.assertWeightsValid(db);
-
-      await this.writeAudit(
-        db,
-        authCtx,
-        reqCtx,
-        AUDIT.componentDelete,
-        "grading_component",
-        id,
-        { key: existing.key },
-      );
-    });
-  }
-
-  // Bulk replace — the settings UI save path and the only safe way to edit
-  // weights (the sum-to-100 invariant is over the whole set). Delete-then-
-  // recreate inside one tenant transaction.
+  // Bulk replace: the settings page's original save path, kept so existing
+  // clients keep working. It never deletes and recreates columns any more: it is
+  // translated into a grading change and applied directly ONLY when nothing is
+  // at stake (no scores in any term). Otherwise it answers 409
+  // ACADEMIC_CHANGE_REQUIRES_REVIEW and the caller uses the reviewed flow, which
+  // shows the impact and asks for the right confirmation.
   async replaceComponents(
     authCtx: AuthContext,
     input: ReplaceGradingComponentsInput,
     reqCtx: RequestContext,
   ): Promise<GradingSchemeDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    return withTenant(authCtx.schoolId, async (db) => {
-      await this.assertSchemeNotFrozen(db);
-      const schemeId = await this.requireSchemeId(db);
-
-      await db.gradingComponent.deleteMany({ where: { schemeId } });
-      await db.gradingComponent.createMany({
-        data: input.components.map((c) => ({
-          schoolId: authCtx.schoolId,
-          schemeId,
-          key: c.key,
-          label: c.label,
-          weight: c.weight,
-          orderIndex: c.orderIndex,
-        })),
-      });
-
-      // The DTO refine already enforced Σ=100, but re-check at the service
-      // edge so the invariant holds even if this method is ever called from a
-      // path that skipped the pipe.
-      await this.assertWeightsValid(db);
-
-      const scheme = await db.gradingScheme.findUniqueOrThrow({
-        where: { id: schemeId },
-        select: SCHEME_SELECT,
-      });
-
-      await this.writeAudit(
-        db,
-        authCtx,
-        reqCtx,
-        AUDIT.componentUpdate,
-        "grading_scheme",
-        schemeId,
-        { bulk: true, count: input.components.length },
-      );
-
-      return toSchemeDto(scheme);
+    const current = await withTenant(authCtx.schoolId, async (db) => {
+      const scheme = await db.gradingScheme.findFirst({ select: { currentRevisionId: true } });
+      if (!scheme) throw new NotFoundError("Grading scheme not found.");
+      const comps = await db.gradingComponent.findMany({ where: { revisionId: scheme.currentRevisionId }, select: { id: true, key: true } });
+      return { revisionId: scheme.currentRevisionId, byKey: new Map(comps.map((c) => [c.key, c.id])) };
     });
+    const ordered = [...input.components].sort((x, y) => x.orderIndex - y.orderIndex);
+    if (!this.academicChanges) throw new Error("GradingService was built without AcademicChangesService");
+    await this.academicChanges.applyRoutine(
+      authCtx,
+      {
+        kind: "GRADING_SCHEME_CHANGE",
+        baseRevisionId: current.revisionId,
+        components: ordered.map((c) => ({ ...(current.byKey.get(c.key) ? { continuesComponentId: current.byKey.get(c.key)! } : {}), label: c.label, weight: c.weight })),
+        target: { type: "SCHOOL_DEFAULT" },
+        existingScores: { strategy: "PRESERVE", applyToTermIds: [], mappings: [], rounding: "HALF_UP" },
+      },
+      reqCtx,
+    );
+    return this.getScheme(authCtx);
   }
 
   // =========================================================================
@@ -280,12 +249,45 @@ export class GradingService {
   async listBoundaries(authCtx: AuthContext): Promise<GradeBoundaryDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
     return withTenant(authCtx.schoolId, async (db) => {
+      const scheme = await db.gradingScheme.findFirst({ select: { currentBoundarySetId: true } });
       const rows = await db.gradeBoundary.findMany({
+        where: { setId: scheme?.currentBoundarySetId ?? "none" },
         select: BOUNDARY_SELECT,
         orderBy: { orderIndex: "asc" },
       });
       return rows.map(toBoundaryDto);
     });
+  }
+
+  // Bands are versioned, never edited in place: every legacy write below becomes
+  // a boundary change that creates the next set. It is applied directly only when
+  // nothing is at stake (no graded term to protect); otherwise 409
+  // ACADEMIC_CHANGE_REQUIRES_REVIEW and the reviewed flow decides what happens to
+  // existing grades.
+  private async applyBoundaryDraft(
+    authCtx: AuthContext,
+    reqCtx: RequestContext,
+    build: (current: Array<{ id: string; letter: string; minScore: number; maxScore: number; remark: string | null; orderIndex: number }>) => Array<{ letter: string; minScore: number; maxScore: number; remark?: string | null }>,
+  ): Promise<GradeBoundaryDto[]> {
+    if (!this.academicChanges) throw new Error("GradingService was built without AcademicChangesService");
+    const current = await withTenant(authCtx.schoolId, async (db) => {
+      const scheme = await db.gradingScheme.findFirst({ select: { currentBoundarySetId: true } });
+      if (!scheme) throw new NotFoundError("Grading scheme not found.");
+      const rows = await db.gradeBoundary.findMany({ where: { setId: scheme.currentBoundarySetId }, orderBy: { orderIndex: "asc" }, select: { id: true, letter: true, minScore: true, maxScore: true, remark: true, orderIndex: true } });
+      return { setId: scheme.currentBoundarySetId, rows };
+    });
+    await this.academicChanges.applyRoutine(
+      authCtx,
+      {
+        kind: "GRADE_BOUNDARY_CHANGE",
+        baseBoundarySetId: current.setId,
+        boundaries: build(current.rows),
+        target: { type: "SCHOOL_DEFAULT" },
+        existingResults: { strategy: "PRESERVE", applyToTermIds: [] },
+      },
+      reqCtx,
+    );
+    return this.listBoundaries(authCtx);
   }
 
   async updateBoundary(
@@ -295,39 +297,20 @@ export class GradingService {
     reqCtx: RequestContext,
   ): Promise<GradeBoundaryDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    return withTenant(authCtx.schoolId, async (db) => {
-      const existing = await db.gradeBoundary.findUnique({
-        where: { id },
-        select: { id: true },
-      });
-      if (!existing) throw new NotFoundError("Grade boundary not found.");
-
-      const data: Prisma.GradeBoundaryUpdateInput = {};
-      if (input.letter !== undefined) data.letter = input.letter;
-      if (input.minScore !== undefined) data.minScore = input.minScore;
-      if (input.maxScore !== undefined) data.maxScore = input.maxScore;
-      if (input.remark !== undefined) data.remark = input.remark;
-      if (input.orderIndex !== undefined) data.orderIndex = input.orderIndex;
-
-      let updated;
-      try {
-        updated = await db.gradeBoundary.update({
-          where: { id },
-          data,
-          select: BOUNDARY_SELECT,
-        });
-      } catch (e) {
-        throw mapDuplicateLetter(e);
-      }
-
-      await this.assertBoundariesValid(db);
-
-      await this.writeAudit(db, authCtx, reqCtx, AUDIT.boundaryUpdate, "grade_boundary", id, {
-        changed: Object.keys(data),
-      });
-
-      return toBoundaryDto(updated);
+    let letterAfter = "";
+    const list = await this.applyBoundaryDraft(authCtx, reqCtx, (rows) => {
+      const target = rows.find((r) => r.id === id);
+      if (!target) throw new NotFoundError("Grade boundary not found.");
+      letterAfter = input.letter ?? target.letter;
+      return rows.map((r) =>
+        r.id === id
+          ? { letter: input.letter ?? r.letter, minScore: input.minScore ?? r.minScore, maxScore: input.maxScore ?? r.maxScore, remark: input.remark !== undefined ? input.remark : r.remark }
+          : { letter: r.letter, minScore: r.minScore, maxScore: r.maxScore, remark: r.remark },
+      );
     });
+    const out = list.find((b) => b.letter === letterAfter);
+    if (!out) throw new NotFoundError("Grade boundary not found.");
+    return out;
   }
 
   async replaceBoundaries(
@@ -336,97 +319,12 @@ export class GradingService {
     reqCtx: RequestContext,
   ): Promise<GradeBoundaryDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
-    return withTenant(authCtx.schoolId, async (db) => {
-      await db.gradeBoundary.deleteMany({});
-      await db.gradeBoundary.createMany({
-        data: input.boundaries.map((b) => ({
-          schoolId: authCtx.schoolId,
-          letter: b.letter,
-          minScore: b.minScore,
-          maxScore: b.maxScore,
-          remark: b.remark ?? null,
-          orderIndex: b.orderIndex,
-        })),
-      });
-
-      await this.assertBoundariesValid(db);
-
-      const rows = await db.gradeBoundary.findMany({
-        select: BOUNDARY_SELECT,
-        orderBy: { orderIndex: "asc" },
-      });
-
-      await this.writeAudit(
-        db,
-        authCtx,
-        reqCtx,
-        AUDIT.boundaryUpdate,
-        "grade_boundary",
-        rows[0]?.id ?? authCtx.schoolId,
-        { bulk: true, count: input.boundaries.length },
-      );
-
-      return rows.map(toBoundaryDto);
-    });
+    return this.applyBoundaryDraft(authCtx, reqCtx, () => input.boundaries.map((b) => ({ letter: b.letter, minScore: b.minScore, maxScore: b.maxScore, remark: b.remark ?? null })));
   }
 
   // =========================================================================
   // Internals
   // =========================================================================
-
-  // Resolve the school's single scheme id (one per school by construction).
-  private async requireSchemeId(db: TenantDb): Promise<string> {
-    const scheme = await db.gradingScheme.findFirst({ select: { id: true } });
-    if (!scheme) throw new NotFoundError("Grading scheme not found.");
-    return scheme.id;
-  }
-
-  // FREEZE GUARD (Phase 2 / Slice 2 cp3 — phase-2.md "score aggregation
-  // cascading wrong if GradingComponent.weight changes mid-term"). Once ANY
-  // assessment_score exists for the school, the component set is frozen: editing
-  // a weight or adding/removing a component would silently corrupt every
-  // already-materialized total. The invariant is deliberately SCHOOL-WIDE and
-  // conservative (not "active term only") to categorically prevent the
-  // retroactive-recompute footgun. A fast existence check (findFirst, indexed on
-  // school_id) — RLS scopes it to this school, so one school's scores never
-  // freeze another's scheme. Boundary edits are NOT affected (they change letter
-  // resolution, not score validation). The audited "reset scores" unfreeze path
-  // is deferred (see docs/deferred.md).
-  private async assertSchemeNotFrozen(db: TenantDb): Promise<void> {
-    const anyScore = await db.assessmentScore.findFirst({ select: { id: true } });
-    if (anyScore) {
-      throw new ValidationError(
-        "This scheme is frozen because scores have been entered. To change the scheme, an admin must reset scores first (audited).",
-        { issues: [{ path: "components", code: "scheme_frozen", message: "Scheme is frozen — scores exist." }] },
-      );
-    }
-  }
-
-  // Whole-set weight invariant. Throws ValidationError (rolling back the
-  // surrounding transaction) when the components do not sum to 100.
-  private async assertWeightsValid(db: TenantDb): Promise<void> {
-    const components = await db.gradingComponent.findMany({ select: { weight: true } });
-    const error = findWeightSumError(components.map((c) => c.weight));
-    if (error) {
-      throw new ValidationError(error, {
-        issues: [{ path: "components", code: "weights_sum", message: error }],
-      });
-    }
-  }
-
-  // Whole-set boundary tiling invariant. Throws ValidationError on gap/overlap/
-  // out-of-range, rolling back the surrounding transaction.
-  private async assertBoundariesValid(db: TenantDb): Promise<void> {
-    const bands = await db.gradeBoundary.findMany({
-      select: { minScore: true, maxScore: true },
-    });
-    const error = findBoundaryTilingError(bands);
-    if (error) {
-      throw new ValidationError(error, {
-        issues: [{ path: "boundaries", code: "boundary_tiling", message: error }],
-      });
-    }
-  }
 
   private async writeAudit(
     db: TenantDb,
@@ -462,21 +360,11 @@ const COMPONENT_SELECT = {
   label: true,
   weight: true,
   orderIndex: true,
+  revisionId: true,
+  sourceComponentId: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.GradingComponentSelect;
-
-const SCHEME_SELECT = {
-  id: true,
-  name: true,
-  isActive: true,
-  createdAt: true,
-  updatedAt: true,
-  components: {
-    select: COMPONENT_SELECT,
-    orderBy: { orderIndex: "asc" },
-  },
-} satisfies Prisma.GradingSchemeSelect;
 
 const BOUNDARY_SELECT = {
   id: true,
@@ -490,7 +378,6 @@ const BOUNDARY_SELECT = {
 } satisfies Prisma.GradeBoundarySelect;
 
 type ComponentRow = Prisma.GradingComponentGetPayload<{ select: typeof COMPONENT_SELECT }>;
-type SchemeRow = Prisma.GradingSchemeGetPayload<{ select: typeof SCHEME_SELECT }>;
 type BoundaryRow = Prisma.GradeBoundaryGetPayload<{ select: typeof BOUNDARY_SELECT }>;
 
 function toComponentDto(row: ComponentRow): GradingComponentDto {
@@ -501,17 +388,8 @@ function toComponentDto(row: ComponentRow): GradingComponentDto {
     label: row.label,
     weight: row.weight,
     orderIndex: row.orderIndex,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toSchemeDto(row: SchemeRow): GradingSchemeDto {
-  return {
-    id: row.id,
-    name: row.name,
-    isActive: row.isActive,
-    components: row.components.map(toComponentDto),
+    revisionId: row.revisionId,
+    sourceComponentId: row.sourceComponentId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -530,23 +408,4 @@ function toBoundaryDto(row: BoundaryRow): GradeBoundaryDto {
   };
 }
 
-// A duplicate component key (school_id, scheme_id, key) collides — surface a
-// clean ValidationError instead of a raw P2002. Under FORCE RLS the constraint
-// name is stripped, so we map any P2002 here to the key field.
-function mapDuplicateKey(e: unknown): unknown {
-  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-    return new ValidationError("A component with that key already exists.", {
-      issues: [{ path: "key", code: "duplicate", message: "Component key already exists." }],
-    });
-  }
-  return e;
-}
-
-function mapDuplicateLetter(e: unknown): unknown {
-  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-    return new ValidationError("A boundary with that letter already exists.", {
-      issues: [{ path: "letter", code: "duplicate", message: "Grade letter already exists." }],
-    });
-  }
-  return e;
-}
+// A duplicate grade letter collides on (school_id, letter): surface a clean ValidationError.

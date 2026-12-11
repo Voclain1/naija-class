@@ -19,6 +19,7 @@ import { AcademicYearsService } from "../modules/academic-years/academic-years.s
 import { CalendarService } from "../modules/calendar/calendar.service";
 import { CompletenessService } from "../modules/reports/completeness.service";
 import { createTimetableFixture, type TimetableFixture } from "../modules/timetable/timetable.fixture-spec";
+import { AcademicChangesService } from "../modules/academic-changes/academic-changes.service";
 import { AggregationService } from "../modules/assessment/aggregation.service";
 import { AssessmentService } from "../modules/assessment/assessment.service";
 import { AttendanceService } from "../modules/attendance/attendance.service";
@@ -506,7 +507,7 @@ describe("Phase 2 audit coverage — every mutation writes an audit row", () => 
   const ctx = (schoolId: string, userId: string) => ({ sessionId: "sess", userId, schoolId });
 
   const auth = new AuthService();
-  const grading = new GradingService();
+  const grading = new GradingService(new AcademicChangesService(new AggregationService()));
   const assessment = new AssessmentService();
   const aggregation = new AggregationService();
   const attendance = new AttendanceService(
@@ -677,7 +678,8 @@ describe("Phase 2 audit coverage — every mutation writes an audit row", () => 
     await expectAudit(schoolId, "grading-scheme.update", { entityId: seeded.schemeId, actorId: ownerId, keys: ["changed"] });
 
     await grading.updateBoundary(c, seeded.boundaryId, { remark: "Top marks" }, reqCtx);
-    await expectAudit(schoolId, "grade-boundary.update", { entityId: seeded.boundaryId, actorId: ownerId, keys: ["changed"] });
+    // Bands are versioned: the edit is a boundary change, audited as one.
+    await expectAudit(schoolId, "academic-change.grade-boundaries.execute", { actorId: ownerId, keys: ["operationId", "strategy", "impactSummary"] });
 
     // Bulk replace with a valid (sum=100) set → grading-component.update.
     await grading.replaceComponents(c, {
@@ -687,14 +689,14 @@ describe("Phase 2 audit coverage — every mutation writes an audit row", () => 
         { key: "exam", label: "Exam", weight: 60, orderIndex: 3 },
       ],
     }, reqCtx);
-    await expectAudit(schoolId, "grading-component.update", { actorId: ownerId, keys: ["bulk", "count"] });
+    // Component changes are one reviewed academic change now (no longer a
+    // per-component row), audited once under the operation's own action.
+    await expectAudit(schoolId, "academic-change.grading-scheme.execute", { actorId: ownerId, keys: ["operationId", "strategy", "impactSummary"] });
 
-    // A weight-0 component keeps sum=100 so create + delete both validate.
-    const extra = await grading.createComponent(c, { key: "extra", label: "Extra", weight: 0, orderIndex: 4 }, reqCtx);
-    await expectAudit(schoolId, "grading-component.create", { entityId: extra.id, actorId: ownerId, keys: ["key"] });
-
-    await grading.deleteComponent(c, extra.id, reqCtx);
-    await expectAudit(schoolId, "grading-component.delete", { entityId: extra.id, actorId: ownerId, keys: ["key"] });
+    // createComponent / deleteComponent go through the same single-operation
+    // path (and need a total of exactly 100 marks, so a lone add or remove is
+    // not a valid change any more); academic-changes.service.spec.ts covers
+    // their audit rows.
 
     await schools.patchMe(c, { name: "Renamed School" }, reqCtx);
     await expectAudit(schoolId, "school.update", { actorId: ownerId, keys: ["changed"] });
