@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   invoiceStatusLabel,
-  PAYABLE_INVOICE_STATUSES,
+  invoicePayableBalance,
   type AcademicYearDto,
   type ClassArmDto,
   type InvoiceDto,
@@ -57,8 +57,6 @@ import { downloadInvoicePdf, downloadInvoicesZip, listInvoices, manageInvoiceLif
 // the file to find leads, and the machine ids stay at the END rather than
 // being removed — they are still what a developer or a support request needs
 // to pin an exact row, they just no longer occupy the first thing you read.
-const PAYABLE_STATUSES = new Set<InvoiceStatus>(PAYABLE_INVOICE_STATUSES);
-
 const INVOICE_EXPORT_COLUMNS: CsvColumn<InvoiceDto>[] = [
   { header: "Student", accessor: (i) => studentDisplayName(i) },
   { header: "Admission number", accessor: (i) => i.admissionNumber ?? "" },
@@ -67,7 +65,7 @@ const INVOICE_EXPORT_COLUMNS: CsvColumn<InvoiceDto>[] = [
   { header: "Status", accessor: (i) => invoiceStatusLabel[i.status] },
   { header: "Total due", accessor: (i) => formatKobo(i.totalDue) },
   { header: "Paid", accessor: (i) => formatKobo(i.totalPaid) },
-  { header: "Balance", accessor: (i) => formatKobo(PAYABLE_STATUSES.has(i.status) ? Math.max(0, i.totalDue - i.totalPaid) : 0) },
+  { header: "Payable balance", accessor: (i) => formatKobo(invoicePayableBalance(i)) },
   { header: "Due date", accessor: (i) => i.dueDate ?? "" },
   { header: "Invoice ID", accessor: (i) => i.id },
   { header: "Student ID", accessor: (i) => i.studentId },
@@ -869,7 +867,7 @@ export default function InvoicesPage() {
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Total due</TableHead>
                   <TableHead className="text-right">Paid</TableHead>
-                  <TableHead className="text-right">Balance</TableHead>
+                  <TableHead className="text-right">Payable balance</TableHead>
                   <TableHead>Due date</TableHead>
                   <TableHead className="w-40 print:hidden" />
                 </TableRow>
@@ -987,7 +985,7 @@ export default function InvoicesPage() {
                       <TableCell className="text-right tabular-nums" data-finance-balance={
                         inv.status === "OVERDUE" ? "overdue" : inv.status === "PAID" ? "paid" :
                           ["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && inv.totalDue > inv.totalPaid ? "outstanding" : undefined
-                      }>{formatKobo(PAYABLE_STATUSES.has(inv.status) ? Math.max(0, inv.totalDue - inv.totalPaid) : 0)}</TableCell>
+                      }>{formatKobo(invoicePayableBalance(inv))}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">{inv.dueDate ?? "—"}</TableCell>
                       <TableCell className="text-right print:hidden">
                         <div className="flex justify-end gap-3">

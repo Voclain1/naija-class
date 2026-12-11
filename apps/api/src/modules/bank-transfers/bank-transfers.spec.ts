@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { InvoiceGenerationService } from "../invoices/invoice-generation.service.js";
+import { PortalInvoicesService } from "../portal-finance/portal-invoices.service.js";
 import { createServer, type Server } from "node:net";
 
 import { Global, INestApplication, Module } from "@nestjs/common";
@@ -548,17 +550,32 @@ describe("Direct Bank Transfer (integration)", () => {
 
   it("cancelled invoice: real money is held as unapplied, nothing is allocated, no receipt", async () => {
     const fx = await setupSchool();
-    const { invoiceId } = await makeInvoice(fx, 100_000_00);
-    const { claimId } = await pendingClaim(fx, invoiceId, 100_000_00);
+    const { invoiceId } = await makeInvoice(fx, 145_000_00);
+    const { claimId } = await pendingClaim(fx, invoiceId, 145_000_00);
     await withTenant(fx.schoolId, (db) => db.invoice.update({ where: { id: invoiceId }, data: { status: "CANCELLED" } }));
 
+    const family = await withTenant(fx.schoolId, (db) => new PortalInvoicesService().listForStudentInTenant(db, fx.studentId));
+    expect(family.data.some(({ id }) => id === invoiceId)).toBe(false);
+    const lifecycle = new InvoiceGenerationService();
+    expect(await lifecycle.manageLifecycle({ sessionId: "s", schoolId: fx.schoolId, userId: fx.ownerId },
+      [invoiceId], "archive", undefined, "127.0.0.1")).toEqual([{ id: invoiceId, outcome: "financial_dependencies" }]);
+
+    const queue = await request(app.getHttpServer()).get(S("?status=PENDING")).set(auth(fx.bursar));
+    expect(queue.status).toBe(200);
+    expect(queue.body.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: claimId, invoiceId, status: "PENDING", invoiceStatus: "CANCELLED", claimedKobo: 145_000_00 }),
+    ]));
+    const parentView = await request(app.getHttpServer()).get(P(`/bank-transfer/claims/${claimId}`)).set(auth(fx.parent));
+    expect(parentView.status).toBe(200);
+    expect(parentView.body).toMatchObject({ status: "PENDING" });
+
     expect((await checkout(fx, invoiceId)).body.error.code).toBe("INVOICE_NOT_PAYABLE"); // no NEW checkouts
-    const body = approveBody(100_000_00);
+    const body = approveBody(145_000_00);
     const refused = await approve(fx.owner, claimId, body);
-    expect(refused.body.error).toMatchObject({ code: "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED", details: { appliedKobo: 0, unappliedKobo: 100_000_00 } });
+    expect(refused.body.error).toMatchObject({ code: "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED", details: { appliedKobo: 0, unappliedKobo: 145_000_00 } });
     const ok = await approve(fx.owner, claimId, { ...body, confirmUnapplied: true });
     expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ appliedKobo: 0, unappliedKobo: 100_000_00, receiptIssued: false });
+    expect(ok.body).toMatchObject({ appliedKobo: 0, unappliedKobo: 145_000_00, receiptIssued: false });
     expect(await inv(fx, invoiceId)).toEqual({ status: "CANCELLED", totalPaid: 0 });
     const ex = await withTenant(fx.schoolId, (db) => db.paystackPaymentException.findFirstOrThrow({ where: { schoolId: fx.schoolId, invoiceId } }));
     expect(ex.reason).toBe("CLOSED_INVOICE");

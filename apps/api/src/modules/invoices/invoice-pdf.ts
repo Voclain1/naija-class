@@ -1,3 +1,5 @@
+import { invoicePayableBalance } from "@school-kit/types";
+
 import { formatNgn } from "../payments/receipt-pdf.js";
 
 // A dependency-free, paginated invoice PDF, built the same way (and for the same
@@ -41,6 +43,7 @@ const STATUS_LABEL: Record<string, string> = {
   PAID: "Paid",
   OVERDUE: "Overdue",
   CANCELLED: "Cancelled",
+  REFUNDED: "Refunded",
 };
 
 function latin1(s: string): string {
@@ -87,6 +90,10 @@ export function buildInvoicePdf(r: InvoicePdfData): Buffer {
     text(s, Math.round((xRight - figureWidth(s, size)) * 10) / 10, yy, size, bold);
   const rule = (yy: number) => ops.push(`0.6 w ${MARGIN} ${yy} m ${PAGE_W - MARGIN} ${yy} l S`);
 
+  // WinAnsi encodes an em dash as byte 0x97.
+  const cancelled = r.status === "CANCELLED";
+  const notice = cancelled ? "CANCELLED / VOID \x97 DO NOT PAY" : null;
+
   const COL_AMOUNT = 400;
   const COL_DISCOUNT = 480;
   const COL_NET = PAGE_W - MARGIN;
@@ -95,7 +102,7 @@ export function buildInvoicePdf(r: InvoicePdfData): Buffer {
     text("Fee", MARGIN, y, 9, true);
     right("Amount (NGN)", COL_AMOUNT, y, 9, true);
     right("Discount", COL_DISCOUNT, y, 9, true);
-    right("Payable", COL_NET, y, 9, true);
+    right("Net fees", COL_NET, y, 9, true);
     y -= 6;
     rule(y);
     y -= 16;
@@ -104,11 +111,17 @@ export function buildInvoicePdf(r: InvoicePdfData): Buffer {
     ops = [];
     pages.push(ops);
     y = PAGE_H - 60;
-    if (withTableHead) {
+    if (pages.length > 1) {
       text(`${clip(r.school.name, 50)} - invoice ${r.reference} (continued)`, MARGIN, y, 9);
       y -= 24;
-      tableHead();
     }
+    if (notice) {
+      ops.push("0.98 0.89 0.89 rg", `${MARGIN} ${y - 9} ${PAGE_W - 2 * MARGIN} 27 re f`, "0.55 0.08 0.08 rg");
+      text(notice, MARGIN + 10, y, 12, true);
+      ops.push("0 g");
+      y -= 38;
+    }
+    if (withTableHead) tableHead();
   }
 
   newPage(false);
@@ -172,9 +185,9 @@ export function buildInvoicePdf(r: InvoicePdfData): Buffer {
   };
   total("Total fees", r.totalAmount);
   if (r.totalDiscount > 0) total("Discounts", -r.totalDiscount);
-  total("Total due", r.totalDue, true);
+  total(cancelled ? "Original total due" : "Total due", r.totalDue, true);
   total("Paid to date", r.totalPaid);
-  total("Balance", Math.max(0, r.totalDue - r.totalPaid), true);
+  total("Payable balance", invoicePayableBalance(r), true);
 
   // Footer on every page, now that the page count is known.
   pages.forEach((page, index) => {

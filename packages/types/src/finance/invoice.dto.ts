@@ -21,6 +21,15 @@ export const invoiceStatusValues = [
 ] as const;
 export type InvoiceStatus = (typeof invoiceStatusValues)[number];
 
+/** Amount that can still be collected, independent of the original invoice snapshot. */
+export function invoicePayableBalance({ status, totalDue, totalPaid }: {
+  status: string; totalDue: number; totalPaid: number;
+}): number {
+  return PAYABLE_INVOICE_STATUSES.some((payable) => payable === status)
+    ? Math.max(0, totalDue - totalPaid)
+    : 0;
+}
+
 export type InvoiceKind = "TERM" | "SUPPLEMENTARY";
 export function invoiceKind(sequence: number): InvoiceKind {
   return sequence <= 0 ? "TERM" : "SUPPLEMENTARY";

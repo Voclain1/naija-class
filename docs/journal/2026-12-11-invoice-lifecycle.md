@@ -18,3 +18,9 @@
 ## Verification plan
 
 Run PostgreSQL migration and API integration tests for replacement cycles, overlapping requests, family visibility, financial dependencies and PDF scope. Run portal and native typechecks and browser verification for fresh and cancelled sessions, selection previews and historical receipts. No production records are required to benefit from the read filter.
+
+## Cancelled PDF follow-up
+
+Staff can still download historic invoices. Cancelled PDFs put a red CANCELLED / VOID — DO NOT PAY notice on every page, including any totals-only continuation. The fee columns and original totals remain intact. The payable balance uses the same status-aware formatter as the staff detail, register and exports. Paid, refunded and draft invoices show no payable balance, and issued, partially paid and overdue invoices show only what remains.
+
+The regression uses a fictional NGN 145,000 bill. It verifies the pending verification queue, guardian claim detail and reconciliation after the invoice disappears from ordinary family lists. The archive preview blocks cleanup while the claim remains open. The original migration is unchanged.

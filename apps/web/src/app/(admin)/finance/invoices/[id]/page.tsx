@@ -10,6 +10,7 @@ import { Archive, Copy, ExternalLink, Link2, MessageCircle, Receipt, RefreshCw }
 
 import {
   invoiceStatusLabel,
+  invoicePayableBalance,
   paymentStatusLabel,
   type CreatePaymentPlanInput,
   type InvoiceDto,
@@ -588,6 +589,12 @@ export default function InvoiceDetailPage() {
       {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
         <InvoicePendingTransfers invoiceId={invoice.id} />}
 
+      {invoice.status === "CANCELLED" && (
+        <InlineAlert title="Cancelled / Void — Do not pay">
+          The original invoice figures are kept for reference. No payment is due on this invoice.
+        </InlineAlert>
+      )}
+
       {/* Header */}
       <div className="finance-page-heading flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -609,7 +616,7 @@ export default function InvoiceDetailPage() {
 
       <dl className="finance-summary-grid grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-3">
         <div>
-          <dt className="text-muted-foreground">Total due</dt>
+          <dt className="text-muted-foreground">{invoice.status === "CANCELLED" ? "Original total due" : "Total due"}</dt>
           <dd className="font-mono text-lg font-semibold tabular-nums">{formatKobo(invoice.totalDue)}</dd>
         </div>
         <div>
@@ -618,7 +625,7 @@ export default function InvoiceDetailPage() {
             {formatKobo(invoice.totalPaid)}
           </dd>
         </div>
-        {invoice.totalPaid > invoice.totalDue ? (
+        {invoice.status !== "CANCELLED" && invoice.totalPaid > invoice.totalDue ? (
           <div>
             <dt className="text-muted-foreground">Overpaid</dt>
             <dd className="font-mono text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
@@ -627,9 +634,9 @@ export default function InvoiceDetailPage() {
           </div>
         ) : (
           <div>
-            <dt className="text-muted-foreground">Outstanding balance</dt>
+            <dt className="text-muted-foreground">{PAYABLE.has(invoice.status) || invoice.status === "PAID" ? "Outstanding balance" : "Payable balance"}</dt>
             <dd className="font-mono text-lg font-semibold tabular-nums">
-              <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : PAYABLE.has(invoice.status) && invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(PAYABLE.has(invoice.status) ? Math.max(0, invoice.totalDue - invoice.totalPaid) : 0)}</strong>
+              <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : PAYABLE.has(invoice.status) && invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(invoicePayableBalance(invoice))}</strong>
             </dd>
           </div>
         )}

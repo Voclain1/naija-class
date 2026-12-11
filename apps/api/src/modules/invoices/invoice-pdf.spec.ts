@@ -24,6 +24,8 @@ function data(over: Partial<InvoicePdfData> = {}): InvoicePdfData {
   };
 }
 const asText = (b: Buffer) => b.toString("latin1");
+const payableFigure = (pdf: string) => /\(Payable balance\) Tj ET\n[^\n]* Td \((NGN [^)]+)\) Tj ET/.exec(pdf)?.[1];
+
 
 describe("buildInvoicePdf", () => {
   it("writes a one-page PDF with the figures the API computed", () => {
@@ -38,6 +40,50 @@ describe("buildInvoicePdf", () => {
     expect(text).toContain("NGN 50,000.00"); // paid
     expect(text).toContain("NGN 87,500.00"); // balance, derived from the two
     expect(text).toContain("Page 1 of 1");
+  });
+
+  it.each([
+    ["ISSUED", 0, "145,000.00"],
+    ["PARTIALLY_PAID", 5_000_000, "95,000.00"],
+    ["OVERDUE", 5_000_000, "95,000.00"],
+    ["PAID", 14_500_000, "0.00"],
+    ["REFUNDED", 0, "0.00"],
+    ["DRAFT", 0, "0.00"],
+  ])("shows the correct payable balance for %s", (status, totalPaid, expected) => {
+    const pdf = asText(buildInvoicePdf(data({ status, totalDue: 14_500_000, totalPaid })));
+    expect(payableFigure(pdf)).toBe(`NGN ${expected}`);
+    expect(pdf).not.toContain("DO NOT PAY");
+    if (status === "REFUNDED") expect(pdf).toContain("(Refunded)");
+  });
+
+  it("keeps the cancelled NGN 145,000 snapshot but voids the payable balance on every page", () => {
+    const items = Array.from({ length: 145 }, (_, i) => ({
+      categoryName: "Tuition", feeName: `Fee ${i + 1}`, amount: 110_000, netAmount: 100_000,
+    }));
+    const cancelled = data({
+      status: "CANCELLED", items, totalAmount: 15_950_000, totalDiscount: 1_450_000,
+      totalDue: 14_500_000, totalPaid: 0,
+    });
+    const single = asText(buildInvoicePdf({ ...cancelled, items: [
+      { categoryName: "Tuition", feeName: "Tuition", amount: 15_950_000, netAmount: 14_500_000 },
+    ] }));
+    expect(single).toContain("/Count 1");
+    const multi = asText(buildInvoicePdf(cancelled));
+    for (const pdf of [single, multi]) {
+      expect(pdf).toContain("(Original total due)");
+      expect(pdf).toContain("(NGN 145,000.00)");
+      expect(pdf).toContain("(NGN 159,500.00)");
+      expect(payableFigure(pdf)).toBe("NGN 0.00");
+      expect(pdf).not.toContain("(Payable)"); // fees are original line values
+      const pages = [...pdf.matchAll(/\nstream\n([\s\S]*?)\nendstream/g)];
+      expect(pages.length).toBe(Number(/\/Count (\d+)/.exec(pdf)![1]));
+      for (const [index, page] of pages.entries()) {
+        expect(page[1]).toContain("CANCELLED / VOID \x97 DO NOT PAY");
+        expect(page[1]).toContain(`Page ${index + 1} of ${pages.length}`);
+        if (index > 0) expect(page[1]).toContain(cancelled.reference);
+      }
+    }
+    expect(Number(/\/Count (\d+)/.exec(multi)![1])).toBeGreaterThan(1);
   });
 
   it("escapes parentheses and backslashes in school-supplied text", () => {
