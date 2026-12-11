@@ -4,6 +4,24 @@ import { type PrismaClient, withTenant } from "@school-kit/db";
 
 import { PaystackService } from "../../common/paystack/paystack.service.js";
 
+/**
+ * Backoff for a stuck ARCHIVE_PENDING link (PR #605 phase 2, C7):
+ * 5 min, 10 min, 20 min, 40 min, 80 min, … capped at 6 h. `retryCount` is the
+ * number of failed attempts so far. The sweeper never gives up automatically:
+ * a link leaves ARCHIVE_PENDING only by provider-confirmed archival, by a
+ * GET that shows it already archived, or by its own expiry (after which it no
+ * longer blocks replacement-link creation).
+ */
+export function archiveRetryDelayMs(retryCount: number): number {
+  const minutes = Math.min(5 * 2 ** Math.max(0, retryCount), 360);
+  return minutes * 60_000;
+}
+
+export function nextArchiveRetryAt(lastAttemptAt: Date | null, retryCount: number, now: Date = new Date()): Date {
+  if (!lastAttemptAt) return now;
+  return new Date(lastAttemptAt.getTime() + archiveRetryDelayMs(retryCount));
+}
+
 @Injectable()
 export class PaymentLinkInvalidationService {
   private readonly logger = new Logger(PaymentLinkInvalidationService.name);
@@ -47,7 +65,15 @@ export class PaymentLinkInvalidationService {
     return links.length;
   }
 
-  async archivePending(schoolId: string, invoiceId?: string): Promise<void> {
+  /**
+   * Archive every ARCHIVE_PENDING (or PAID-awaiting-archive) link for a school
+   * (optionally one invoice). GET-verify first: if Paystack already shows the
+   * request archived, the local row is marked ARCHIVED without a second POST —
+   * the classic lost-response case. `onlyEligibleBefore` bounds the run to
+   * links whose backoff has elapsed (the sweeper passes it; event-driven and
+   * manual callers omit it and retry everything, as before).
+   */
+  async archivePending(schoolId: string, invoiceId?: string, onlyEligibleBefore?: Date): Promise<void> {
     const links = await withTenant(schoolId, (db) =>
       db.paymentLink.findMany({
         where: {
@@ -56,35 +82,32 @@ export class PaymentLinkInvalidationService {
           requestCode: { not: null },
           archivedAt: null,
           status: { in: ["ARCHIVE_PENDING", "PAID"] },
+          ...(onlyEligibleBefore ? { lastAttemptAt: { lte: onlyEligibleBefore } } : {}),
         },
-        select: { id: true, invoiceId: true, requestCode: true, status: true },
+        select: { id: true, invoiceId: true, requestCode: true, status: true, retryCount: true, lastAttemptAt: true },
       }),
     );
 
     for (const link of links) {
       if (!link.requestCode) continue;
+      // A backoff-eligible link is claimed by stamping lastAttemptAt first:
+      // a concurrent sweeper run (or a manual retry) that already claimed it
+      // sees a fresh timestamp and skips it. The row state is the lock.
+      const claimed = await withTenant(schoolId, (db) =>
+        db.paymentLink.updateMany({
+          where: { id: link.id, schoolId, status: link.status, lastAttemptAt: link.lastAttemptAt },
+          data: { lastAttemptAt: new Date() },
+        }),
+      );
+      if (claimed.count === 0) continue;
       try {
+        const remote = await this.paystack.getPaymentRequest(link.requestCode);
+        if (remote.archived) {
+          await this.markArchived(schoolId, link);
+          continue;
+        }
         await this.paystack.archivePaymentRequest(link.requestCode);
-        await withTenant(schoolId, async (db) => {
-          const details = { archivedAt: new Date(), hostedUrl: null, failureCode: null, lastAttemptAt: new Date() };
-          const archived = await db.paymentLink.updateMany({
-            where: { id: link.id, schoolId, status: "ARCHIVE_PENDING" },
-            data: { ...details, status: "ARCHIVED" },
-          });
-          if (!archived.count) await db.paymentLink.updateMany({
-            where: { id: link.id, schoolId, status: "PAID" }, data: details,
-          });
-          await db.auditLog.create({
-            data: {
-              schoolId,
-              userId: null,
-              action: "payment-link.archive",
-              entityType: "payment_link",
-              entityId: link.id,
-              metadata: { invoiceId: link.invoiceId, requestCode: link.requestCode },
-            },
-          });
-        });
+        await this.markArchived(schoolId, link);
       } catch (error) {
         this.logger.error(`Payment-link archive failed for ${link.id}: ${String(error)}`);
         await withTenant(schoolId, (db) =>
@@ -99,5 +122,31 @@ export class PaymentLinkInvalidationService {
         );
       }
     }
+  }
+
+  private async markArchived(
+    schoolId: string,
+    link: { id: string; invoiceId: string; requestCode: string | null; status: string },
+  ): Promise<void> {
+    await withTenant(schoolId, async (db) => {
+      const details = { archivedAt: new Date(), hostedUrl: null, failureCode: null, lastAttemptAt: new Date() };
+      const archived = await db.paymentLink.updateMany({
+        where: { id: link.id, schoolId, status: "ARCHIVE_PENDING" },
+        data: { ...details, status: "ARCHIVED" },
+      });
+      if (!archived.count) await db.paymentLink.updateMany({
+        where: { id: link.id, schoolId, status: "PAID" }, data: details,
+      });
+      await db.auditLog.create({
+        data: {
+          schoolId,
+          userId: null,
+          action: "payment-link.archive",
+          entityType: "payment_link",
+          entityId: link.id,
+          metadata: { invoiceId: link.invoiceId, requestCode: link.requestCode },
+        },
+      });
+    });
   }
 }
