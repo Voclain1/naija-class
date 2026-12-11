@@ -2912,8 +2912,11 @@ model DiscountRule {
 // carry the frozen snapshot. (Mirrors the released-report-card snapshot pattern.)
 //
 // The @@unique([schoolId, studentId, termId, sequence]) constraint enforces one
-// TERM invoice (sequence 0) per student per term. CANCELLED invoices hold the
-// slot — re-generation after cancel is not supported. Phase 9 / CP5.1 (F2):
+// TERM invoice (sequence 0) per student per term. A CANCELLED unpaid term
+// invoice can be regenerated (#565, extended by #605): the old row is re-keyed
+// to a negative sequence and a fresh sequence-0 invoice is issued, carrying the
+// released OPEN charges and (as a prompt, not a copy) the previous plan's
+// existence. Phase 9 / CP5.1 (F2):
 // sequence 1, 2, … are SUPPLEMENTARY invoices, issued only when the bursar bills
 // student charges raised after the term invoice went out
 // (docs/modules/phase-9.md §13 CP5-D3).
