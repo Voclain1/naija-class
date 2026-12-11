@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Ip, Param, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Ip, Param, ParseIntPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import {
   buildReportCardsSchema,
   principalNoteUpdateSchema,
@@ -172,6 +172,16 @@ export class ReportCardsController {
     @CurrentUser() authCtx: AuthContext,
   ): Promise<ReportCardPdfUrlDto> {
     return this.service.getPdfUrl(authCtx, id);
+  }
+
+  @Get(":id/versions/:revision/pdf")
+  @Permissions("report-card.read")
+  async revisionPdfUrl(
+    @Param("id") id: string,
+    @Param("revision", new ParseIntPipe()) revision: number,
+    @CurrentUser() authCtx: AuthContext,
+  ): Promise<ReportCardPdfUrlDto> {
+    return this.service.getRevisionPdfUrl(authCtx, id, revision);
   }
 
   @Get(":id")

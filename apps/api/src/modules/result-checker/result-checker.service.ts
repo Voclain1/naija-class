@@ -1,3 +1,4 @@
+import { currentPdfKey } from "../report-cards/report-card-pdf-key";
 import { Injectable } from "@nestjs/common";
 
 import { basePrisma, withTenant } from "@school-kit/db";
@@ -141,13 +142,13 @@ export class ResultCheckerService {
       const result = await this.releasedResults.getForStudent(db, student.id, input.termId);
       const card = await db.reportCard.findFirstOrThrow({
         where: { studentId: student.id, termId: input.termId },
-        select: { pdfStatus: true },
+        select: { pdfStatus: true, termId: true, studentId: true, pdfRevision: true },
       });
       const pdfUrl =
         card.pdfStatus === "GENERATED"
           ? await this.storage.signUrl(
               school.id,
-              { kind: "report-card", termId: input.termId, studentId: student.id },
+              currentPdfKey(card),
               CHECKER_PDF_URL_TTL_SECONDS,
             )
           : null;

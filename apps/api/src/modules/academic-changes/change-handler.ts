@@ -30,6 +30,8 @@ export interface ApplyContext {
   actorId: string;
   operationId: string;
   retentionDays: number | undefined;
+  /** The reason the administrator gave when confirming (null when none was required). */
+  reason: string | null;
 }
 
 export interface AppliedChange {
@@ -40,10 +42,30 @@ export interface AppliedChange {
   audit: Record<string, unknown>;
 }
 
+export interface StageContext {
+  schoolId: string;
+  operationId: string;
+}
+export interface StageResult {
+  /** Opaque resume point; null when the stage is finished. Stored on the operation. */
+  cursor: unknown;
+  done: boolean;
+  progress: { done: number; total: number };
+}
+
 export interface ChangeHandler<Proposal = unknown, Plan = unknown> {
   kind: string;
   /** Validate the raw proposal; throws ValidationError. */
   parse(raw: unknown): Proposal;
   analyse(db: TenantDb, proposal: Proposal): Promise<PreparedChange<Plan>>;
   apply(db: TenantDb, ctx: ApplyContext, proposal: Proposal, prepared: PreparedChange<Plan>): Promise<AppliedChange>;
+  /**
+   * Optional. Work that can be computed ahead of the commit, for changes too large
+   * for one short transaction. Called repeatedly, each call in its own short
+   * transaction WITHOUT the school's exclusive lock, until `done`. It may write
+   * only to `academic_change_staged_rows` (idempotent upserts keyed by
+   * operation, bucket and key) and must never touch live data: nothing a reader
+   * can see changes before the commit. `commit` (apply) then reads the staged rows.
+   */
+  stage?(db: TenantDb, ctx: StageContext, proposal: Proposal, cursor: unknown): Promise<StageResult>;
 }

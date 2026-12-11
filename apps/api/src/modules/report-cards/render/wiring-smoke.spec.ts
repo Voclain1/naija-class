@@ -154,18 +154,26 @@ describe.runIf(RUN_SMOKE)("report-card render — BullMQ wiring smoke", () => {
     const deadline = Date.now() + 45_000;
     let status = "PENDING";
     let artifactUrl: string | null = null;
+    let revisionNumber: number | null = null;
+    let pdfRevision: number | null = null;
     while (Date.now() < deadline) {
       const card = await withTenant(schoolId, (db) =>
-        db.reportCard.findUniqueOrThrow({ where: { id: cardId }, select: { pdfStatus: true, artifactUrl: true } }),
+        db.reportCard.findUniqueOrThrow({ where: { id: cardId }, select: { pdfStatus: true, artifactUrl: true, revisionNumber: true, pdfRevision: true } }),
       );
       status = card.pdfStatus;
       artifactUrl = card.artifactUrl;
+      revisionNumber = card.revisionNumber;
+      pdfRevision = card.pdfRevision;
       if (status === "GENERATED" || status === "FAILED") break;
       await new Promise((r) => setTimeout(r, 1000));
     }
 
     expect(status).toBe("GENERATED");
-    expect(artifactUrl).toBe(`schools/${schoolId}/report-cards/${termId}/${(await firstStudent(schoolId, armId, termId))}.pdf`);
+    // This newly built card must be rendered as its first issued-file revision.
+    // The legacy revision-less path is reserved for older, already-rendered cards.
+    expect(revisionNumber).toBe(1);
+    expect(pdfRevision).toBe(1);
+    expect(artifactUrl).toBe(`schools/${schoolId}/report-cards/${termId}/${(await firstStudent(schoolId, armId, termId))}/r1.pdf`);
   }, 60_000);
 });
 

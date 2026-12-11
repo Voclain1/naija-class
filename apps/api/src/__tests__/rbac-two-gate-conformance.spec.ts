@@ -30,6 +30,14 @@ const STAFF_ROLE_KEYS: RoleKey[] = ["owner", "admin", "teacher", "bursar", "heal
 // undocumented, while an entry that no longer occurs fails as stale.
 const I2_DESIGN_EXCEPTIONS = [
   {
+    name: "superseded report-card PDFs are an owner and admin recovery view",
+    reason:
+      "GET /report-cards/:id/versions/:revision/pdf serves a previously issued version of a card after a reopen or correction. Teachers read the current card; reaching earlier issued versions is a records decision for the owner and admins, so the in-service role gate is deliberately narrower than report-card.read (2026-12-10).",
+    disagreements: [
+      "ReportCardsController.revisionPdfUrl -> ReportCardService.getRevisionPdfUrl: teacher holds report-card.read but is rejected by [owner, admin]",
+    ],
+  },
+  {
     name: "what parents are shown of the store is the school's call",
     reason:
       "PUT /store/settings decides whether parents see the store's price list. Everyone with store.read may read the setting beside the list it governs, but changing what families see is a decision for the owner and admins, not the storekeeper or the bursar who run the store (2026-10-19).",
