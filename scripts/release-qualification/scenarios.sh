@@ -1224,4 +1224,27 @@ s41() {
   check "forward recovery accepts both authentication probes" eq "$rc" 0
   check "ingress reopens only after verified acceptance" eq "$(edge "$APIH" /api/v1/health)" 200
   check "durable acceptance includes the staff check" grep -q staff-auth-cutover "$creds/acceptance/$(rid staff-cutover).json"
+
+  # Test an inconsistent starting point separately: the database is already
+  # upgraded but the retained release still points to pre-cutover images.
+  stack_reset || return 1
+  local root_manifest="$W/m/r0.json" staff_manifest="$W/m/staff-cutover.json" raw
+  raw=$(python3 "$TOOLS/release_tool.py" jget "$staff_manifest" migrate_image)
+  docker run --rm --network skq_default -e "DIRECT_URL=postgresql://school_kit:qual-migration-role@postgres:5432/school_kit" "$raw" migrate deploy || return 1
+  python3 - "$root_manifest" "$staff_manifest" "$W/m/staff-noop.json" <<'PYTHON'
+import json, sys
+from pathlib import Path
+old, new = (json.loads(Path(p).read_text()) for p in sys.argv[1:3])
+for field in ("images", "inputs", "provenance"):
+    if field in old:
+        new[field] = old[field]
+Path(sys.argv[3]).write_text(json.dumps(new))
+PYTHON
+  local out
+  out=$(R apply "$W/m/staff-noop.json" 2>&1); rc=$?
+  check "a pre-applied cutover cannot take the no-op path" eq "$rc" 3
+  check "the no-op refusal names the fence requirement" contains "$out" "without a fenced application switch"
+  out=$(R adopt --manifest "$staff_manifest" 2>&1); rc=$?
+  check "a recorded old baseline cannot be replaced by adoption" eq "$rc" 3
+  check "adoption directs the operator to the fenced path" contains "$out" "must use the fenced apply path"
 }

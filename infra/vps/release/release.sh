@@ -134,6 +134,11 @@ cmd_adopt() {
   cutover_busy && fail_exit 3 "the coordinated cutover is in progress (release/state); not adopting"
   terminal || fail_exit 3 "a release is in state $(state_get phase); resolve it first"
   load_manifest "$mfile"
+  if [ -n "$(current_manifest)" ]; then
+    local staff_transition
+    staff_transition=$(staff_cutover_required) || fail_exit 3 "staff cutover compatibility could not be determined"
+    [ "$staff_transition" = false ] || fail_exit 3 "the first staff authentication migration must use the fenced apply path"
+  fi
   local x; for x in "${extras[@]}"; do [ -r "$x" ] || fail_exit 3 "overlay $x is not readable"; done
   : > "$D/compose-extra"; for x in "${extras[@]}"; do echo "$x" >> "$D/compose-extra"; done
   MANIFEST=$M; PHASE=adopt; CHECK_FAILED=0
@@ -647,8 +652,13 @@ cmd_apply() {
     printf '%s\n' "$PLAN" > "$D/plan.json"
   fi
   event planned release_id="$M_ID" class="$(pj class <<<"$PLAN")"
+  STAFF_CUTOVER=$(staff_cutover_required) || fail_exit 3 "staff cutover compatibility could not be determined"
   info "plan: class=$(pj class <<<"$PLAN") services=$(pj services_changed <<<"$PLAN") maintenance=$(pj needs_maintenance <<<"$PLAN") rollback-after=$(pj rollback_allowed_after <<<"$PLAN")"
   if [ "$(pj class <<<"$PLAN")" = NOOP ]; then
+    if [ "$STAFF_CUTOVER" = true ]; then
+      state_set phase=ABORTED error=staff_cutover_noop >/dev/null
+      fail_exit 3 "the staff authentication migration cannot be accepted without a fenced application switch"
+    fi
     if [ "${REVERIFY:-0}" = 1 ]; then step_verify || { state_set phase=SWITCHED >/dev/null; fail_exit 1 "acceptance did not pass again: the release is not COMPLETE"; }
       mkdir -p "$D/releases/$M_ID"; cp "$M" "$D/releases/$M_ID/manifest.json"   # acceptance has just passed in full: the kept copy is re-written from the staged manifest
     fi
@@ -665,7 +675,6 @@ cmd_apply() {
   fi
   [ -z "$(pj blockers <<<"$PLAN" | tr -d '[]')" ] || { state_set phase=ABORTED error=blockers >/dev/null; fail_exit 3 "blockers: $(pj blockers <<<"$PLAN")"; }
   NEEDS_MAINT=$(pj needs_maintenance <<<"$PLAN")
-  STAFF_CUTOVER=$(staff_cutover_required) || fail_exit 3 "staff cutover compatibility could not be determined"
   STEP_FAILED=""
   local rc=0
   pipeline || rc=$?
