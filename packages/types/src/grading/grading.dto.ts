@@ -38,7 +38,12 @@ export interface GradingSchemeDto {
   /** Set when the scheme was resolved for one term (GET /grading-scheme?termId=). */
   resolvedForTermId?: string | null;
   /** How the revision was chosen: a pin on the term, or the school default. */
-  resolvedFrom?: "TERM_PIN" | "SCHOOL_DEFAULT";
+  resolvedFrom?: "TERM_PIN" | "SCHOOL_DEFAULT" | "OVERRIDE";
+  /** Set when resolved for one class level and/or subject (GET /grading-scheme?termId=&classLevelId=&subjectId=). */
+  resolvedForClassLevelId?: string | null;
+  resolvedForSubjectId?: string | null;
+  /** The override that decided it, when resolvedFrom is OVERRIDE. */
+  overrideId?: string | null;
   createdAt: string | Date;
   updatedAt: string | Date;
 }
