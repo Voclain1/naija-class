@@ -15,21 +15,20 @@ import {
   SPECIALTY_MAX,
   STAFF_NUMBER_MAX,
   type CreateTeacherProfileInput,
-  type TeacherProfileDto,
-  type UpdateTeacherProfileInput,
-  type UserListItemDto,
+  type StaffProfessionalProfileDto,
+  type StaffDetailDto,
 } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError } from "@/lib/api-client";
-import {
-  createTeacherProfile,
-  listStaff,
-  listTeacherProfiles,
-  updateTeacherProfile,
-} from "@/lib/staff/staff-api";
+import { hasPermission } from "@/lib/auth/has-permission";
+import { isAuthForcedNavigation } from "@/lib/auth/session-end-navigation";
+import { useAuth } from "@/lib/auth/use-auth";
+import { createTeacherProfile } from "@/lib/staff/staff-api";
+import { getManagedStaff, updateManagedStaff } from "@/lib/staff/staff-management-api";
+import { staffOutcomeWarnings } from "@/lib/staff/staff-outcome";
 
 // /staff/[userId]/edit — Slice 10 cp3. Create OR update a TeacherProfile,
 // depending on whether one already exists for this user.
@@ -89,9 +88,10 @@ export default function EditStaffProfilePage() {
   const router = useRouter();
   const params = useParams<{ userId: string }>();
   const userId = params.userId;
+  const { permissions } = useAuth();
 
-  const [user, setUser] = useState<UserListItemDto | null>(null);
-  const [existing, setExisting] = useState<TeacherProfileDto | null>(null);
+  const [user, setUser] = useState<StaffDetailDto | null>(null);
+  const [existing, setExisting] = useState<StaffProfessionalProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -107,24 +107,43 @@ export default function EditStaffProfilePage() {
     mode: "onSubmit",
   });
 
-  const { reset } = form;
+  const { getValues, reset } = form;
+  const { defaultValues, isSubmitting } = form.formState;
+
+  useEffect(() => {
+    // Read the current form values during navigation. A click immediately
+    // after an edit can arrive before React publishes the next dirty state.
+    const hasUnsavedChanges = () =>
+      Object.entries(getValues()).some(([field, value]) => value !== defaultValues?.[field as keyof FormValues]);
+    const warn = (event: BeforeUnloadEvent) => {
+      if (isAuthForcedNavigation() || (!isSubmitting && !hasUnsavedChanges())) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const guardLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(link instanceof HTMLAnchorElement) || link.target || link.download) return;
+      const destination = new URL(link.href);
+      if (destination.origin !== location.origin || destination.pathname === location.pathname) return;
+      if (isSubmitting || (hasUnsavedChanges() && !window.confirm("Discard your unsaved changes?"))) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    document.addEventListener("click", guardLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", guardLink, true);
+    };
+  }, [defaultValues, getValues, isSubmitting]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     setNotFound(false);
     try {
-      const [staff, profiles] = await Promise.all([
-        listStaff(),
-        listTeacherProfiles({ limit: 200 }),
-      ]);
-      const found = staff.find((u) => u.id === userId) ?? null;
-      if (!found) {
-        setNotFound(true);
-        return;
-      }
+      const found = await getManagedStaff(userId);
       setUser(found);
-      const prof = profiles.data.find((p) => p.userId === userId) ?? null;
+      const prof = found.professionalProfile;
       setExisting(prof);
       if (prof) {
         reset({
@@ -135,6 +154,10 @@ export default function EditStaffProfilePage() {
         });
       }
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        setNotFound(true);
+        return;
+      }
       setLoadError(
         e instanceof ApiError ? e.message : "Could not load this staff member.",
       );
@@ -148,19 +171,23 @@ export default function EditStaffProfilePage() {
   }, [load]);
 
   const isTeacher = Boolean(user?.roles.some((r) => r.key === "teacher"));
-  const canCreate = isTeacher; // existing profiles can always be edited
+  const canCreate = user?.capabilities.updateProfile.allowed && isTeacher && hasPermission(permissions, "teacher-profile.create");
+  const canUpdate = user?.capabilities.updateProfile.allowed && hasPermission(permissions, "teacher-profile.update");
 
   const onSubmit = form.handleSubmit(async (values) => {
+    if (existing ? !canUpdate : !canCreate) return;
     try {
       if (existing) {
-        const payload: UpdateTeacherProfileInput = {
+        const payload = {
           staffNumber: values.staffNumber.trim(),
           specialty: blankToNull(values.specialty),
           qualifications: blankToNull(values.qualifications),
           nutNumber: blankToNull(values.nutNumber),
         };
-        await updateTeacherProfile(existing.id, payload);
-        toast.success("Profile updated.");
+        const result = await updateManagedStaff(userId, { professionalProfile: payload });
+        const warnings = staffOutcomeWarnings(result);
+        if (warnings.length) toast.warning("Profile updated.", { description: warnings.join(" ") });
+        else toast.success("Profile updated.");
       } else {
         const payload: CreateTeacherProfileInput = {
           userId,
@@ -172,6 +199,7 @@ export default function EditStaffProfilePage() {
         await createTeacherProfile(payload);
         toast.success("Profile created.");
       }
+      reset(values);
       router.push(`/staff/${userId}`);
       router.refresh();
     } catch (error) {
@@ -228,7 +256,8 @@ export default function EditStaffProfilePage() {
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          {loadError ?? "Could not load this staff member."}
+          <p role="alert">{loadError ?? "Could not load this staff member."}</p>
+          <Button variant="outline" className="mt-3" onClick={() => void load()}>Try again</Button>
         </div>
         <Button asChild variant="outline">
           <Link href="/staff">
@@ -243,7 +272,16 @@ export default function EditStaffProfilePage() {
   // Creating a profile for a non-teacher would 400 server-side
   // (assertUserIsTeacher). Show an explanatory note rather than a form that
   // can only fail.
-  if (!existing && !canCreate) {
+  if (existing ? !canUpdate : isTeacher && !canCreate) {
+    return (
+      <div className="mx-auto w-full max-w-2xl space-y-4">
+        <p role="alert">You don&apos;t have permission to edit this teacher profile.</p>
+        <Button asChild variant="outline"><Link href={`/staff/${userId}`}>Back to staff profile</Link></Button>
+      </div>
+    );
+  }
+
+  if (!existing && !isTeacher) {
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
         <div>
@@ -291,7 +329,7 @@ export default function EditStaffProfilePage() {
 
       <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
         {form.formState.errors.root && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+          <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
             {form.formState.errors.root.message}
           </div>
         )}
@@ -304,12 +342,13 @@ export default function EditStaffProfilePage() {
             placeholder="SK/2026/014"
             {...form.register("staffNumber")}
             aria-invalid={Boolean(form.formState.errors.staffNumber)}
+            aria-describedby={form.formState.errors.staffNumber ? "staffNumber-error" : undefined}
           />
           <p className="text-xs text-muted-foreground">
             Required. Unique within your school.
           </p>
           {form.formState.errors.staffNumber && (
-            <p className="text-sm text-destructive">
+            <p id="staffNumber-error" className="text-sm text-destructive">
               {form.formState.errors.staffNumber.message}
             </p>
           )}
@@ -322,9 +361,10 @@ export default function EditStaffProfilePage() {
             placeholder="Mathematics"
             {...form.register("specialty")}
             aria-invalid={Boolean(form.formState.errors.specialty)}
+            aria-describedby={form.formState.errors.specialty ? "specialty-error" : undefined}
           />
           {form.formState.errors.specialty && (
-            <p className="text-sm text-destructive">
+            <p id="specialty-error" className="text-sm text-destructive">
               {form.formState.errors.specialty.message}
             </p>
           )}
@@ -339,9 +379,10 @@ export default function EditStaffProfilePage() {
             className="rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             {...form.register("qualifications")}
             aria-invalid={Boolean(form.formState.errors.qualifications)}
+            aria-describedby={form.formState.errors.qualifications ? "qualifications-error" : undefined}
           />
           {form.formState.errors.qualifications && (
-            <p className="text-sm text-destructive">
+            <p id="qualifications-error" className="text-sm text-destructive">
               {form.formState.errors.qualifications.message}
             </p>
           )}
@@ -354,12 +395,13 @@ export default function EditStaffProfilePage() {
             placeholder="NUT membership number"
             {...form.register("nutNumber")}
             aria-invalid={Boolean(form.formState.errors.nutNumber)}
+            aria-describedby={form.formState.errors.nutNumber ? "nutNumber-error" : undefined}
           />
           <p className="text-xs text-muted-foreground">
             Nigeria Union of Teachers membership number, if applicable.
           </p>
           {form.formState.errors.nutNumber && (
-            <p className="text-sm text-destructive">
+            <p id="nutNumber-error" className="text-sm text-destructive">
               {form.formState.errors.nutNumber.message}
             </p>
           )}
