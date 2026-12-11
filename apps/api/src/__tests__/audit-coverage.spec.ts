@@ -757,7 +757,7 @@ describe("Phase 2 audit coverage — every mutation writes an audit row", () => 
     await workflow.release(c, { termId, classArmId: armId }, reqCtx);
     await expectAudit(schoolId, "report-card.release", { entityId: armId, actorId: ownerId, keys: ["fromStatus", "toStatus", "cardCount", "enqueuedCount"] });
 
-    await workflow.reopen(c, { termId, classArmId: armId, reason: "Correction needed." }, reqCtx);
+    await workflow.reopen(c, { termId, classArmId: armId, reason: "Correction needed.", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx);
     await expectAudit(schoolId, "report-card.reopen", { entityId: armId, actorId: ownerId, keys: ["fromStatuses", "toStatus", "reason", "cardCount"] });
   });
 

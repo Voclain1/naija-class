@@ -63,8 +63,10 @@ export class GradingSchemeController {
   async getScheme(
     @CurrentUser() authCtx: AuthContext,
     @Query("termId", new ParseUUIDPipe({ optional: true })) termId?: string,
+    @Query("classLevelId", new ParseUUIDPipe({ optional: true })) classLevelId?: string,
+    @Query("subjectId", new ParseUUIDPipe({ optional: true })) subjectId?: string,
   ): Promise<GradingSchemeDto> {
-    return this.service.getScheme(authCtx, termId);
+    return this.service.getScheme(authCtx, termId, { classLevelId, subjectId });
   }
 
   // Every revision the school has had, newest first (the scheme's version history).

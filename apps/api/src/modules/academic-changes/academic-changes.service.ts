@@ -19,14 +19,20 @@ import {
   type ConfirmationRequirements,
   type ExecuteAcademicChangeInput,
   type AcademicChangeProposal,
+  type GradingOverrideDto,
+  type ReportCardRevisionHistoryDto,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
-import * as password from "../../common/auth/password";
+import { overrideSpecificity } from "../grading/grading-resolution";
+import { assertReauthenticated } from "./reauthenticate";
 import { getActiveUserRoleKeys } from "../../common/auth/role-check";
 import { AggregationService } from "../assessment/aggregation.service";
 import { lockAcademicConfigExclusive, tryLockAcademicConfigExclusive, type TenantDb } from "../grading/grading-resolution";
 import { newId } from "./grading-change.analysis";
+import { gradingOverrideHandler } from "./grading-override.handler";
+import { resultReopenHandler } from "./result-reopen.handler";
+import { enrolmentReassignHandler, structureArchiveHandler, structureRemoveHandler, termSetCurrentHandler } from "./academic-structure.handlers";
 import { gradeBoundaryHandler } from "./boundary-change.handler";
 import type { ChangeHandler } from "./change-handler";
 import { gradingSchemeHandler } from "./grading-handler";
@@ -82,7 +88,26 @@ export class AcademicChangesService {
     this.handlers = {
       GRADING_SCHEME_CHANGE: gradingSchemeHandler(aggregation),
       GRADE_BOUNDARY_CHANGE: gradeBoundaryHandler,
+      RESULT_REOPEN: resultReopenHandler,
+      GRADING_OVERRIDE_CHANGE: gradingOverrideHandler(aggregation),
+      ENROLMENT_REASSIGN: enrolmentReassignHandler,
+      STRUCTURE_ARCHIVE: structureArchiveHandler,
+      TERM_SET_CURRENT: termSetCurrentHandler,
+      STRUCTURE_REMOVE: structureRemoveHandler,
     };
+  }
+
+  /** Set by the execution service: told when an operation is queued so it can start at once. */
+  onQueued: ((schoolId: string, operationId: string) => void) | null = null;
+
+  getHandler(kind: string): AnyHandler | undefined {
+    return this.handlers[kind];
+  }
+
+  /** Registers another kind of change (Stage 2/3 modules, and tests). A kind cannot be replaced. */
+  registerHandler(handler: AnyHandler): void {
+    if (this.handlers[handler.kind]) throw new Error(`a handler for ${handler.kind} is already registered`);
+    this.handlers[handler.kind] = handler;
   }
 
   // The kind inside the proposal selects the handler; the handler's own schema validates the rest.
@@ -235,6 +260,8 @@ export class AcademicChangesService {
 
     const method = req.reauthenticationRequired ? "TYPED_PHRASE_REAUTH" : req.typedPhrase ? "TYPED_PHRASE" : req.acknowledgementRequired ? "ACKNOWLEDGED" : "NONE";
 
+    if (input.mode === "ASYNC") return this.queue(authCtx, op, method, input);
+
     try {
       const done = await withTenant(
         authCtx.schoolId,
@@ -249,57 +276,7 @@ export class AcademicChangesService {
           });
           if (claimed.count !== 1) throw new ConflictError("PREVIEW_ALREADY_USED", "This preview has already been used. Preview the change again.");
 
-          let result: Record<string, unknown>;
-          let snapshotId: string | null = null;
-          let riskNow: string;
-          const handler = this.handlers[op.kind];
-          if (handler) {
-            const proposal = handler.parse(op.proposal);
-            const prepared = await handler.analyse(db, proposal);
-            if (prepared.fingerprint !== op.impactFingerprint || prepared.riskLevel !== op.riskLevel) {
-              throw new ConflictError("PREVIEW_STALE", "Scores, results or settings changed since you previewed. Preview again to see the current impact.");
-            }
-            if (prepared.impact.blockers.length > 0) {
-              throw new ConflictError("CHANGE_BLOCKED", prepared.impact.blockers.map((b) => b.message).join(" "), { blockers: prepared.impact.blockers });
-            }
-            const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId: op.id, retentionDays: snapshotRetentionDays() }, proposal, prepared);
-            snapshotId = applied.snapshotId;
-            result = applied.result;
-            riskNow = prepared.riskLevel;
-            await this.audit(db, authCtx, reqCtx, applied.auditAction, op.id, {
-              operationId: op.id,
-              actorRole: role,
-              riskLevel: prepared.riskLevel,
-              confirmationMethod: method,
-              reason: input.reason ?? null,
-              ...applied.audit,
-              impactSummary: prepared.impact.counts,
-              snapshotId,
-              outcome: "COMPLETED",
-            });
-          } else {
-            const snapshotRef = (op.proposal as { snapshotId: string }).snapshotId;
-            const analysis = await analyseRestore(db, snapshotRef);
-            if (!analysis) throw new NotFoundError("That snapshot could not be found.");
-            if (analysis.fingerprint !== op.impactFingerprint) throw new ConflictError("PREVIEW_STALE", "Something changed since you previewed the restore. Preview again.");
-            if (analysis.conflicts.length > 0) {
-              throw new ConflictError("RESTORE_CONFLICT", analysis.conflicts.map((c) => c.message).join(" "), { conflicts: analysis.conflicts });
-            }
-            const restored = await applyRestore(db, authCtx.schoolId, analysis, authCtx.userId);
-            snapshotId = snapshotRef;
-            result = restored as unknown as Record<string, unknown>;
-            riskNow = op.riskLevel;
-            await this.audit(db, authCtx, reqCtx, "academic-change.snapshot.restore", op.id, {
-              operationId: op.id,
-              actorRole: role,
-              snapshotId: snapshotRef,
-              confirmationMethod: method,
-              reason: input.reason ?? null,
-              outcome: "COMPLETED",
-              restored,
-            });
-          }
-          void riskNow;
+          const { result, snapshotId } = await this.commitOperation(db, { schoolId: authCtx.schoolId, userId: authCtx.userId }, role, op, method, input.reason ?? null, reqCtx);
           return db.academicChangeOperation.update({
             where: { id: op.id },
             data: { status: "COMPLETED", result: result as Prisma.InputJsonValue, snapshotId, completedAt: new Date(), progress: { phase: "DONE", done: 1, total: 1 } },
@@ -324,6 +301,98 @@ export class AcademicChangesService {
       ).catch(() => undefined);
       throw new ConflictError("EXECUTION_FAILED", "The change could not be completed and nothing was changed. Preview it again, and contact support if it keeps failing.");
     }
+  }
+
+  // ASYNC: the confirmation is verified now, with the person present (typed
+  // phrase, acknowledgement, reason, password), and the preview is claimed
+  // single-use; the work then runs in the background (AcademicExecutionService).
+  // One open operation per school at a time.
+  private async queue(
+    authCtx: AuthContext,
+    op: Prisma.AcademicChangeOperationGetPayload<object>,
+    method: string,
+    input: ExecuteAcademicChangeInput,
+  ): Promise<AcademicOperationDto> {
+    const queued = await withTenant(authCtx.schoolId, async (db) => {
+      // schools has no RLS: this flag only tells the recovery sweep where to look.
+      await db.school.update({ where: { id: authCtx.schoolId }, data: { academicWorkPending: true } });
+      const open = await db.academicChangeOperation.count({ where: { id: { not: op.id }, status: { in: ["QUEUED", "STAGING", "READY", "COMMITTING", "EXECUTING"] } } });
+      if (open > 0) throw new ConflictError("CHANGE_IN_PROGRESS", "Another academic change is queued or running for this school. Wait for it to finish, then preview again.");
+      const claimed = await db.academicChangeOperation.updateMany({
+        where: { id: op.id, status: "PREVIEWED", tokenUsedAt: null },
+        data: {
+          status: "QUEUED", executionMode: "ASYNC", tokenUsedAt: new Date(), idempotencyKey: input.idempotencyKey, confirmedBy: authCtx.userId,
+          confirmationMethod: method, reason: input.reason ?? null, executedAt: new Date(), progress: { phase: "QUEUED", done: 0, total: 1 },
+        },
+      });
+      if (claimed.count !== 1) throw new ConflictError("PREVIEW_ALREADY_USED", "This preview has already been used. Preview the change again.");
+      return db.academicChangeOperation.findUniqueOrThrow({ where: { id: op.id } });
+    });
+    this.onQueued?.(authCtx.schoolId, op.id);
+    return toOperationDto(queued);
+  }
+
+  // The body every execution path shares: re-analyse under the exclusive lock the
+  // caller already holds, refuse if anything moved since the preview, apply,
+  // audit. Runs inside the caller's transaction, so success and the COMPLETED
+  // mark commit together or not at all.
+  async commitOperation(
+    db: TenantDb,
+    actor: { schoolId: string; userId: string },
+    role: string,
+    op: Prisma.AcademicChangeOperationGetPayload<object>,
+    method: string,
+    reason: string | null,
+    reqCtx: RequestContext,
+  ): Promise<{ result: Record<string, unknown>; snapshotId: string | null }> {
+      let result: Record<string, unknown>;
+      let snapshotId: string | null = null;
+      const handler = this.handlers[op.kind];
+      if (handler) {
+        const proposal = handler.parse(op.proposal);
+        const prepared = await handler.analyse(db, proposal);
+        if (prepared.fingerprint !== op.impactFingerprint || prepared.riskLevel !== op.riskLevel) {
+          throw new ConflictError("PREVIEW_STALE", "Scores, results or settings changed since you previewed. Preview again to see the current impact.");
+        }
+        if (prepared.impact.blockers.length > 0) {
+          throw new ConflictError("CHANGE_BLOCKED", prepared.impact.blockers.map((b) => b.message).join(" "), { blockers: prepared.impact.blockers });
+        }
+        const applied = await handler.apply(db, { schoolId: actor.schoolId, actorId: actor.userId, operationId: op.id, retentionDays: snapshotRetentionDays(), reason }, proposal, prepared);
+        snapshotId = applied.snapshotId;
+        result = applied.result;
+        await this.audit(db, actor, reqCtx, applied.auditAction, op.id, {
+          operationId: op.id,
+          actorRole: role,
+          riskLevel: prepared.riskLevel,
+          confirmationMethod: method,
+          reason: reason,
+          ...applied.audit,
+          impactSummary: prepared.impact.counts,
+          snapshotId,
+          outcome: "COMPLETED",
+        });
+      } else {
+        const snapshotRef = (op.proposal as { snapshotId: string }).snapshotId;
+        const analysis = await analyseRestore(db, snapshotRef);
+        if (!analysis) throw new NotFoundError("That snapshot could not be found.");
+        if (analysis.fingerprint !== op.impactFingerprint) throw new ConflictError("PREVIEW_STALE", "Something changed since you previewed the restore. Preview again.");
+        if (analysis.conflicts.length > 0) {
+          throw new ConflictError("RESTORE_CONFLICT", analysis.conflicts.map((c) => c.message).join(" "), { conflicts: analysis.conflicts });
+        }
+        const restored = await applyRestore(db, actor.schoolId, analysis, actor.userId, op.id);
+        snapshotId = snapshotRef;
+        result = restored as unknown as Record<string, unknown>;
+        await this.audit(db, actor, reqCtx, "academic-change.snapshot.restore", op.id, {
+          operationId: op.id,
+          actorRole: role,
+          snapshotId: snapshotRef,
+          confirmationMethod: method,
+          reason: reason,
+          outcome: "COMPLETED",
+          restored,
+        });
+      }
+    return { result, snapshotId };
   }
 
   // =========================================================================
@@ -364,7 +433,7 @@ export class AcademicChangesService {
             confirmedBy: authCtx.userId, confirmationMethod: "NONE", executedAt: now,
           },
         });
-        const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, retentionDays: snapshotRetentionDays() }, proposal, prepared);
+        const applied = await handler.apply(db, { schoolId: authCtx.schoolId, actorId: authCtx.userId, operationId, retentionDays: snapshotRetentionDays(), reason: null }, proposal, prepared);
         const row = await db.academicChangeOperation.update({
           where: { id: operationId },
           data: { status: "COMPLETED", snapshotId: applied.snapshotId, result: applied.result as Prisma.InputJsonValue, completedAt: new Date() },
@@ -390,6 +459,53 @@ export class AcademicChangesService {
       const op = await db.academicChangeOperation.findUnique({ where: { id } });
       if (!op) throw new NotFoundError("That change could not be found.");
       return toOperationDto(op);
+    });
+  }
+
+  async cardVersions(authCtx: AuthContext, reportCardId: string): Promise<ReportCardRevisionHistoryDto> {
+    await this.requireAdminRole(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const card = await db.reportCard.findUnique({ where: { id: reportCardId }, select: { id: true, status: true, revisionNumber: true } });
+      if (!card) throw new NotFoundError("That report card could not be found.");
+      const saved = await db.reportCardRevision.findMany({
+        where: { reportCardId }, orderBy: { revisionNumber: "asc" },
+        select: { revisionNumber: true, status: true, wasIssued: true, archivedAt: true, reason: true, operationId: true },
+      });
+      return {
+        reportCardId, currentRevision: card.revisionNumber,
+        versions: [
+          ...saved.map((r) => ({ revisionNumber: r.revisionNumber, state: "SUPERSEDED" as const, status: r.status, issued: r.wasIssued, archivedAt: r.archivedAt.toISOString(), reason: r.reason, operationId: r.operationId })),
+          { revisionNumber: card.revisionNumber, state: "CURRENT" as const, status: card.status, issued: card.status === "RELEASED", archivedAt: null, reason: null, operationId: null },
+        ],
+      };
+    });
+  }
+
+  async listGradingOverrides(authCtx: AuthContext, opts: { includeEnded?: boolean } = {}): Promise<GradingOverrideDto[]> {
+    await this.requireAdminRole(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const rows = await db.gradingOverride.findMany({ where: opts.includeEnded ? {} : { active: true }, orderBy: [{ createdAt: "desc" }] });
+      const [years, terms, levels, subjects, revisions] = await Promise.all([
+        db.academicYear.findMany({ select: { id: true, label: true } }),
+        db.term.findMany({ select: { id: true, name: true } }),
+        db.classLevel.findMany({ select: { id: true, name: true } }),
+        db.subject.findMany({ select: { id: true, name: true } }),
+        db.gradingSchemeRevision.findMany({ select: { id: true, version: true, summary: true } }),
+      ]);
+      const by = <T extends { id: string }>(list: T[]) => new Map(list.map((x) => [x.id, x]));
+      const y = by(years), t = by(terms), l = by(levels), sj = by(subjects), r = by(revisions);
+      return rows.map((o) => ({
+        id: o.id,
+        scope: {
+          academicYearId: o.academicYearId, academicYearLabel: o.academicYearId ? (y.get(o.academicYearId)?.label ?? null) : null,
+          termId: o.termId, termName: o.termId ? (t.get(o.termId)?.name ?? null) : null,
+          classLevelId: o.classLevelId, classLevelName: o.classLevelId ? (l.get(o.classLevelId)?.name ?? null) : null,
+          subjectId: o.subjectId, subjectName: o.subjectId ? (sj.get(o.subjectId)?.name ?? null) : null,
+        },
+        version: o.version, active: o.active, revisionId: o.revisionId,
+        revisionVersion: r.get(o.revisionId)?.version ?? 0, revisionSummary: r.get(o.revisionId)?.summary ?? "",
+        reason: o.reason, operationId: o.operationId, createdAt: o.createdAt, endedAt: o.endedAt, specificity: overrideSpecificity(o),
+      }));
     });
   }
 
@@ -433,20 +549,9 @@ export class AcademicChangesService {
     throw new ForbiddenError("You do not have permission to change the school's academic configuration.");
   }
 
-  private async assertReauthenticated(authCtx: AuthContext, currentPassword: string | undefined): Promise<void> {
-    const fail = (): never => {
-      throw new ForbiddenError("REAUTHENTICATION_REQUIRED", "Enter your current password to confirm this change.");
-    };
-    if (!currentPassword) return fail();
-    const user = await withTenant(authCtx.schoolId, (db) =>
-      db.user.findUnique({ where: { id: authCtx.userId }, select: { passwordHash: true, isActive: true } }),
-    );
-    if (!user?.isActive || !user.passwordHash) return fail();
-    const ok = await password.verifyPassword(user.passwordHash, currentPassword).catch(() => false);
-    if (!ok) fail();
-  }
+  private assertReauthenticated = assertReauthenticated;
 
-  private async audit(db: TenantDb, authCtx: AuthContext, reqCtx: RequestContext, action: string, entityId: string, metadata: Record<string, unknown>): Promise<void> {
+  private async audit(db: TenantDb, authCtx: { schoolId: string; userId: string }, reqCtx: RequestContext, action: string, entityId: string, metadata: Record<string, unknown>): Promise<void> {
     await db.auditLog.create({
       data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action, entityType: "academic_change", entityId, ipAddress: reqCtx.ipAddress, metadata: metadata as Prisma.InputJsonValue },
     });
@@ -457,9 +562,9 @@ export class AcademicChangesService {
 // lock when it applies a routine change directly.
 export { lockAcademicConfigExclusive };
 
-function toOperationDto(op: Prisma.AcademicChangeOperationGetPayload<object>): AcademicOperationDto {
+export function toOperationDto(op: Prisma.AcademicChangeOperationGetPayload<object>): AcademicOperationDto {
   const impact = op.impact as { counts?: AcademicImpactCounts };
-  const proposal = op.proposal as { existingScores?: { strategy?: string } };
+  const proposal = op.proposal as { existingScores?: { strategy?: string }; existingResults?: { strategy?: string } };
   return {
     id: op.id,
     kind: op.kind as AcademicOperationDto["kind"],
@@ -470,9 +575,15 @@ function toOperationDto(op: Prisma.AcademicChangeOperationGetPayload<object>): A
     reason: op.reason,
     confirmationMethod: op.confirmationMethod,
     impactSummary: (impact.counts ?? {}) as AcademicImpactCounts,
-    strategy: proposal.existingScores?.strategy ?? null,
+    strategy: proposal.existingScores?.strategy ?? proposal.existingResults?.strategy ?? null,
     snapshotId: op.snapshotId,
     progress: (op.progress as AcademicOperationDto["progress"]) ?? null,
+    executionMode: op.executionMode as "SYNC" | "ASYNC",
+    attempts: op.attempts,
+    maxAttempts: op.maxAttempts,
+    nextAttemptAt: op.nextAttemptAt?.toISOString() ?? null,
+    cancelRequestedAt: op.cancelRequestedAt?.toISOString() ?? null,
+    failure: (op.failure as AcademicOperationDto["failure"]) ?? null,
     result: (op.result as Record<string, unknown> | null) ?? null,
     errorCode: op.errorCode,
     createdAt: op.createdAt.toISOString(),

@@ -46,5 +46,13 @@ q() { $SU "psql -At -d $DB -c \"$1\""; }
 [[ "$(q "select count(*) from grading_schemes where current_revision_id is not null and current_boundary_set_id is not null")" == 1 ]] || { echo "FAIL: scheme pointers"; exit 1; }
 [[ "$(q "select grading_revision_id is not null and boundary_set_id is not null and config_stamp_basis = 'BACKFILLED_AT_MIGRATION' from report_cards where id='rc1'")" == t ]] || { echo "FAIL: legacy card stamped as assumed history"; exit 1; }
 [[ "$(q "select status from report_cards where id='rc1'")" == RELEASED ]] || { echo "FAIL: issued card changed"; exit 1; }
+# Stage 2 migrations (report card versions, issued snapshot, PDF revision, grading overrides)
+[[ "$(q "select revision_number from report_cards where id='rc1'")" == 1 ]] || { echo "FAIL: legacy card starts at revision 1"; exit 1; }
+[[ "$(q "select issued_subjects is null and pdf_revision is null from report_cards where id='rc1'")" == t ]] || { echo "FAIL: no issued snapshot or PDF revision invented for a legacy card"; exit 1; }
+[[ "$(q "select count(*) from report_card_revisions where school_id='legacy-school'")" == 0 ]] || { echo "FAIL: no version rows invented"; exit 1; }
+[[ "$(q "select count(*) from grading_overrides where school_id='legacy-school'")" == 0 ]] || { echo "FAIL: no override invented"; exit 1; }
+[[ "$(q "select count(*) from information_schema.columns where table_name='assessments' and column_name='grading_revision_id'")" == 1 ]] || { echo "FAIL: assessments.grading_revision_id missing"; exit 1; }
+[[ "$(q "select relrowsecurity and relforcerowsecurity from pg_class where relname='grading_overrides'")" == t ]] || { echo "FAIL: grading_overrides must have forced RLS"; exit 1; }
+[[ "$(q "select relrowsecurity and relforcerowsecurity from pg_class where relname='report_card_revisions'")" == t ]] || { echo "FAIL: report_card_revisions must have forced RLS"; exit 1; }
 echo "legacy migration check passed"
 $SU "psql -q -c 'drop database $DB'"

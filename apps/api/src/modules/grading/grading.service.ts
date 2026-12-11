@@ -20,7 +20,7 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 import { AcademicChangesService } from "../academic-changes/academic-changes.service";
-import { resolveRevisionForTerm } from "./grading-resolution";
+import { resolveRevisionForCell, resolveRevisionForTerm } from "./grading-resolution";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -57,12 +57,12 @@ export class GradingService {
   // `termId` resolves the scheme THAT TERM uses (a term can be kept on an earlier
   // scheme when the school changes its grading); without it, the school default
   // is returned, which is what a new term will use.
-  async getScheme(authCtx: AuthContext, termId?: string): Promise<GradingSchemeDto> {
+  async getScheme(authCtx: AuthContext, termId?: string, cell?: { classLevelId?: string | null; subjectId?: string | null }): Promise<GradingSchemeDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const scheme = await db.gradingScheme.findFirst({ select: { id: true, name: true, isActive: true, createdAt: true, updatedAt: true, currentRevisionId: true } });
       if (!scheme) throw new NotFoundError("Grading scheme not found.");
-      const resolved = await resolveRevisionForTerm(db, termId);
+      const resolved = termId && cell && (cell.classLevelId || cell.subjectId) ? await resolveRevisionForCell(db, { termId, ...cell }) : await resolveRevisionForTerm(db, termId);
       const revision = await db.gradingSchemeRevision.findUniqueOrThrow({
         where: { id: resolved.revisionId },
         select: { id: true, version: true, summary: true, createdAt: true },
@@ -80,6 +80,9 @@ export class GradingService {
         revision: { id: revision.id, version: revision.version, summary: revision.summary, createdAt: revision.createdAt, isCurrent: revision.id === scheme.currentRevisionId },
         ...(termId ? { resolvedForTermId: termId } : {}),
         resolvedFrom: resolved.from,
+        ...(cell?.classLevelId ? { resolvedForClassLevelId: cell.classLevelId } : {}),
+        ...(cell?.subjectId ? { resolvedForSubjectId: cell.subjectId } : {}),
+        ...(resolved.overrideId ? { overrideId: resolved.overrideId } : {}),
         createdAt: scheme.createdAt,
         updatedAt: scheme.updatedAt,
       };
