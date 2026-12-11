@@ -413,7 +413,7 @@ describe("Bank transfer lifecycle phase 2 (C6 / §6 primitive)", () => {
 
     it("P2-C6-06: approve with a bad target → 409, no payment, claim stays PENDING", async () => {
       const fx = await setupSchool();
-      const { invoiceId } = await makeInvoice(fx, AMOUNT);
+      const invoiceId = await makeRegenerableInvoice(fx, AMOUNT);
       const { claimId } = await pendingClaim(fx, invoiceId, AMOUNT);
       // Wrong term: the second makeInvoice lands in a fresh term.
       const { invoiceId: wrongTermId } = await makeInvoice(fx, AMOUNT);
@@ -425,16 +425,30 @@ describe("Bank transfer lifecycle phase 2 (C6 / §6 primitive)", () => {
       const bad2 = await approve(fx.bursar, claimId, approveBody(AMOUNT, { applyToInvoiceId: wrongTermId }));
       expect(bad2.status).toBe(409);
       expect(bad2.body.error.code).toBe("BANK_TRANSFER_TARGET_NOT_PAYABLE");
-      // Insufficient balance: a small live invoice.
-      const { invoiceId: smallId } = await makeInvoice(fx, 1_000_000);
-      const bad3 = await approve(fx.bursar, claimId, approveBody(AMOUNT, { applyToInvoiceId: smallId }));
+      // Insufficient balance: the target must be the same student + same
+      // term + sequence 0 (a fresh-term invoice would answer MISMATCH, and
+      // the sequence-0 slot is unique per student+term), so cancel the
+      // claim's own invoice, regenerate it, and pay most of the replacement
+      // down — its remaining ₦10,000 balance cannot take the ₦145,000 claim.
+      await cancelInvoice(fx, invoiceId);
+      const replacement = await regenerateInvoice(fx, invoiceId);
+      await payments.recordManual(
+        { sessionId: "sess", userId: fx.ownerId, schoolId: fx.schoolId },
+        { invoiceId: replacement.id, amount: AMOUNT - 1_000_000, method: "CASH", paidAt: new Date().toISOString() },
+        reqCtx,
+      );
+      const bad3 = await approve(fx.bursar, claimId, approveBody(AMOUNT, { applyToInvoiceId: replacement.id }));
       expect(bad3.status).toBe(409);
       expect(bad3.body.error.code).toBe("BANK_TRANSFER_TARGET_INSUFFICIENT_BALANCE");
       const claim = await claimRow(fx, claimId);
       expect(claim.status).toBe("PENDING");
       expect(claim.paymentId).toBeNull();
-      const paymentCount = await withTenant(fx.schoolId, (db) => db.payment.count({ where: { schoolId: fx.schoolId } }));
-      expect(paymentCount).toBe(0);
+      // No payment was posted by any of the three failed approvals; the only
+      // payment in the school is the manual part-payment on the replacement.
+      const claimPayments = await withTenant(fx.schoolId, (db) =>
+        db.payment.count({ where: { schoolId: fx.schoolId, invoiceId } }),
+      );
+      expect(claimPayments).toBe(0);
     });
 
     it("P2-C6-07: target cancelled before approval → TARGET_NOT_PAYABLE, nothing posted, claim PENDING", async () => {

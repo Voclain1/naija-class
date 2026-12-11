@@ -359,7 +359,7 @@ describe("Invoice lifecycle phase 2 (C5 / C10 / T1 / T4 / T7)", () => {
       const other = await makeStudent(f.schoolId, "c10-01b");
       await enrollStudent(f.schoolId, other, f.classArmId, f.termId, f.academicYearId);
       await svc.generateForArm(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.classArmId }, reqCtx);
-      const [, otherInv] = await invoicesOf(f.schoolId, other);
+      const [otherInv] = await invoicesOf(f.schoolId, other);
       const control = await makeRequest(f.schoolId, otherInv!.id, guardianId, "PENDING");
       await svc.cancel(ctx(f.schoolId, f.ownerId), f.termInv.id, reqCtx);
       const plan = await withTenant(f.schoolId, (db) =>
@@ -486,7 +486,7 @@ describe("Invoice lifecycle phase 2 (C5 / C10 / T1 / T4 / T7)", () => {
       const other = await makeStudent(f.schoolId, "c10-06b");
       await enrollStudent(f.schoolId, other, f.classArmId, f.termId, f.academicYearId);
       await svc.generateForArm(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.classArmId }, reqCtx);
-      const [, otherInv] = await invoicesOf(f.schoolId, other);
+      const [otherInv] = await invoicesOf(f.schoolId, other);
       const theirs = await makeRequest(f.schoolId, otherInv!.id, guardianId, "PENDING");
       await svc.cancel(ctx(f.schoolId, f.ownerId), f.termInv.id, reqCtx);
       const mineRow = await withTenant(f.schoolId, (db) => db.installmentRequest.findUniqueOrThrow({ where: { id: mine.id }, select: { status: true } }));
