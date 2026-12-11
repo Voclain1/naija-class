@@ -1001,7 +1001,7 @@ export default function InvoiceDetailPage() {
         {plan ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">{plan.name}</p>
-            <div className="mb-3 flex flex-wrap gap-2">
+            {PAYABLE.has(invoice.status) && <div className="mb-3 flex flex-wrap gap-2">
               {hasPermission(permissions, "payment.record") && plan.installments.some((entry) => !entry.paid) && (
                 <Button size="sm" variant="outline" disabled={installmentLinkPending !== null} onClick={() => void preparePlanLinks()}>
                   Prepare payable links
@@ -1014,7 +1014,7 @@ export default function InvoiceDetailPage() {
               <Button asChild size="sm" variant="outline">
                 <a href={buildNoRecipientWhatsAppUrl(planShareText())} target="_blank" rel="noreferrer">Share plan on WhatsApp</a>
               </Button>
-            </div>
+            </div>}
             <div className="rounded-lg border">
               <Table stackOnMobile>
                 <TableHeader>
@@ -1023,7 +1023,7 @@ export default function InvoiceDetailPage() {
                     <TableHead>Due date</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead className="text-right">Paid</TableHead>
-                    <TableHead className="text-right">Outstanding</TableHead>
+                    <TableHead className="text-right">Payable balance</TableHead>
                     <TableHead className="text-center">Status</TableHead>
                     <TableHead>Payment link</TableHead>
                   </TableRow>
@@ -1034,24 +1034,24 @@ export default function InvoiceDetailPage() {
                     return (
                     <TableRow key={inst.id}>
                       <TableCell>{index + 1}</TableCell>
-                      <TableCell className={inst.isOverdue ? "font-medium text-destructive" : "text-muted-foreground"}>
+                      <TableCell className={PAYABLE.has(invoice.status) && inst.isOverdue ? "font-medium text-destructive" : "text-muted-foreground"}>
                         {inst.dueDate}
-                        {inst.isOverdue && (
+                        {PAYABLE.has(invoice.status) && inst.isOverdue && (
                           <Badge variant="destructive" className="ml-2">Overdue</Badge>
                         )}
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums">{formatKobo(inst.amount)}</TableCell>
                       <TableCell className="text-right">{inst.amountPaid === undefined ? "—" : formatKobo(inst.amountPaid)}</TableCell>
-                      <TableCell className="text-right">{inst.outstanding === undefined ? "—" : formatKobo(inst.outstanding)}</TableCell>
+                      <TableCell className="text-right">{!PAYABLE.has(invoice.status) ? formatKobo(0) : inst.outstanding === undefined ? "—" : formatKobo(inst.outstanding)}</TableCell>
                       <TableCell className="text-center">
                         {inst.paid ? (
                           <Badge variant="success">✓ Paid</Badge>
                         ) : (
-                          <Badge variant="muted">Pending</Badge>
+                          <Badge variant="muted">{PAYABLE.has(invoice.status) ? "Pending" : "Closed"}</Badge>
                         )}
                       </TableCell>
                       <TableCell>
-                        {!inst.paid && !["CANCELLED", "REFUNDED"].includes(invoice.status) && (
+                        {!inst.paid && PAYABLE.has(invoice.status) && (
                           <div className="flex flex-wrap gap-2">
                             {link?.state === "LIVE" && (!link.expiresAt || Date.parse(link.expiresAt) > linkClock) ? (
                               <>
