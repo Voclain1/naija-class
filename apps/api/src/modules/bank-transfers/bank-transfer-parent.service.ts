@@ -752,5 +752,5 @@ function isSuperseded(c: { destinationFingerprint: string; supersededAt: Date | 
 
 function invoiceStateOf(invoice: { status: string; totalDue: number; totalPaid: number }): "PAYABLE" | "PAID" | "CLOSED" {
   if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") return "CLOSED";
-  return invoice.totalPaid >= invoice.totalDue || invoice.status === "PAID" ? "PAID" : "PAID";
+  return invoice.totalPaid >= invoice.totalDue || invoice.status === "PAID" ? "PAID" : "PAYABLE";
 }
