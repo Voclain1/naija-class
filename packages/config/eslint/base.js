@@ -244,6 +244,12 @@ export const baseConfig = [
       // the school id list (schools has no RLS); every read and delete of
       // report_exports goes through withTenant per school.
       "**/modules/reports/report-export-sweeper.service.ts",
+      // payment-link-archive-sweeper.service.ts — PR #605 phase 2 / C7. Same
+      // category: a 15-minute system cron that iterates every school.
+      // basePrisma fetches ONLY the school id list (schools has no RLS);
+      // every payment-link read and archive runs through withTenant per
+      // school (via PaymentLinkInvalidationService).
+      "**/modules/invoices/payment-link-archive-sweeper.service.ts",
       // staged-files-sweeper.service.ts — pre-launch sweep (2026-10-19). Same
       // category: a daily cron that iterates every school. basePrisma fetches
       // ONLY the school id list; every read and delete of

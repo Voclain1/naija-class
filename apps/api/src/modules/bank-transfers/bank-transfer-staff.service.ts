@@ -558,16 +558,25 @@ export class BankTransferStaffService {
         select: { id: true, studentId: true, termId: true, sequence: true, status: true, totalDue: true, totalPaid: true },
       }),
     ]);
-    if (!target || target.studentId !== claim.studentId || !source || target.termId !== source.termId || target.sequence !== 0) {
+    if (!target || target.studentId !== claim.studentId) {
       throw new ConflictError(
         "BANK_TRANSFER_TARGET_MISMATCH",
-        "The replacement invoice is not this student's term invoice for the same term.",
+        "The replacement invoice is not this student's invoice.",
       );
     }
+    // Precedence: a dead target is NOT_PAYABLE whatever its term — the
+    // officer chose an invoice that cannot take payments. A live target in
+    // the wrong term is a MISMATCH. (Same order as the §6 primitive.)
     if (target.status === "DRAFT" || target.status === "CANCELLED" || target.status === "REFUNDED") {
       throw new ConflictError(
         "BANK_TRANSFER_TARGET_NOT_PAYABLE",
         "The replacement invoice cannot take payments.",
+      );
+    }
+    if (!source || target.termId !== source.termId || target.sequence !== 0) {
+      throw new ConflictError(
+        "BANK_TRANSFER_TARGET_MISMATCH",
+        "The replacement invoice is not this student's term invoice for the same term.",
       );
     }
     if (target.totalDue - target.totalPaid < verifiedKobo) {

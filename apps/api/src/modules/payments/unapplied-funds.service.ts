@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-import { type PrismaClient, withTenant } from "@school-kit/db";
+import { type PrismaClient } from "@school-kit/db";
 import { ConflictError, NotFoundError } from "@school-kit/types";
 
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
@@ -114,16 +114,25 @@ export class UnappliedFundsService {
       where: { id: args.targetInvoiceId, schoolId: args.schoolId },
       select: { id: true, studentId: true, termId: true, sequence: true, status: true, totalDue: true, totalPaid: true, dueDate: true },
     });
-    if (!target || target.studentId !== payment.studentId || target.termId !== source.termId || target.sequence !== 0) {
+    if (!target || target.studentId !== payment.studentId) {
       throw new ConflictError(
         "BANK_TRANSFER_TARGET_MISMATCH",
-        "The replacement invoice is not the same student's term invoice for the same term.",
+        "The replacement invoice is not this student's invoice.",
       );
     }
+    // Precedence: a dead target is NOT_PAYABLE whatever its term — the
+    // officer chose an invoice that cannot take payments. A live target in
+    // the wrong term is a MISMATCH. (Same order as resolveApproveTarget.)
     if (TERMINAL_INVOICE_STATUSES.includes(target.status)) {
       throw new ConflictError(
         "BANK_TRANSFER_TARGET_NOT_PAYABLE",
         "The replacement invoice cannot take payments.",
+      );
+    }
+    if (target.termId !== source.termId || target.sequence !== 0) {
+      throw new ConflictError(
+        "BANK_TRANSFER_TARGET_MISMATCH",
+        "The replacement invoice is not the same student's term invoice for the same term.",
       );
     }
     const targetAllocated = await invoiceAllocatedTotal(db, args.schoolId, target.id);
@@ -267,6 +276,3 @@ export async function reapplyUnappliedFundsInTransaction(
   return new UnappliedFundsService(paymentPlan).reapplyUnappliedFunds(db, args);
 }
 
-export function withUnappliedFundsScope(schoolId: string) {
-  return withTenant(schoolId, (db) => db);
-}

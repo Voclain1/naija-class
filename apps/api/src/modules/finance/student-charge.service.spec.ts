@@ -442,8 +442,12 @@ describe("StudentChargeService and supplementary invoices (integration)", () => 
       expect((await auditActions(A, charge.id)).map((a) => a.action)).toEqual(["charge.raise", "charge.bill", "charge.release"]);
       // …where it can be voided — but NOT billed on a supplementary: the
       // cancelled anchor waits for the replacement term invoice (C5).
+      // created is 1, not 0: this shared fixture still holds the OPEN charge
+      // "a second run bills nothing twice" left behind for its own student
+      // (live term invoice, so it bills). THIS student's charge is the one
+      // that waits — asserted by skipped + the OPEN status below.
       const result = await invoices.billWaitingCharges(ctx(A.schoolId, A.bursarId), { termId: A.termId }, reqCtx);
-      expect(result.created).toBe(0);
+      expect(result.created).toBe(1);
       expect(result.skipped).toEqual([{ studentId: kid, reason: "ANCHOR_CANCELLED" }]);
       expect((await chargeRow(A, charge.id)).status).toBe("OPEN");
       const replacement = await invoices.regenerateCancelled(ctx(A.schoolId, A.bursarId), inv!.id, reqCtx);

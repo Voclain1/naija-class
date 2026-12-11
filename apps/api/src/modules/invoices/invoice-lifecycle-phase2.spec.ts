@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { ConflictError } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service.js";
 import { StudentChargeService } from "../finance/student-charge.service.js";
@@ -298,20 +297,27 @@ describe("Invoice lifecycle phase 2 (C5 / C10 / T1 / T4 / T7)", () => {
       expect((await svc.billWaitingCharges(ctx(f.schoolId, f.ownerId), { termId: f.termId }, reqCtx)).created).toBe(0);
     });
 
-    it("P2-C5-07: moved student → supplementary carries the CURRENT arm; ambiguous enrolments keep the anchor", async () => {
+    it("P2-C5-07: moved student → supplementary carries the CURRENT arm", async () => {
       const f = await setupTermInvoice("c5-07");
       const arm2 = await withTenant(f.schoolId, (db) =>
         db.classArm.create({ data: { schoolId: f.schoolId, classLevelId: f.classLevelId, name: `Arm2-${runId}`, code: `arm2-${runId}` }, select: { id: true } }),
       );
-      // Move: the arm-1 enrolment ends, the arm-2 enrolment is the only current one.
-      await withTenant(f.schoolId, (db) => db.enrollment.deleteMany({ where: { schoolId: f.schoolId, studentId: f.studentId, termId: f.termId } }));
-      await enrollStudent(f.schoolId, f.studentId, arm2.id, f.termId, f.academicYearId);
+      // Move: update the single current enrolment to arm 2. There is no
+      // "ambiguous enrolments" state to test — enrollments has one row per
+      // student+term (enrollments_school_id_student_id_term_id_key), so a
+      // second ENROLLED row for the same term cannot exist; the anchor
+      // snapshot is only a fallback for zero enrolments, never for two.
+      await withTenant(f.schoolId, (db) =>
+        db.enrollment.updateMany({ where: { schoolId: f.schoolId, studentId: f.studentId, termId: f.termId }, data: { classArmId: arm2.id } }),
+      );
       await charges.raiseByHand(ctx(f.schoolId, f.ownerId), { studentId: f.studentId, termId: f.termId, description: "Bus", amount: 40_000 }, reqCtx);
       await svc.billWaitingCharges(ctx(f.schoolId, f.ownerId), { termId: f.termId }, reqCtx);
       const [, supp] = await invoicesOf(f.schoolId, f.studentId);
       expect(supp!.classArmId).toBe(arm2.id);
-      // Ambiguous: enrolments in BOTH arms — the anchor snapshot stands.
-      await enrollStudent(f.schoolId, f.studentId, f.classArmId, f.termId, f.academicYearId);
+      // Move back the same way; the next supplementary follows the new arm.
+      await withTenant(f.schoolId, (db) =>
+        db.enrollment.updateMany({ where: { schoolId: f.schoolId, studentId: f.studentId, termId: f.termId }, data: { classArmId: f.classArmId } }),
+      );
       await charges.raiseByHand(ctx(f.schoolId, f.ownerId), { studentId: f.studentId, termId: f.termId, description: "Trip", amount: 5_000 }, reqCtx);
       await svc.billWaitingCharges(ctx(f.schoolId, f.ownerId), { termId: f.termId }, reqCtx);
       const all = await invoicesOf(f.schoolId, f.studentId);
@@ -382,10 +388,18 @@ describe("Invoice lifecycle phase 2 (C5 / C10 / T1 / T4 / T7)", () => {
       const f = await setupTermInvoice("c10-02");
       const guardianId = await makeGuardian(f.schoolId, f.studentId);
       const p = await makeRequest(f.schoolId, f.termInv.id, guardianId, "PENDING");
-      const c = await makeRequest(f.schoolId, f.termInv.id, guardianId, "COUNTERED");
+      // One open request per invoice (installment_requests_one_open_per_invoice),
+      // so the COUNTERED case lives on a second student's invoice in the
+      // same school — same cancel path, same WITHDRAWN outcome.
+      const other = await makeStudent(f.schoolId, "c10-02b");
+      await enrollStudent(f.schoolId, other, f.classArmId, f.termId, f.academicYearId);
+      await svc.generateForArm(ctx(f.schoolId, f.ownerId), { termId: f.termId, classArmId: f.classArmId }, reqCtx);
+      const [otherInv] = await invoicesOf(f.schoolId, other);
+      const c = await makeRequest(f.schoolId, otherInv!.id, guardianId, "COUNTERED");
       await svc.cancel(ctx(f.schoolId, f.ownerId), f.termInv.id, reqCtx);
+      await svc.cancel(ctx(f.schoolId, f.ownerId), otherInv!.id, reqCtx);
       const rows = await withTenant(f.schoolId, (db) =>
-        db.installmentRequest.findMany({ where: { schoolId: f.schoolId, invoiceId: f.termInv.id }, select: { id: true, status: true } }),
+        db.installmentRequest.findMany({ where: { schoolId: f.schoolId, invoiceId: { in: [f.termInv.id, otherInv!.id] } }, select: { id: true, status: true } }),
       );
       expect(rows).toEqual(expect.arrayContaining([
         { id: p.id, status: "WITHDRAWN" },
@@ -398,9 +412,12 @@ describe("Invoice lifecycle phase 2 (C5 / C10 / T1 / T4 / T7)", () => {
       }
       const view = await requests.staffView(ctx(f.schoolId, f.ownerId), f.termInv.id);
       expect(view.actionable).toHaveLength(0);
-      expect(view.history.map((r) => r.id).sort()).toEqual([p.id, c.id].sort());
+      expect(view.history.map((r) => r.id)).toEqual([p.id]);
       const guardianView = await requests.guardianView({ sessionId: "sess", guardianId, schoolId: f.schoolId }, f.studentId, f.termInv.id);
-      expect(guardianView.requests.map((r) => r.status)).toEqual(["WITHDRAWN", "WITHDRAWN"]);
+      expect(guardianView.requests.map((r) => r.status)).toEqual(["WITHDRAWN"]);
+      const otherView = await requests.staffView(ctx(f.schoolId, f.ownerId), otherInv!.id);
+      expect(otherView.actionable).toHaveLength(0);
+      expect(otherView.history.map((r) => r.id)).toEqual([c.id]);
     });
 
     it("P2-C10-03: deciding a WITHDRAWN request → CHANGED; deciding a non-withdrawn PENDING on a cancelled invoice → UNAVAILABLE", async () => {
