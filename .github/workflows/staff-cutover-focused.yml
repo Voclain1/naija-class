@@ -1,0 +1,22 @@
+name: staff-cutover-focused
+on:
+  push:
+    branches: [qualification/staff-cutover-focused]
+permissions:
+  contents: read
+jobs:
+  staff-cutover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Execute the staff cutover scenario
+        env:
+          QUAL_OUT: ${{ runner.temp }}/staff-cutover-evidence
+        run: bash scripts/release-qualification/run.sh s41
+      - name: Publish scenario evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: staff-cutover-evidence
+          path: ${{ runner.temp }}/staff-cutover-evidence
