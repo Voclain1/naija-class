@@ -189,8 +189,10 @@ those; it doesn't replace them.
   (derived from the folder name). Don't rename either mid-session.
 
 ## Latest state (updated 2026-12-03)
-Assistant frontend insights and voice handling are under draft review. See [Assistant frontend](journal/2026-12-10-assistant-frontend.md).
 
+CBT frontend durability and recovery are under draft review. See [CBT durability](journal/2026-12-10-cbt-durability.md).
+
+Assistant frontend insights and voice handling are under draft review. See [Assistant frontend](journal/2026-12-10-assistant-frontend.md).
 
 ### Finance 2.0 implementation
 

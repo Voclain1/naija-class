@@ -28,9 +28,10 @@ test("a paper is set from the bank, finalised, printed per version with matching
 }) => {
   const admin = await loginAsAdmin(browser);
   const suffix = uniqueSuffix();
+  const subjectName = `${SUBJECT} ${suffix}`;
   const structure = await setupAcademicStructure(admin.api, {
     arms: [{ name: "JSS 2 Gold", code: `ep-gold-${suffix}` }],
-    subjectName: SUBJECT,
+    subjectName,
     subjectCode: `agr-${suffix}`,
   });
   const classArmId = armId(structure, "JSS 2 Gold");
@@ -64,8 +65,8 @@ test("a paper is set from the bank, finalised, printed per version with matching
     // ---- 1. Start and build ----------------------------------------------------
     await page.goto("/teacher/exam-papers");
     await expect(page.getByRole("heading", { name: "Exam papers", level: 1 })).toBeVisible({ timeout: 60_000 });
-    await page.getByLabel("Class", { exact: true }).selectOption({ label: "JSS 2" });
-    await page.getByLabel("Subject", { exact: true }).selectOption({ label: SUBJECT });
+    await page.getByLabel("Class", { exact: true }).selectOption(structure.classLevelId);
+    await page.getByLabel("Subject", { exact: true }).selectOption(structure.subjectId);
     await page.getByLabel("Title").fill("First Term Examination");
     await page.getByLabel("Versions").selectOption({ label: "Two (A–B)" });
     await expect(page.getByLabel("Gradebook column")).toHaveValue(/.+/); // Exam, chosen for them
@@ -76,6 +77,7 @@ test("a paper is set from the bank, finalised, printed per version with matching
     const sectionA = page.getByRole("region", { name: "Section A — Objectives" });
     await sectionA.getByRole("button", { name: "Add questions" }).click();
     const picker = page.getByRole("dialog");
+    await expect(picker.getByLabel("Which soil holds the most water?")).toBeVisible();
     await picker.getByLabel("Which soil holds the most water?").check();
     await picker.getByLabel("Which is a cash crop?").check();
     await picker.getByRole("button", { name: "Add 2 selected" }).click();
