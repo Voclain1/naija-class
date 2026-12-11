@@ -711,6 +711,10 @@ model AcademicYear {
   teacherAssignments TeacherAssignment[] // Phase 1 / Slice 11 back-relation.
   timetables         Timetable[] // Phase 8 / CP3 — composite (school_id, id) FK target.
 
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
+
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@unique([schoolId, label])
   @@index([schoolId])
@@ -742,6 +746,10 @@ model Term {
   timetablePublications TimetablePublication[] // Phase 8 / CP4 — published snapshots (D45).
   examPapers            ExamPaper[] // Phase 8c / CP5c back-relation.
   subjectHides          SubjectHide[] // 2026-11-02
+
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
 
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@unique([academicYearId, sequence])
@@ -785,6 +793,10 @@ model ClassLevel {
   libraryBookLevels     LibraryBookLevel[] // Phase 9 / CP6.1
   libraryResourceLevels LibraryResourceLevel[] // Phase 9 / CP6.3
   admissionApplications AdmissionApplication[] // Phase 9 / CP7.1
+
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
 
   @@unique([schoolId, code])
   @@index([schoolId])
@@ -867,6 +879,10 @@ model Subject {
   libraryBooks     LibraryBook[] // Phase 9 / CP6.1
   libraryResources LibraryResource[] // Phase 9 / CP6.3
   hides            SubjectHide[] // 2026-11-02
+
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
 
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@unique([schoolId, code])
@@ -2289,6 +2305,8 @@ model GradingSchemeRevision {
   scheme     GradingScheme      @relation(fields: [schemeId], references: [id], onDelete: Cascade)
   components GradingComponent[]
 
+  gradingOverrides GradingOverride[]
+
   @@unique([schoolId, schemeId, version])
   @@index([schoolId])
   @@map("grading_scheme_revisions")
@@ -2352,6 +2370,8 @@ model GradeBoundarySet {
   createdAt   DateTime @default(now()) @map("created_at")
 
   boundaries GradeBoundary[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
 
   @@unique([schoolId, version])
   @@index([schoolId])
@@ -2426,7 +2446,7 @@ model AcademicChangeOperation {
   executedAt        DateTime? @map("executed_at")
   completedAt       DateTime? @map("completed_at")
 
-  @@unique([schoolId, actorId, idempotencyKey])
+  @@unique([schoolId, actorId, idempotencyKey], map: "academic_change_operations_school_id_actor_id_idempotency_key_k")
   @@index([schoolId, createdAt])
   @@index([schoolId, status])
   @@map("academic_change_operations")
@@ -2445,7 +2465,7 @@ model AcademicChangeStagedRow {
   payload     Json
   createdAt   DateTime @default(now()) @map("created_at")
 
-  @@unique([operationId, bucket, key])
+  @@unique([operationId, bucket, key], map: "academic_change_staged_rows_op_bucket_key_key")
   @@index([schoolId, operationId])
   @@map("academic_change_staged_rows")
 }
@@ -2468,9 +2488,9 @@ model ReportCardRevision {
   archivedBy     String           @map("archived_by")
   archivedAt     DateTime         @default(now()) @map("archived_at")
 
-  @@unique([reportCardId, revisionNumber])
-  @@index([schoolId, termId, classArmId])
-  @@index([schoolId, studentId, termId])
+  @@unique([reportCardId, revisionNumber], map: "report_card_revisions_card_number_key")
+  @@index([schoolId, termId, classArmId], map: "report_card_revisions_school_term_arm_idx")
+  @@index([schoolId, studentId, termId], map: "report_card_revisions_school_student_idx")
   @@map("report_card_revisions")
 }
 
@@ -2494,8 +2514,13 @@ model GradingOverride {
   endedBy         String?   @map("ended_by")
   endedOperationId String?  @map("ended_operation_id")
 
-  @@index([schoolId, active])
-  @@index([revisionId])
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_year_fkey")
+  term Term? @relation(fields: [termId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_term_fkey")
+  classLevel ClassLevel? @relation(fields: [classLevelId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_class_level_fkey")
+  subject Subject? @relation(fields: [subjectId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_subject_fkey")
+  revision GradingSchemeRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_revision_fkey")
+  @@index([schoolId, active], map: "grading_overrides_school_active_idx")
+  @@index([revisionId], map: "grading_overrides_revision_idx")
   @@map("grading_overrides")
 }
 
@@ -2517,8 +2542,13 @@ model GradeBoundaryOverride {
   endedBy          String?   @map("ended_by")
   endedOperationId String?   @map("ended_operation_id")
 
-  @@index([schoolId, active])
-  @@index([boundarySetId])
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_year_fkey")
+  term Term? @relation(fields: [termId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_term_fkey")
+  classLevel ClassLevel? @relation(fields: [classLevelId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_class_level_fkey")
+  subject Subject? @relation(fields: [subjectId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_subject_fkey")
+  set GradeBoundarySet @relation(fields: [boundarySetId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_set_fkey")
+  @@index([schoolId, active], map: "grade_boundary_overrides_school_active_idx")
+  @@index([boundarySetId], map: "grade_boundary_overrides_set_idx")
   @@map("grade_boundary_overrides")
 }
 
