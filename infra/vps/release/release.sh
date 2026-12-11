@@ -429,7 +429,11 @@ step_verify() {
   run_acceptance "$M" internal || return 1
   if [ "${STAFF_CUTOVER:-false}" = true ]; then
     [ "$(state_get staff_cache_cleared_for)" = "$M_SHA" ] || { log "BLOCK staff cache clearance has no matching release record"; return 1; }
-    retry_transient "staff authentication cutover" staff_auth_acceptance || return 1
+    local staff_probe_start=$SECONDS
+    while ! staff_auth_acceptance; do
+      if [ "$((SECONDS - staff_probe_start))" -ge "$ACCEPT_WINDOW" ]; then return 1; fi
+      sleep "${RELEASE_ACCEPT_SLEEP:-3}"
+    done
     ACCEPT_CHECKS_PASSED="$ACCEPT_CHECKS_PASSED staff-auth-cutover"
   fi
   if maintenance_active; then maintenance_off || return 1; fi
