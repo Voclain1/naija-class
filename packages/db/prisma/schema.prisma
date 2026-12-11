@@ -2911,7 +2911,7 @@ model PaymentLink {
   archivedAt           DateTime?         @map("archived_at")
   paidAt               DateTime?         @map("paid_at")
 
-  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
 
   @@index([schoolId, invoiceId, status])
   @@map("payment_links")
