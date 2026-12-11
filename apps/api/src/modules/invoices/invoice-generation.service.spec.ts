@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
 
+import { PortalInvoicesService } from "../portal-finance/portal-invoices.service.js";
 import { AuthService } from "../auth/auth.service.js";
 import {
   applyInvoiceArmBackfill,
@@ -948,7 +949,11 @@ describe("InvoiceGenerationService (integration)", () => {
       const auth = ctx(schoolId, ownerId);
       const input = { termId, classArmId };
       const original = (await svc.generateForArm(auth, input, reqCtx)).invoices[0]!;
+      const portal = new PortalInvoicesService();
+      const familyInvoices = () => withTenant(schoolId, (db) => portal.listForStudentInTenant(db, studentId));
+      expect((await familyInvoices()).data).toMatchObject([{ id: original.id, status: "ISSUED" }]);
       await svc.cancel(auth, original.id, reqCtx);
+      expect((await familyInvoices()).data).toEqual([]);
       await withTenant(schoolId, async (db) => {
         await db.feeItem.update({ where: { id: feeItemId }, data: { amount: 10_000_000 } });
         await db.discountRule.create({ data: {
@@ -970,6 +975,7 @@ describe("InvoiceGenerationService (integration)", () => {
       const replacement = results.flatMap((result) => result.invoices)[0]!;
       expect(replacement).toMatchObject({ kind: "TERM", sequence: 0, totalDue: preview!.totalDue, totalPaid: 0 });
       expect(replacement.id).not.toBe(original.id);
+      expect((await familyInvoices()).data).toMatchObject([{ id: replacement.id, status: "ISSUED" }]);
       expect(await svc.generateForArm(auth, input, reqCtx)).toMatchObject({ created: 0, skipped: 1 });
       expect(await svc.findById(auth, original.id)).toMatchObject({ replacementInvoiceId: replacement.id });
       expect(await svc.findById(auth, replacement.id)).toMatchObject({ replacesInvoiceId: original.id });
@@ -990,6 +996,7 @@ describe("InvoiceGenerationService (integration)", () => {
       await svc.cancel(auth, replacement.id, reqCtx);
       const latest = await svc.regenerateCancelled(auth, replacement.id, reqCtx);
       expect(latest).toMatchObject({ status: "ISSUED", studentId, totalDue: 9_125_000 });
+      expect((await familyInvoices()).data).toMatchObject([{ id: latest.id, status: "ISSUED" }]);
       expect(await svc.findById(auth, replacement.id)).toMatchObject({ replacementInvoiceId: latest.id });
       await expect(svc.regenerateCancelled(auth, replacement.id, reqCtx)).rejects.toThrow();
 

@@ -160,7 +160,8 @@ export default function InvoicesPage() {
 
   // List tab
   const [tab, setTab] = useState<Tab>(link.openList ? "list" : "generate");
-  const [archived, setArchived] = useState(false);
+  const [view, setView] = useState<"register" | "active" | "archived">("register");
+  const archived = view === "archived";
   const [studentSearch, setStudentSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | "">("");
   const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
@@ -305,6 +306,7 @@ export default function InvoicesPage() {
       classArmId: armId || undefined,
       status: statusFilter || undefined,
       archived,
+      unpaid: view === "active",
       search: studentSearch.trim().length >= 2 ? studentSearch.trim() : undefined,
       page,
       limit: 50,
@@ -330,7 +332,7 @@ export default function InvoicesPage() {
     return () => {
       cancelled = true;
     };
-  }, [tab, termId, armId, statusFilter, archived, studentSearch, page, listReloadKey, linkPending]);
+  }, [tab, termId, armId, statusFilter, view, archived, studentSearch, page, listReloadKey, linkPending]);
 
   const pickerReady = !!termId && !!armId;
 
@@ -376,6 +378,7 @@ export default function InvoicesPage() {
           classArmId: armId || undefined,
           status: statusFilter || undefined,
           archived,
+          unpaid: view === "active",
           search: studentSearch.trim().length >= 2 ? studentSearch.trim() : undefined,
           page: exportPage,
           limit: 200,
@@ -399,7 +402,7 @@ export default function InvoicesPage() {
   // class would otherwise ride along invisibly into the next download.
   useEffect(() => {
     setSelected(new Set());
-  }, [termId, armId, statusFilter, archived, studentSearch]);
+  }, [termId, armId, statusFilter, view, archived, studentSearch]);
 
   async function runZip(getIds: () => Promise<string[]>) {
     setZipBusy(true);
@@ -736,9 +739,10 @@ export default function InvoicesPage() {
         <TabsContent value="list" className="space-y-4">
           <div className="flex flex-wrap items-end gap-3 print:hidden">
             <label className="grid gap-1 text-sm">Invoice view
-              <select className={SELECT_CLASSES} value={archived ? "archived" : "register"}
-                onChange={(e) => { setArchived(e.target.value === "archived"); setStatusFilter(""); setPage(1); }}>
+              <select className={SELECT_CLASSES} value={view}
+                onChange={(e) => { setView(e.target.value as typeof view); setStatusFilter(""); setPage(1); }}>
                 <option value="register">Current register</option>
+                <option value="active">Active payable invoices</option>
                 <option value="archived">Archived invoices</option>
               </select>
             </label>
@@ -753,6 +757,7 @@ export default function InvoicesPage() {
               <select
                 id="invoice-status"
                 className={SELECT_CLASSES}
+                disabled={view === "active"}
                 value={statusFilter}
                 onChange={(e) => { setStatusFilter(e.target.value as InvoiceStatus | ""); setPage(1); }}
               >
