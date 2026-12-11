@@ -1,10 +1,11 @@
 import { Injectable } from "@nestjs/common";
 
 import { withTenant } from "@school-kit/db";
-import { ValidationError, type MessagingStaffDto, type SetMessagingRolesInput } from "@school-kit/types";
+import type { MessagingStaffDto, SetMessagingRolesInput } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
+import { setAppointmentRoles } from "../staff/appointment-roles.js";
 
 // Phase 9 / CP8.1 — Settings → Messaging (docs/modules/phase-9.md §17.8): the
 // admin appoints the Principal(s), Head teacher(s) and Inbox officers. Each is
@@ -56,36 +57,34 @@ export class MessagesSettingsService {
     });
   }
 
-  /** Appoints exactly these staff to each role; removes it from the rest. */
+  /** Appoints exactly these staff to each role; removes it from the rest.
+   *  Governed by the staff authority matrix (appointment-roles.ts): an
+   *  admin cannot appoint/remove an owner, another admin, or themselves. */
   async setRoles(authCtx: AuthContext, input: SetMessagingRolesInput, req: RequestContext): Promise<MessagingStaffDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, MESSAGE_SETTINGS_ROLES);
-    const current = await this.staff(authCtx);
-    const allowed = new Set(current.map((s) => s.id));
-    const wanted: Record<(typeof APPOINTED)[number], Set<string>> = {
-      principal: new Set(input.principalIds),
-      head_teacher: new Set(input.headTeacherIds),
-      inbox_officer: new Set(input.inboxOfficerIds),
-    };
-    for (const ids of Object.values(wanted)) for (const id of ids) if (!allowed.has(id)) throw new ValidationError("Choose active members of staff.");
-    const held: Record<(typeof APPOINTED)[number], Set<string>> = {
-      principal: new Set(current.filter((s) => s.principal).map((s) => s.id)),
-      head_teacher: new Set(current.filter((s) => s.headTeacher).map((s) => s.id)),
-      inbox_officer: new Set(current.filter((s) => s.inboxOfficer).map((s) => s.id)),
-    };
     await withTenant(authCtx.schoolId, async (db) => {
-      for (const key of APPOINTED) {
-        const role = await db.role.findFirstOrThrow({ where: { schoolId: null, key, isSystem: true }, select: { id: true } });
-        const grant = [...wanted[key]].filter((id) => !held[key].has(id));
-        const remove = [...held[key]].filter((id) => !wanted[key].has(id));
-        if (grant.length) await db.userRole.createMany({ data: grant.map((userId) => ({ userId, roleId: role.id })), skipDuplicates: true });
-        if (remove.length) await db.userRole.deleteMany({ where: { roleId: role.id, userId: { in: remove } } });
-        for (const [action, ids] of [[`messages.role.grant`, grant], [`messages.role.remove`, remove]] as const) {
-          for (const userId of ids) {
-            await db.auditLog.create({
-              data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action, entityType: "user", entityId: userId, ipAddress: req.ipAddress, metadata: { role: key } },
-            });
-          }
-        }
+      const changes = await setAppointmentRoles(db, {
+        schoolId: authCtx.schoolId,
+        actorId: authCtx.userId,
+        wanted: new Map([
+          ["principal", new Set(input.principalIds)],
+          ["head_teacher", new Set(input.headTeacherIds)],
+          ["inbox_officer", new Set(input.inboxOfficerIds)],
+        ]),
+        validationMessage: "Choose active members of staff.",
+      });
+      for (const change of changes) {
+        await db.auditLog.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            userId: authCtx.userId,
+            action: change.action === "grant" ? "messages.role.grant" : "messages.role.remove",
+            entityType: "user",
+            entityId: change.userId,
+            ipAddress: req.ipAddress,
+            metadata: { role: change.roleKey, rolesBefore: change.rolesBefore, rolesAfter: change.rolesAfter },
+          },
+        });
       }
     });
     return this.staff(authCtx);

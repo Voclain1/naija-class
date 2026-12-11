@@ -28,6 +28,7 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { StudentChargeService, type ChargeActor } from "../finance/student-charge.service.js";
+import { lockPeople } from "../staff/staff-store.js";
 
 // Phase 9 / CP6b.1 — hostels, rooms and beds (docs/modules/phase-9.md §15,
 // owner's answers §15.8). The shape transport proved in CP5.2.
@@ -184,6 +185,20 @@ export class HostelService {
     return withTenant(authCtx.schoolId, async (db) => {
       await lockHostel(db, authCtx.schoolId, id);
       const wanted = [...new Set(input.userIds)];
+      const before = (await db.hostelHouseMaster.findMany({ where: { hostelId: id }, select: { userId: true } })).map((m) => m.userId);
+      // Lock actor + wanted + current holders, then re-read: a suspended
+      // actor or a just-suspended candidate must not slip through on the
+      // pre-transaction check. This is an assignment table, not a role
+      // grant, so the staff authority matrix does not apply; the candidate
+      // rule (active teacher / House master) is the gate.
+      await lockPeople(db, [authCtx.userId, ...wanted, ...before]);
+      const actor = await db.user.findUnique({
+        where: { id: authCtx.userId },
+        select: { isActive: true, roles: { select: { role: { select: { key: true } } } } },
+      });
+      if (!actor?.isActive || !actor.roles.some((r) => r.role.key === "owner" || r.role.key === "admin")) {
+        throw new ValidationError("NOT_A_HOUSE_MASTER", "A house master must be an active teacher or House master of this school.");
+      }
       const allowed = new Set((await candidateUsers(db, authCtx.schoolId)).map((u) => u.id));
       if (!wanted.every((u) => allowed.has(u))) {
         throw new ValidationError("NOT_A_HOUSE_MASTER", "A house master must be an active teacher or House master of this school.");
@@ -192,7 +207,7 @@ export class HostelService {
       if (wanted.length > 0) {
         await db.hostelHouseMaster.createMany({ data: wanted.map((userId) => ({ schoolId: authCtx.schoolId, hostelId: id, userId })) });
       }
-      await audit(db, authCtx, req, AUDIT.houseMasters, id, { count: wanted.length });
+      await audit(db, authCtx, req, AUDIT.houseMasters, id, { count: wanted.length, userIds: wanted, previousUserIds: before });
       return readHostel(db, authCtx.schoolId, id, undefined);
     });
   }
@@ -599,7 +614,7 @@ async function uniqueOr<T>(code: string, message: string, fn: () => Promise<T>):
   }
 }
 
-async function audit(db: Db, authCtx: AuthContext, req: RequestContext, action: string, entityId: string, metadata: Record<string, string | number | null>) {
+async function audit(db: Db, authCtx: AuthContext, req: RequestContext, action: string, entityId: string, metadata: Prisma.InputJsonValue) {
   await db.auditLog.create({
     data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action, entityType: "hostel", entityId, ipAddress: req.ipAddress, metadata },
   });

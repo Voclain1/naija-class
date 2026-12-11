@@ -27,6 +27,10 @@ import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import { AiJobRegistry } from "../../common/ai/ai-jobs.registry.js";
 import { AI_ERROR_CODES } from "../../common/ai/ai.constants.js";
 import type { AuthContext } from "../../common/auth/auth-context.js";
+import {
+  assertBackgroundTeachingScope,
+  backgroundTeachingDenied,
+} from "../teacher-scope/background-teaching-scope.js";
 import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys } from "../../common/auth/role-check.js";
 import { currentPlanEnforcement } from "../../common/plans/plan-limits.js";
 import { AI_JOB_ASSIGNMENT_FEEDBACK, AI_QUEUE, queueJobId } from "../../common/queue/index.js";
@@ -277,6 +281,9 @@ export class AssignmentFeedbackService {
       if (!draft || draft.status !== "PENDING") return null;
       // Re-checked when the job runs: a school may switch it off in between.
       if (!(await this.available(db, job.schoolId))) return { off: true as const };
+      const target = await this.backgroundTarget(db, job);
+      if (!target) return null;
+      await assertBackgroundTeachingScope(db, target);
       const submission = await db.assignmentSubmission.findUnique({
         where: { id: job.submissionId },
         include: { collection: { include: { assignment: true } } },
@@ -323,6 +330,11 @@ export class AssignmentFeedbackService {
       return;
     }
 
+    await withTenant(job.schoolId, async (db) => {
+      const target = await this.backgroundTarget(db, job);
+      if (!target) backgroundTeachingDenied();
+      await assertBackgroundTeachingScope(db, target);
+    });
     let parsed: ReturnType<typeof parseDraft> = null;
     try {
       const result = await this.ai.generate({
@@ -345,6 +357,9 @@ export class AssignmentFeedbackService {
     }
     const draft = parsed;
     await withTenant(job.schoolId, async (db) => {
+      const target = await this.backgroundTarget(db, job);
+      if (!target) backgroundTeachingDenied();
+      await assertBackgroundTeachingScope(db, target);
       // Belt and braces: never show a teacher a name the model put back.
       await db.assignmentFeedbackDraft.updateMany({
         where: { submissionId: job.submissionId, status: "PENDING" },
@@ -415,6 +430,20 @@ export class AssignmentFeedbackService {
         data: { status: "FAILED", failure },
       }),
     );
+  }
+
+  private async backgroundTarget(db: Db, job: AssignmentFeedbackJobData) {
+    const submission = await db.assignmentSubmission.findFirst({
+      where: { id: job.submissionId, schoolId: job.schoolId },
+      select: { studentId: true, collection: { select: { assignment: { select: { classArmId: true, subjectId: true } } } } },
+    });
+    if (!submission) return null;
+    return {
+      schoolId: job.schoolId,
+      userId: job.userId,
+      studentId: submission.studentId,
+      ...submission.collection.assignment,
+    };
   }
 
   private async assertInScope(

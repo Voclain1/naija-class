@@ -213,6 +213,25 @@ describe("Admissions (integration)", () => {
       const audit = await withTenant(A.schoolId, (db) => db.auditLog.count({ where: { action: "admission.officer.grant", entityId: A.teacherId } }));
       expect(audit).toBe(1);
     });
+
+    it("officer settings obey the matrix and clean up suspended holders", async () => {
+      // Grant, then suspend the holder directly: the candidate list hides
+      // them, but omitting them must still remove the role.
+      await settings.setOfficers(ctx(A.schoolId, A.adminId), { userIds: [A.bursarId] }, reqCtx);
+      const versionBefore = (await withTenant(A.schoolId, (db) => db.user.findUnique({ where: { id: A.bursarId }, select: { accessVersion: true } })))!.accessVersion;
+      await withTenant(A.schoolId, (db) => db.user.update({ where: { id: A.bursarId }, data: { isActive: false } }));
+      await settings.setOfficers(ctx(A.schoolId, A.adminId), { userIds: [] }, reqCtx);
+      const roles = await withTenant(A.schoolId, (db) =>
+        db.userRole.findMany({ where: { userId: A.bursarId }, select: { role: { select: { key: true } } } }),
+      );
+      expect(roles.map((r) => r.role.key)).not.toContain("admission_officer");
+      const versionAfter = (await withTenant(A.schoolId, (db) => db.user.findUnique({ where: { id: A.bursarId }, select: { accessVersion: true } })))!.accessVersion;
+      expect(versionAfter).toBeGreaterThan(versionBefore);
+      // Granting to the suspended person is refused; cross-tenant too.
+      await expect(settings.setOfficers(ctx(A.schoolId, A.adminId), { userIds: [A.bursarId] }, reqCtx)).rejects.toBeInstanceOf(ValidationError);
+      await expect(settings.setOfficers(ctx(A.schoolId, A.adminId), { userIds: [B.teacherId] }, reqCtx)).rejects.toBeInstanceOf(ValidationError);
+      await withTenant(A.schoolId, (db) => db.user.update({ where: { id: A.bursarId }, data: { isActive: true } }));
+    });
   });
 
   // ── The public form ──────────────────────────────────────────────────────

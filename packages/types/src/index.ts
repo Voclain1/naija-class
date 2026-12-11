@@ -80,3 +80,5 @@ export * from "./assistant/voice.js";
 export * from "./assistant/governance.js";
 
 export * from "./messaging/contract.js";
+
+export * from "./staff/index.js";

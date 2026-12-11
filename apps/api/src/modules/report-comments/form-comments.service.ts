@@ -22,6 +22,7 @@ import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import { AiJobRegistry } from "../../common/ai/ai-jobs.registry.js";
 import { AI_ERROR_CODES } from "../../common/ai/ai.constants.js";
 import type { AuthContext } from "../../common/auth/auth-context.js";
+import { assertBackgroundTeachingScope } from "../teacher-scope/background-teaching-scope.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { assertPlanFeature } from "../../common/plans/plan-limits.js";
 import { AI_JOB_FORM_COMMENT, AI_QUEUE, queueJobId } from "../../common/queue/index.js";
@@ -92,7 +93,7 @@ export class FormCommentsService {
     // (common/ai). Optional so unit specs can build the service bare.
     @Optional() registry?: AiJobRegistry,
   ) {
-    registry?.register<FormCommentJobData>(AI_JOB_FORM_COMMENT, { required: ["schoolId", "studentId", "termId", "classArmId", "reportCardId"], run: (d) => this.generateForStudent(d) });
+    registry?.register<FormCommentJobData>(AI_JOB_FORM_COMMENT, { required: ["schoolId", "userId", "studentId", "termId", "classArmId", "reportCardId"], run: (d) => this.generateForStudent(d) });
   }
 
   // =========================================================================
@@ -234,8 +235,9 @@ export class FormCommentsService {
   async generateForStudent(job: FormCommentJobData): Promise<void> {
     // ---- 1. read ----------------------------------------------------------
     const context = await withTenant(job.schoolId, async (db) => {
-      const card = await db.reportCard.findUnique({
-        where: { id: job.reportCardId },
+      await assertBackgroundTeachingScope(db, job);
+      const card = await db.reportCard.findFirst({
+        where: { id: job.reportCardId, schoolId: job.schoolId, studentId: job.studentId, termId: job.termId, classArmId: job.classArmId },
         select: { status: true, overallAverage: true, overallPosition: true },
       });
       // Locked between enqueue and execution — a real race on a batch that
@@ -310,6 +312,7 @@ export class FormCommentsService {
     }
 
     // ---- 2. generate (no transaction open) --------------------------------
+    await withTenant(job.schoolId, (db) => assertBackgroundTeachingScope(db, job));
     const result = await this.ai.generate({
       schoolId: job.schoolId,
       userId: job.userId,
@@ -337,6 +340,7 @@ export class FormCommentsService {
     };
 
     await withTenant(job.schoolId, async (db) => {
+      await assertBackgroundTeachingScope(db, job);
       await db.aIInteractionLog.create({
         data: {
           schoolId: job.schoolId,

@@ -137,6 +137,7 @@ interface LookupUserForLoginRow {
   school_id: string;
   password_hash: string | null;
   is_active: boolean;
+  access_version: number;
 }
 
 interface ListSchoolsRow {
@@ -377,7 +378,7 @@ export class PlatformAdminService {
       throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
     }
 
-    const { rawToken } = await createSession(row.school_id, row.user_id, ctx);
+    const { rawToken } = await createSession(row.school_id, row.user_id, ctx, { expectedAccessVersion: row.access_version });
 
     // Direct write, not tenant-scoped — this action is cross-tenant by
     // nature (see CLAUDE.md's audit_logs RLS policy note: schoolId IS NULL

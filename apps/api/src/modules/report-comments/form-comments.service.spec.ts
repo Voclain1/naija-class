@@ -263,6 +263,21 @@ describe("FormCommentsService", () => {
   // =========================================================================
   // The approval gate — proven by absence
   // =========================================================================
+  it("rejects a queued draft after the form teacher is replaced", async () => {
+    await withTenant(schoolId, (db) => db.classArm.update({
+      where: { id: armId }, data: { classTeacherId: otherTeacherId },
+    }));
+    try {
+      await expect(service.generateForStudent({ ...jobFor(draftStudentId, draftCardId), userId: formTeacherId }))
+        .rejects.toThrow(/AUTHORITY_REVOKED/);
+      expect(port.calls).toHaveLength(0);
+    } finally {
+      await withTenant(schoolId, (db) => db.classArm.update({
+        where: { id: armId }, data: { classTeacherId: formTeacherId },
+      }));
+    }
+  });
+
   it("a generation writes a suggestion and does NOT touch formTeacherComment", async () => {
     await service.generateForStudent(jobFor(draftStudentId, draftCardId));
 

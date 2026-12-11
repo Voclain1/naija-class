@@ -1,5 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
-import type Redis from "ioredis";
+import { Injectable } from "@nestjs/common";
 
 import { Prisma, withTenant, type PrismaClient } from "@school-kit/db";
 import {
@@ -7,6 +6,7 @@ import {
   NotFoundError,
   ValidationError,
   type CreateTeacherProfileInput,
+  type LegacyDeactivateInput,
   type ListTeacherProfilesQuery,
   type TeacherProfileDto,
   type TeacherProfileListResponse,
@@ -15,9 +15,8 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
-import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
-import { invalidateSessionCache } from "../../common/auth/session-cache.js";
+import { StaffAccessService } from "../staff/staff-access.service";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -44,11 +43,9 @@ const ADMIN_ROLES = ["owner", "admin"] as const;
 
 @Injectable()
 export class TeacherProfilesService {
-  // Default matches AuthService's pattern: specs that `new` this directly
-  // without going through Nest DI (and don't exercise a path with sessions
-  // to invalidate) don't need a real Redis client.
+  // Specs that `new` this directly and don't exercise delete() need no access service.
   constructor(
-    @Inject(REDIS_AUTH_CLIENT) private readonly redis: Redis = null as unknown as Redis,
+    private readonly access: StaffAccessService = null as unknown as StaffAccessService,
   ) {}
 
   // ----------------------------------------------------------------------
@@ -233,66 +230,57 @@ export class TeacherProfilesService {
   }
 
   // ----------------------------------------------------------------------
-  // delete — soft-delete via User.isActive=false; the profile row is
-  // PRESERVED (per phase-1.md:782). Deactivating the user is what actually
-  // removes their access (AuthGuard + assertUserActiveAndHasOneOf reject
-  // !isActive); the profile is kept as a staff record.
+  // delete — LEGACY route, now a thin door into the staff lifecycle.
   //
-  // Session cache invalidation (2026-07-31): this does NOT delete the
-  // user's `sessions` rows (only isActive flips) — AuthGuard's live re-check
-  // of user_is_active used to catch a deactivated user's existing bearer
-  // token immediately on the very next request. Now that AuthGuard caches
-  // resolved sessions for 30s (session-cache.ts), that same token would
-  // otherwise keep authenticating as active from cache for up to 30s after
-  // this call. Select this user's current session tokenHashes and clear
-  // their cache entries too — the session rows themselves are left alone
-  // (deliberately not deleted here, unchanged behaviour), only their cached
-  // "is active" answer is invalidated.
+  // It used to flip User.isActive and nothing else: no authority check (an
+  // admin could switch off an owner, themselves, or the last owner), no
+  // reason, no password, sessions and mobile devices left alive, nothing on the
+  // person's activity history. It now runs the SAME suspension as
+  // POST /staff/:id/suspend (StaffAccessService.confirmSuspend): authority
+  // matrix, last-owner guard, password re-check with throttling, reason,
+  // sessions and push devices ended in the same transaction, the
+  // revocation marker, `staff.suspend` audit. The only difference is that it
+  // has no preview step, so it carries no preview proof.
+  //
+  // Kept: the route, the 204, the profile row preserved, the
+  // `teacher-profile.delete` audit row, and idempotence on an
+  // already-suspended person. Changed (contract rev 2, announced to the
+  // frontend): it needs `{ reason, currentPassword }` in the body. It is
+  // deprecated in favour of the /staff endpoints.
   // ----------------------------------------------------------------------
   async delete(
     authCtx: AuthContext,
     id: string,
     reqCtx: RequestContext,
+    body: LegacyDeactivateInput = {},
   ): Promise<void> {
     await assertUserActiveAndHasOneOf(authCtx, ADMIN_ROLES);
 
-    const deactivatedUserTokenHashes = await withTenant(authCtx.schoolId, async (db) => {
-      const existing = await db.teacherProfile.findUnique({
-        where: { id },
-        select: { id: true, userId: true, staffNumber: true },
-      });
-      if (!existing) throw new NotFoundError("Teacher profile not found.");
+    const existing = await withTenant(authCtx.schoolId, (db) =>
+      db.teacherProfile.findUnique({ where: { id }, select: { id: true, userId: true, staffNumber: true } }),
+    );
+    if (!existing) throw new NotFoundError("Teacher profile not found.");
+    if (!body.reason) throw new ValidationError("REASON_REQUIRED", "Give a reason for deactivating this member of staff.");
 
-      await db.user.update({
-        where: { id: existing.userId },
-        data: { isActive: false },
-      });
+    try {
+      await this.access.confirmSuspend(
+        authCtx,
+        existing.userId,
+        { reason: body.reason, currentPassword: body.currentPassword as string },
+        reqCtx,
+        null,
+        { legacySource: "teacher-profile-delete", legacyProfile: { id, staffNumber: existing.staffNumber } },
+      );
+    } catch (e) {
+      // Already switched off: the old route answered 204 every time.
+      if (e instanceof ConflictError && e.code === "INVALID_LIFECYCLE_TRANSITION" && (e.details as { from?: string } | undefined)?.from === "SUSPENDED") return;
+      throw e;
+    }
 
-      const sessions = await db.session.findMany({
-        where: { userId: existing.userId },
-        select: { tokenHash: true },
-      });
-
-      await db.auditLog.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          userId: authCtx.userId,
-          action: AUDIT.delete,
-          entityType: "teacher_profile",
-          entityId: id,
-          ipAddress: reqCtx.ipAddress,
-          metadata: {
-            profileUserId: existing.userId,
-            staffNumber: existing.staffNumber,
-            softDeleted: true, // user deactivated; profile row preserved
-          },
-        },
-      });
-
-      return sessions.map((s) => s.tokenHash);
-    });
-
-    await invalidateSessionCache(this.redis, deactivatedUserTokenHashes);
+    // The teacher-profile.delete audit row is written inside the
+    // suspension transaction (see confirmSuspend's legacyProfile option),
+    // so it can neither be lost after a committed suspension nor
+    // duplicated by a retry.
   }
 
   // ----------------------------------------------------------------------
