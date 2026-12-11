@@ -11,6 +11,7 @@ import {
   type PortalReceiptEntryDto,
 } from "@school-kit/types";
 
+import { STATUS_NOT_FOR_FAMILIES } from "../invoices/invoice-pdf.service.js";
 import { allocateSchedule } from "../payments/installment-progress.js";
 import { deriveReceiptState } from "../payments/receipt-state.js";
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context";
@@ -103,7 +104,7 @@ function toPortalInvoiceDto(row: InvoiceRow, term: PortalInvoiceTermRefDto): Por
 
 @Injectable()
 export class PortalInvoicesService {
-  // GET /portal/students/:id/invoices — every invoice for one child, most
+  // GET /portal/students/:id/invoices — family-visible invoices for one child, most
   // recent first. Same withTenant + withGuardian() composition as
   // PortalStudentsService.findById (Slice 3) — a caller-supplied studentId
   // path param always needs the explicit check, unlike a query filtered by
@@ -188,7 +189,7 @@ export class PortalInvoicesService {
     studentId: string,
   ): Promise<PortalInvoiceListResponse> {
     const rows = await db.invoice.findMany({
-      where: { studentId },
+      where: { studentId, status: { notIn: [...STATUS_NOT_FOR_FAMILIES] } },
       orderBy: { createdAt: "desc" },
       select: INVOICE_SELECT,
     });

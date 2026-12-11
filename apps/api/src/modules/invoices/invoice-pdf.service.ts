@@ -17,7 +17,7 @@ export interface InvoicePdfScope {
   issuedOnly?: boolean;
 }
 
-const STATUS_NOT_FOR_FAMILIES = ["DRAFT"] as const;
+export const STATUS_NOT_FOR_FAMILIES = ["DRAFT", "CANCELLED"] as const;
 
 function safeSegment(s: string, max = 40): string {
   const cleaned = s.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
