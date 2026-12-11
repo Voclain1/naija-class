@@ -1225,7 +1225,11 @@ export default function InvoiceDetailPage() {
             setReplacementError("");
             try {
               const replacement = await regenerateCancelledInvoice(invoice.id);
-              router.push(`/finance/invoices/${replacement.id}`);
+              // The response is nested (PR #605 phase 2): the replacement
+              // invoice, what rode onto it, and whether the cancelled invoice
+              // had an instalment plan (staff must offer a fresh plan — plans
+              // are never copied). The prompt lives on the replacement page.
+              router.push(`/finance/invoices/${replacement.invoice.id}${replacement.previousPlan.hadPlan ? "?planPrompt=1" : ""}`);
             } catch (error) {
               setReplacementError(financeErrorMessage(error));
             } finally {
