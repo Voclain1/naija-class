@@ -1238,6 +1238,7 @@ old, new = (json.loads(Path(p).read_text()) for p in sys.argv[1:3])
 for field in ("images", "inputs", "provenance"):
     if field in old:
         new[field] = old[field]
+new["release_id"] = "20261127T125900Z-" + new["git_sha"][:12]
 Path(sys.argv[3]).write_text(json.dumps(new))
 PYTHON
   local out
