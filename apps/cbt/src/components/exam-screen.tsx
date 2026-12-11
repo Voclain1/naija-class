@@ -17,7 +17,7 @@ import {
   type LocalAttempt,
 } from "@/lib/attempt";
 import { optionLetter } from "@/lib/format";
-import { createDurableWriter, isCommitted, type DurableWriter } from "@/lib/durable-writer";
+import { createDurableWriter, isCommitted, type DurableWriter, type SaveFailure } from "@/lib/durable-writer";
 import { saveAttempt } from "@/lib/store";
 import { describeSync, syncSitting, type SyncState } from "@/lib/sync";
 
@@ -42,7 +42,7 @@ export function ExamScreen({
   candidate: CbtPackCandidate;
   initial: LocalAttempt;
   /** `saved` is false only when the school's computer could not store the final copy (time ran out while storage was failing). */
-  onDone: (attempt: LocalAttempt, timeUp: boolean, saved: boolean) => void;
+  onDone: (attempt: LocalAttempt, timeUp: boolean, saved: boolean, durableBase: LocalAttempt | null, failure: SaveFailure | null) => void;
 }) {
   const { pack, payload, key } = opened;
   const env = pack.envelope;
@@ -53,7 +53,7 @@ export function ExamScreen({
   const latest = useRef(initial);
   const [now, setNow] = useState(() => new Date());
   const [sync, setSync] = useState<SyncState | null>(null);
-  const [saveError, setSaveError] = useState(false);
+  const [saveError, setSaveError] = useState<SaveFailure | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [invigilator, setInvigilator] = useState<"closed" | "code" | "open">("closed");
   const finishing = useRef(false);
@@ -67,9 +67,9 @@ export function ExamScreen({
   const writer = useRef<DurableWriter | null>(null);
   writer.current ??= createDurableWriter(saveAttempt, (s) => {
     if (s.saved) setSaved(s.saved);
-    setSaveError(s.failed);
+    setSaveError(s.failure);
     setPending(s.pending > 0);
-  });
+  }, initial);
   const persist = useCallback((next: LocalAttempt) => {
     if (next === latest.current) return;
     latest.current = next;
@@ -88,20 +88,27 @@ export function ExamScreen({
       persist(done);
       const w = writer.current!;
       let st = await w.flush();
-      if (st.failed || !isCommitted(st, done)) st = await w.retry(); // one more try before telling anyone it failed
+      if (st.failure === "storage") st = await w.retry(); // one more try before telling anyone it failed
       const committed = isCommitted(st, done);
-      if (!committed && !timeUp) {
+      if (!committed && !timeUp && st.failure !== "conflict") {
         // Never say "finished, your answers are saved" over a copy this computer could not store: stay here and say so.
         finishing.current = false;
         setConfirming(false);
         setFinishError(true);
         return;
       }
-      void runSync();
-      onDone(done, timeUp, committed);
+      if (committed) void runSync();
+      onDone(done, timeUp, committed, st.saved, st.failure);
     },
     [persist, runSync, onDone],
   );
+
+  useEffect(() => {
+    if (!saveError && !pending) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [saveError, pending]);
 
   // The clock.
   useEffect(() => {
@@ -148,6 +155,12 @@ export function ExamScreen({
     };
   }, [persist]);
 
+  const questionHeading = useRef<HTMLHeadingElement>(null);
+  function navigate(to: number) {
+    persist(goTo(latest.current, to));
+    requestAnimationFrame(() => questionHeading.current?.focus());
+  }
+
   const index = Math.min(attempt.current, Math.max(0, questions.length - 1));
   const question = questions[index];
   const answered = answeredCount(saved);
@@ -159,23 +172,30 @@ export function ExamScreen({
 
   return (
     <div className="exam-no-select flex min-h-screen flex-col" onCopy={block} onCut={block} onPaste={block} onContextMenu={block}>
-      <header className={`sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 px-4 py-3 shadow-sm ${left <= WARN_AT_MS ? "bg-amber-100" : "bg-card"}`}>
+      <header className={`sticky top-0 z-10 border-b px-4 py-3 ${left <= WARN_AT_MS ? "bg-amber-100 text-amber-950" : "bg-card"}`}>
+        <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
         <div className="min-w-0">
-          <p className="truncate font-medium">{env.title}</p>
-          <p className="text-sm text-muted-foreground">
+          <p className="break-words font-semibold leading-tight">{env.title}</p>
+          <p className="mt-1 break-words text-sm opacity-80">
             {candidate.displayName} · {candidate.armName}
           </p>
         </div>
         <div className="text-right">
-          <p className="font-mono text-3xl tabular-nums" aria-label="Time left" role="timer">
+          <span className="sr-only" aria-live="polite">{left > 0 && left <= 60_000 ? "One minute or less remaining" : left > 0 && left <= 300_000 ? "Five minutes or less remaining" : ""}</span>
+          <p className="rounded-lg border bg-card px-3 py-1 text-xl font-semibold tabular-nums text-foreground sm:text-3xl" aria-label="Time left" role="timer">
             {formatClock(left)}
           </p>
           {left <= WARN_AT_MS ? <p className="text-sm font-medium text-amber-900">Less than 5 minutes left</p> : null}
         </div>
+        </div>
       </header>
 
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-6 lg:flex-row">
-        <main className="flex flex-1 flex-col gap-5">
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-5 lg:grid lg:grid-cols-[minmax(0,1fr)_17rem] lg:items-start">
+        <main className="flex min-w-0 flex-1 flex-col gap-5">
+          {saveError === "conflict" ? <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 p-4">
+            <p className="font-semibold">Another tab changed this attempt</p>
+            <p className="mt-1 text-sm">Stop answering and call the invigilator. Both copies remain on this computer. The invigilator can export the competing copy from the exam list for staff review.</p>
+          </div> : null}
           {index === 0 || questions[index - 1]?.sectionTitle !== question.sectionTitle ? (
             <div className="rounded-md bg-muted/40 p-3">
               <p className="font-medium">{question.sectionTitle}</p>
@@ -183,7 +203,8 @@ export function ExamScreen({
             </div>
           ) : null}
 
-          <fieldset className="flex flex-col gap-4">
+          <a href="#question-navigator" className="self-start text-sm font-medium text-primary underline underline-offset-4 lg:hidden">Jump to question navigator</a>
+          <fieldset disabled={saveError === "conflict"} className="flex min-w-0 flex-col gap-4">
             <legend className="mb-3 flex w-full items-baseline justify-between gap-3">
               <span className="text-sm text-muted-foreground">
                 Question {index + 1} of {questions.length}
@@ -192,7 +213,7 @@ export function ExamScreen({
                 {question.marks} mark{question.marks === 1 ? "" : "s"}
               </span>
             </legend>
-            <p className="whitespace-pre-wrap text-xl leading-relaxed">{question.text}</p>
+            <h1 ref={questionHeading} tabIndex={-1} className="scroll-mt-32 whitespace-pre-wrap break-words text-xl font-medium leading-relaxed sm:text-2xl">{question.text}</h1>
             <div className="flex flex-col gap-2">
               {question.options.map((option, i) => {
                 const picked = attempt.answers[question.itemId] === option.id;
@@ -209,7 +230,7 @@ export function ExamScreen({
                       onChange={() => persist(choose(latest.current, question.itemId, option.id))}
                     />
                     <span className="font-medium">{optionLetter(i)}.</span>
-                    <span className="whitespace-pre-wrap">{option.text}</span>
+                    <span className="min-w-0 whitespace-pre-wrap break-words">{option.text}</span>
                   </label>
                 );
               })}
@@ -217,11 +238,11 @@ export function ExamScreen({
           </fieldset>
 
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={index === 0} onClick={() => persist(goTo(latest.current, index - 1))}>
+            <Button variant="outline" disabled={index === 0} onClick={() => navigate(index - 1)}>
               Previous
             </Button>
             {index < questions.length - 1 ? (
-              <Button onClick={() => persist(goTo(latest.current, index + 1))}>Next</Button>
+              <Button onClick={() => navigate(index + 1)}>Next</Button>
             ) : null}
             <Button variant={index === questions.length - 1 ? "primary" : "outline"} className="ml-auto" onClick={() => setConfirming(true)}>
               Finish exam
@@ -248,11 +269,13 @@ export function ExamScreen({
           ) : null}
         </main>
 
-        <aside className="flex w-full flex-col gap-4 lg:w-64">
-          <nav aria-label="Questions" className="flex flex-col gap-2">
+        <aside className="flex w-full min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 lg:sticky lg:top-28">
+          <nav id="question-navigator" tabIndex={-1} aria-label="Questions" className="flex scroll-mt-32 flex-col gap-3">
+            <h2 className="font-semibold">Questions</h2>
             <p className="text-sm text-muted-foreground">
               {answered} of {questions.length} answered
             </p>
+            <progress className="h-2 w-full accent-primary" value={answered} max={questions.length} aria-label="Questions answered" />
             <div className="grid grid-cols-6 gap-1.5 lg:grid-cols-5">
               {questions.map((q, i) => {
                 const done = Boolean(saved.answers[q.itemId]);
@@ -262,8 +285,8 @@ export function ExamScreen({
                     type="button"
                     aria-label={`Question ${i + 1}${done ? ", answered" : ""}`}
                     aria-current={i === index ? "step" : undefined}
-                    onClick={() => persist(goTo(latest.current, i))}
-                    className={`h-9 rounded text-sm tabular-nums ${i === index ? "ring-2 ring-foreground" : ""} ${done ? "bg-primary text-primary-foreground" : "bg-muted"}`}
+                    onClick={() => navigate(i)}
+                    className={`h-10 rounded text-sm font-medium tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${i === index ? "ring-2 ring-foreground" : ""} ${done ? "bg-primary text-primary-foreground" : "bg-muted"}`}
                   >
                     {i + 1}
                   </button>
@@ -281,7 +304,7 @@ export function ExamScreen({
               <>Saved on this computer. {describeSync(sync)}</>
             )}
           </p>
-          {saveError || finishError ? (
+          {saveError !== "conflict" && (saveError || finishError) ? (
             <div className="flex flex-col gap-2 rounded-md bg-red-50 p-3 text-sm" role="alert">
               <p className="font-medium text-red-900">
                 {finishError
