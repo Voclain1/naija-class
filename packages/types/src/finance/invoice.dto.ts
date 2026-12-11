@@ -138,9 +138,7 @@ export const listInvoicesSchema = z.object({
   classArmId: z.string().uuid().optional(),
   studentId: z.string().uuid().optional(),
   status: z.enum(invoiceStatusValues).optional(),
-  // Record payment (2026-10-30): find a student's bills by name or admission
-  // number, without student.read — a bursar holds invoice.read only. Matches
-  // the student, not the bill, and returns that student's bills.
+  // Record payment (2026-10-30): find a student's bills by name or admission number, without student.read — a bursar holds invoice.read only. Matches the student, not the bill, and returns that student's bills.
   search: z.string().trim().min(2).max(100).optional(),
   // Only bills that can still take a payment (ISSUED, PARTIALLY_PAID, OVERDUE).
   unpaid: z.enum(["true", "false"]).optional(),
@@ -185,6 +183,21 @@ export interface GenerateInvoicesResponseDto {
   created: number;
   skipped: number;
   invoices: InvoiceDto[];
+}
+
+/**
+ * POST /invoices/:id/regenerate response (PR #605 phase 2, spec §7.1).
+ * The replacement invoice plus what moved onto it: the OPEN charges the
+ * cancel had released (count + total kobo, carried onto the replacement by
+ * generateForArmInTransaction) and whether the cancelled invoice had an
+ * instalment plan — so staff can prompt the guardian to request a new plan
+ * for the replacement. Nothing is auto-copied to the replacement.
+ */
+export interface RegenerateInvoiceResponseDto {
+  invoice: InvoiceDto;
+  replacesInvoiceId: string;
+  chargesCarried: { count: number; totalKobo: number };
+  previousPlan: { hadPlan: boolean };
 }
 
 export interface PaginatedInvoicesDto {
