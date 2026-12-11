@@ -669,7 +669,7 @@ cmd_apply() {
     acceptance_ok || { local why; why=$(acceptance_why); state_set accepted=false >/dev/null; fail_exit 9 "the acceptance record does not verify: $why"; }
     ok "nothing to do: $M_ID is already running"; return 0; fi
   # Approval gates. Schema changes, destructive operations and --fix-forward never run on the strength of a green build alone.
-  if [ "$(pj needs_approval <<<"$PLAN")" = true ] || [ "$fixfwd" = 1 ]; then
+  if [ "$(pj needs_approval <<<"$PLAN")" = true ] || [ "$fixfwd" = 1 ] || [ "$STAFF_CUTOVER" = true ]; then
     approval_ok "$(pj destructive <<<"$PLAN")" || { state_set phase=ABORTED error=approval >/dev/null; fail_exit 3 "this release needs an owner approval bound to manifest ${M_SHA:0:12} (release.sh approve); destructive=$(pj destructive <<<"$PLAN")"; }
     ok "owner approval found for ${M_SHA:0:12}"
   fi
