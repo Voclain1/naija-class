@@ -99,17 +99,25 @@ export class UnappliedFundsService {
       throw new ConflictError("PAYMENT_ALREADY_APPLIED", "These funds are already on the target invoice.");
     }
 
-    // Lock and validate the target: same school, same student, a live
-    // sequence-0 invoice (the term invoice, never a supplementary).
+    // The source invoice, for the same-term check below and the recompute
+    // after the move (loaded here, re-read after the move for fresh totals).
+    const source = await db.invoice.findFirst({
+      where: { id: payment.invoiceId, schoolId: args.schoolId },
+      select: { id: true, termId: true, status: true, totalDue: true, dueDate: true },
+    });
+    if (!source) throw new NotFoundError("Source invoice not found.");
+
+    // Lock and validate the target: same school, same student, same term, a
+    // live sequence-0 invoice (the term invoice, never a supplementary).
     await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${args.schoolId} AND id = ${args.targetInvoiceId} FOR UPDATE`;
     const target = await db.invoice.findFirst({
       where: { id: args.targetInvoiceId, schoolId: args.schoolId },
-      select: { id: true, studentId: true, sequence: true, status: true, totalDue: true, totalPaid: true, dueDate: true },
+      select: { id: true, studentId: true, termId: true, sequence: true, status: true, totalDue: true, totalPaid: true, dueDate: true },
     });
-    if (!target || target.studentId !== payment.studentId || target.sequence !== 0) {
+    if (!target || target.studentId !== payment.studentId || target.termId !== source.termId || target.sequence !== 0) {
       throw new ConflictError(
         "BANK_TRANSFER_TARGET_MISMATCH",
-        "The replacement invoice is not the same student's term invoice.",
+        "The replacement invoice is not the same student's term invoice for the same term.",
       );
     }
     if (TERMINAL_INVOICE_STATUSES.includes(target.status)) {
@@ -149,10 +157,11 @@ export class UnappliedFundsService {
     }
 
     // Recompute BOTH totals from the ledger, never from the stale columns.
-    const source = await db.invoice.findFirst({
+    const sourceNow = await db.invoice.findFirst({
       where: { id: payment.invoiceId, schoolId: args.schoolId },
       select: { id: true, status: true, totalDue: true, dueDate: true },
     });
+    const source = sourceNow ?? { id: payment.invoiceId, status: "CANCELLED", totalDue: 0, dueDate: null };
     const targetTotalPaid = await invoiceAllocatedTotal(db, args.schoolId, target.id);
     const targetStatus = computeInvoiceStatus(targetTotalPaid, target.totalDue, target.dueDate);
     await db.invoice.update({ where: { id: target.id }, data: { totalPaid: targetTotalPaid, status: targetStatus } });
