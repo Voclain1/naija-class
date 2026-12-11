@@ -7,6 +7,7 @@ import {
   ConflictError,
   NotFoundError,
   type PaymentLinkStateDto,
+  type StuckPaymentLinkDto,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
@@ -14,6 +15,7 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { isPaystackPaymentRequestCode, PAYSTACK_PAYMENT_REQUEST_BASE } from "../../common/paystack/payment-request-code.js";
 import { installmentOutstanding } from "../payments/installment-progress.js";
 import { PaystackService } from "../../common/paystack/paystack.service.js";
+import { nextArchiveRetryAt } from "./payment-link-invalidation.service.js";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -72,9 +74,18 @@ export class PaymentLinksService {
       if (active?.status === "LIVE") return active.expiresAt && active.expiresAt <= new Date()
         ? { state: "RETRYABLE_FAILURE", lifecycle: "EXPIRED", failureCode: "PAYMENT_LINK_EXPIRED" } : toLiveDto(active, school.name, studentLabel);
       const pending = await db.paymentLink.findFirst({
-        where: { schoolId: authCtx.schoolId, invoiceId, installmentId, status: "ARCHIVE_PENDING" }, select: { id: true },
+        where: { schoolId: authCtx.schoolId, invoiceId, installmentId, status: "ARCHIVE_PENDING" },
+        select: { id: true, retryCount: true, lastAttemptAt: true },
       });
-      if (pending) return { state: "CREATING", lifecycle: "INVALIDATION_PENDING" };
+      if (pending) {
+        return {
+          state: "CREATING",
+          lifecycle: "INVALIDATION_PENDING",
+          retryCount: pending.retryCount,
+          lastAttemptAt: pending.lastAttemptAt ? pending.lastAttemptAt.toISOString() : null,
+          nextRetryAt: nextArchiveRetryAt(pending.lastAttemptAt, pending.retryCount).toISOString(),
+        };
+      }
 
       const failed = await db.paymentLink.findFirst({
         where: { schoolId: authCtx.schoolId, invoiceId, installmentId, status: "CREATE_FAILED" },
@@ -92,6 +103,10 @@ export class PaymentLinksService {
     invoiceId: string,
     reqCtx: RequestContext,
     installmentId: string | null = null,
+    // C7 bypass: exactly one ARCHIVE_PENDING link id that an audited manual
+    // bypass (createReplacementBypass) has cleared for replacement. Never
+    // set by a normal create call — see §3.4 of the phase-2 spec.
+    opts?: { bypassStuckLinkId?: string },
   ): Promise<PaymentLinkStateDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
 
@@ -163,6 +178,7 @@ export class PaymentLinksService {
       const existing = await db.paymentLink.findFirst({
         where: {
           schoolId: authCtx.schoolId, invoiceId, installmentId,
+          ...(opts?.bypassStuckLinkId ? { id: { not: opts.bypassStuckLinkId } } : {}),
           OR: [
             { status: { in: ["CREATING", "LIVE"] } },
             { status: "ARCHIVE_PENDING", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
@@ -179,7 +195,15 @@ export class PaymentLinksService {
 
     const existing = "existing" in prepared ? prepared.existing : undefined;
     if (existing) {
-      if (existing.status === "ARCHIVE_PENDING") return { state: "CREATING", lifecycle: "INVALIDATION_PENDING" };
+      if (existing.status === "ARCHIVE_PENDING") {
+        return {
+          state: "CREATING",
+          lifecycle: "INVALIDATION_PENDING",
+          retryCount: existing.retryCount,
+          lastAttemptAt: existing.lastAttemptAt ? existing.lastAttemptAt.toISOString() : null,
+          nextRetryAt: nextArchiveRetryAt(existing.lastAttemptAt, existing.retryCount).toISOString(),
+        };
+      }
       if (existing.status === "LIVE" && existing.expiresAt && existing.expiresAt <= new Date()) return { state: "RETRYABLE_FAILURE", lifecycle: "EXPIRED", failureCode: "PAYMENT_LINK_EXPIRED" };
       return existing.status === "LIVE"
         ? toLiveDto(existing, prepared.schoolName, prepared.studentLabel)
@@ -298,6 +322,124 @@ export class PaymentLinksService {
       );
       throw error;
     }
+  }
+
+  /** Staff stuck-link list (C7 §3.3): every ARCHIVE_PENDING link in the school, oldest attempt first. */
+  async listStuck(authCtx: AuthContext): Promise<StuckPaymentLinkDto[]> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const links = await db.paymentLink.findMany({
+        where: { schoolId: authCtx.schoolId, status: "ARCHIVE_PENDING" },
+        orderBy: [{ lastAttemptAt: "asc" }, { createdAt: "asc" }],
+        take: 100,
+      });
+      if (links.length === 0) return [];
+      const invoices = await db.invoice.findMany({
+        where: { schoolId: authCtx.schoolId, id: { in: [...new Set(links.map((l) => l.invoiceId))] } },
+        select: { id: true, studentId: true },
+      });
+      const students = await db.student.findMany({
+        where: { schoolId: authCtx.schoolId, id: { in: [...new Set(invoices.map((i) => i.studentId))] } },
+        select: { id: true, firstName: true, lastName: true, admissionNumber: true },
+      });
+      const invoiceById = new Map(invoices.map((i) => [i.id, i]));
+      const studentById = new Map(students.map((s) => [s.id, s]));
+      return links.map((link) => {
+        const student = studentById.get(invoiceById.get(link.invoiceId)?.studentId ?? "");
+        return {
+          linkId: link.id,
+          invoiceId: link.invoiceId,
+          studentName: student ? `${student.firstName} ${student.lastName}` : null,
+          admissionNumber: student?.admissionNumber ?? null,
+          requestCode: link.requestCode ?? "",
+          retryCount: link.retryCount,
+          lastAttemptAt: link.lastAttemptAt ? link.lastAttemptAt.toISOString() : null,
+          nextRetryAt: nextArchiveRetryAt(link.lastAttemptAt, link.retryCount).toISOString(),
+          expiresAt: link.expiresAt ? link.expiresAt.toISOString() : null,
+        };
+      });
+    });
+  }
+
+  /**
+   * Manual bypass for a stuck ARCHIVE_PENDING link (C7 §3.4). Only after the
+   * link has been stuck for more than 24 hours, with a reason and explicit
+   * confirmation. First re-verifies via GET: if Paystack says archived, the
+   * old link is marked ARCHIVED and the bypass is unnecessary; if the request
+   * is still live, the replacement link is created anyway and the old request
+   * is LEFT ARCHIVE_PENDING with the sweeper still retrying it. The
+   * two-live-requests risk is accepted explicitly, per link, with an audit
+   * row (payment-link.archive-bypass); whichever request is paid first
+   * allocates, the second allocates 0. Never auto-bypassed.
+   */
+  async createReplacementBypass(
+    authCtx: AuthContext,
+    invoiceId: string,
+    input: { reason: string; confirm: true },
+    reqCtx: RequestContext,
+  ): Promise<PaymentLinkStateDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    const stuck = await withTenant(authCtx.schoolId, async (db) => {
+      const invoice = await db.invoice.findFirst({
+        where: { id: invoiceId, schoolId: authCtx.schoolId },
+        select: { id: true },
+      });
+      if (!invoice) throw new NotFoundError("Invoice not found.");
+      return db.paymentLink.findFirst({
+        where: { schoolId: authCtx.schoolId, invoiceId, status: "ARCHIVE_PENDING" },
+        orderBy: { createdAt: "desc" },
+      });
+    });
+    if (!stuck) {
+      throw new ConflictError("PAYMENT_LINK_NOT_STUCK", "There is no stuck payment link for this invoice.");
+    }
+    if (!stuck.requestCode) {
+      throw new ConflictError("PAYMENT_LINK_NOT_STUCK", "The stuck link has no Paystack request to verify.");
+    }
+    const stuckSince = stuck.invalidatedAt ?? stuck.updatedAt ?? stuck.createdAt;
+    const stuckMs = Date.now() - stuckSince.getTime();
+    if (stuckMs <= 24 * 3_600_000) {
+      throw new ConflictError(
+        "PAYMENT_LINK_BYPASS_TOO_EARLY",
+        "This link has been stuck for less than 24 hours. Wait for the automatic retry, or use Retry-now.",
+      );
+    }
+    // Provider truth first: the archive may have succeeded while our retry
+    // was failing to record it.
+    const fetched = await this.paystack.getPaymentRequest(stuck.requestCode);
+    if (fetched.archived) {
+      await withTenant(authCtx.schoolId, async (db) => {
+        await db.paymentLink.updateMany({
+          where: { id: stuck.id, schoolId: authCtx.schoolId, status: "ARCHIVE_PENDING" },
+          data: { status: "ARCHIVED", hostedUrl: null, failureCode: null, lastAttemptAt: new Date() },
+        });
+        await db.auditLog.create({
+          data: {
+            schoolId: authCtx.schoolId, userId: authCtx.userId, action: "payment-link.archive",
+            entityType: "payment_link", entityId: stuck.id, ipAddress: reqCtx.ipAddress,
+            metadata: { invoiceId, requestCode: stuck.requestCode, reason: "verified-archived-on-bypass-check" },
+          },
+        });
+      });
+      return this.get(authCtx, invoiceId, stuck.installmentId);
+    }
+    await withTenant(authCtx.schoolId, (db) =>
+      db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId, userId: authCtx.userId, action: "payment-link.archive-bypass",
+          entityType: "payment_link", entityId: stuck.id, ipAddress: reqCtx.ipAddress,
+          metadata: {
+            invoiceId,
+            linkId: stuck.id,
+            requestCode: stuck.requestCode,
+            retryCount: stuck.retryCount,
+            stuckHours: Math.round(stuckMs / 3_600_000),
+            reason: input.reason,
+          },
+        },
+      }),
+    );
+    return this.create(authCtx, invoiceId, reqCtx, stuck.installmentId, { bypassStuckLinkId: stuck.id });
   }
 
   async archive(
