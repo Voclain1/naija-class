@@ -161,21 +161,24 @@ export class UnappliedFundsService {
       where: { id: payment.invoiceId, schoolId: args.schoolId },
       select: { id: true, status: true, totalDue: true, dueDate: true },
     });
-    const source = sourceNow ?? { id: payment.invoiceId, status: "CANCELLED", totalDue: 0, dueDate: null };
+    // The re-read may return null only if the source row vanished mid-flight
+    // (it cannot be deleted while a payment references it under RESTRICT);
+    // the fallback keeps the terminal-source behaviour deterministic.
+    const sourceAfter = sourceNow ?? { id: payment.invoiceId, status: "CANCELLED", totalDue: 0, dueDate: null };
     const targetTotalPaid = await invoiceAllocatedTotal(db, args.schoolId, target.id);
     const targetStatus = computeInvoiceStatus(targetTotalPaid, target.totalDue, target.dueDate);
     await db.invoice.update({ where: { id: target.id }, data: { totalPaid: targetTotalPaid, status: targetStatus } });
     await this.paymentPlan.recomputeInstallmentsPaid(db, target.id, targetTotalPaid);
-    if (source) {
-      const sourceTotalPaid = await invoiceAllocatedTotal(db, args.schoolId, source.id);
+    {
+      const sourceTotalPaid = await invoiceAllocatedTotal(db, args.schoolId, sourceAfter.id);
       // A terminal source keeps its status — only its total moves down.
       // A live source (Paystack late payment) re-derives its status.
-      if (TERMINAL_INVOICE_STATUSES.includes(source.status)) {
-        await db.invoice.update({ where: { id: source.id }, data: { totalPaid: sourceTotalPaid } });
+      if (TERMINAL_INVOICE_STATUSES.includes(sourceAfter.status)) {
+        await db.invoice.update({ where: { id: sourceAfter.id }, data: { totalPaid: sourceTotalPaid } });
       } else {
-        const sourceStatus = computeInvoiceStatus(sourceTotalPaid, source.totalDue, source.dueDate);
-        await db.invoice.update({ where: { id: source.id }, data: { totalPaid: sourceTotalPaid, status: sourceStatus } });
-        await this.paymentPlan.recomputeInstallmentsPaid(db, source.id, sourceTotalPaid);
+        const sourceStatus = computeInvoiceStatus(sourceTotalPaid, sourceAfter.totalDue, sourceAfter.dueDate);
+        await db.invoice.update({ where: { id: sourceAfter.id }, data: { totalPaid: sourceTotalPaid, status: sourceStatus } });
+        await this.paymentPlan.recomputeInstallmentsPaid(db, sourceAfter.id, sourceTotalPaid);
       }
     }
 
