@@ -1244,6 +1244,9 @@ PYTHON
   out=$(R apply "$W/m/staff-noop.json" 2>&1); rc=$?
   check "a pre-applied cutover cannot take the no-op path" eq "$rc" 3
   check "the no-op refusal names the fence requirement" contains "$out" "without a fenced application switch"
+  out=$(R apply "$staff_manifest" 2>&1); rc=$?
+  check "a pre-applied cutover still requires approval" eq "$rc" 3
+  check "the refusal names the missing approval" contains "$out" "needs an owner approval"
   out=$(R adopt --manifest "$staff_manifest" 2>&1); rc=$?
   check "a recorded old baseline cannot be replaced by adoption" eq "$rc" 3
   check "adoption directs the operator to the fenced path" contains "$out" "must use the fenced apply path"
