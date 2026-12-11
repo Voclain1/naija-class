@@ -1201,5 +1201,27 @@ run_scenarios() {
   scenario s38 "CBT first-time activation: a manifest may carry the exam app while off; activation is the operator's, then a normal release ships it" s38
   scenario s39 "CBT configuration survives routine releases and a rollback to the previous exam release" s39
   scenario s40 "CBT enabled but the manifest has no exam app (release or rollback): left as is, stated, never silent" s40
+  scenario s41 "staff cutover clears only auth keys and fences ingress until the revoked-session probe passes" s41
   scenario s23 "tool installer: verified, atomic, never under a running release" s23
+}
+
+s41() {
+  stack_reset || return 1
+  local redis creds rc
+  redis=$(cid_of redis)
+  creds=$SK/deployments
+  docker exec "$redis" redis-cli MSET session:old legacy session-revoked:old marker unrelated:keep fixture >/dev/null || return 1
+  (umask 077; printf '%s\n' qual-active-staff-session > "$creds/staff-auth-active.token")
+  (umask 077; printf '%s\n' qual-wrong-staff-session > "$creds/staff-auth-revoked.token")
+  approve staff-cutover >/dev/null
+  RELEASE_ACCEPT_WINDOW=2 R apply "$W/m/staff-cutover.json"; rc=$?
+  check "the wrong revoked credential blocks the release" eq "$rc" 6
+  check "ingress remains fenced" eq "$(edge "$APIH" /api/v1/health)" 503
+  check "staff cache and marker are removed" eq "$(docker exec "$redis" redis-cli EXISTS session:old session-revoked:old)" 0
+  check "unrelated Redis key is preserved" eq "$(docker exec "$redis" redis-cli GET unrelated:keep)" fixture
+  (umask 077; printf '%s\n' qual-revoked-staff-session > "$creds/staff-auth-revoked.token")
+  RELEASE_ACCEPT_WINDOW=10 R apply "$W/m/staff-cutover.json" --fix-forward; rc=$?
+  check "forward recovery accepts both authentication probes" eq "$rc" 0
+  check "ingress reopens only after verified acceptance" eq "$(edge "$APIH" /api/v1/health)" 200
+  check "durable acceptance includes the staff check" grep -q staff-auth-cutover "$creds/acceptance/$(rid staff-cutover).json"
 }

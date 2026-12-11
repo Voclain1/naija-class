@@ -271,10 +271,84 @@ step_preflight() {
   [ "$CHECK_FAILED" = 0 ] || return 1
   ok "preflight passed for $M_ID"
 }
+# This migration changes staff credential compatibility even on a fix-forward
+# whose migration ledger already includes it. Compare with the serving manifest.
+staff_cutover_required() {
+  local previous
+  previous=$(current_manifest)
+  python3 - "$M" "$previous" <<'PYTHON'
+import json, sys
+migration = "20270301120000_session_revocation_tombstone"
+def includes(path):
+    if not path:
+        return False
+    with open(path, encoding="utf-8") as stream:
+        return any(row["name"] == migration for row in json.load(stream)["migrations"])
+print("true" if includes(sys.argv[1]) and not includes(sys.argv[2]) else "false")
+PYTHON
+}
+
+staff_cache_clear() {
+  maintenance_active || { log "BLOCK staff cache clearance requires maintenance"; return 1; }
+  local service running redis pattern keys key
+  for service in api render-worker; do
+    running=$(cid "$service") || return 1
+    [ -z "$running" ] || { log "BLOCK staff cache clearance requires all application writers to stop"; return 1; }
+  done
+  redis=$(cid redis) || return 1
+  [ -n "$redis" ] || return 1
+  for pattern in 'session:*' 'session-revoked:*'; do
+    keys=$(docker exec "$redis" redis-cli -e --raw --scan --pattern "$pattern") || return 1
+    while IFS= read -r key; do
+      [ -n "$key" ] || continue
+      docker exec "$redis" redis-cli -e --raw UNLINK "$key" >/dev/null || return 1
+    done <<<"$keys"
+    keys=$(docker exec "$redis" redis-cli -e --raw --scan --pattern "$pattern") || return 1
+    [ -z "$keys" ] || { log "BLOCK staff cache keys remain after clearance"; return 1; }
+  done
+  ok "staff session and revocation caches cleared while application writers were stopped"
+}
+
+staff_auth_acceptance() {
+  local kind token hash proof response status body
+  local probe=${RELEASE_PROBE_API:-http://127.0.0.1:4000/api/v1/health}
+  [[ "$probe" =~ ^http://127\.0\.0\.1:[0-9]+/api/v1/health$ ]] ||
+    { log "BLOCK staff authentication probes require a loopback API"; return 1; }
+  for kind in active revoked; do
+    # The operator provisions short-lived test credentials in private files.
+    # Pass the header on stdin and keep response bodies out of release logs.
+    local credential="$D/staff-auth-$kind.token"
+    [ -f "$credential" ] && [ ! -L "$credential" ] &&
+      [ "$(stat -c '%a:%u' "$credential")" = "600:$(id -u)" ] ||
+      { log "BLOCK missing private staff $kind acceptance credential"; return 1; }
+    token=$(cat "$credential") || return 1
+    [[ "$token" =~ ^[A-Za-z0-9._~+/=-]{16,256}$ ]] || return 1
+    if [ "$kind" = revoked ]; then
+      hash=$(printf '%s' "$token" | sha256sum) || return 1
+      hash=${hash%% *}
+      proof=$(sql -c "SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = '$hash' AND s.revoked_at IS NOT NULL AND u.is_active") || return 1
+      [ "$proof" = 1 ] || { log "BLOCK staff revoked probe requires a tombstone for an active account"; return 1; }
+    fi
+    response=$(printf 'Authorization: Bearer %s\n' "$token" |
+      curl -sS --noproxy '*' --max-time 10 --header @- --write-out '\n%{http_code}' \
+        "${probe%/health}/auth/sessions") || return 1
+    status=${response##*$'\n'}
+    body=${response%$'\n'*}
+    if [ "$kind" = active ]; then
+      [ "$status" = 200 ] || { log "BLOCK active staff authentication probe failed"; return 1; }
+    else
+      [ "$status" = 401 ] &&
+        python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("error", {}).get("code") != "INVALID_SESSION")' <<<"$body" 2>/dev/null ||
+        { log "BLOCK revoked staff authentication probe failed"; return 1; }
+    fi
+  done
+  ok "staff authentication accepted the active credential and rejected the revoked credential"
+}
+
 step_quiesce() {
   NEEDS_MAINT=$(pj needs_maintenance <<<"$PLAN")
   drain_wait || return 4
-  if [ "$NEEDS_MAINT" = true ]; then
+  if [ "$NEEDS_MAINT" = true ] || [ "$STAFF_CUTOVER" = true ]; then
     state_set mutated=true >/dev/null
     if ! maintenance_active; then check_route_accounting || return 1; fi
     maintenance_on "$M_ID" || return 1
@@ -319,6 +393,10 @@ step_migrate() {
   protected_assert migrate
 }
 step_switch() {
+  if [ "$STAFF_CUTOVER" = true ] && [ "$(state_get staff_cache_cleared_for)" != "$M_SHA" ]; then
+    staff_cache_clear || return 1
+    state_set staff_cache_cleared_for="$M_SHA" >/dev/null || return 1
+  fi
   write_override "$M" release.override.yml.new || return 1
   if fault corrupt_override; then printf 'services:\n  api:\n    image: [unterminated\n' > release.override.yml.new; fi
   RELEASE_OVERRIDE_FILE=release.override.yml.new rdc config --quiet || { log "BLOCK the new pins do not validate"; return 1; }
@@ -349,6 +427,11 @@ step_verify() {
   MANIFEST=$M; PHASE=internal; BASELINE_FILE="$D/baseline/$M_ID.env"; [ -f "$BASELINE_FILE" ] || BASELINE_FILE=""
   ACCEPT_SCOPES_PASSED=""; ACCEPT_CHECKS_PASSED=""
   run_acceptance "$M" internal || return 1
+  if [ "${STAFF_CUTOVER:-false}" = true ]; then
+    [ "$(state_get staff_cache_cleared_for)" = "$M_SHA" ] || { log "BLOCK staff cache clearance has no matching release record"; return 1; }
+    retry_transient "staff authentication cutover" staff_auth_acceptance || return 1
+    ACCEPT_CHECKS_PASSED="$ACCEPT_CHECKS_PASSED staff-auth-cutover"
+  fi
   if maintenance_active; then maintenance_off || return 1; fi
   run_acceptance "$M" edge || return 1
   persist_verified
@@ -550,7 +633,7 @@ cmd_apply() {
       *) fail_exit 3 "state is $prior: run 'release.sh resume' or 'release.sh rollback', not a new release" ;;
     esac
     state_set phase=PLANNED release_id="$M_ID" manifest_sha256="$M_SHA" trigger="$RELEASE_TRIGGER" run_id="${RELEASE_RUN_ID:-run-$$}" \
-      started_at="$(date -u +%FT%TZ)" mutated=false error= previous_release="$(current_id)" fix_forward="$fixfwd" accepted=false exit_unexpected=false verified_scope= verified_checks= >/dev/null
+      started_at="$(date -u +%FT%TZ)" mutated=false error= staff_cache_cleared_for= previous_release="$(current_id)" fix_forward="$fixfwd" accepted=false exit_unexpected=false verified_scope= verified_checks= >/dev/null
     event started release_id="$M_ID" trigger="$RELEASE_TRIGGER" manifest_sha256="$M_SHA"
   fi
   RUN_ACTIVE=1; trap premature_guard EXIT
@@ -578,6 +661,7 @@ cmd_apply() {
   fi
   [ -z "$(pj blockers <<<"$PLAN" | tr -d '[]')" ] || { state_set phase=ABORTED error=blockers >/dev/null; fail_exit 3 "blockers: $(pj blockers <<<"$PLAN")"; }
   NEEDS_MAINT=$(pj needs_maintenance <<<"$PLAN")
+  STAFF_CUTOVER=$(staff_cutover_required) || fail_exit 3 "staff cutover compatibility could not be determined"
   STEP_FAILED=""
   local rc=0
   pipeline || rc=$?

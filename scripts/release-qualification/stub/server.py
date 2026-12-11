@@ -37,6 +37,13 @@ class H(BaseHTTPRequestHandler):
 
     def _go(self):
         path = self.path.split("?")[0]
+        if ROLE == "api" and MODE == "staff-auth" and path == "/api/v1/auth/sessions":
+            active = self.headers.get("Authorization") == "Bearer qual-active-staff-session"
+            self.send_response(200 if active else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"[]" if active else b'{"error":{"code":"INVALID_SESSION"}}')
+            return
         if path not in PATHS:
             self.send_response(404); self.end_headers(); return
         if not ready():
