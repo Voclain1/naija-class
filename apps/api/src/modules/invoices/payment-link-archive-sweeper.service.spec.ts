@@ -87,6 +87,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
       studentId: fx.studentId,
       termId: fx.termId,
       yearId: fx.yearId,
+      splitCode: `SPL_${tag}`,
     };
   }
 
@@ -143,20 +144,38 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     );
   }
 
-  /** Paystack stub whose GET says "not archived" and whose POST succeeds. */
-  function recoveredPaystack(requestCode: string, link: { invoiceId: string; schoolId: string }) {
+  /**
+   * Paystack stub whose GET says "not archived" and whose POST succeeds.
+   * create() verifies the created request by re-GETting it and comparing
+   * request_code, amount, currency, split_code, customer and the routing
+   * metadata — so GET echoes whatever createPaymentRequest stored.
+   */
+  function recoveredPaystack(requestCode: string, link: { invoiceId: string; schoolId: string }, splitCode: string) {
+    let created: { request_code: string; metadata: Record<string, unknown> } | null = null;
     return {
-      getPaymentRequest: vi.fn().mockResolvedValue({
-        id: 1, request_code: requestCode, amount: AMOUNT, currency: "NGN", archived: false,
-        split_code: "SPL_x", customer: { customer_code: "CUS_x", email: "parent@schoolkit.ng" },
-        metadata: { schoolKitPaymentLinkId: "x", schoolId: link.schoolId, invoiceId: link.invoiceId },
+      getPaymentRequest: vi.fn().mockImplementation(async () => {
+        if (created) {
+          return {
+            id: 2, request_code: created.request_code, amount: AMOUNT, currency: "NGN", archived: false,
+            split_code: splitCode, customer: { customer_code: "CUS_x", email: "parent@schoolkit.ng" },
+            metadata: created.metadata,
+          };
+        }
+        return {
+          id: 1, request_code: requestCode, amount: AMOUNT, currency: "NGN", archived: false,
+          split_code: splitCode, customer: { customer_code: "CUS_x", email: "parent@schoolkit.ng" },
+          metadata: { schoolKitPaymentLinkId: "x", schoolId: link.schoolId, invoiceId: link.invoiceId },
+        };
       }),
       archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
       createCustomer: vi.fn().mockResolvedValue({ customer_code: "CUS_x" }),
-      createPaymentRequest: vi.fn().mockImplementation(async (params: { metadata: Record<string, unknown> }) => ({
-        id: 2, request_code: `PRQ_NEW${runId}${n}`, amount: AMOUNT, currency: "NGN", archived: false,
-        split_code: "SPL_x", customer: { customer_code: "CUS_x", email: "parent@schoolkit.ng" }, metadata: params.metadata,
-      })),
+      createPaymentRequest: vi.fn().mockImplementation(async (params: { metadata: Record<string, unknown> }) => {
+        created = { request_code: `PRQ_NEW${runId}${n}`, metadata: params.metadata };
+        return {
+          id: 2, request_code: created.request_code, amount: AMOUNT, currency: "NGN", archived: false,
+          split_code: splitCode, customer: { customer_code: "CUS_x", email: "parent@schoolkit.ng" }, metadata: params.metadata,
+        };
+      }),
     };
   }
 
@@ -173,7 +192,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     const fx = await setupSchool();
     const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
     const link = await makeLink(fx, invoiceId, { retryCount: 1, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
-    const paystack = recoveredPaystack(`PRQ_TEST${runId}${n}`, { invoiceId, schoolId: fx.schoolId });
+    const paystack = recoveredPaystack(`PRQ_TEST${runId}${n}`, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
     const sweeper = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
     const attempted = await sweeper.sweepStuckLinks();
     expect(attempted).toBeGreaterThanOrEqual(1);
@@ -188,7 +207,9 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
   it("P2-C7-02: backoff is honoured — ineligible links are skipped, retryCount grows only on attempts", async () => {
     const fx = await setupSchool();
     const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
-    const link = await makeLink(fx, invoiceId, { retryCount: 0, lastAttemptAt: new Date() });
+    // lastAttemptAt 10 min ago: the 5-min backoff for retryCount 0 has
+    // already elapsed at T0, so the first sweep attempts it.
+    const link = await makeLink(fx, invoiceId, { retryCount: 0, lastAttemptAt: new Date(Date.now() - 10 * 60_000) });
     const paystack = downPaystack();
     const sweeper = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
     const t0 = new Date();
@@ -260,7 +281,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     });
     // Bypass with Paystack recovered for the new link, old request still live.
     const code = `PRQ_TEST${runId}${n}`;
-    const recovered = recoveredPaystack(code, { invoiceId, schoolId: fx.schoolId });
+    const recovered = recoveredPaystack(code, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
     recovered.getPaymentRequest.mockResolvedValueOnce({ archived: false } as never);
     const links2 = new PaymentLinksService(recovered as never);
     const created = await links2.createReplacementBypass(staffCtx(fx), invoiceId, { reason: "Family needs to pay today", confirm: true }, reqCtx);
@@ -289,7 +310,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
     // Recovered path.
     const link1 = await makeLink(fx, invoiceId, { requestCode: `PRQ_REC${runId}${n}` });
-    const recovered = recoveredPaystack(`PRQ_REC${runId}${n}`, { invoiceId, schoolId: fx.schoolId });
+    const recovered = recoveredPaystack(`PRQ_REC${runId}${n}`, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
     const links1 = new PaymentLinksService(recovered as never);
     const done = await links1.archive(staffCtx(fx), invoiceId, reqCtx);
     expect(done).toMatchObject({ state: "NOT_CREATED" });
@@ -345,7 +366,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
       lastAttemptAt: new Date(Date.now() - 60_000),
       expiresAt: new Date(Date.now() - 60_000),
     });
-    const paystack = recoveredPaystack(`PRQ_TEST${runId}${n}`, { invoiceId, schoolId: fx.schoolId });
+    const paystack = recoveredPaystack(`PRQ_TEST${runId}${n}`, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
     const links = new PaymentLinksService(paystack as never);
     const created = await links.create(staffCtx(fx), invoiceId, reqCtx);
     expect(created.state).toBe("LIVE");
