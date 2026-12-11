@@ -75,6 +75,7 @@ export default function StudentDetailScreen() {
   const invoicesQuery = useQuery({
     queryKey: queryKeys.invoices(studentId),
     queryFn: () => listInvoices(studentId),
+    refetchOnMount: "always",
     enabled: studentId.length > 0,
   });
 
@@ -338,6 +339,19 @@ export default function StudentDetailScreen() {
             );
           })}
           </>
+        )}
+
+        {!!invoicesQuery.data?.historicalReceipts?.length && (
+          <Card>
+            <Label>Payments on withdrawn invoices</Label>
+            {invoicesQuery.data.historicalReceipts.map((receipt) => (
+              <View key={receipt.paymentId} style={{ gap: spacing.sm }}>
+                <Caption>Funds received: {formatKobo(receipt.amountKobo)}{receipt.receiptNumber ? ` · ${receipt.receiptNumber}` : ""}</Caption>
+                {receipt.receiptAvailable ? <GuardianReceipt studentId={studentId} paymentId={receipt.paymentId} />
+                  : <Caption>{receipt.receiptStatus === "VOID" ? "Payment reversed" : receipt.receiptStatus === "UNAPPLIED" ? "Funds awaiting reconciliation" : "Receipt unavailable"}</Caption>}
+              </View>
+            ))}
+          </Card>
         )}
 
         {transfer ? (

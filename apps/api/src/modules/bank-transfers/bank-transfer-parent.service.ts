@@ -228,7 +228,7 @@ export class BankTransferParentService {
       const destination = assertAvailable(evaluateAvailability(this.features, school));
       const fingerprint = destinationFingerprint(destination);
 
-      if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
         throw new ConflictError("INVOICE_NOT_PAYABLE", `Invoice cannot accept payments in status ${invoice.status}.`);
       }
       const targets = await this.targets(db, scope, invoice);
@@ -594,7 +594,7 @@ export class BankTransferParentService {
     scope: PayerScope,
     invoice: { id: string; status: string; totalDue: number; totalPaid: number },
   ): Promise<ParentBankTransferTargetDto[]> {
-    const closed = invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
+    const closed = invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
     const balance = closed ? 0 : Math.max(0, invoice.totalDue - invoice.totalPaid);
     const out: ParentBankTransferTargetDto[] = [{ installmentId: null, label: "Whole invoice", payableKobo: balance }];
     const plan = await db.paymentPlan.findUnique({
@@ -717,6 +717,6 @@ function isSuperseded(c: { destinationFingerprint: string; supersededAt: Date | 
 }
 
 function invoiceStateOf(invoice: { status: string; totalDue: number; totalPaid: number }): "PAYABLE" | "PAID" | "CLOSED" {
-  if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") return "CLOSED";
+  if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") return "CLOSED";
   return invoice.totalPaid >= invoice.totalDue || invoice.status === "PAID" ? "PAID" : "PAYABLE";
 }

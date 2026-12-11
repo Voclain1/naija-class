@@ -46,6 +46,15 @@ import { PaymentLinksService } from "./payment-links.service.js";
 const bulkInvoicePdfSchema = z.object({
   invoiceIds: z.array(z.string().uuid()).min(1).max(MAX_BULK_INVOICES),
 });
+const invoiceLifecycleSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(50),
+  action: z.enum(["archive", "restore", "delete-draft"]),
+  reason: z.string().trim().min(5).max(500).optional(),
+  confirm: z.literal(true).optional(),
+}).refine((input) => Boolean(input.reason) === Boolean(input.confirm), {
+  message: "Supply a reason and explicit confirmation together, or omit both to preview.",
+});
+
 type BulkInvoicePdfInput = z.infer<typeof bulkInvoicePdfSchema>;
 
 @Controller("invoices")
@@ -61,6 +70,17 @@ export class InvoicesController {
   // NestJS matches routes in declaration order: "arm/preview" and "arm/generate"
   // must be declared before ":id" and ":id/cancel" to avoid "arm" being captured
   // as an ID parameter.
+
+  @Post("lifecycle")
+  @HttpCode(200)
+  @Permissions("invoice.cancel")
+  async lifecycle(
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(invoiceLifecycleSchema)) input: z.infer<typeof invoiceLifecycleSchema>,
+    @Ip() ip: string,
+  ) {
+    return this.service.manageLifecycle(authCtx, input.ids, input.action, input.reason, ip);
+  }
 
   @Get("arm/preview")
   @Permissions("invoice.read")
@@ -209,6 +229,16 @@ export class InvoicesController {
     @Ip() ip: string,
   ): Promise<PaymentLinkStateDto> {
     return this.paymentLinks.archive(authCtx, id, { ipAddress: ip }, installmentId);
+  }
+
+  @Post(":id/regenerate")
+  @Permissions("invoice.issue")
+  async regenerate(
+    @Param("id") id: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Ip() ip: string,
+  ): Promise<InvoiceDto> {
+    return this.service.regenerateCancelled(authCtx, id, { ipAddress: ip });
   }
 
   @Post(":id/cancel")

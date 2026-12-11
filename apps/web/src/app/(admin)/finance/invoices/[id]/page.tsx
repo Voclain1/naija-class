@@ -4,7 +4,7 @@ import { InvoicePendingTransfers } from "@/components/finance/pending-transfers"
 import { PublicPaymentLinks } from "@/components/finance/public-payment-links";
 import { StaffInstallmentRequests } from "./installment-requests";
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Archive, Copy, ExternalLink, Link2, MessageCircle, Receipt, RefreshCw } from "lucide-react";
 
@@ -35,7 +35,7 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { formatKobo } from "@/lib/finance/format";
 import { canCancelInvoice, hasPermission } from "@/lib/finance/invoice-cancel";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
-import { archivePaymentLink, createPaymentLink, downloadInvoicePdf, getInvoice, getPaymentLink } from "@/lib/finance/invoices-api";
+import { archivePaymentLink, createPaymentLink, downloadInvoicePdf, getInvoice, getPaymentLink, regenerateCancelledInvoice } from "@/lib/finance/invoices-api";
 import {
   createPaymentPlan,
   deletePaymentPlan,
@@ -114,12 +114,15 @@ function buildAutoSplit(count: number, totalDue: number): InstallmentFormRow[] {
 // ─── Page component ───────────────────────────────────────────────────────────
 
 export default function InvoiceDetailPage() {
+  const router = useRouter();
   const { id } = useParams<{ id: string }>();
   // Cancelling is `@Permissions("invoice.cancel")` on the server. Status alone
   // used to decide whether this page offered the action; it now checks the
   // signed-in user's grant too, via the same shared helper the invoice list
   // uses — this page previously kept its own duplicate status set.
   const { permissions, roles } = useAuth();
+  const [replacementBusy, setReplacementBusy] = useState(false);
+  const [replacementError, setReplacementError] = useState("");
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
@@ -600,7 +603,7 @@ export default function InvoiceDetailPage() {
           )}
         </div>
         <Badge variant={STATUS_VARIANTS[invoice.status]} className="px-3 py-1 text-sm">
-          {invoiceStatusLabel[invoice.status]}
+          {invoice.archivedAt ? "Archived" : invoiceStatusLabel[invoice.status]}
         </Badge>
       </div>
 
@@ -626,7 +629,7 @@ export default function InvoiceDetailPage() {
           <div>
             <dt className="text-muted-foreground">Outstanding balance</dt>
             <dd className="font-mono text-lg font-semibold tabular-nums">
-              <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(invoice.totalDue - invoice.totalPaid)}</strong>
+              <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : PAYABLE.has(invoice.status) && invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(PAYABLE.has(invoice.status) ? Math.max(0, invoice.totalDue - invoice.totalPaid) : 0)}</strong>
             </dd>
           </div>
         )}
@@ -1207,6 +1210,30 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Record payment form */}
+      {invoice.canRegenerate && hasPermission(permissions, "invoice.issue") && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" disabled={replacementBusy} onClick={async () => {
+            if (!window.confirm("Issue a replacement for this student using current fees, discounts and charges? The cancelled invoice will be kept.")) return;
+            setReplacementBusy(true);
+            setReplacementError("");
+            try {
+              const replacement = await regenerateCancelledInvoice(invoice.id);
+              router.push(`/finance/invoices/${replacement.id}`);
+            } catch (error) {
+              setReplacementError(financeErrorMessage(error));
+            } finally {
+              setReplacementBusy(false);
+            }
+          }}>{replacementBusy ? "Generating…" : "Generate replacement invoice"}</Button>
+          {replacementError && <p role="alert" className="text-sm text-destructive">{replacementError}</p>}
+        </div>
+      )}
+      {(invoice.replacesInvoiceId || invoice.replacementInvoiceId) && (
+        <nav aria-label="Related invoices" className="flex flex-wrap gap-3 text-sm">
+          {invoice.replacesInvoiceId && <Link className="underline" href={`/finance/invoices/${invoice.replacesInvoiceId}`}>View original cancelled invoice</Link>}
+          {invoice.replacementInvoiceId && <Link className="underline" href={`/finance/invoices/${invoice.replacementInvoiceId}`}>View replacement invoice</Link>}
+        </nav>
+      )}
       {hasPermission(permissions, "payment.record") && PAYABLE.has(invoice.status) && (
         <div id="record-payment" tabIndex={-1} className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
           <h2 className="text-base font-semibold text-foreground">Record payment</h2>

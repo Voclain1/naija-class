@@ -2812,6 +2812,7 @@ model Invoice {
   issuedAt       DateTime?       @map("issued_at")
   issuedBy       String?         @map("issued_by")
   createdAt      DateTime        @default(now()) @map("created_at")
+  archivedAt     DateTime?       @map("archived_at")
   updatedAt      DateTime        @updatedAt @map("updated_at")
   payments       Payment[]
   paymentPlans   PaymentPlan[]

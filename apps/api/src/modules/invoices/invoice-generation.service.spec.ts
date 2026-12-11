@@ -971,8 +971,37 @@ describe("InvoiceGenerationService (integration)", () => {
       expect(replacement).toMatchObject({ kind: "TERM", sequence: 0, totalDue: preview!.totalDue, totalPaid: 0 });
       expect(replacement.id).not.toBe(original.id);
       expect(await svc.generateForArm(auth, input, reqCtx)).toMatchObject({ created: 0, skipped: 1 });
+      expect(await svc.findById(auth, original.id)).toMatchObject({ replacementInvoiceId: replacement.id });
+      expect(await svc.findById(auth, replacement.id)).toMatchObject({ replacesInvoiceId: original.id });
+      const selection = [original.id, replacement.id];
+      expect(await svc.manageLifecycle(auth, selection, "archive", undefined, "127.0.0.1")).toEqual([
+        { id: original.id, outcome: "eligible" },
+        { id: replacement.id, outcome: "requires_cancelled" },
+      ]);
+      expect(await svc.manageLifecycle(auth, selection, "archive", "Historic cancelled bill", "127.0.0.1")).toEqual([
+        { id: original.id, outcome: "updated" },
+        { id: replacement.id, outcome: "requires_cancelled" },
+      ]);
+      expect(await svc.findById(auth, original.id)).toMatchObject({ status: "CANCELLED", archivedAt: expect.any(Date) });
+      expect(await svc.manageLifecycle(auth, [original.id], "restore", "Restore staff access", "127.0.0.1")).toEqual([
+        { id: original.id, outcome: "updated" },
+      ]);
+      expect(await svc.findById(auth, original.id)).toMatchObject({ status: "CANCELLED", archivedAt: null });
       await svc.cancel(auth, replacement.id, reqCtx);
-      expect(await svc.generateForArm(auth, input, reqCtx)).toMatchObject({ created: 1, skipped: 0 });
+      const latest = await svc.regenerateCancelled(auth, replacement.id, reqCtx);
+      expect(latest).toMatchObject({ status: "ISSUED", studentId, totalDue: 9_125_000 });
+      expect(await svc.findById(auth, replacement.id)).toMatchObject({ replacementInvoiceId: latest.id });
+      await expect(svc.regenerateCancelled(auth, replacement.id, reqCtx)).rejects.toThrow();
+
+      const draft = await withTenant(schoolId, (db) => db.invoice.create({
+        data: { schoolId, studentId, termId, academicYearId, status: "DRAFT", sequence: 3,
+          totalAmount: 0, totalDue: 0, totalDiscount: 0, items: [] },
+      }));
+      expect(await svc.manageLifecycle(auth, [replacement.id, draft.id], "delete-draft", "Remove unused draft", "127.0.0.1")).toEqual([
+        { id: replacement.id, outcome: "requires_unused_draft" },
+        { id: draft.id, outcome: "updated" },
+      ]);
+      await expect(svc.findById(auth, draft.id)).rejects.toThrow();
 
       await withTenant(schoolId, async (db) => {
         const rows = await db.invoice.findMany({ where: { schoolId, studentId, termId }, orderBy: { sequence: "asc" } });

@@ -33,6 +33,7 @@ export function listInvoices(options: {
   classArmId?: string;
   studentId?: string;
   status?: InvoiceStatus;
+  archived?: boolean;
   /** Student name or admission number (Record payment). */
   search?: string;
   /** Only bills that can still take a payment. */
@@ -44,6 +45,7 @@ export function listInvoices(options: {
   if (options.termId) params.set("termId", options.termId);
   if (options.classArmId) params.set("classArmId", options.classArmId);
   if (options.studentId) params.set("studentId", options.studentId);
+  if (options.archived) params.set("archived", "true");
   if (options.status) params.set("status", options.status);
   if (options.search) params.set("search", options.search);
   if (options.unpaid) params.set("unpaid", "true");
@@ -94,3 +96,17 @@ export async function downloadInvoicesZip(invoiceIds: string[]): Promise<void> {
 
 /** The most invoices one zip can carry; the API refuses more. */
 export const MAX_BULK_INVOICE_DOWNLOAD = 500;
+
+
+export type InvoiceLifecycleAction = "archive" | "restore" | "delete-draft";
+
+export function manageInvoiceLifecycle(ids: string[], action: InvoiceLifecycleAction, reason?: string) {
+  return apiFetch<Array<{ id: string; outcome: string }>>("/invoices/lifecycle", {
+    method: "POST",
+    body: { ids, action, ...(reason ? { reason, confirm: true } : {}) },
+  });
+}
+
+export function regenerateCancelledInvoice(id: string): Promise<InvoiceDto> {
+  return apiFetch<InvoiceDto>(`/invoices/${encodeURIComponent(id)}/regenerate`, { method: "POST" });
+}

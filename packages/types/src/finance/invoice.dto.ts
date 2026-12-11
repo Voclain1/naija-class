@@ -8,6 +8,8 @@ import { z } from "zod";
 // filter on GET /invoices share this one list.
 export const PAYABLE_INVOICE_STATUSES = ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] as const;
 
+export const INVOICE_STATUSES_HIDDEN_FROM_FAMILIES = ["DRAFT", "CANCELLED"] as const;
+
 export const invoiceStatusValues = [
   "DRAFT",
   "ISSUED",
@@ -55,6 +57,10 @@ export interface InvoiceLineItemDto {
 // ---------------------------------------------------------------------------
 
 export interface InvoiceDto {
+  archivedAt?: Date | null;
+  replacesInvoiceId?: string | null;
+  replacementInvoiceId?: string | null;
+  canRegenerate?: boolean;
   id: string;
   schoolId: string;
   studentId: string;
@@ -118,6 +124,7 @@ export const previewInvoicesSchema = z.object({
 export type PreviewInvoicesInput = z.infer<typeof previewInvoicesSchema>;
 
 export const listInvoicesSchema = z.object({
+  archived: z.enum(["true", "false"]).optional(),
   termId: z.string().uuid().optional(),
   classArmId: z.string().uuid().optional(),
   studentId: z.string().uuid().optional(),

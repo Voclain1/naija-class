@@ -344,7 +344,7 @@ export class PaymentsService {
       if (!invoice || invoice.schoolId !== authCtx.schoolId) {
         throw new NotFoundError("Invoice not found.");
       }
-      if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
         throw new ConflictError(
           "INVOICE_NOT_PAYABLE",
           `Invoice cannot accept payments in status ${invoice.status}.`,
@@ -479,7 +479,7 @@ export class PaymentsService {
     });
     if (!invoice || invoice.schoolId !== input.schoolId) throw new NotFoundError("Invoice not found.");
 
-    const closed = invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
+    const closed = invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
     const invoiceBalance = Math.max(0, invoice.totalDue - invoice.totalPaid);
     const targetBalance = input.installmentId
       ? ((await installmentOutstanding(db, input.schoolId, input.invoiceId, input.installmentId, invoice.totalPaid)) ?? 0)
@@ -577,7 +577,7 @@ export class PaymentsService {
       if (!invoice || invoice.schoolId !== authCtx.schoolId) {
         throw new NotFoundError("Invoice not found.");
       }
-      if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
         throw new ConflictError(
           "INVOICE_NOT_PAYABLE",
           `Invoice cannot accept payments in status ${invoice.status}.`,
@@ -852,7 +852,7 @@ export class PaymentsService {
         : currentLink.expires_at && paidAt >= currentLink.expires_at ? "PAYMENT_LINK_EXPIRED"
         : (archiveCutoff && paidAt >= archiveCutoff) ||
           (!archiveCutoff && ["ARCHIVE_PENDING", "ARCHIVED"].includes(currentLink.status)) ? "PAYMENT_LINK_INVALIDATED"
-        : ["CANCELLED", "REFUNDED"].includes(invoice.status) ? "CLOSED_INVOICE"
+        : ["DRAFT", "CANCELLED", "REFUNDED"].includes(invoice.status) ? "CLOSED_INVOICE"
         : currentLink.status === "PAID" ? "PAYMENT_LINK_ALREADY_PAID"
         : null;
       const targetBalance = link.installmentId
@@ -1336,7 +1336,7 @@ export class PaymentsService {
         "VERIFICATION_MISMATCH", payment.amount, paystackData.amount, paystackData.currency);
       return false;
     }
-    const closed = invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
+    const closed = invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
     const targetBalance = payment.installmentId
       ? await installmentOutstanding(db, payment.schoolId, payment.invoiceId, payment.installmentId, invoice.totalPaid) ?? 0
       : payment.amount;

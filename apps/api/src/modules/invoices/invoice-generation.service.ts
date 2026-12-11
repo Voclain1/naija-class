@@ -87,10 +87,31 @@ export class InvoiceGenerationService {
     return withTenant(authCtx.schoolId, (db) => this.generateForArmInTransaction(authCtx, dto, reqCtx, db));
   }
 
+  async regenerateCancelled(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<InvoiceDto> {
+    return withTenant(authCtx.schoolId, async (db) => {
+      const schoolId = authCtx.schoolId;
+      const source = await db.invoice.findFirst({ where: { id, schoolId, sequence: 0, status: "CANCELLED", totalPaid: 0 } });
+      if (!source) throw new NotFoundError("No eligible cancelled term invoice found.");
+      const enrollments = await db.enrollment.findMany({
+        where: { schoolId, studentId: source.studentId, termId: source.termId, status: "ENROLLED" },
+        select: { classArmId: true },
+        take: 2,
+      });
+      const classArmId = enrollments.length === 1 ? enrollments[0]?.classArmId : null;
+      if (!classArmId) throw new ConflictError("INVOICE_REPLACEMENT_ENROLLMENT", "Replacement requires one current enrolment in the invoice term.");
+      const result = await this.generateForArmInTransaction(authCtx, { termId: source.termId, classArmId }, reqCtx, db,
+        { invoiceId: id, studentId: source.studentId });
+      const replacement = result.invoices[0];
+      if (!replacement) throw new ConflictError("INVOICE_REPLACEMENT_CHANGED", "Invoice eligibility changed. Refresh to see the latest invoice.");
+      return replacement;
+    });
+  }
+
   // Internal composition point. Caller owns the tenant transaction and must
   // enforce permissions before using it. Existing routes still use the wrapper.
   async generateForArmInTransaction(
     authCtx: AuthContext, dto: GenerateInvoicesInput, reqCtx: RequestContext, db: PrismaClient,
+    replacement?: { invoiceId: string; studentId: string },
   ): Promise<GenerateInvoicesResponseDto> {
       const arm = await this.fetchArm(db, authCtx.schoolId, dto.classArmId);
       const term = await this.fetchTerm(db, authCtx.schoolId, dto.termId);
@@ -104,6 +125,7 @@ export class InvoiceGenerationService {
           classArmId: dto.classArmId,
           termId: dto.termId,
           status: "ENROLLED",
+          ...(replacement ? { studentId: replacement.studentId } : {}),
         },
         select: { studentId: true },
       });
@@ -137,7 +159,7 @@ export class InvoiceGenerationService {
       const slots = await this.termInvoiceSlots(db, authCtx.schoolId, dto.termId, enrollments.map((row) => row.studentId));
       for (const { studentId } of enrollments) {
         const existing = slots.get(studentId);
-        if (blocksTermGeneration(existing)) {
+        if (blocksTermGeneration(existing) || (replacement && replacement.invoiceId !== existing?.id)) {
           skipped += 1;
           continue;
         }
@@ -489,7 +511,7 @@ export class InvoiceGenerationService {
 
   async findById(authCtx: AuthContext, id: string): Promise<InvoiceDto> {
     return withTenant(authCtx.schoolId, async (db) => {
-      const row = await db.invoice.findUnique({ where: { id } });
+      const row = await db.invoice.findFirst({ where: { id, schoolId: authCtx.schoolId } });
       if (!row) throw new NotFoundError("Invoice not found.");
       const issuerName = row.issuedBy
         ? await this.resolveIssuerName(db, authCtx.schoolId, row.issuedBy)
@@ -497,12 +519,40 @@ export class InvoiceGenerationService {
       const identities = await this.resolveStudentIdentities(db, authCtx.schoolId, [
         row.studentId,
       ]);
-      return toDto(
+      const dto = toDto(
         row,
         row.items as unknown as InvoiceLineItemDto[],
         issuerName,
         identities.get(row.studentId) ?? null,
       );
+      const issue = await db.auditLog.findFirst({
+        where: { schoolId: row.schoolId, action: AUDIT.issue, entityType: "invoice", entityId: id },
+        select: { metadata: true },
+      });
+      const previousId = (issue?.metadata as { replacesCancelledInvoiceId?: unknown } | null)?.replacesCancelledInvoiceId;
+      if (typeof previousId === "string") {
+        const source = await db.invoice.findFirst({
+          where: { id: previousId, schoolId: row.schoolId, studentId: row.studentId, termId: row.termId },
+          select: { id: true },
+        });
+        dto.replacesInvoiceId = source?.id ?? null;
+      }
+      if (row.status === "CANCELLED") {
+        dto.canRegenerate = row.sequence === 0 && row.totalPaid === 0;
+        const replacement = await db.auditLog.findFirst({
+          where: { schoolId: row.schoolId, action: AUDIT.issue, entityType: "invoice",
+            metadata: { path: ["replacesCancelledInvoiceId"], equals: id } },
+          select: { entityId: true },
+        });
+        if (replacement?.entityId) {
+          const target = await db.invoice.findFirst({
+            where: { id: replacement.entityId, schoolId: row.schoolId, studentId: row.studentId, termId: row.termId },
+            select: { id: true },
+          });
+          dto.replacementInvoiceId = target?.id ?? null;
+        }
+      }
+      return dto;
     });
   }
 
@@ -534,6 +584,7 @@ export class InvoiceGenerationService {
 
       const where: Prisma.InvoiceWhereInput = {
         schoolId: authCtx.schoolId,
+        archivedAt: query.archived === "true" ? { not: null } : null,
         ...(query.classArmId ? { classArmId: query.classArmId } : {}),
         ...(query.termId ? { termId: query.termId } : {}),
         ...(query.studentId ? { studentId: query.studentId } : {}),
@@ -579,6 +630,67 @@ export class InvoiceGenerationService {
         limit: query.limit,
       };
     });
+  }
+
+  async manageLifecycle(
+    authCtx: AuthContext,
+    ids: string[],
+    action: "archive" | "restore" | "delete-draft",
+    reason: string | undefined,
+    ipAddress: string,
+  ) {
+    const outcomes: Array<{ id: string; outcome: string }> = [];
+    for (const id of new Set(ids)) {
+      const outcome = await withTenant(authCtx.schoolId, async (db) => {
+        const key = { schoolId: authCtx.schoolId, id };
+        if (reason) {
+          await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${key.schoolId} AND id = ${id} FOR UPDATE`;
+        }
+        const row = await db.invoice.findFirst({ where: key });
+        if (!row) return "not_found";
+        if (action === "restore") {
+          if (!row.archivedAt) return "not_archived";
+        } else {
+          if (row.archivedAt) return "already_archived";
+          if (action === "archive" && row.status !== "CANCELLED") return "requires_cancelled";
+          if (action === "delete-draft" && (row.status !== "DRAFT" || row.issuedAt || row.issuedBy)) return "requires_unused_draft";
+          const where = { schoolId: key.schoolId, invoiceId: id };
+          const [payments, claims, exceptions] = await Promise.all([
+            db.payment.count({ where }),
+            db.bankTransferClaim.count({ where: { ...where, ...(action === "archive" ? { status: "PENDING" as const } : {}) } }),
+            db.paystackPaymentException.count({ where: { ...where, ...(action === "archive" ? { reviewStatus: "OPEN" } : {}) } }),
+          ]);
+          if (row.totalPaid || payments || claims || exceptions) return "financial_dependencies";
+          if (action === "delete-draft") {
+            const dependencies = await Promise.all([
+              db.paymentLink.count({ where }), db.publicPaymentLink.count({ where }),
+              db.bankTransferCheckout.count({ where }), db.paymentPlan.count({ where }),
+              db.installmentRequest.count({ where }), db.studentCharge.count({ where }),
+              db.reminderCampaignSend.count({ where }), db.storeOrder.count({ where }),
+              db.notificationDelivery.count({ where: { schoolId: key.schoolId, OR: [{ eventId: id }, { eventId: { startsWith: `${id}:` } }] } }),
+              db.auditLog.count({ where: { schoolId: key.schoolId, action: AUDIT.issue, entityType: "invoice", entityId: id } }),
+            ]);
+            if (dependencies.some(Boolean)) return "invoice_dependencies";
+          }
+        }
+        if (!reason) return "eligible";
+        if (action === "delete-draft") await db.invoice.delete({ where: { id } });
+        else await db.invoice.update({ where: { id }, data: { archivedAt: action === "archive" ? new Date() : null } });
+        await db.auditLog.create({
+          data: {
+            schoolId: key.schoolId, userId: authCtx.userId, ipAddress,
+            action: `invoice.${action}`, entityType: "invoice", entityId: id,
+            metadata: { reason, previousStatus: row.status },
+          },
+        });
+        return "updated";
+      }).catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return "invoice_dependencies";
+        throw error;
+      });
+      outcomes.push({ id, outcome });
+    }
+    return outcomes;
   }
 
   // ─── Cancel ────────────────────────────────────────────────────────────────
@@ -839,6 +951,7 @@ function toDto(
     academicYearId: string;
     classArmId: string | null;
     status: string;
+    archivedAt?: Date | null;
     sequence: number;
     totalAmount: number;
     totalDiscount: number;
@@ -864,6 +977,7 @@ function toDto(
     academicYearId: row.academicYearId,
     classArmId: row.classArmId,
     status: row.status as InvoiceStatus,
+    archivedAt: row.archivedAt ?? null,
     sequence: Math.max(0, row.sequence),
     kind: invoiceKind(row.sequence),
     items,

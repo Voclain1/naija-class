@@ -80,4 +80,6 @@ export interface PortalInvoiceDto {
 // roster-scale list.
 export interface PortalInvoiceListResponse {
   data: PortalInvoiceDto[];
+  /** Financial history for withdrawn invoices, separate from payable bills. Guardians only. */
+  historicalReceipts?: PortalReceiptEntryDto[];
 }

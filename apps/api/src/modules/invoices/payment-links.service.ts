@@ -103,7 +103,7 @@ export class PaymentLinksService {
       });
       if (!invoice) throw new NotFoundError("Invoice not found.");
       const studentLabel = await findStudentLabel(db, authCtx.schoolId, invoice.studentId);
-      if (["PAID", "CANCELLED", "REFUNDED"].includes(invoice.status)) {
+      if (["DRAFT", "PAID", "CANCELLED", "REFUNDED"].includes(invoice.status)) {
         throw new ConflictError(
           "PAYMENT_LINK_INVOICE_NOT_PAYABLE",
           "A payment link cannot be created for this invoice status.",
@@ -247,7 +247,7 @@ export class PaymentLinksService {
         const target = current && installmentId
           ? await installmentOutstanding(db, authCtx.schoolId, invoiceId, installmentId, current.total_paid)
           : current?.outstanding;
-        if (!current || target == null || (link.expiresAt && link.expiresAt <= new Date()) || Math.min(current.outstanding, target) !== link.amount || ["PAID", "CANCELLED", "REFUNDED"].includes(current.status)) {
+        if (!current || target == null || (link.expiresAt && link.expiresAt <= new Date()) || Math.min(current.outstanding, target) !== link.amount || ["DRAFT", "PAID", "CANCELLED", "REFUNDED"].includes(current.status)) {
           throw new ConflictError("PAYMENT_LINK_BALANCE_CHANGED", "The outstanding invoice changed during payment link creation.");
         }
         const hostedUrl = `${PAYSTACK_PAYMENT_REQUEST_BASE}${fetched.request_code}`;
