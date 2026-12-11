@@ -108,7 +108,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
   }
 
   async function makeLink(
-    fx: { schoolId: string; studentId: string },
+    fx: { schoolId: string; studentId: string; ownerId: string },
     invoiceId: string,
     extra: { status?: string; requestCode?: string; retryCount?: number; lastAttemptAt?: Date | null; expiresAt?: Date | null; invalidatedAt?: Date | null; failureCode?: string | null } = {},
   ) {
@@ -121,6 +121,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
           amount: AMOUNT,
           requestCode: extra.requestCode ?? `PRQ_TEST${runId}${n}`,
           hostedUrl: null,
+          createdBy: fx.ownerId,
           retryCount: extra.retryCount ?? 0,
           lastAttemptAt: extra.lastAttemptAt ?? new Date(Date.now() - 20 * 60_000),
           expiresAt: extra.expiresAt ?? new Date(Date.now() + 7 * 86_400_000),
