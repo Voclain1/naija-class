@@ -554,8 +554,11 @@ describe("Direct Bank Transfer (integration)", () => {
     const { claimId } = await pendingClaim(fx, invoiceId, 145_000_00);
     await withTenant(fx.schoolId, (db) => db.invoice.update({ where: { id: invoiceId }, data: { status: "CANCELLED" } }));
 
-    const family = await withTenant(fx.schoolId, (db) => new PortalInvoicesService().listForStudentInTenant(db, fx.studentId));
+    const portal = new PortalInvoicesService();
+    const familyList = () => portal.listForStudent({ sessionId: "s", schoolId: fx.schoolId, guardianId: fx.guardianId }, fx.studentId);
+    const family = await familyList();
     expect(family.data.some(({ id }) => id === invoiceId)).toBe(false);
+    expect(family.withdrawnPendingTransferCount).toBe(1);
     const lifecycle = new InvoiceGenerationService();
     expect(await lifecycle.manageLifecycle({ sessionId: "s", schoolId: fx.schoolId, userId: fx.ownerId },
       [invoiceId], "archive", undefined, "127.0.0.1")).toEqual([{ id: invoiceId, outcome: "financial_dependencies" }]);
@@ -579,6 +582,9 @@ describe("Direct Bank Transfer (integration)", () => {
     expect(await inv(fx, invoiceId)).toEqual({ status: "CANCELLED", totalPaid: 0 });
     const ex = await withTenant(fx.schoolId, (db) => db.paystackPaymentException.findFirstOrThrow({ where: { schoolId: fx.schoolId, invoiceId } }));
     expect(ex.reason).toBe("CLOSED_INVOICE");
+    const reconciled = await familyList();
+    expect(reconciled.withdrawnPendingTransferCount).toBeUndefined();
+    expect(reconciled.historicalReceipts).toMatchObject([{ appliedKobo: 0, unappliedKobo: 145_000_00, receiptAvailable: false }]);
   });
 
   // ─── 5. duplicates and idempotency ─────────────────────────────────────────

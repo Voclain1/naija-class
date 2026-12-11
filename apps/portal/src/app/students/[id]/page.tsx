@@ -60,6 +60,7 @@ type LoadState =
       student: PortalStudentDto;
       invoices: PortalInvoiceDto[];
       historicalReceipts: PortalReceiptEntryDto[];
+      withdrawnPendingTransferCount: number;
       // Phase 5 / Slice 5. Fetched alongside the other two, but its failure is
       // NOT allowed to fail the page: a school that has never switched weekly
       // summaries on returns an empty list, and a transient error on this one
@@ -234,7 +235,7 @@ export default function StudentDetailPage() {
         }
 
         const student = (await studentRes.json()) as PortalStudentDto;
-        const { data: invoices, historicalReceipts = [] } = (await invoicesRes.json()) as PortalInvoiceListResponse;
+        const { data: invoices, historicalReceipts = [], withdrawnPendingTransferCount = 0 } = (await invoicesRes.json()) as PortalInvoiceListResponse;
 
         let summaries: PortalParentSummaryDto[] = [];
         if (summariesRes?.ok) {
@@ -255,7 +256,7 @@ export default function StudentDetailPage() {
           }
         }
 
-        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, summaries, bankTransfer });
+        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, summaries, bankTransfer });
       } catch {
         if (!cancelled) {
           setState({
@@ -403,6 +404,14 @@ export default function StudentDetailPage() {
                 legacyMethods={options?.legacy === true} methodsFailed={optionsFailed} onRetryMethods={() => { setOptionsFailed(false); setOptionsRetry((n) => n + 1); }}
                 option={options?.studentId === params.id ? options.invoices.find((item) => item.invoiceId === invoice.id) : undefined} />
             ))}
+
+            {state.withdrawnPendingTransferCount > 0 && (
+              <p className="rounded-lg border border-amber-300 p-3 text-sm" role="status">
+                {state.withdrawnPendingTransferCount === 1
+                  ? "A bank transfer for a cancelled invoice is still awaiting school verification."
+                  : `${state.withdrawnPendingTransferCount} bank transfers for cancelled invoices are still awaiting school verification.`}
+              </p>
+            )}
 
             {state.historicalReceipts.length > 0 && (
               <section aria-label="Payments on withdrawn invoices" className="rounded-lg border p-4 text-sm">

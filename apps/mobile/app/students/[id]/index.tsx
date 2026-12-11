@@ -341,6 +341,13 @@ export default function StudentDetailScreen() {
           </>
         )}
 
+        {!!invoicesQuery.data?.withdrawnPendingTransferCount && (
+          <Card>
+            <Label>Transfers awaiting school verification</Label>
+            <Caption>Pending transfers for cancelled invoices: {invoicesQuery.data.withdrawnPendingTransferCount}</Caption>
+          </Card>
+        )}
+
         {!!invoicesQuery.data?.historicalReceipts?.length && (
           <Card>
             <Label>Payments on withdrawn invoices</Label>

@@ -136,6 +136,10 @@ export class PortalInvoicesService {
     studentId: string,
   ): Promise<PortalInvoiceListResponse> {
     const invoiceIds = list.data.map((i) => i.id);
+    const withdrawn = await db.invoice.findMany({
+      where: { schoolId, studentId, status: "CANCELLED" },
+      select: { id: true },
+    });
 
     const [payments, pending] = await Promise.all([
       db.payment.findMany({
@@ -154,7 +158,7 @@ export class PortalInvoicesService {
       }),
       db.bankTransferClaim.groupBy({
         by: ["invoiceId"],
-        where: { schoolId, status: "PENDING", invoiceId: { in: invoiceIds } },
+        where: { schoolId, studentId, status: "PENDING", invoiceId: { in: [...invoiceIds, ...withdrawn.map(({ id }) => id)] } },
         _count: { _all: true },
       }),
     ]);
@@ -175,6 +179,10 @@ export class PortalInvoicesService {
       };
     };
     const history = payments.filter((p) => !visible.has(p.invoiceId)).map(toReceipt);
+    const withdrawnPendingTransferCount = pending.reduce(
+      (count, row) => visible.has(row.invoiceId) ? count : count + row._count._all,
+      0,
+    );
     return {
       data: list.data.map((inv) => ({
         ...inv,
@@ -182,6 +190,7 @@ export class PortalInvoicesService {
         receipts: payments.filter((p) => p.invoiceId === inv.id).map(toReceipt),
       })),
       ...(history.length > 0 ? { historicalReceipts: history } : {}),
+      ...(withdrawnPendingTransferCount > 0 ? { withdrawnPendingTransferCount } : {}),
     };
   }
 

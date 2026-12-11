@@ -86,6 +86,21 @@ describe("buildInvoicePdf", () => {
     expect(Number(/\/Count (\d+)/.exec(multi)![1])).toBeGreaterThan(1);
   });
 
+  it("repeats the void notice and invoice reference on a totals-only continuation", () => {
+    const pdf = asText(buildInvoicePdf(data({
+      status: "CANCELLED",
+      school: { name: "Fictional School", motto: null, address: null, phone: null, email: null },
+      items: Array.from({ length: 52 }, (_, i) => ({
+        categoryName: "Tuition", feeName: `Fee ${i + 1}`, netAmount: 100_000, amount: 100_000,
+      })),
+    })));
+    const finalPage = pdf.split("\nstream\n").at(-1)!;
+    expect(finalPage).toContain("INV-1A2B3C4D");
+    expect(finalPage).toContain("CANCELLED / VOID \x97 DO NOT PAY");
+    expect(finalPage).not.toContain("(Net fees)");
+    expect(payableFigure(finalPage)).toBe("NGN 0.00");
+  });
+
   it("escapes parentheses and backslashes in school-supplied text", () => {
     const text = asText(buildInvoicePdf(data({ school: { name: "A (B) \\ C", motto: null, address: null, phone: null, email: null } })));
     expect(text).toContain("(A \\(B\\) \\\\ C)");
