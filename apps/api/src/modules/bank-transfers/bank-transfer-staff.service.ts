@@ -15,9 +15,12 @@ import {
   type BankTransferDuplicateReviewResultDto,
   type BankTransferProofUrlDto,
   type BankTransferRejectReason,
+  type BankTransferUnappliedDisposition,
   type ListBankTransferClaimsInput,
   type PaginatedStaffBankTransferClaimsDto,
   type RejectBankTransferClaimInput,
+  type RepointBankTransferClaimInput,
+  type RepointBankTransferClaimResultDto,
   type StaffBankTransferClaimDto,
 } from "@school-kit/types";
 
@@ -27,6 +30,7 @@ import { StorageService } from "../../common/storage/storage.service.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { installmentOutstanding } from "../payments/installment-progress.js";
 import { PaymentsService } from "../payments/payments.service.js";
+import { UnappliedFundsService } from "../payments/unapplied-funds.service.js";
 import { ProofScanService } from "./proof-scan.service.js";
 import {
   classifyIdentifier,
@@ -95,6 +99,10 @@ export class BankTransferStaffService {
     private readonly storage: StorageService,
     private readonly scanner: ProofScanService,
     @Optional() private readonly events?: EventNotifierService,
+    // PR #605 phase 2, §6 — the shared re-apply primitive, used by repoint().
+    // Optional so hand-built instances in older specs keep working; repoint()
+    // refuses cleanly when it is absent.
+    @Optional() private readonly unapplied?: UnappliedFundsService,
   ) {}
 
   // ─── Reads ────────────────────────────────────────────────────────────────
@@ -271,7 +279,15 @@ export class BankTransferStaffService {
       throw new ValidationError("INVALID_CREDIT_TIME", "The bank credit time cannot be in the future.");
     }
 
-    let outcome: { paymentId: string; replayed: boolean; applied: number; unapplied: number; invoiceStatus: string };
+    let outcome: {
+      paymentId: string;
+      replayed: boolean;
+      applied: number;
+      unapplied: number;
+      invoiceStatus: string;
+      unappliedDisposition?: BankTransferUnappliedDisposition;
+      appliedToInvoiceId?: string | null;
+    };
     try {
       outcome = await withTenant(authCtx.schoolId, (db) => this.approveInTransaction(db as PrismaClient, authCtx, claimId, input, creditedAt, reqCtx));
     } catch (e) {
@@ -284,7 +300,11 @@ export class BankTransferStaffService {
     // notification. A failure here leaves the posting intact; the receipt is
     // retried automatically (receipt-retry.service.ts) and by hand.
     if (outcome.applied > 0) await this.payments.tryIssueReceipt(authCtx.schoolId, outcome.paymentId);
-    if (!outcome.replayed && outcome.applied > 0) {
+    // C6 §2.6: the parent is told whenever money was received — including when
+    // it could not be applied and is held for a replacement or a refund. The
+    // notification itself is generic ("a payment has been recorded"); the
+    // claim detail says where the money stands. Previously nobody was told.
+    if (!outcome.replayed) {
       try {
         await this.events?.paymentRecorded({ schoolId: authCtx.schoolId, paymentId: outcome.paymentId });
       } catch (err) {
@@ -302,6 +322,8 @@ export class BankTransferStaffService {
       receiptIssued: claim.decision?.receiptIssued ?? false,
       receiptNumber: claim.decision?.receiptNumber ?? null,
       replayed: outcome.replayed,
+      unappliedDisposition: outcome.unappliedDisposition,
+      appliedToInvoiceId: outcome.appliedToInvoiceId ?? null,
     };
   }
 
@@ -312,7 +334,15 @@ export class BankTransferStaffService {
     input: ApproveBankTransferClaimV12Input,
     creditedAt: Date,
     reqCtx: RequestContext,
-  ): Promise<{ paymentId: string; replayed: boolean; applied: number; unapplied: number; invoiceStatus: string }> {
+  ): Promise<{
+    paymentId: string;
+    replayed: boolean;
+    applied: number;
+    unapplied: number;
+    invoiceStatus: string;
+    unappliedDisposition?: BankTransferUnappliedDisposition;
+    appliedToInvoiceId?: string | null;
+  }> {
     // Lock order is always claim → (advisory credit locks) → invoice, so concurrent
     // approvals serialise without deadlocking.
     await db.$queryRaw`SELECT id FROM bank_transfer_claims WHERE school_id = ${authCtx.schoolId} AND id = ${claimId} FOR UPDATE`;
@@ -334,12 +364,21 @@ export class BankTransferStaffService {
         });
       }
       const inv = await db.invoice.findUniqueOrThrow({ where: { id: claim.invoiceId }, select: { status: true } });
+      const replayApplied = claim.appliedKobo ?? 0;
+      const replayUnapplied = (claim.verifiedKobo ?? 0) - replayApplied;
+      const replayPayment = claim.paymentId
+        ? await db.payment.findUnique({ where: { id: claim.paymentId }, select: { invoiceId: true } })
+        : null;
+      const replayTarget = replayPayment && replayPayment.invoiceId !== claim.invoiceId ? replayPayment.invoiceId : null;
       return {
         paymentId: claim.paymentId,
         replayed: true,
-        applied: claim.appliedKobo ?? 0,
-        unapplied: (claim.verifiedKobo ?? 0) - (claim.appliedKobo ?? 0),
+        applied: replayApplied,
+        unapplied: replayUnapplied,
         invoiceStatus: inv.status,
+        unappliedDisposition:
+          replayUnapplied > 0 ? "HELD_FOR_REPLACEMENT" : replayTarget ? "APPLIED_TO_REPLACEMENT" : undefined,
+        appliedToInvoiceId: replayTarget ?? (replayApplied > 0 ? claim.invoiceId : null),
       };
     }
     if (claim.status !== "PENDING") {
@@ -388,10 +427,22 @@ export class BankTransferStaffService {
       );
     }
 
+    // C6: approve-time target selection. The officer may send the money to a
+    // replacement invoice (applyToInvoiceId) instead of the claim's own dead
+    // one. The target must be the same student's live sequence-0 invoice for
+    // the same term, and its balance must cover the whole verified amount —
+    // a shortfall is refused here, never silently held. The target is passed
+    // as the invoiceId, so allocation is computed from the locked target and
+    // the posting, invoice update and claim decision still commit together.
+    let targetInvoiceId: string | null = null;
+    if (input.applyToInvoiceId) {
+      targetInvoiceId = await this.resolveApproveTarget(db, authCtx.schoolId, claim, input.applyToInvoiceId, input.verifiedAmountKobo);
+    }
+
     const posted = await this.payments.postVerifiedBankTransfer(db, {
       schoolId: authCtx.schoolId,
-      invoiceId: claim.invoiceId,
-      installmentId: claim.installmentId,
+      invoiceId: targetInvoiceId ?? claim.invoiceId,
+      installmentId: targetInvoiceId ? null : claim.installmentId,
       amount: input.verifiedAmountKobo,
       reference: identifier.raw,
       paidAt: creditedAt,
@@ -401,6 +452,15 @@ export class BankTransferStaffService {
       confirmUnapplied: input.confirmUnapplied,
       ipAddress: reqCtx.ipAddress,
     });
+    if (targetInvoiceId && posted.allocated === 0) {
+      // The target died between validation and posting (a concurrent cancel
+      // won the invoice lock). Throwing here rolls the whole approval back:
+      // a demanded target is never silently held unapplied.
+      throw new ConflictError(
+        "BANK_TRANSFER_TARGET_NOT_PAYABLE",
+        "The replacement invoice cannot take this payment. Refresh the claim and choose another target, or refund the money.",
+      );
+    }
 
     const statementVerified = identifier.source === "STATEMENT" || input.statementVerified;
     await db.bankTransferClaim.update({
@@ -438,6 +498,8 @@ export class BankTransferStaffService {
         metadata: {
           paymentId: posted.payment.id,
           invoiceId: claim.invoiceId,
+          applyToInvoiceId: targetInvoiceId,
+          appliedToInvoiceId: targetInvoiceId ?? claim.invoiceId,
           installmentId: claim.installmentId,
           claimedKobo: claim.claimedKobo,
           verifiedKobo: input.verifiedAmountKobo,
@@ -459,7 +521,162 @@ export class BankTransferStaffService {
         },
       },
     });
-    return { paymentId: posted.payment.id, replayed: false, applied: posted.allocated, unapplied: posted.unapplied, invoiceStatus: posted.invoiceStatus };
+    const disposition: BankTransferUnappliedDisposition | undefined = targetInvoiceId
+      ? "APPLIED_TO_REPLACEMENT"
+      : posted.unapplied > 0
+        ? "HELD_FOR_REPLACEMENT"
+        : undefined;
+    return {
+      paymentId: posted.payment.id,
+      replayed: false,
+      applied: posted.allocated,
+      unapplied: posted.unapplied,
+      invoiceStatus: posted.invoiceStatus,
+      unappliedDisposition: disposition,
+      appliedToInvoiceId: posted.allocated > 0 ? (targetInvoiceId ?? claim.invoiceId) : null,
+    };
+  }
+
+  /**
+   * Validate an approve-time replacement target (C6). Returns the target id.
+   * Same school is enforced by the tenant transaction; same student, same
+   * term and sequence 0 make it the claim invoice's replacement; a payable
+   * status and a balance covering the verified amount make it able to take
+   * the money. Each failure names itself so the UI can say exactly why.
+   */
+  private async resolveApproveTarget(
+    db: PrismaClient,
+    schoolId: string,
+    claim: { invoiceId: string; studentId: string },
+    targetId: string,
+    verifiedKobo: number,
+  ): Promise<string> {
+    const [source, target] = await Promise.all([
+      db.invoice.findFirst({ where: { id: claim.invoiceId, schoolId }, select: { termId: true } }),
+      db.invoice.findFirst({
+        where: { id: targetId, schoolId },
+        select: { id: true, studentId: true, termId: true, sequence: true, status: true, totalDue: true, totalPaid: true },
+      }),
+    ]);
+    if (!target || target.studentId !== claim.studentId || !source || target.termId !== source.termId || target.sequence !== 0) {
+      throw new ConflictError(
+        "BANK_TRANSFER_TARGET_MISMATCH",
+        "The replacement invoice is not this student's term invoice for the same term.",
+      );
+    }
+    if (target.status === "DRAFT" || target.status === "CANCELLED" || target.status === "REFUNDED") {
+      throw new ConflictError(
+        "BANK_TRANSFER_TARGET_NOT_PAYABLE",
+        "The replacement invoice cannot take payments.",
+      );
+    }
+    if (target.totalDue - target.totalPaid < verifiedKobo) {
+      throw new ConflictError(
+        "BANK_TRANSFER_TARGET_INSUFFICIENT_BALANCE",
+        "The replacement invoice has less outstanding than the verified amount. Choose another invoice or refund the difference.",
+      );
+    }
+    return target.id;
+  }
+
+  // ─── Re-point (C6) ────────────────────────────────────────────────────────
+  //
+  // Move a claim's HELD funds onto a replacement invoice, through the shared
+  // §6 primitive. Only a fully unapplied approval can be re-pointed, and only
+  // in full: a partially applied payment, or a target that cannot take the
+  // whole verified amount, is refused (BANK_TRANSFER_REPOINT_PARTIAL) — the
+  // officer re-points in full or refunds. A repeat of an already re-pointed
+  // claim returns the original result (replayed: true) instead of moving
+  // money twice. The parent is notified after the commit; the receipt is
+  // issued (or retried) exactly as for an approval.
+
+  async repoint(
+    authCtx: AuthContext,
+    claimId: string,
+    input: RepointBankTransferClaimInput,
+    reqCtx: RequestContext,
+  ): Promise<RepointBankTransferClaimResultDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    if (!this.unapplied) {
+      throw new ConflictError("BANK_TRANSFER_REPOINT_UNAVAILABLE", "Re-pointing is not available on this server.");
+    }
+    const outcome = await withTenant(authCtx.schoolId, async (db) => {
+      await db.$queryRaw`SELECT id FROM bank_transfer_claims WHERE school_id = ${authCtx.schoolId} AND id = ${claimId} FOR UPDATE`;
+      const claim = await db.bankTransferClaim.findUnique({ where: { id: claimId } });
+      if (!claim || claim.schoolId !== authCtx.schoolId) throw new NotFoundError("Claim not found.");
+      if (claim.status !== "APPROVED" || !claim.paymentId) {
+        throw new ConflictError("BANK_TRANSFER_CLAIM_NOT_PENDING", "Only an approved claim with a payment can be re-pointed.");
+      }
+      const payment = await db.payment.findUnique({
+        where: { id: claim.paymentId },
+        select: { id: true, invoiceId: true, amount: true, allocatedKobo: true, installmentId: true, status: true },
+      });
+      if (!payment) throw new NotFoundError("Payment not found.");
+      if (payment.invoiceId === input.replacementInvoiceId) {
+        // Already re-pointed (an earlier identical call, or an approve with
+        // this target): return the original result, move nothing.
+        const applied = payment.allocatedKobo ?? payment.amount;
+        return { paymentId: payment.id, appliedKobo: applied, unappliedKobo: payment.amount - applied, replayed: true };
+      }
+      if ((payment.allocatedKobo ?? payment.amount) > 0) {
+        // Part of the money already landed on the source invoice; the
+        // remainder is a partial re-point, which the spec refuses.
+        throw new ConflictError(
+          "BANK_TRANSFER_REPOINT_PARTIAL",
+          "Part of this payment is already applied to the original invoice. Re-pointing the remainder is not supported — refund it instead.",
+        );
+      }
+      const moved = await this.unapplied!.reapplyUnappliedFunds(db as PrismaClient, {
+        schoolId: authCtx.schoolId,
+        paymentId: payment.id,
+        targetInvoiceId: input.replacementInvoiceId,
+        userId: authCtx.userId,
+        ipAddress: reqCtx.ipAddress,
+        allowPartial: false,
+        reason: input.reason,
+        claimId: claim.id,
+      });
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: "bank-transfer.claim.repoint",
+          entityType: "bank_transfer_claim",
+          entityId: claim.id,
+          ipAddress: reqCtx.ipAddress,
+          metadata: {
+            paymentId: payment.id,
+            sourceInvoiceId: moved.sourceInvoiceId,
+            replacementInvoiceId: moved.appliedToInvoiceId,
+            movedKobo: moved.movedKobo,
+            reason: input.reason,
+          },
+        },
+      });
+      return { paymentId: payment.id, appliedKobo: moved.movedKobo, unappliedKobo: moved.remainderKobo, replayed: false };
+    });
+
+    if (outcome.appliedKobo > 0) await this.payments.tryIssueReceipt(authCtx.schoolId, outcome.paymentId);
+    if (!outcome.replayed) {
+      try {
+        await this.events?.paymentRecorded({ schoolId: authCtx.schoolId, paymentId: outcome.paymentId });
+      } catch (err) {
+        this.logger.warn(`Notification for re-pointed payment ${outcome.paymentId} failed; the move stands. ${String(err)}`);
+      }
+    }
+    const claim = await this.detail(authCtx, claimId);
+    const receipt = claim.decision?.receiptNumber ?? null;
+    return {
+      claim,
+      paymentId: outcome.paymentId,
+      appliedKobo: outcome.appliedKobo,
+      unappliedKobo: outcome.unappliedKobo,
+      sourceInvoiceId: claim.invoiceId,
+      replacementInvoiceId: input.replacementInvoiceId,
+      receiptIssued: claim.decision?.receiptIssued ?? false,
+      receiptNumber: receipt,
+      replayed: outcome.replayed,
+    };
   }
 
   /** Read-only preview of what approval would conclude, so the UI can show candidates before the click. */
@@ -764,7 +981,9 @@ export class BankTransferStaffService {
       }),
       db.payment.findMany({
         where: { schoolId, id: { in: rows.map((r) => r.paymentId).filter((id): id is string => !!id) } },
-        select: { id: true, receiptNumber: true, receiptUrl: true, status: true },
+        // invoiceId: where the money actually landed — the claim's invoice, or
+        // the replacement it was re-pointed to (C6).
+        select: { id: true, invoiceId: true, receiptNumber: true, receiptUrl: true, status: true },
       }),
       db.school.findUniqueOrThrow({
         where: { id: schoolId },
@@ -831,6 +1050,8 @@ export class BankTransferStaffService {
         destination: { bankName: checkout.bankName, accountName: checkout.accountName, accountNumber: checkout.accountNumber },
         destinationChanged: currentFp !== checkout.destinationFingerprint || checkout.supersededAt !== null,
         invoiceStatus: invoice?.status ?? "UNKNOWN",
+        invoiceWithdrawn: invoice?.status === "CANCELLED" || invoice?.status === "DRAFT",
+        repointedToInvoiceId: payment && payment.invoiceId !== row.invoiceId ? payment.invoiceId : null,
         invoiceBalanceKobo: invoiceBalance,
         targetBalanceKobo: target,
         possibleDuplicate,
