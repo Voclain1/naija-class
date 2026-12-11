@@ -70,15 +70,22 @@ export class PaymentLinkInvalidationService {
    * (optionally one invoice). GET-verify first: if Paystack already shows the
    * request archived, the local row is marked ARCHIVED without a second POST —
    * the classic lost-response case. `onlyEligibleBefore` bounds the run to
-   * links whose backoff has elapsed (the sweeper passes it; event-driven and
-   * manual callers omit it and retry everything, as before).
+   * links whose backoff has elapsed (event-driven callers omit it and retry
+   * everything, as before); `onlyLinkIds` bounds it to an explicit set (the
+   * sweeper passes exactly the backoff-eligible ids it computed).
    */
-  async archivePending(schoolId: string, invoiceId?: string, onlyEligibleBefore?: Date): Promise<void> {
+  async archivePending(
+    schoolId: string,
+    invoiceId?: string,
+    onlyEligibleBefore?: Date,
+    onlyLinkIds?: string[],
+  ): Promise<void> {
     const links = await withTenant(schoolId, (db) =>
       db.paymentLink.findMany({
         where: {
           schoolId,
           ...(invoiceId ? { invoiceId } : {}),
+          ...(onlyLinkIds ? { id: { in: onlyLinkIds } } : {}),
           requestCode: { not: null },
           archivedAt: null,
           status: { in: ["ARCHIVE_PENDING", "PAID"] },
