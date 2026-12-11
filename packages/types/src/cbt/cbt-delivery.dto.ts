@@ -54,3 +54,48 @@ export type CbtSyncOutcome = "STORED" | "ALREADY_STORED" | "REJECTED";
 export interface CbtSyncResultDto {
   results: { studentId: string; seq: number; outcome: CbtSyncOutcome; reason: string | null }[];
 }
+
+// ---------------------------------------------------------------------------
+// Recovery of answers a computer saved because the server refused them
+// (docs/runbooks/cbt-go-live.md section 12). The file is SIGNED by the
+// computer with the same key that signs a normal sync (derived from the
+// unlock code), so only a computer that was unlocked for this exam can make
+// one, and any edit breaks it. A member of staff submits it; the server
+// checks every row exactly as a normal sync would, and records who did it.
+// ---------------------------------------------------------------------------
+
+export const CBT_RECOVERY_FILE_KIND = "school-kit-cbt-rejected-answers/2";
+export const CBT_RECOVERY_MAX_PAYLOAD_CHARS = 90_000;
+
+/** What the computer signs: one string, so the exact bytes are what is verified. */
+export const cbtRecoveryPayloadSchema = z
+  .object({
+    exportId: z.string().uuid(),
+    sittingId: id,
+    deviceId: z.string().uuid(),
+    savedAt: z.string().datetime(),
+    attempts: z
+      .array(cbtAttemptSnapshotSchema.extend({ reason: z.string().max(64).nullable() }).strict())
+      .min(1)
+      .max(CBT_SYNC_MAX_ATTEMPTS),
+  })
+  .strict();
+export type CbtRecoveryPayload = z.infer<typeof cbtRecoveryPayloadSchema>;
+
+export const cbtRecoveryFileSchema = z
+  .object({
+    kind: z.literal(CBT_RECOVERY_FILE_KIND),
+    payload: z.string().min(2).max(CBT_RECOVERY_MAX_PAYLOAD_CHARS),
+    signature: z.string().min(1).max(200),
+  })
+  .strict();
+export type CbtRecoveryFile = z.infer<typeof cbtRecoveryFileSchema>;
+
+/** POST /cbt/sittings/:id/recover-answers */
+export interface CbtRecoveryResultDto {
+  exportId: string;
+  stored: number;
+  alreadyStored: number;
+  rejected: number;
+  results: CbtSyncResultDto["results"];
+}

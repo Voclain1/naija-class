@@ -361,8 +361,21 @@ promote() {
 }
 
 # --------------------------------------------------------------------------- rollback (local images only)
+# A running exam app that a manifest does not pin is an unmanaged container: nothing says what it runs, acceptance cannot verify
+# it, and a rollback would leave it silently on the newer code. So no release or rollback may be built on such a manifest while
+# CBT_ENABLED=true. Refused BEFORE any change (nothing stopped, no state written).
+cbt_pin_guard() { # manifest-file what
+  service_enabled cbt || return 0
+  TOOL jget "$1" images.cbt >/dev/null 2>&1 && return 0
+  fail_exit 3 "$2 carries no exam app image while CBT_ENABLED=true: the running exam app would be unpinned. Nothing was changed. To cross the activation boundary reverse it explicitly first (docs/runbooks/cbt-go-live.md section 8: stop cbt, CBT_ENABLED=false, remove sites/cbt.caddy and reload Caddy, remove the route decision); stored attempts stay in the database. Then run this again"
+}
+# The automatic rollback of a FAILED first activation release returns to a manifest that has no exam app while CBT_ENABLED=true.
+# That is the one place the exam app is stopped by a rollback: stop only (never removed; stored attempts stay in the database;
+# computers that already unlocked keep sitting offline). An operator-initiated rollback never gets here (cbt_pin_guard refuses it).
+rollback_crosses_cbt() { service_enabled cbt && ! TOOL jget "$1" images.cbt >/dev/null 2>&1; }
 rollback_needs_stop() { # target -> 0 when any running service must be stopped or replaced
   local target=$1 s c
+  if rollback_crosses_cbt "$target"; then c=$(cid cbt || true); [ -z "$c" ] || [ "$(docker inspect -f '{{.State.Running}}' "$c")" != true ] || return 0; fi
   for s in "${APPLY_ORDER[@]}"; do
     service_enabled "$s" || continue
     TOOL jget "$target" "images.$s" >/dev/null 2>&1 || continue
@@ -406,8 +419,16 @@ rollback_core() { # target-manifest-file -> 0 done | 6 fix-forward required | 7 
   write_override "$target" release.override.yml.new
   RELEASE_OVERRIDE_FILE=release.override.yml.new rdc config --quiet || return 7
   mv -f release.override.yml.new release.override.yml
+  export ACCEPT_CBT_STOPPED=0
   for s in "${APPLY_ORDER[@]}"; do
     service_enabled "$s" || continue
+    if [ "$s" = cbt ] && rollback_crosses_cbt "$target"; then
+      local cc; cc=$(cid cbt || true)
+      if [ -n "$cc" ] && [ "$(docker inspect -f '{{.State.Running}}' "$cc")" = true ]; then stop_service cbt || return 7; fi
+      ACCEPT_CBT_STOPPED=1; event rollback_stopped_cbt release_id="${M_ID:-}"
+      warn "the exam app was STOPPED (not removed): the rollback target carries none. Reverse the activation (docs/runbooks/cbt-go-live.md section 8) before the next release"
+      continue
+    fi
     TOOL jget "$target" "images.$s" >/dev/null 2>&1 || continue
     local c; c=$(cid "$s" || true)
     if [ -n "$c" ]; then
@@ -510,6 +531,7 @@ cmd_apply() {
   if [ "$RELEASE_TRIGGER" = auto ] && [ ! -f "$D/AUTO_ENABLED" ]; then fail_exit 3 "automatic deployment is not switched on at this server (no $D/AUTO_ENABLED)"; fi
   caddy_recover || fail_exit 1 "Caddy's files are in a state that could not be repaired automatically"
   load_manifest "$mfile"
+  [ "$resume" = 1 ] || cbt_pin_guard "$M" "the release manifest"
   local prior; prior=$(state_get phase)
   if [ "$resume" = 1 ]; then
     [ "$M_ID" = "$(state_get release_id)" ] || fail_exit 3 "the state belongs to a different release"
@@ -632,6 +654,7 @@ cmd_rollback() {
     # that was running before it) back, judged against the database the failed release left behind.
     M=$D/staging/$(state_get release_id).json; M_ID=$(state_get release_id)
     [ -f "$M" ] && [ -n "$cur" ] && [ -f "$D/releases/$cur/manifest.json" ] || fail_exit 3 "the failed release's manifest or the current release's manifest is missing"
+    cbt_pin_guard "$D/releases/$cur/manifest.json" "the rollback target $cur"
     rollback_core "$D/releases/$cur/manifest.json" || rc=$?
     case $rc in
       0) state_set phase=ROLLED_BACK error= >/dev/null; event rollback release_id="$cur" from="$M_ID" by=operator; ok "the current release $cur is serving again (local images)"; return 0 ;;
@@ -643,6 +666,15 @@ cmd_rollback() {
   [ -n "$to" ] && [ -f "$D/releases/$to/manifest.json" ] || fail_exit 3 "no rollback target (${to:-none}) is recorded"
   M=$D/releases/$cur/manifest.json; M_ID=$cur
   [ -f "$M" ] || fail_exit 3 "the current release's manifest is missing"
+  cbt_pin_guard "$D/releases/$to/manifest.json" "the rollback target $to"
+  # What "before" means for an operator's rollback is the Caddy this command STARTS from. The fingerprint a release recorded at its own
+  # preflight predates anything the operator legitimately did since (the exam app reversal removes its site and decision first), so
+  # it is renewed here; the rollback must then leave Caddy exactly as it found it. A rollback begun inside an open window keeps the
+  # window's own record (the original is in Caddyfile.pre-release).
+  if ! maintenance_active && [ ! -e "$D/Caddyfile.pre-release" ]; then
+    caddy_fingerprint > "$D/caddy.fingerprint"
+    caddy_adapt > "$D/caddy.adapted.before.json" 2>/dev/null || { rm -f "$D/caddy.adapted.before.json"; warn "could not record Caddy's adapted routing before the rollback"; }
+  fi
   rollback_core "$D/releases/$to/manifest.json" || rc=$?
   case $rc in
     0) echo "$cur" > "$D/previous"; echo "$to" > "$D/current.new"; mv -f "$D/current.new" "$D/current"

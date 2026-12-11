@@ -184,18 +184,18 @@ export default function CbtResultsPage() {
         <h2 id="results-heading" className="sr-only">
           Students
         </h2>
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="p-2 font-medium">Student</th>
-                <th className="p-2 font-medium">Online attempt</th>
-                <th className="p-2 font-medium">Multiple choice</th>
-                {results.onPaperTotal > 0 ? <th className="p-2 font-medium">Theory (/{results.onPaperTotal})</th> : null}
-                <th className="p-2 font-medium">Total (/{results.paperTotal})</th>
+        <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
+          <table role="table" className="block w-full text-sm md:table">
+            <thead role="rowgroup" className="sr-only bg-muted/40 text-left text-xs text-muted-foreground md:not-sr-only md:table-header-group">
+              <tr role="row">
+                <th scope="col" className="p-2 font-medium">Student</th>
+                <th scope="col" className="p-2 font-medium">Online attempt</th>
+                <th scope="col" className="p-2 font-medium">Multiple choice</th>
+                {results.onPaperTotal > 0 ? <th scope="col" className="p-2 font-medium">Theory (/{results.onPaperTotal})</th> : null}
+                <th scope="col" className="p-2 font-medium">Total (/{results.paperTotal})</th>
               </tr>
             </thead>
-            <tbody className="divide-y align-top">
+            <tbody role="rowgroup" className="block divide-y align-top md:table-row-group">
               {results.rows.map((row) => (
                 <ResultRow
                   key={row.studentId}
@@ -313,8 +313,8 @@ function ResultRow({
   const notReady = cbtNotReadyReason(row);
   const many = row.attempts.length > 1;
   return (
-    <tr className={row.needsChoice ? "bg-amber-500/5" : undefined}>
-      <td className="p-2">
+    <tr role="row" className={`grid grid-cols-2 gap-x-2 px-2 py-2 [overflow-wrap:anywhere] md:table-row md:p-0 ${row.needsChoice ? "bg-amber-500/5" : ""}`}>
+      <td role="cell" className="col-span-2 p-2 md:table-cell">
         <p className="font-medium">
           {row.lastName}, {row.firstName}
         </p>
@@ -322,7 +322,8 @@ function ResultRow({
           {row.admissionNumber} · {row.armName} · Version {row.version}
         </p>
       </td>
-      <td className="p-2">
+      <td role="cell" className="col-span-2 p-2 md:table-cell">
+        <span aria-hidden className="mb-1 block text-xs font-semibold text-muted-foreground md:hidden">Online attempt</span>
         {row.attempts.length === 0 ? (
           <span className="text-muted-foreground">No answers received</span>
         ) : (
@@ -337,7 +338,7 @@ function ResultRow({
                     {a.extraMinutes ? ` (+${a.extraMinutes} min allowed)` : ""}
                   </span>
                   {a.flags.length ? (
-                    <span className="text-xs text-amber-900">{a.flags.map((f) => cbtFlagLabel(f, a.focusLosses)).join(" · ")}</span>
+                    <span className="text-xs text-amber-900">{a.flags.map((f) => cbtFlagLabel(f, a.focusLosses, a.extraMinutes)).join(" · ")}</span>
                   ) : null}
                   {many ? (
                     counts ? (
@@ -359,9 +360,10 @@ function ResultRow({
           </ul>
         )}
       </td>
-      <td className="p-2 tabular-nums">{row.objectiveScore === null ? "—" : `${row.objectiveScore}/${results.objectiveTotal}`}</td>
+      <td role="cell" className="p-2 tabular-nums"><span aria-hidden className="mb-1 block text-xs font-semibold text-muted-foreground md:hidden">Multiple choice</span>{row.objectiveScore === null ? "—" : `${row.objectiveScore}/${results.objectiveTotal}`}</td>
       {results.onPaperTotal > 0 ? (
-        <td className="p-2">
+        <td role="cell" className="p-2">
+          <span aria-hidden className="mb-1 block text-xs font-semibold text-muted-foreground md:hidden">Theory (/{results.onPaperTotal})</span>
           <Input
             aria-label={`Theory mark for ${row.firstName} ${row.lastName}`}
             inputMode="numeric"
@@ -371,7 +373,8 @@ function ResultRow({
           />
         </td>
       ) : null}
-      <td className="p-2 tabular-nums">
+      <td role="cell" className="p-2 tabular-nums">
+        <span aria-hidden className="mb-1 block text-xs font-semibold text-muted-foreground md:hidden">Total (/{results.paperTotal})</span>
         {row.total !== null ? <strong>{row.total}</strong> : <span className="text-xs text-muted-foreground">{notReady}</span>}
       </td>
     </tr>

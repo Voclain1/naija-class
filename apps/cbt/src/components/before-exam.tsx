@@ -17,8 +17,8 @@ import { DeliveryError, OfflineError, downloadPack } from "@/lib/api";
 import { formatClock, remainingMs, type LocalAttempt } from "@/lib/attempt";
 import { describeWhen } from "@/lib/format";
 import { isUnlockCode } from "@/lib/invigilator";
-import { listPacks, saveSyncKey, savePack, type StoredPack } from "@/lib/store";
-import { describeSync, syncSitting, type SyncState } from "@/lib/sync";
+import { conflictsFor, listPacks, saveSyncKey, savePack, type StoredPack } from "@/lib/store";
+import { conflictAnswerFile, describeSync, NoSigningKeyError, rejectedAnswersFiles, retryRejected, syncSitting, type SyncState } from "@/lib/sync";
 
 import { Button, Card, ErrorNote, Input, Screen } from "./ui";
 
@@ -94,8 +94,12 @@ export function HomeScreen({ slug, onOpen }: { slug: string; onOpen: (pack: Stor
                   <p className="text-sm text-muted-foreground">
                     {p.envelope.classLevelName} {p.envelope.subjectName} · {describeWhen(p.envelope)}
                   </p>
-                  {sync[p.sittingId] ? <p className="mt-1 text-sm">{describeSync(sync[p.sittingId]!)}</p> : null}
+                  {sync[p.sittingId] && sync[p.sittingId]!.kind !== "REJECTED" ? <p className="mt-1 text-sm">{describeSync(sync[p.sittingId]!)}</p> : null}
                 </div>
+                {sync[p.sittingId]?.kind === "REJECTED" ? (
+                  <RejectedPanel sittingId={p.sittingId} state={sync[p.sittingId]!} onRetry={refresh} />
+                ) : null}
+                <ConflictRecovery pack={p} />
                 <Button onClick={() => onOpen(p)} className="self-start">
                   Start this exam
                 </Button>
@@ -345,4 +349,123 @@ export function InvigilatorCode({
       </Button>
     </form>
   );
+}
+
+/**
+ * The school refused some saved answers. They are NOT counted as sent. The
+ * invigilator can send them again (after downloading the exam afresh or having
+ * the register fixed) or keep a copy as a file; nothing is ever deleted here.
+ */
+function RejectedPanel({ sittingId, state, onRetry }: { sittingId: string; state: SyncState; onRetry: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  async function retry() {
+    setBusy(true);
+    try {
+      await retryRejected(sittingId);
+      await onRetry();
+    } finally {
+      setBusy(false);
+    }
+  }
+  const [saveError, setSaveError] = useState<string | null>(null);
+  async function save() {
+    setSaveError(null);
+    try {
+      const files = await rejectedAnswersFiles(sittingId);
+      files.forEach((file, i) => {
+        const url = URL.createObjectURL(new Blob([file], { type: "application/json" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `exam-answers-not-accepted-${sittingId.slice(0, 8)}${files.length > 1 ? `-part-${i + 1}` : ""}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+    } catch (e) {
+      setSaveError(e instanceof NoSigningKeyError ? e.message : "Could not save a copy. The answers are still on this computer.");
+    }
+  }
+  return (
+    <div role="alert" className="flex flex-col gap-2 rounded-md bg-red-50 p-3 text-sm text-red-900">
+      <p className="font-medium">Some answers were not accepted by the school</p>
+      <p>{describeSync(state)}</p>
+      <p>To fix it: download the exam again with the access code below, then press “Send again”. If it keeps failing, save a copy and give it to the school.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => void retry()} disabled={busy}>
+          {busy ? "Sending…" : "Send again"}
+        </Button>
+        <Button variant="outline" onClick={() => void save()}>
+          Save a copy of these answers
+        </Button>
+      </div>
+      {saveError ? <p role="status">{saveError}</p> : null}
+    </div>
+  );
+}
+
+function ConflictRecovery({ pack }: { pack: StoredPack }) {
+  const [count, setCount] = useState(0);
+  const [copies, setCopies] = useState<string[]>([]);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void conflictsFor(pack.sittingId).then((rows) => {
+      if (active) setCount(rows.length);
+    }).catch(() => {
+      if (active) setError("Could not check this computer for recovery copies.");
+    });
+    return () => { active = false; };
+  }, [pack.sittingId]);
+
+  async function unlock(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await openPackInBrowser(pack.envelope, code);
+      const key = await deriveSyncKey(code, pack.sittingId, pack.envelope.kdf.iterations);
+      await saveSyncKey(pack.sittingId, key);
+      setCopies((await conflictsFor(pack.sittingId)).map((item) => item.id));
+    } catch {
+      setError("Could not unlock recovery copies. Check the invigilator code.");
+    } finally {
+      setCode("");
+      setBusy(false);
+    }
+  }
+
+  async function download(id: string, index: number) {
+    setError("");
+    try {
+      const file = await conflictAnswerFile(pack.sittingId, id);
+      const url = URL.createObjectURL(new Blob([file], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `exam-conflict-${index + 1}-${id.slice(0, 8)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError("Could not export this recovery copy. It remains on this computer.");
+    }
+  }
+
+  if (!count) return error ? <ErrorNote>{error}</ErrorNote> : null;
+  return <details className="rounded-lg border p-3 text-sm" onToggle={(event) => {
+    if (!event.currentTarget.open) { setCopies([]); setCode(""); }
+  }}>
+    <summary className="cursor-pointer font-medium">Invigilator: competing answer copies ({count})</summary>
+    <p className="my-2">Export these signed copies for authorised staff to import. Review the competing attempts in Results before submitting marks.</p>
+    {copies.length ? <ul className="space-y-2">
+      {copies.map((id, index) => <li key={id}>
+        <Button variant="outline" onClick={() => void download(id, index)}>Download recovery copy {index + 1}</Button>
+      </li>)}
+    </ul> : <form className="flex flex-col gap-2" onSubmit={(event) => void unlock(event)}>
+      <label>Recovery unlock code
+        <Input type="password" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} />
+      </label>
+      <Button className="self-start" type="submit" disabled={busy || !code}>{busy ? "Unlocking…" : "Unlock recovery copies"}</Button>
+    </form>}
+    {error ? <ErrorNote>{error}</ErrorNote> : null}
+  </details>;
 }

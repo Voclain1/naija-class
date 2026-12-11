@@ -72,13 +72,13 @@ export default function InvigilatorSheetPage() {
       <section className="grid gap-3 sm:grid-cols-2" aria-label="Codes">
         <div className="rounded-lg bg-muted/30 p-4">
           <p className="text-xs text-muted-foreground">Access code — to download the exam onto each computer</p>
-          <p className="font-mono text-3xl tracking-widest" aria-label="Access code">
+          <p className="font-mono text-2xl tracking-wide sm:text-3xl" aria-label="Access code">
             {sheet.accessCode}
           </p>
         </div>
         <div className="rounded-lg bg-muted/30 p-4">
           <p className="text-xs text-muted-foreground">Unlock code — type it on each computer at the start</p>
-          <p className="font-mono text-3xl tracking-widest" aria-label="Unlock code">
+          <p className="font-mono text-2xl tracking-wide sm:text-3xl" aria-label="Unlock code">
             {sheet.unlockCode}
           </p>
         </div>
@@ -91,7 +91,7 @@ export default function InvigilatorSheetPage() {
         <ol className="list-decimal space-y-1 pl-5">
           <li>
             <strong>Before the exam</strong>, while the internet is on: on each computer open{" "}
-            <span className="font-mono">{examUrl}</span>, type the access code and download the exam. It is locked; nobody can
+            <span className="font-mono [overflow-wrap:anywhere]">{examUrl}</span>, type the access code and download the exam. It is locked; nobody can
             read it yet.
           </li>
           <li>
@@ -113,7 +113,15 @@ export default function InvigilatorSheetPage() {
         <h2 id="register-heading" className="font-medium">
           Register ({sheet.candidateCount})
         </h2>
-        <table className="w-full text-sm">
+        <ul className="divide-y rounded-xl border bg-card sm:hidden print:hidden">
+          {candidates.map((candidate) => (
+            <li key={candidate.studentId} className="space-y-1.5 p-3 text-sm [overflow-wrap:anywhere]">
+              <p className="font-semibold">{candidate.lastName}, {candidate.firstName}</p>
+              <p className="text-muted-foreground">{candidate.admissionNumber} · {candidate.armName} · Version {candidate.version}</p>
+            </li>
+          ))}
+        </ul>
+        <table className="hidden w-full text-sm sm:table print:table">
           <thead className="text-left text-xs text-muted-foreground">
             <tr className="border-b">
               <th className="p-1.5 font-medium">Admission no.</th>
