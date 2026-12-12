@@ -191,9 +191,27 @@ describe("Bank transfer lifecycle phase 2 (C6 / §6 primitive)", () => {
   async function makeRegenerableInvoice(fx: Fx, feeAmount: number): Promise<string> {
     // Every call mints its own class level: the code jss1-${runId}${n} must
     // be unique per call or the second call in one test hits
-    // class_levels_school_id_code_key (C6-09's re-point pair).
+    // class_levels_school_id_code_key (C6-09's re-point pair). It must ALSO
+    // mint its own term once this student already has an enrolment in
+    // fx.termId, or the second call hits
+    // enrollments_school_id_student_id_term_id_key (one enrolment row per
+    // student+term) — C6-09 calls this three times for one student.
     n += 1;
-    const { classArmId } = await withTenant(fx.schoolId, async (db) => {
+    const { classArmId, termId } = await withTenant(fx.schoolId, async (db) => {
+      let termId = fx.termId;
+      let yearId = fx.yearId;
+      if (await db.enrollment.count({ where: { schoolId: fx.schoolId, studentId: fx.studentId, termId: fx.termId } })) {
+        const y = await db.academicYear.create({
+          data: { schoolId: fx.schoolId, label: `Y${runId}${n}`, startDate: new Date("2020-09-01"), endDate: new Date("2021-07-31") },
+          select: { id: true },
+        });
+        const t = await db.term.create({
+          data: { schoolId: fx.schoolId, academicYearId: y.id, sequence: 1, name: "T", startDate: new Date("2020-09-01"), endDate: new Date("2020-12-15") },
+          select: { id: true },
+        });
+        termId = t.id;
+        yearId = y.id;
+      }
       const level = await db.classLevel.create({
         data: { schoolId: fx.schoolId, name: "JSS 1", code: `jss1-${runId}${n}`, stage: "JSS", orderIndex: 1 },
         select: { id: true },
@@ -203,17 +221,17 @@ describe("Bank transfer lifecycle phase 2 (C6 / §6 primitive)", () => {
         select: { id: true },
       });
       await db.enrollment.create({
-        data: { schoolId: fx.schoolId, studentId: fx.studentId, classArmId: arm.id, termId: fx.termId, academicYearId: fx.yearId, status: "ENROLLED" },
+        data: { schoolId: fx.schoolId, studentId: fx.studentId, classArmId: arm.id, termId, academicYearId: yearId, status: "ENROLLED" },
       });
       const cat = await db.feeCategory.create({ data: { schoolId: fx.schoolId, name: `Tuition-${runId}${n}`, createdBy: fx.ownerId }, select: { id: true } });
       await db.feeItem.create({
-        data: { schoolId: fx.schoolId, categoryId: cat.id, name: "Term Tuition", amount: feeAmount, classLevelId: level.id, termId: fx.termId, createdBy: fx.ownerId },
+        data: { schoolId: fx.schoolId, categoryId: cat.id, name: "Term Tuition", amount: feeAmount, classLevelId: level.id, termId, createdBy: fx.ownerId },
         select: { id: true },
       });
-      return { classArmId: arm.id };
+      return { classArmId: arm.id, termId };
     });
     const staffCtx = { sessionId: "sess", userId: fx.ownerId, schoolId: fx.schoolId };
-    const result = await invGen.generateForArm(staffCtx, { termId: fx.termId, classArmId }, reqCtx);
+    const result = await invGen.generateForArm(staffCtx, { termId, classArmId }, reqCtx);
     expect(result.created).toBe(1);
     return result.invoices[0]!.id;
   }
@@ -334,11 +352,17 @@ describe("Bank transfer lifecycle phase 2 (C6 / §6 primitive)", () => {
 
     it("P2-C6-02: cancel expires open checkouts; checkouts with a PENDING claim are untouched", async () => {
       const fx = await setupSchool();
-      const { invoiceId } = await makeInvoice(fx, AMOUNT);
-      const open = await checkout(fx, invoiceId);
+      // Two DISTINCT checkouts on the same invoice: createCheckoutFor reuses
+      // an open checkout for the same (invoice, instalment) — checkout() and
+      // pendingClaim() on the same instalment return the SAME checkout id, and
+      // one row cannot be both expired and unexpired. The unclaimed fixture
+      // targets instalment 1, the claimed fixture instalment 2.
+      const { invoiceId, installmentIds } = await makeInvoice(fx, AMOUNT, { installments: [AMOUNT / 2, AMOUNT / 2] });
+      const open = await checkout(fx, invoiceId, installmentIds[0]);
       expect(open.status).toBe(201);
-      const { claimId } = await pendingClaim(fx, invoiceId, AMOUNT);
+      const { claimId } = await pendingClaim(fx, invoiceId, AMOUNT / 2, installmentIds[1]);
       const claimedCheckout = (await claimRow(fx, claimId)).checkoutId;
+      expect(claimedCheckout).not.toBe(open.body.id);
       await cancelInvoice(fx, invoiceId);
       const parent = app.get(BankTransferParentService);
       const page = await parent.pageFor(parent.guardianScope(fx.schoolId, fx.guardianId), fx.studentId, invoiceId);
@@ -529,14 +553,24 @@ describe("Bank transfer lifecycle phase 2 (C6 / §6 primitive)", () => {
       const rA = await repoint(fx.bursar, cA.claimId, { replacementInvoiceId: repA.id, reason: "Re-point after refund", confirm: true });
       expect(rA.status).toBe(409);
       expect(rA.body.error.code).toBe("PAYMENT_REVERSED");
-      // (b) Replacement balance smaller than the amount.
+      // (b) Replacement balance smaller than the amount. The short target
+      // must be the SAME student + term + sequence 0 as the claim's invoice
+      // (the primitive checks term before balance), so it is the claim's own
+      // replacement paid most of the way down — a fresh small invoice lands
+      // in a fresh term and would answer BANK_TRANSFER_TARGET_MISMATCH, not
+      // REPOINT_PARTIAL. Same pattern as C6-06's insufficient-balance setup.
       const invB = await makeRegenerableInvoice(fx, AMOUNT);
       const cB = await pendingClaim(fx, invB, AMOUNT);
       await cancelInvoice(fx, invB);
       const appB = await approve(fx.bursar, cB.claimId, approveBody(AMOUNT, { confirmUnapplied: true }));
       expect(appB.status).toBe(200);
-      const { invoiceId: smallId } = await makeInvoice(fx, 1_000_000);
-      const rB = await repoint(fx.bursar, cB.claimId, { replacementInvoiceId: smallId, reason: "Short target", confirm: true });
+      const repB = await regenerateInvoice(fx, invB);
+      await payments.recordManual(
+        { sessionId: "sess", userId: fx.ownerId, schoolId: fx.schoolId },
+        { invoiceId: repB.id, amount: AMOUNT - 1_000_000, method: "CASH", paidAt: new Date().toISOString() },
+        reqCtx,
+      );
+      const rB = await repoint(fx.bursar, cB.claimId, { replacementInvoiceId: repB.id, reason: "Short target", confirm: true });
       expect(rB.status).toBe(409);
       expect(rB.body.error.code).toBe("BANK_TRANSFER_REPOINT_PARTIAL");
       // (c) Claim still PENDING.

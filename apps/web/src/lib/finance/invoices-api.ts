@@ -7,6 +7,8 @@ import type {
   PaginatedInvoicesDto,
   PreviewLineDto,
   RegenerateInvoiceResponseDto,
+  RegenerateInvoiceInput,
+  RegenerateInvoicePreviewDto,
 } from "@school-kit/types";
 
 import { apiFetch, apiFetchResponse } from "../api-client";
@@ -108,6 +110,13 @@ export function manageInvoiceLifecycle(ids: string[], action: InvoiceLifecycleAc
   });
 }
 
-export function regenerateCancelledInvoice(id: string): Promise<RegenerateInvoiceResponseDto> {
-  return apiFetch<RegenerateInvoiceResponseDto>(`/invoices/${encodeURIComponent(id)}/regenerate`, { method: "POST" });
+export function previewRegenerateCancelledInvoice(id: string): Promise<RegenerateInvoicePreviewDto> {
+  return apiFetch<RegenerateInvoicePreviewDto>(`/invoices/${encodeURIComponent(id)}/regenerate/preview`, { method: "GET" });
+}
+
+export function regenerateCancelledInvoice(id: string, input: RegenerateInvoiceInput = {}): Promise<RegenerateInvoiceResponseDto> {
+  return apiFetch<RegenerateInvoiceResponseDto>(`/invoices/${encodeURIComponent(id)}/regenerate`, {
+    method: "POST",
+    body: input,
+  });
 }

@@ -7,8 +7,13 @@
 -- existing value stays valid, no row changes. Same shape as
 -- 20270129120000_exception_resolved_by_refund.
 --
--- Rollback: UPDATE paystack_payment_exceptions SET review_status = 'ACKNOWLEDGED'
---   WHERE review_status = 'RESOLVED_BY_REALLOCATION'; then re-create the old CHECK.
+-- Rollback (guard-and-refuse, maintainer policy PR #605): only if
+--   SELECT COUNT(*) FROM paystack_payment_exceptions
+--     WHERE review_status = 'RESOLVED_BY_REALLOCATION'
+--   is 0 may the old CHECK be re-created. If any such row exists, DO NOT
+--   roll back and never rewrite it to ACKNOWLEDGED — it is the audit record
+--   of the reallocation; forward-fix instead. Code rollback keeps this
+--   migration in place (old code never writes RESOLVED_BY_REALLOCATION).
 ALTER TABLE paystack_payment_exceptions DROP CONSTRAINT paystack_payment_exceptions_review_status_check;
 ALTER TABLE paystack_payment_exceptions ADD CONSTRAINT paystack_payment_exceptions_review_status_check
   CHECK (review_status IN ('OPEN', 'ACKNOWLEDGED', 'PROVIDER_ESCALATED', 'EVIDENCE_RECORDED', 'RESOLVED_BY_REFUND', 'RESOLVED_BY_REALLOCATION'));

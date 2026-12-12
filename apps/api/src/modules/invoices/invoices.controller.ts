@@ -31,6 +31,9 @@ import {
   type PreviewLineDto,
   type PaymentLinkStateDto,
   type RegenerateInvoiceResponseDto,
+  regenerateInvoiceSchema,
+  type RegenerateInvoiceInput,
+  type RegenerateInvoicePreviewDto,
   type StuckPaymentLinkDto,
 } from "@school-kit/types";
 
@@ -266,14 +269,24 @@ export class InvoicesController {
     return this.paymentLinks.archive(authCtx, id, { ipAddress: ip }, installmentId);
   }
 
+  @Get(":id/regenerate/preview")
+  @Permissions("invoice.issue")
+  async regeneratePreview(
+    @Param("id") id: string,
+    @CurrentUser() authCtx: AuthContext,
+  ): Promise<RegenerateInvoicePreviewDto> {
+    return this.service.previewRegenerateCancelled(authCtx, id);
+  }
+
   @Post(":id/regenerate")
   @Permissions("invoice.issue")
   async regenerate(
     @Param("id") id: string,
     @CurrentUser() authCtx: AuthContext,
     @Ip() ip: string,
+    @Body(new ZodValidationPipe(regenerateInvoiceSchema)) input: RegenerateInvoiceInput = {},
   ): Promise<RegenerateInvoiceResponseDto> {
-    const { chargesCarried, previousPlan, ...invoice } = await this.service.regenerateCancelled(authCtx, id, { ipAddress: ip });
+    const { chargesCarried, previousPlan, ...invoice } = await this.service.regenerateCancelled(authCtx, id, { ipAddress: ip }, input ?? {});
     return { invoice, replacesInvoiceId: id, chargesCarried, previousPlan };
   }
 

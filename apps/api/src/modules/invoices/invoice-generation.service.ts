@@ -19,6 +19,9 @@ import {
   type PreviewInvoicesInput,
   type PreviewLineDto,
   type PreviewWaitingChargesInput,
+  type HistoricalRegenerationBasis,
+  type RegenerateInvoiceInput,
+  type RegenerateInvoicePreviewDto,
   type WaitingChargesPreviewDto,
   type WaitingReason,
   PAYABLE_INVOICE_STATUSES,
@@ -104,32 +107,150 @@ export class InvoiceGenerationService {
     return withTenant(authCtx.schoolId, (db) => this.generateForArmInTransaction(authCtx, dto, reqCtx, db));
   }
 
-  async regenerateCancelled(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<RegeneratedInvoiceDto> {
+  /**
+   * B5 eligibility assessment (PR #605 phase 6). The snapshot on the
+   * cancelled invoice (student/term/arm/issuedAt) is context, never proof
+   * by itself: a fallback obligation is only legitimate when the term
+   * enrolment record (or a terminal student status dated on/after billing)
+   * shows the student belonged to this term and then left/graduated/
+   * transferred/completed it. An active student with no enrolment record
+   * for the term is INELIGIBLE — snapshot alone must not create a bill.
+   */
+  private async assessRegeneration(
+    db: PrismaClient, schoolId: string,
+    source: { id: string; studentId: string; termId: string; classArmId: string | null; totalDue: number; issuedAt: Date | null; archivedAt: Date | null },
+  ): Promise<RegenerateInvoicePreviewDto> {
+    const [student, enrolments, term, hadPlan, openCharges] = await Promise.all([
+      db.student.findFirst({ where: { id: source.studentId, schoolId }, select: { status: true, withdrawnAt: true, graduatedAt: true } }),
+      db.enrollment.findMany({ where: { schoolId, studentId: source.studentId, termId: source.termId },
+        select: { status: true, classArmId: true, withdrawnAt: true, transferredAt: true }, take: 2 }),
+      db.term.findFirst({ where: { id: source.termId, schoolId }, select: { startDate: true, endDate: true, academicYearId: true } }),
+      db.paymentPlan.count({ where: { schoolId, invoiceId: source.id } }).then((c) => c > 0),
+      this.charges.openForBilling(db, schoolId, source.studentId, source.termId),
+    ]);
+    const enrolment = enrolments[0] ?? null;
+    const blockers: string[] = [];
+    const warnings: string[] = [];
+    let eligibility: RegenerateInvoicePreviewDto["eligibility"] = "INELIGIBLE";
+    let derivedBasis: HistoricalRegenerationBasis | null = null;
+    let proposedClassArmId: string | null = null;
+
+    if (!student) blockers.push("STUDENT_NOT_FOUND_IN_SCHOOL");
+    if (!term) blockers.push("TERM_NOT_FOUND_IN_SCHOOL");
+    if (source.archivedAt) blockers.push("INVOICE_ARCHIVED_RESTORE_FIRST");
+    if (enrolments.length > 1) blockers.push("MULTIPLE_TERM_ENROLMENTS");
+
+    const terminalStudent = student?.status === "WITHDRAWN" || student?.status === "GRADUATED";
+    if (blockers.length === 0 && enrolment?.status === "ENROLLED" && !terminalStudent) {
+      eligibility = "STANDARD_ENROLLED";
+      proposedClassArmId = enrolment.classArmId;
+    } else if (blockers.length === 0) {
+      // Historical fallback: snapshot arm is the only arm that may be billed.
+      if (!source.classArmId) blockers.push("SNAPSHOT_ARM_MISSING");
+      if (!source.issuedAt) blockers.push("SOURCE_NEVER_ISSUED");
+      const billedAt = source.issuedAt;
+      const leftBeforeBilling = (at: Date | null) => !!at && !!billedAt && at < billedAt;
+      if (enrolment?.status === "WITHDRAWN") {
+        if (leftBeforeBilling(enrolment.withdrawnAt)) blockers.push("WITHDRAWN_BEFORE_BILLING");
+        else derivedBasis = "WITHDRAWN_AFTER_BILLING";
+      } else if (enrolment?.status === "GRADUATED") derivedBasis = "GRADUATED_AFTER_BILLING";
+      else if (enrolment?.status === "TRANSFERRED") {
+        if (leftBeforeBilling(enrolment.transferredAt)) blockers.push("TRANSFERRED_BEFORE_BILLING");
+        else derivedBasis = "TRANSFERRED_AFTER_BILLING";
+      } else if (enrolment?.status === "PROMOTED" || enrolment?.status === "REPEATED") {
+        derivedBasis = "TERM_COMPLETED_HISTORICAL";
+      } else if (!enrolment && student?.status === "WITHDRAWN") {
+        if (leftBeforeBilling(student.withdrawnAt)) blockers.push("WITHDRAWN_BEFORE_BILLING");
+        else { derivedBasis = "WITHDRAWN_AFTER_BILLING"; warnings.push("NO_TERM_ENROLMENT_RECORD"); }
+      } else if (!enrolment && student?.status === "GRADUATED") {
+        if (leftBeforeBilling(student.graduatedAt)) blockers.push("GRADUATED_BEFORE_BILLING");
+        else { derivedBasis = "GRADUATED_AFTER_BILLING"; warnings.push("NO_TERM_ENROLMENT_RECORD"); }
+      } else if (enrolment?.status === "ENROLLED" && terminalStudent) {
+        derivedBasis = student?.status === "GRADUATED" ? "GRADUATED_AFTER_BILLING" : "WITHDRAWN_AFTER_BILLING";
+        warnings.push("ENROLMENT_STILL_ENROLLED_BUT_STUDENT_TERMINAL");
+      } else {
+        blockers.push("NO_TERM_ENROLMENT_AND_STUDENT_NOT_TERMINAL");
+      }
+      if (derivedBasis && blockers.length === 0) {
+        eligibility = "HISTORICAL_FALLBACK";
+        proposedClassArmId = source.classArmId;
+      }
+    }
+    if (proposedClassArmId) {
+      const arm = await db.classArm.findFirst({ where: { id: proposedClassArmId, schoolId }, select: { id: true } });
+      if (!arm) { blockers.push("PROPOSED_ARM_NOT_FOUND_IN_SCHOOL"); eligibility = "INELIGIBLE"; proposedClassArmId = null; }
+    }
+    let proposedTotalDue: number | null = null;
+    if (proposedClassArmId && term && eligibility !== "INELIGIBLE") {
+      const arm = await this.fetchArm(db, schoolId, proposedClassArmId);
+      const [feeItems, discountRules] = await Promise.all([
+        this.fetchFeeItems(db, schoolId, arm.classLevelId, proposedClassArmId, source.termId, term.academicYearId),
+        this.fetchDiscountRules(db, schoolId, source.studentId, source.termId, term.academicYearId),
+      ]);
+      proposedTotalDue = buildSnapshot(feeItems, discountRules, openCharges).totalDue;
+      if (proposedTotalDue === 0) warnings.push("PROPOSED_TOTAL_ZERO");
+      if (proposedTotalDue !== source.totalDue) warnings.push("TOTAL_DIFFERS_FROM_CANCELLED_SNAPSHOT");
+    }
+    return {
+      sourceInvoiceId: source.id, studentId: source.studentId, termId: source.termId,
+      eligibility, derivedBasis,
+      requiresHistoricalConfirmation: eligibility === "HISTORICAL_FALLBACK",
+      snapshot: { classArmId: source.classArmId, totalDue: source.totalDue, issuedAt: source.issuedAt, archivedAt: source.archivedAt },
+      studentStatus: student?.status ?? null,
+      enrolmentStatus: enrolment?.status ?? null,
+      enrolmentClassArmId: enrolment?.classArmId ?? null,
+      proposedClassArmId,
+      armChangedFromSnapshot: !!proposedClassArmId && proposedClassArmId !== source.classArmId,
+      proposedTotalDue,
+      totalDueDelta: proposedTotalDue === null ? null : proposedTotalDue - source.totalDue,
+      chargesCarried: { count: openCharges.length, totalKobo: openCharges.reduce((sum, c) => sum + c.amount, 0) },
+      previousPlan: { hadPlan }, blockers, warnings,
+    };
+  }
+
+  async previewRegenerateCancelled(authCtx: AuthContext, id: string): Promise<RegenerateInvoicePreviewDto> {
+    await assertUserActiveAndHasOneOf(authCtx, BILLING_ROLES);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const source = await db.invoice.findFirst({ where: { id, schoolId: authCtx.schoolId, sequence: 0, status: "CANCELLED", totalPaid: 0 } });
+      if (!source) throw new NotFoundError("No eligible cancelled term invoice found.");
+      return this.assessRegeneration(db, authCtx.schoolId, source);
+    });
+  }
+
+  async regenerateCancelled(authCtx: AuthContext, id: string, reqCtx: RequestContext, input: RegenerateInvoiceInput = {}): Promise<RegeneratedInvoiceDto> {
+    await assertUserActiveAndHasOneOf(authCtx, BILLING_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const schoolId = authCtx.schoolId;
       const source = await db.invoice.findFirst({ where: { id, schoolId, sequence: 0, status: "CANCELLED", totalPaid: 0 } });
       if (!source) throw new NotFoundError("No eligible cancelled term invoice found.");
-      const enrollments = await db.enrollment.findMany({
-        where: { schoolId, studentId: source.studentId, termId: source.termId, status: "ENROLLED" },
-        select: { classArmId: true },
-        take: 2,
-      });
-      const classArmId = enrollments.length === 1 ? enrollments[0]?.classArmId : null;
-      if (!classArmId) throw new ConflictError("INVOICE_REPLACEMENT_ENROLLMENT", "Replacement requires one current enrolment in the invoice term.");
-      const hadPlan = (await db.paymentPlan.count({ where: { schoolId, invoiceId: id } })) > 0;
-      const result = await this.generateForArmInTransaction(authCtx, { termId: source.termId, classArmId }, reqCtx, db,
-        { invoiceId: id, studentId: source.studentId });
+      const preview = await this.assessRegeneration(db, schoolId, source);
+      if (preview.eligibility === "INELIGIBLE" || !preview.proposedClassArmId) {
+        throw new ConflictError("INVOICE_REPLACEMENT_INELIGIBLE",
+          `Replacement is not eligible: ${preview.blockers.join(", ") || "no eligible enrolment or historical basis"}.`);
+      }
+      if (preview.requiresHistoricalConfirmation) {
+        if (!input.reason || input.confirm !== true || !input.historicalBasis) {
+          throw new ConflictError("INVOICE_REPLACEMENT_CONFIRMATION_REQUIRED",
+            "Historical replacement requires the impact preview, a reason, explicit confirmation and a historical basis.");
+        }
+        if (input.historicalBasis !== preview.derivedBasis) {
+          throw new ConflictError("INVOICE_REPLACEMENT_BASIS_MISMATCH",
+            `Historical basis does not match the record (expected ${preview.derivedBasis}).`);
+        }
+      }
+      const result = await this.generateForArmInTransaction(authCtx, { termId: source.termId, classArmId: preview.proposedClassArmId }, reqCtx, db,
+        { invoiceId: id, studentId: source.studentId, regeneration: {
+          eligibility: preview.eligibility, derivedBasis: preview.derivedBasis,
+          reason: input.reason ?? null, snapshotClassArmId: source.classArmId,
+          studentStatus: preview.studentStatus, enrolmentStatus: preview.enrolmentStatus,
+        } });
       const replacement = result.invoices[0];
       if (!replacement) throw new ConflictError("INVOICE_REPLACEMENT_CHANGED", "Invoice eligibility changed. Refresh to see the latest invoice.");
-      // The replacement's own snapshot says which charges rode on it: charge
-      // lines (chargeId set) are exactly the OPEN charges the cancel released
-      // and regeneration carried forward. Derived from the created invoice,
-      // never recomputed from a second read.
       const chargeLines = replacement.items.filter((item) => item.chargeId);
       return {
         ...replacement,
         chargesCarried: { count: chargeLines.length, totalKobo: chargeLines.reduce((sum, item) => sum + item.netAmount, 0) },
-        previousPlan: { hadPlan },
+        previousPlan: preview.previousPlan,
       };
     });
   }
@@ -138,7 +259,7 @@ export class InvoiceGenerationService {
   // enforce permissions before using it. Existing routes still use the wrapper.
   async generateForArmInTransaction(
     authCtx: AuthContext, dto: GenerateInvoicesInput, reqCtx: RequestContext, db: PrismaClient,
-    replacement?: { invoiceId: string; studentId: string },
+    replacement?: { invoiceId: string; studentId: string; regeneration?: Prisma.InputJsonValue },
   ): Promise<GenerateInvoicesResponseDto> {
       const arm = await this.fetchArm(db, authCtx.schoolId, dto.classArmId);
       const term = await this.fetchTerm(db, authCtx.schoolId, dto.termId);
@@ -146,16 +267,16 @@ export class InvoiceGenerationService {
       // Different arms and billing-run callers can overlap after a student move.
       // Serialize term generation and retain the unique sequence-zero slot.
       await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`term-invoice:${authCtx.schoolId}:${dto.termId}`}, 0))`;
-      const enrollments = await db.enrollment.findMany({
-        where: {
-          schoolId: authCtx.schoolId,
-          classArmId: dto.classArmId,
-          termId: dto.termId,
-          status: "ENROLLED",
-          ...(replacement ? { studentId: replacement.studentId } : {}),
-        },
-        select: { studentId: true },
-      });
+      // Replacement path: eligibility was assessed by regenerateCancelled
+      // (standard enrolment OR confirmed historical fallback); the student
+      // is included by that assessment, not by a current enrolment row.
+      // Arm-wide generation still iterates ENROLLED enrolments only.
+      const enrollments = replacement
+        ? [{ studentId: replacement.studentId }]
+        : await db.enrollment.findMany({
+            where: { schoolId: authCtx.schoolId, classArmId: dto.classArmId, termId: dto.termId, status: "ENROLLED" },
+            select: { studentId: true },
+          });
 
       if (enrollments.length === 0) {
         return { created: 0, skipped: 0, invoices: [] };
@@ -260,6 +381,7 @@ export class InvoiceGenerationService {
               totalDue: snapshot.totalDue,
               chargeCount: openCharges.length,
               ...(existing ? { replacesCancelledInvoiceId: existing.id } : {}),
+              ...(replacement?.regeneration ? { regeneration: replacement.regeneration } : {}),
               ...(reqCtx.assistantRunId ? { via: "assistant", proposalId: reqCtx.assistantRunId } : {}),
             },
           },
@@ -271,9 +393,9 @@ export class InvoiceGenerationService {
           invoice.id,
         );
 
-        created.push(
-          toDto(invoice, snapshot.items, issuerName, studentIdentities.get(studentId) ?? null),
-        );
+        const createdDto = toDto(invoice, snapshot.items, issuerName, studentIdentities.get(studentId) ?? null);
+        createdDto.replacesInvoiceId = existing?.id ?? null;
+        created.push(createdDto);
       }
 
       return { created: created.length, skipped, invoices: created };
@@ -636,6 +758,8 @@ export class InvoiceGenerationService {
         where: { schoolId: row.schoolId, action: AUDIT.issue, entityType: "invoice", entityId: id },
         select: { metadata: true },
       });
+      dto.replacesInvoiceId = null;
+      dto.replacementInvoiceId = null;
       const previousId = (issue?.metadata as { replacesCancelledInvoiceId?: unknown } | null)?.replacesCancelledInvoiceId;
       if (typeof previousId === "string") {
         const source = await db.invoice.findFirst({
@@ -645,7 +769,7 @@ export class InvoiceGenerationService {
         dto.replacesInvoiceId = source?.id ?? null;
       }
       if (row.status === "CANCELLED") {
-        dto.canRegenerate = row.sequence === 0 && row.totalPaid === 0;
+        dto.canRegenerate = row.sequence === 0 && row.totalPaid === 0 && !row.archivedAt;
         const replacement = await db.auditLog.findFirst({
           where: { schoolId: row.schoolId, action: AUDIT.issue, entityType: "invoice",
             metadata: { path: ["replacesCancelledInvoiceId"], equals: id } },
@@ -723,15 +847,19 @@ export class InvoiceGenerationService {
         ),
       ]);
 
+      const lineage = await this.batchedLineage(db, authCtx.schoolId, rows);
       return {
-        data: rows.map((r) =>
-          toDto(
+        data: rows.map((r) => {
+          const dto = toDto(
             r,
             r.items as unknown as InvoiceLineItemDto[],
             r.issuedBy ? (issuerNames.get(r.issuedBy) ?? null) : null,
             studentIdentities.get(r.studentId) ?? null,
-          ),
-        ),
+          );
+          dto.replacesInvoiceId = lineage.get(r.id)?.replacesInvoiceId ?? null;
+          dto.replacementInvoiceId = lineage.get(r.id)?.replacementInvoiceId ?? null;
+          return dto;
+        }),
         total,
         page: query.page,
         limit: query.limit,
@@ -965,6 +1093,46 @@ export class InvoiceGenerationService {
 
   // ─── Private helpers ───────────────────────────────────────────────────────
 
+  /** Batched lineage for a list page: two audit queries total, tenant-scoped,
+   *  and every linked invoice re-validated same school/student/term. */
+  private async batchedLineage(
+    db: PrismaClient, schoolId: string,
+    rows: Array<{ id: string; studentId: string; termId: string }>,
+  ): Promise<Map<string, { replacesInvoiceId: string | null; replacementInvoiceId: string | null }>> {
+    const out = new Map(rows.map((r) => [r.id, { replacesInvoiceId: null as string | null, replacementInvoiceId: null as string | null }]));
+    if (rows.length === 0) return out;
+    const ids = rows.map((r) => r.id);
+    const [forward, reverse] = await Promise.all([
+      db.auditLog.findMany({ where: { schoolId, action: AUDIT.issue, entityType: "invoice", entityId: { in: ids } },
+        select: { entityId: true, metadata: true } }),
+      db.$queryRaw<Array<{ entity_id: string; replaces_id: string }>>`
+        SELECT entity_id, metadata->>'replacesCancelledInvoiceId' AS replaces_id
+        FROM audit_logs WHERE school_id = ${schoolId} AND action = ${AUDIT.issue}
+          AND entity_type = 'invoice' AND metadata->>'replacesCancelledInvoiceId' = ANY(${ids})`,
+    ]);
+    const candidates = new Map<string, { replaces?: string; replacement?: string }>();
+    for (const a of forward) {
+      const prev = (a.metadata as { replacesCancelledInvoiceId?: unknown } | null)?.replacesCancelledInvoiceId;
+      if (typeof prev === "string" && a.entityId) candidates.set(a.entityId, { ...candidates.get(a.entityId), replaces: prev });
+    }
+    for (const a of reverse) candidates.set(a.replaces_id, { ...candidates.get(a.replaces_id), replacement: a.entity_id });
+    const linkedIds = [...new Set([...candidates.values()].flatMap((c) => [c.replaces, c.replacement].filter(Boolean) as string[]))];
+    if (linkedIds.length === 0) return out;
+    const linked = await db.invoice.findMany({ where: { schoolId, id: { in: linkedIds } },
+      select: { id: true, studentId: true, termId: true } });
+    const linkedById = new Map(linked.map((i) => [i.id, i]));
+    for (const row of rows) {
+      const c = candidates.get(row.id);
+      if (!c) continue;
+      const valid = (id?: string | null) => {
+        const target = id ? linkedById.get(id) : undefined;
+        return target && target.studentId === row.studentId && target.termId === row.termId ? target.id : null;
+      };
+      out.set(row.id, { replacesInvoiceId: valid(c.replaces), replacementInvoiceId: valid(c.replacement) });
+    }
+    return out;
+  }
+
   private async fetchArm(
     db: PrismaClient,
     schoolId: string,
@@ -1164,8 +1332,12 @@ function toDto(
     classArmId: row.classArmId,
     status: row.status as InvoiceStatus,
     archivedAt: row.archivedAt ?? null,
-    sequence: Math.max(0, row.sequence),
+    sequence: row.sequence,
     kind: invoiceKind(row.sequence),
+    isHistorical: row.sequence < 0,
+    canRegenerate: row.status === "CANCELLED" && row.sequence === 0 && row.totalPaid === 0 && !row.archivedAt,
+    replacesInvoiceId: null,
+    replacementInvoiceId: null,
     items,
     totalAmount: row.totalAmount,
     totalDiscount: row.totalDiscount,

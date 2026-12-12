@@ -341,7 +341,19 @@ test("guardian sees only the latest issued replacement and an old public checkou
     const issueReplacement = async (id: string) => {
       const response = await admin.api.post(`invoices/${id}/regenerate`);
       expect(response.ok(), await response.text()).toBe(true);
-      return (await response.json()) as { id: string; status: string; totalDue: number };
+      // The regenerate endpoint returns the nested RegenerateInvoiceResponseDto
+      // (PR #605 phase 2): the replacement invoice lives under `invoice`,
+      // with replacesInvoiceId / chargesCarried / previousPlan alongside.
+      // The staff web client already unwraps it; this journey must too, so
+      // the downstream replacement.id accesses hit the real replacement.
+      const body = (await response.json()) as {
+        invoice: { id: string; status: string; totalDue: number };
+        replacesInvoiceId: string;
+        chargesCarried: { count: number; totalKobo: number };
+        previousPlan: { hadPlan: boolean };
+      };
+      expect(body.replacesInvoiceId).toBe(id);
+      return body.invoice;
     };
     const replacement = await issueReplacement(original!.id);
     expect(replacement).toMatchObject({ status: "ISSUED", totalDue: 4_000_000 });

@@ -27,6 +27,7 @@ const pending: ParentBankTransferClaimDto = {
   claimedKobo: 1250050, payerName: "Fixture Parent", transferredAt: now(), bankReference: "BANK-FIXTURE",
   hasProof: false, proofStatus: null, paidToPreviousAccount: false, submittedAt: now(), confirmedKobo: null, appliedKobo: null, receiptAvailable: false, paymentId: null,
   rejectReasonCode: null, rejectNote: null, canResubmit: false, resubmissionOf: null, decidedAt: null,
+  invoiceStatus: "ISSUED", invoiceWithdrawn: false,
 };
 
 async function guardian(page: Page, options: { available?: boolean; changed?: boolean; claims?: ParentBankTransferClaimDto[]; failFirstClaim?: boolean; unified?: boolean } = {}) {
@@ -204,7 +205,8 @@ const staffClaim: StaffBankTransferClaimDto = {
   studentName: "Ada Fixture", guardianName: "Fixture Parent", admissionNumber: "VF-001",
   referenceCode: "SK-FIXTURE", claimedKobo: 1250050, payerName: "Fixture Parent", transferredAt: now(),
   bankReference: "BANK-FIXTURE", hasProof: true, proofStatus: "CLEAN", viaPublicLink: false, paidToPreviousAccount: false, proofMime: "application/pdf", destination,
-  destinationChanged: false, invoiceStatus: "ISSUED", invoiceBalanceKobo: 4500000,
+  destinationChanged: false, invoiceStatus: "ISSUED", invoiceWithdrawn: false, repointedToInvoiceId: null,
+  invoiceBalanceKobo: 4500000,
   targetBalanceKobo: 2250000, possibleDuplicate: false, submittedAt: now(), resubmissionOf: null, decision: null,
 };
 

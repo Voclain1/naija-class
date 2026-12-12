@@ -36,7 +36,7 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { formatKobo } from "@/lib/finance/format";
 import { canCancelInvoice, hasPermission } from "@/lib/finance/invoice-cancel";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
-import { archivePaymentLink, createPaymentLink, downloadInvoicePdf, getInvoice, getPaymentLink, regenerateCancelledInvoice } from "@/lib/finance/invoices-api";
+import { archivePaymentLink, createPaymentLink, downloadInvoicePdf, getInvoice, getPaymentLink, previewRegenerateCancelledInvoice, regenerateCancelledInvoice } from "@/lib/finance/invoices-api";
 import {
   createPaymentPlan,
   deletePaymentPlan,
@@ -601,7 +601,7 @@ export default function InvoiceDetailPage() {
           <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">
             {studentLabel}
           </h1>
-          <h2 className="mt-1 text-sm font-semibold">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : "Term invoice"}</h2>
+          <h2 className="mt-1 text-sm font-semibold">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : invoice.kind === "HISTORY" ? "Cancelled history invoice" : "Term invoice"}</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">{termLabel}</p>
           {invoice.kind === "SUPPLEMENTARY" && (
             <p className="mt-1 text-sm text-muted-foreground">
@@ -1220,11 +1220,25 @@ export default function InvoiceDetailPage() {
       {invoice.canRegenerate && hasPermission(permissions, "invoice.issue") && (
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" disabled={replacementBusy} onClick={async () => {
-            if (!window.confirm("Issue a replacement for this student using current fees, discounts and charges? The cancelled invoice will be kept.")) return;
             setReplacementBusy(true);
             setReplacementError("");
             try {
-              const replacement = await regenerateCancelledInvoice(invoice.id);
+              const preview = await previewRegenerateCancelledInvoice(invoice.id);
+              if (preview.eligibility === "INELIGIBLE") {
+                setReplacementError(`Replacement is not eligible: ${preview.blockers.join(", ")}.`);
+                return;
+              }
+              let input = {};
+              if (preview.requiresHistoricalConfirmation) {
+                const reason = window.prompt(
+                  `This student has no current enrolment (${preview.derivedBasis}). ` +
+                  `Proposed total differs by ${preview.totalDueDelta ?? 0} kobo from the cancelled invoice. ` +
+                  "Enter the reason for issuing this historical replacement:");
+                if (!reason || reason.trim().length < 5) return;
+                if (!window.confirm("Issue this historical replacement as a new payable obligation? The cancelled invoice will be kept as history.")) return;
+                input = { reason: reason.trim(), confirm: true as const, historicalBasis: preview.derivedBasis ?? undefined };
+              } else if (!window.confirm("Issue a replacement for this student using current fees, discounts and charges? The cancelled invoice will be kept.")) return;
+              const replacement = await regenerateCancelledInvoice(invoice.id, input);
               // The response is nested (PR #605 phase 2): the replacement
               // invoice, what rode onto it, and whether the cancelled invoice
               // had an instalment plan (staff must offer a fresh plan — plans

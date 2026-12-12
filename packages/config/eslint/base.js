@@ -330,6 +330,10 @@ export const baseConfig = [
       // address, phone and logo printed on the card. Every card, student and
       // staff read goes through withTenant.
       "**/modules/id-cards/id-cards.service.ts",
+      // mark-stale-payment-links.ts — PR #605 D-M06 operator script. Its only
+      // basePrisma use is $disconnect() on exit; every read and write goes
+      // through withTenant for the one reviewed school.
+      "**/scripts/mark-stale-payment-links.ts",
       // admissions-purge.service.ts — the nightly NDPR purge (CP7.1). Same
       // category as the sweeps above: basePrisma fetches ONLY the school id
       // list; every read and delete goes through withTenant per school.

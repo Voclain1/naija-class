@@ -35,7 +35,12 @@ export class PaymentLinkArchiveSweeperService {
 
   constructor(private readonly invalidation: PaymentLinkInvalidationService) {}
 
-  @Cron("*/15 * * * *")
+  // Named (not the repo's usual bare @Cron): @nestjs/schedule 6.x registers
+  // an unnamed cron under a random UUID, so a name is the only way the
+  // registration — and the job itself, for operators — is addressable. The
+  // C7 spec asserts the "sweepStuckLinks" key exists (cf. the "nightly"
+  // precedent in scheduled-jobs.spec.ts).
+  @Cron("*/15 * * * *", { name: "sweepStuckLinks" })
   async sweepStuckLinks(now: Date = new Date()): Promise<number> {
     const schools = await basePrisma.school.findMany({ select: { id: true } });
     let attempted = 0;

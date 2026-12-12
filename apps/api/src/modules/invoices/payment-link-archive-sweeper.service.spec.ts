@@ -1,9 +1,9 @@
 import { Test } from "@nestjs/testing";
 import { SchedulerRegistry } from "@nestjs/schedule";
 import { ScheduleModule } from "@nestjs/schedule";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-import { basePrisma, withTenant } from "@school-kit/db";
+import { basePrisma, withTenant, type InvoiceStatus, type PaymentLinkStatus } from "@school-kit/db";
 
 import * as password from "../../common/auth/password.js";
 import { createSession } from "../../common/auth/sessions.js";
@@ -27,12 +27,25 @@ const AMOUNT = 14_500_000; // ₦145,000 — the fictional incident figure
 describe("PaymentLinkArchiveSweeperService (C7)", () => {
   const schools = new Set<string>();
   let n = 0;
+  let linkSeq = 0;
 
   afterAll(async () => {
     for (const id of schools) {
       await basePrisma.school.delete({ where: { id } }).catch(() => undefined);
     }
     await basePrisma.$disconnect();
+  });
+
+  // The sweeper is globally scoped: one run archives every backoff-eligible
+  // ARCHIVE_PENDING link in the database, not just the current test's. A link
+  // an earlier test left behind would be swept — and POSTed for — by a later
+  // test's run (that is how C7-04 read two provider archive calls for one).
+  // Each test therefore removes its own links when it finishes; audit rows
+  // are per-link and stay, so no assertion loses its evidence.
+  afterEach(async () => {
+    for (const id of schools) {
+      await withTenant(id, (db) => db.paymentLink.deleteMany({ where: { schoolId: id } })).catch(() => undefined);
+    }
   });
 
   async function setupSchool() {
@@ -95,22 +108,41 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     return { sessionId: "sess", userId: fx.ownerId, schoolId: fx.schoolId };
   }
 
-  async function makeInvoice(fx: { schoolId: string; studentId: string; termId: string; yearId: string }, totalDue: number, status = "ISSUED") {
-    return withTenant(fx.schoolId, (db) =>
-      db.invoice.create({
+  async function makeInvoice(fx: { schoolId: string; studentId: string; termId: string; yearId: string }, totalDue: number, status: InvoiceStatus = "ISSUED") {
+    return withTenant(fx.schoolId, async (db) => {
+      // Two invoices for one student+term collide on
+      // invoices_school_id_student_id_term_id_sequence_key (sequence defaults
+      // to 0): a test needing a second invoice in the same school gets a
+      // fresh term for it — same pattern as the bank-transfer lifecycle spec.
+      let termId = fx.termId;
+      let yearId = fx.yearId;
+      if (await db.invoice.count({ where: { schoolId: fx.schoolId } })) {
+        n += 1;
+        const y = await db.academicYear.create({
+          data: { schoolId: fx.schoolId, label: `Y${runId}${n}`, startDate: new Date("2020-09-01"), endDate: new Date("2021-07-31") },
+          select: { id: true },
+        });
+        const t = await db.term.create({
+          data: { schoolId: fx.schoolId, academicYearId: y.id, sequence: 1, name: "T", startDate: new Date("2020-09-01"), endDate: new Date("2020-12-15") },
+          select: { id: true },
+        });
+        termId = t.id;
+        yearId = y.id;
+      }
+      return db.invoice.create({
         data: {
-          schoolId: fx.schoolId, studentId: fx.studentId, termId: fx.termId, academicYearId: fx.yearId,
+          schoolId: fx.schoolId, studentId: fx.studentId, termId, academicYearId: yearId,
           status, items: [], totalAmount: totalDue, totalDiscount: 0, totalDue, totalPaid: 0, issuedAt: new Date(),
         },
         select: { id: true },
-      }),
-    );
+      });
+    });
   }
 
   async function makeLink(
     fx: { schoolId: string; studentId: string; ownerId: string },
     invoiceId: string,
-    extra: { status?: string; requestCode?: string; retryCount?: number; lastAttemptAt?: Date | null; expiresAt?: Date | null; invalidatedAt?: Date | null; failureCode?: string | null } = {},
+    extra: { status?: PaymentLinkStatus; requestCode?: string; retryCount?: number; lastAttemptAt?: Date | null; expiresAt?: Date | null; invalidatedAt?: Date | null; failureCode?: string | null } = {},
   ) {
     return withTenant(fx.schoolId, (db) =>
       db.paymentLink.create({
@@ -119,7 +151,11 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
           invoiceId,
           status: extra.status ?? "ARCHIVE_PENDING",
           amount: AMOUNT,
-          requestCode: extra.requestCode ?? `PRQ_TEST${runId}${n}`,
+          // Globally unique per call: the old default `PRQ_TEST${runId}${n}`
+          // only changed when setupSchool ran, so two links in one test
+          // (C7-08's two schools) collided on
+          // payment_links_request_code_key.
+          requestCode: extra.requestCode ?? `PRQ_${runId}_L${++linkSeq}`,
           hostedUrl: null,
           createdBy: fx.ownerId,
           retryCount: extra.retryCount ?? 0,
@@ -128,7 +164,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
           invalidatedAt: extra.invalidatedAt ?? new Date(Date.now() - 60_000),
           failureCode: extra.failureCode ?? "PAYSTACK_PAYMENT_REQUEST_ARCHIVE_FAILED",
         },
-        select: { id: true, status: true, retryCount: true },
+        select: { id: true, status: true, retryCount: true, requestCode: true },
       }),
     );
   }
@@ -171,7 +207,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
       archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
       createCustomer: vi.fn().mockResolvedValue({ customer_code: "CUS_x" }),
       createPaymentRequest: vi.fn().mockImplementation(async (params: { metadata: Record<string, unknown> }) => {
-        created = { request_code: `PRQ_NEW${runId}${n}`, metadata: params.metadata };
+        created = { request_code: `PRQ_NEW${runId}_L${++linkSeq}`, metadata: params.metadata };
         return {
           id: 2, request_code: created.request_code, amount: AMOUNT, currency: "NGN", archived: false,
           split_code: splitCode, customer: { customer_code: "CUS_x", email: "parent@schoolkit.ng" }, metadata: params.metadata,
@@ -193,7 +229,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     const fx = await setupSchool();
     const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
     const link = await makeLink(fx, invoiceId, { retryCount: 1, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
-    const paystack = recoveredPaystack(`PRQ_TEST${runId}${n}`, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
+    const paystack = recoveredPaystack(link.requestCode!, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
     const sweeper = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
     const attempted = await sweeper.sweepStuckLinks();
     expect(attempted).toBeGreaterThanOrEqual(1);
@@ -261,7 +297,14 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     // Run 2 (after the 20-min backoff for retryCount 2): GET + POST succeed.
     await sweeper.sweepStuckLinks(new Date(Date.now() + 25 * 60_000));
     expect((await linkRow(fx, link.id)).status).toBe("ARCHIVED");
-    expect(paystack.archivePaymentRequest).toHaveBeenCalledTimes(1);
+    // The sweeper is globally scoped — one run may legitimately archive
+    // another school's eligible link alongside this one (that is how this
+    // test used to read two provider archive calls: C7-02's leftover link
+    // was still eligible). So "exactly one successful archive" is asserted
+    // against THIS link's provider request code, not the stub's total call
+    // count; fixtures are also isolated by the afterEach cleanup above.
+    const callsForThisLink = paystack.archivePaymentRequest.mock.calls.filter(([code]) => code === link.requestCode);
+    expect(callsForThisLink).toHaveLength(1);
     expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
   });
 
@@ -281,8 +324,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
       state: "CREATING", lifecycle: "INVALIDATION_PENDING",
     });
     // Bypass with Paystack recovered for the new link, old request still live.
-    const code = `PRQ_TEST${runId}${n}`;
-    const recovered = recoveredPaystack(code, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
+    const recovered = recoveredPaystack(link.requestCode!, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
     recovered.getPaymentRequest.mockResolvedValueOnce({ archived: false } as never);
     const links2 = new PaymentLinksService(recovered as never);
     const created = await links2.createReplacementBypass(staffCtx(fx), invoiceId, { reason: "Family needs to pay today", confirm: true }, reqCtx);
@@ -347,7 +389,10 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     expect(attempted).toBe(1);
     expect((await linkRow(fxA, linkA.id)).status).toBe("ARCHIVE_PENDING");
     // The cron itself is registered when ScheduleModule is imported (and not
-    // when SCHEDULED_JOBS=off — see scheduled-jobs.spec.ts).
+    // when SCHEDULED_JOBS=off — see scheduled-jobs.spec.ts). The job carries
+    // the explicit name "sweepStuckLinks": an unnamed @Cron registers under
+    // a random UUID in @nestjs/schedule 6.x, so only a named job is
+    // addressable in the registry at all.
     const moduleRef = await Test.createTestingModule({
       imports: [ScheduleModule.forRoot()],
       providers: [PaymentLinkArchiveSweeperService, { provide: PaymentLinkInvalidationService, useValue: {} }],
@@ -355,7 +400,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     const app = moduleRef.createNestApplication();
     await app.init();
     const names = [...app.get(SchedulerRegistry).getCronJobs().keys()];
-    expect(names.some((name) => name.includes("sweepStuckLinks"))).toBe(true);
+    expect(names).toContain("sweepStuckLinks");
     await app.close();
   });
 
@@ -367,7 +412,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
       lastAttemptAt: new Date(Date.now() - 60_000),
       expiresAt: new Date(Date.now() - 60_000),
     });
-    const paystack = recoveredPaystack(`PRQ_TEST${runId}${n}`, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
+    const paystack = recoveredPaystack(link.requestCode!, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);
     const links = new PaymentLinksService(paystack as never);
     const created = await links.create(staffCtx(fx), invoiceId, reqCtx);
     expect(created.state).toBe("LIVE");
@@ -376,5 +421,29 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     const sweeper = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
     await sweeper.sweepStuckLinks(new Date(Date.now() + 3 * 3_600_000));
     expect((await linkRow(fx, link.id)).status).toBe("ARCHIVED");
+  });
+
+  it("P2-C7-10: two concurrent sweepers → exactly one provider POST and one successful archival audit row", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { retryCount: 1, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+    const paystack = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    // Two sweeper instances racing the same eligible link, as two replicas
+    // — or a restart overlapping a run — would. archivePending claims a link
+    // with a conditional update on { id, schoolId, status, lastAttemptAt }:
+    // exactly one claimant wins and the loser skips without POSTing or
+    // auditing, so the provider sees one archive, the ledger one successful
+    // archival, and the link ends ARCHIVED — never a duplicate financial
+    // effect or a duplicate successful archival audit event.
+    const sweeperA = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    const sweeperB = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    await Promise.all([sweeperA.sweepStuckLinks(), sweeperB.sweepStuckLinks()]);
+    expect((await linkRow(fx, link.id)).status).toBe("ARCHIVED");
+    const callsForThisLink = paystack.archivePaymentRequest.mock.calls.filter(([code]) => code === link.requestCode);
+    expect(callsForThisLink).toHaveLength(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
   });
 });

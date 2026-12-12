@@ -47,6 +47,12 @@ export class PaymentLinksService {
       });
       if (!invoice) throw new NotFoundError("Invoice not found.");
       if (invoice.status === "PAID" || invoice.totalPaid >= invoice.totalDue) return { state: "NOT_CREATED", lifecycle: "ALREADY_PAID" };
+      // A non-payable invoice never presents a payment URL through SchoolKit,
+      // even if a historical (pre-#565) link row is still LIVE: the D-M06
+      // marking pass + sweeper retire the provider request, and until then
+      // this read path must not hand out a way to pay a dead invoice. Staff
+      // visibility of an ARCHIVE_PENDING link is preserved below.
+      const nonPayable = ["DRAFT", "CANCELLED", "REFUNDED"].includes(invoice.status);
       const studentLabel = await findStudentLabel(db, authCtx.schoolId, invoice.studentId);
 
       const school = await db.school.findUnique({
@@ -70,8 +76,8 @@ export class PaymentLinksService {
         where: { schoolId: authCtx.schoolId, invoiceId, installmentId, status: { in: [...ACTIVE_STATUSES] } },
         orderBy: { createdAt: "desc" },
       });
-      if (active?.status === "CREATING") return { state: "CREATING" };
-      if (active?.status === "LIVE") return active.expiresAt && active.expiresAt <= new Date()
+      if (active?.status === "CREATING" && !nonPayable) return { state: "CREATING" };
+      if (active?.status === "LIVE" && !nonPayable) return active.expiresAt && active.expiresAt <= new Date()
         ? { state: "RETRYABLE_FAILURE", lifecycle: "EXPIRED", failureCode: "PAYMENT_LINK_EXPIRED" } : toLiveDto(active, school.name, studentLabel);
       const pending = await db.paymentLink.findFirst({
         where: { schoolId: authCtx.schoolId, invoiceId, installmentId, status: "ARCHIVE_PENDING" },
@@ -87,6 +93,7 @@ export class PaymentLinksService {
         };
       }
 
+      if (nonPayable) return { state: "NOT_CREATED" };
       const failed = await db.paymentLink.findFirst({
         where: { schoolId: authCtx.schoolId, invoiceId, installmentId, status: "CREATE_FAILED" },
         orderBy: { createdAt: "desc" },

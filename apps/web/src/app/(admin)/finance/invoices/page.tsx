@@ -61,7 +61,7 @@ const INVOICE_EXPORT_COLUMNS: CsvColumn<InvoiceDto>[] = [
   { header: "Student", accessor: (i) => studentDisplayName(i) },
   { header: "Admission number", accessor: (i) => i.admissionNumber ?? "" },
   { header: "Invoice reference", accessor: (i) => invoiceReference(i.id) },
-  { header: "Kind", accessor: (i) => (i.kind === "SUPPLEMENTARY" ? "Supplementary" : "Term") },
+  { header: "Kind", accessor: (i) => (i.kind === "SUPPLEMENTARY" ? "Supplementary" : i.kind === "HISTORY" ? "Cancelled history" : "Term") },
   { header: "Status", accessor: (i) => invoiceStatusLabel[i.status] },
   { header: "Total due", accessor: (i) => formatKobo(i.totalDue) },
   { header: "Paid", accessor: (i) => formatKobo(i.totalPaid) },

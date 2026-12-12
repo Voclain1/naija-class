@@ -5,6 +5,7 @@
   "scripts": {
     "backfill-paystack-splits": "dotenv -e ../../.env -- tsx scripts/backfill-paystack-splits.ts",
     "backfill-invoice-arms": "dotenv -e ../../.env -- tsx scripts/backfill-invoice-arms.ts",
+    "mark-stale-payment-links": "dotenv -e ../../.env -- tsx scripts/mark-stale-payment-links.ts",
     "cbt:load-seed": "dotenv -e ../../.env -- tsx scripts/cbt-load-seed.ts",
     "set-staff-mobile": "dotenv -e ../../.env -- tsx scripts/set-staff-mobile.ts",
     "build": "nest build",
