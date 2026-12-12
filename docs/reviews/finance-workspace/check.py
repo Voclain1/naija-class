@@ -35,6 +35,8 @@ def mock(route, state):
     if path == f"/invoices/{fixture.OPEN}":
         if state == "error":
             return route.fulfill(status=503, json={"message": "Fictional invoice failure"})
+        if state == "issued":
+            return route.fulfill(json={**fixture.INVOICE, "status": "ISSUED", "totalPaid": 0})
         if state == "archived":
             return route.fulfill(json={**fixture.INVOICE, "status": "CANCELLED", "archivedAt": fixture.STAMP})
     if path.endswith("/public-links"):
@@ -54,11 +56,13 @@ def run(base, output, before):
             context.add_init_script(f"localStorage.setItem('theme', '{theme}')")
             context.add_cookies([dict(name="sk_session", value="fictional-only", url=base)])
             context.route("**/api/auth/session", lambda request: request.fulfill(json={"authenticated": True}))
-            state = "issued"
+            state = "partial"
             context.route("**/api/v1/**", lambda route: mock(route, state))
             page = context.new_page()
             page.set_default_navigation_timeout(120_000)
             for label, path in ROUTES.items():
+                if before and label not in ("overview", "invoice"):
+                    continue
                 page.goto(f"{base}/staff/{path}", wait_until="domcontentloaded")
                 if label == "invoice":
                     expect(page.get_by_role("heading", name="Chidinma Adeleke", exact=False)).to_be_visible(timeout=60_000)
@@ -88,6 +92,7 @@ def run(base, output, before):
                     chart.hover()
                     expect(page.get_by_role("tooltip")).to_be_visible()
             if not before:
+                state = "issued"
                 page.set_viewport_size({"width": 320, "height": 480})
                 page.goto(f"{base}/staff/{ROUTES['invoice']}")
                 page.get_by_role("button", name="Cancel invoice…", exact=True).click()
