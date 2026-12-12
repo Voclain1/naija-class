@@ -62,7 +62,7 @@ describe("InvoicePdfService", () => {
     invoiceFindMany.mockResolvedValueOnce([row(ID_A)]);
     await svc.render(SCHOOL, ID_A, { studentId: STUDENT, issuedOnly: true });
     expect(invoiceFindMany.mock.calls[0]![0].where).toEqual({
-      schoolId: SCHOOL, id: { in: [ID_A] }, studentId: STUDENT, status: { notIn: ["DRAFT"] },
+      schoolId: SCHOOL, id: { in: [ID_A] }, studentId: STUDENT, archivedAt: null, status: { notIn: ["DRAFT", "CANCELLED"] },
     });
   });
 
@@ -110,7 +110,7 @@ describe("InvoicePdfService", () => {
     invoiceFindMany.mockResolvedValueOnce([{ id: ID_A }, { id: ID_B }]).mockResolvedValueOnce([row(ID_A), row(ID_B)]);
     const out = await svc.renderZipForStudent(SCHOOL, STUDENT);
     expect(out.count).toBe(2);
-    expect(invoiceFindMany.mock.calls[0]![0].where).toEqual({ schoolId: SCHOOL, studentId: STUDENT, status: { notIn: ["DRAFT"] }, sequence: { gte: 0 } });
+    expect(invoiceFindMany.mock.calls[0]![0].where).toEqual({ schoolId: SCHOOL, studentId: STUDENT, archivedAt: null, status: { notIn: ["DRAFT", "CANCELLED"] }, sequence: { gte: 0 } });
     expect(invoiceFindMany.mock.calls[1]![0].where.studentId).toBe(STUDENT);
 
     invoiceFindMany.mockReset();

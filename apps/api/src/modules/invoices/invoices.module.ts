@@ -10,6 +10,7 @@ import { StudentChargeService } from "../finance/student-charge.service.js";
 import { InvoiceGenerationService } from "./invoice-generation.service.js";
 import { InvoicePdfService } from "./invoice-pdf.service.js";
 import { InvoicesController } from "./invoices.controller.js";
+import { PaymentLinkArchiveSweeperService } from "./payment-link-archive-sweeper.service.js";
 import { PaymentLinkInvalidationService } from "./payment-link-invalidation.service.js";
 import { PaymentLinksService } from "./payment-links.service.js";
 
@@ -18,8 +19,8 @@ import { PaymentLinksService } from "./payment-links.service.js";
   controllers: [InvoicesController, BillingRunsController],
   // StudentChargeService is stateless; provided here too so invoices need not
   // import the finance module (which sends reminders and email).
-  providers: [BillingRunsService, InvoiceGenerationService, InvoicePdfService, PaymentLinksService, PaymentLinkInvalidationService, StudentChargeService],
+  providers: [BillingRunsService, InvoiceGenerationService, InvoicePdfService, PaymentLinksService, PaymentLinkInvalidationService, PaymentLinkArchiveSweeperService, StudentChargeService],
   // BillingRunsService: the SchoolKit Assistant prepares (never approves) runs through it.
-  exports: [InvoiceGenerationService, InvoicePdfService, PaymentLinksService, PaymentLinkInvalidationService, BillingRunsService],
+  exports: [InvoiceGenerationService, InvoicePdfService, PaymentLinksService, PaymentLinkInvalidationService, PaymentLinkArchiveSweeperService, BillingRunsService],
 })
 export class InvoicesModule {}

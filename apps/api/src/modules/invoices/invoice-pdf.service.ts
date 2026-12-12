@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 
 import { withTenant, type PrismaClient } from "@school-kit/db";
-import { NotFoundError, PayloadTooLargeError, type InvoiceLineItemDto } from "@school-kit/types";
+import { INVOICE_STATUSES_HIDDEN_FROM_FAMILIES, NotFoundError, PayloadTooLargeError, type InvoiceLineItemDto } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { buildInvoicePdf, type InvoicePdfData } from "./invoice-pdf.js";
@@ -16,8 +16,6 @@ export interface InvoicePdfScope {
   /** Guardian downloads: a draft is not the family's to see. */
   issuedOnly?: boolean;
 }
-
-const STATUS_NOT_FOR_FAMILIES = ["DRAFT"] as const;
 
 function safeSegment(s: string, max = 40): string {
   const cleaned = s.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -64,7 +62,7 @@ export class InvoicePdfService {
   async renderZipForStudent(schoolId: string, studentId: string): Promise<{ filename: string; zip: Buffer; count: number }> {
     const ids = await withTenant(schoolId, async (db) =>
       (await db.invoice.findMany({
-        where: { schoolId, studentId, status: { notIn: [...STATUS_NOT_FOR_FAMILIES] }, sequence: { gte: 0 } },
+        where: { schoolId, studentId, archivedAt: null, status: { notIn: [...INVOICE_STATUSES_HIDDEN_FROM_FAMILIES] }, sequence: { gte: 0 } },
         orderBy: { createdAt: "desc" },
         take: MAX_BULK_INVOICES,
         select: { id: true },
@@ -104,7 +102,7 @@ export class InvoicePdfService {
         schoolId,
         id: { in: ids },
         ...(scope.studentId ? { studentId: scope.studentId } : {}),
-        ...(scope.issuedOnly ? { status: { notIn: [...STATUS_NOT_FOR_FAMILIES] } } : {}),
+        ...(scope.issuedOnly ? { archivedAt: null, status: { notIn: [...INVOICE_STATUSES_HIDDEN_FROM_FAMILIES] } } : {}),
       },
     });
     // A missing id, another school's and another student's all look the same.

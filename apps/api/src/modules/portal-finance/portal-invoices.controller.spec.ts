@@ -206,6 +206,41 @@ describe("PortalInvoicesController (Phase 4 / Slice 4)", () => {
     ]);
   });
 
+  it("lists payable and paid supplementary invoices without withdrawn bills or drafts", async () => {
+    const { original, draft, replacement, supplement, payment } = await withTenant(schoolA, async (db) => {
+      const source = await db.invoice.findUniqueOrThrow({ where: { id: invoiceA1 } });
+      const common = {
+        schoolId: schoolA, studentId: studentA1, termId: termA1Id, academicYearId: source.academicYearId,
+        totalAmount: 120_000, totalDue: 120_000, totalDiscount: 0, items: [],
+      };
+      const original = await db.invoice.create({ data: { ...common, status: "CANCELLED", sequence: -1 } });
+      const draft = await db.invoice.create({ data: { ...common, status: "DRAFT", sequence: 3 } });
+      const replacement = await db.invoice.create({ data: { ...common, status: "ISSUED", sequence: 1 } });
+      const supplement = await db.invoice.create({ data: { ...common, status: "PAID", sequence: 2, totalPaid: 120_000 } });
+      const payment = await db.payment.create({ data: {
+        schoolId: schoolA, studentId: studentA1, invoiceId: original.id, method: "BANK_TRANSFER",
+        amount: 20_000, allocatedKobo: 0, status: "SUCCESS", paidAt: new Date(),
+      } });
+      return { original, draft, replacement, supplement, payment };
+    });
+    try {
+      const res = await request(app.getHttpServer())
+        .get(`/api/v1/portal/students/${studentA1}/invoices`)
+        .set("Authorization", `Bearer ${tokenA1}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.map(({ id }: { id: string }) => id).sort())
+        .toEqual([invoiceA1, replacement.id, supplement.id].sort());
+      expect(res.body.historicalReceipts).toMatchObject([
+        { paymentId: payment.id, amountKobo: 20_000, appliedKobo: 0, unappliedKobo: 20_000, receiptAvailable: false },
+      ]);
+    } finally {
+      await withTenant(schoolA, async (db) => {
+        await db.payment.delete({ where: { id: payment.id } });
+        await db.invoice.deleteMany({ where: { id: { in: [original.id, draft.id, replacement.id, supplement.id] } } });
+      });
+    }
+  });
+
   it("a child with zero invoices returns an empty list, not an error", async () => {
     const res = await request(app.getHttpServer())
       .get(`/api/v1/portal/students/${studentA2}/invoices`)

@@ -25,7 +25,7 @@ import {
   latestResult,
   nextLesson,
 } from "../../src/lib/family/today";
-import { totalOwed } from "../../src/lib/family/fees";
+import { FAMILY_FEES_STALE_TIME_MS, totalOwed } from "../../src/lib/family/fees";
 import { spacing } from "../../src/theme/tokens";
 import { Caption, Card, CenteredMessage, Notice, Screen } from "../../src/components/ui";
 import { ListRow, ScreenHeader, SectionHeader, Skeleton, StatRow } from "../../src/components/layout";
@@ -66,8 +66,10 @@ export default function MyHomeScreen() {
     enabled,
     staleTime: 30 * 60_000,
   });
-  // Homework has the shortest staleTime on this screen, and deliberately so:
-  // every other figure here keeps for the day, and "due tomorrow" does not.
+  // Homework and fees have the shortest staleTimes on this screen, and
+  // deliberately so: every other figure here keeps for the day, while
+  // "due tomorrow" does not and a cancelled/paid bill must stop showing
+  // as owed within the family-fees freshness bound (D-E05).
   const homework = useQuery({
     queryKey: queryKeys.myHomework,
     queryFn: studentHomework,
@@ -78,7 +80,10 @@ export default function MyHomeScreen() {
     queryKey: queryKeys.myFees,
     queryFn: listStudentFees,
     enabled,
-    staleTime: 30 * 60_000,
+    // Same bound as My fees: this owed line observes the same query, so a
+    // longer staleTime here would keep a cancelled bill "outstanding" on
+    // home long after the fees screen had dropped it.
+    staleTime: FAMILY_FEES_STALE_TIME_MS,
   });
 
   // B9 again, on the student's side: nothing is pushed when homework is set,

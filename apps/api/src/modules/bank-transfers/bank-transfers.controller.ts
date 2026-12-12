@@ -8,6 +8,7 @@ import {
   listBankTransferClaimsSchema,
   parsePendingCountInvoiceIds,
   pendingCountsQuerySchema,
+  repointBankTransferClaimSchema,
   ValidationError,
   rejectBankTransferClaimSchema,
   updateBankTransferSettingsSchema,
@@ -25,6 +26,8 @@ import {
   type ListBankTransferClaimsInput,
   type PaginatedStaffBankTransferClaimsDto,
   type RejectBankTransferClaimInput,
+  type RepointBankTransferClaimInput,
+  type RepointBankTransferClaimResultDto,
   type StaffBankTransferClaimDto,
   type UpdateBankTransferSettingsInput,
 } from "@school-kit/types";
@@ -168,6 +171,21 @@ export class BankTransfersController {
     @Ip() ip: string,
   ): Promise<ApproveBankTransferClaimResultDto> {
     return this.staff.approve(authCtx, id, body, { ipAddress: ip });
+  }
+
+  // Move an approved claim's HELD funds onto a replacement invoice (PR #605
+  // phase 2, C6). Body: { replacementInvoiceId, reason, confirm: true }.
+  @Post(":id/repoint")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  repoint(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(repointBankTransferClaimSchema)) body: RepointBankTransferClaimInput,
+    @Ip() ip: string,
+  ): Promise<RepointBankTransferClaimResultDto> {
+    return this.staff.repoint(authCtx, id, body, { ipAddress: ip });
   }
 
   @Post(":id/reject")

@@ -30,6 +30,11 @@ import {
   type PreviewInvoicesInput,
   type PreviewLineDto,
   type PaymentLinkStateDto,
+  type RegenerateInvoiceResponseDto,
+  regenerateInvoiceSchema,
+  type RegenerateInvoiceInput,
+  type RegenerateInvoicePreviewDto,
+  type StuckPaymentLinkDto,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
@@ -46,7 +51,26 @@ import { PaymentLinksService } from "./payment-links.service.js";
 const bulkInvoicePdfSchema = z.object({
   invoiceIds: z.array(z.string().uuid()).min(1).max(MAX_BULK_INVOICES),
 });
+const invoiceLifecycleSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(50),
+  action: z.enum(["archive", "restore", "delete-draft"]),
+  reason: z.string().trim().min(5).max(500).optional(),
+  confirm: z.literal(true).optional(),
+}).refine((input) => Boolean(input.reason) === Boolean(input.confirm), {
+  message: "Supply a reason and explicit confirmation together, or omit both to preview.",
+});
+
 type BulkInvoicePdfInput = z.infer<typeof bulkInvoicePdfSchema>;
+
+// Manual bypass for a stuck ARCHIVE_PENDING link (PR #605 phase 2, C7):
+// only after 24 h of failed archive attempts, with a reason and explicit
+// confirmation, audited as payment-link.archive-bypass. The old link stays
+// ARCHIVE_PENDING and the sweeper keeps retrying it.
+const paymentLinkBypassSchema = z.object({
+  reason: z.string().trim().min(5).max(500),
+  confirm: z.literal(true),
+});
+type PaymentLinkBypassInput = z.infer<typeof paymentLinkBypassSchema>;
 
 @Controller("invoices")
 @UseGuards(AuthGuard, PermissionsGuard)
@@ -61,6 +85,17 @@ export class InvoicesController {
   // NestJS matches routes in declaration order: "arm/preview" and "arm/generate"
   // must be declared before ":id" and ":id/cancel" to avoid "arm" being captured
   // as an ID parameter.
+
+  @Post("lifecycle")
+  @HttpCode(200)
+  @Permissions("invoice.cancel")
+  async lifecycle(
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(invoiceLifecycleSchema)) input: z.infer<typeof invoiceLifecycleSchema>,
+    @Ip() ip: string,
+  ) {
+    return this.service.manageLifecycle(authCtx, input.ids, input.action, input.reason, ip);
+  }
 
   @Get("arm/preview")
   @Permissions("invoice.read")
@@ -102,6 +137,17 @@ export class InvoicesController {
     @Ip() ip: string,
   ): Promise<BillWaitingChargesResponseDto> {
     return this.service.billWaitingCharges(authCtx, dto, { ipAddress: ip });
+  }
+
+  // Stuck payment links (PR #605 phase 2, C7): ARCHIVE_PENDING links whose
+  // Paystack archival keeps failing, so staff can see what is blocking
+  // replacements instead of guessing. Declared here, before ":id".
+  @Get("payment-links/stuck")
+  @Permissions("payment.read")
+  async listStuckPaymentLinks(
+    @CurrentUser() authCtx: AuthContext,
+  ): Promise<StuckPaymentLinkDto[]> {
+    return this.paymentLinks.listStuck(authCtx);
   }
 
   // Bulk download: the named invoices as one zip of PDFs. A POST because the ids
@@ -179,6 +225,18 @@ export class InvoicesController {
     return this.paymentLinks.archive(authCtx, id, { ipAddress: ip });
   }
 
+  @Post(":id/payment-link/replacement-bypass")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  async bypassStuckPaymentLink(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(paymentLinkBypassSchema)) body: PaymentLinkBypassInput,
+    @Ip() ip: string,
+  ): Promise<PaymentLinkStateDto> {
+    return this.paymentLinks.createReplacementBypass(authCtx, id, body, { ipAddress: ip });
+  }
+
   @Get(":id/installments/:installmentId/payment-link")
   @Permissions("payment.read")
   async getInstallmentPaymentLink(
@@ -209,6 +267,27 @@ export class InvoicesController {
     @Ip() ip: string,
   ): Promise<PaymentLinkStateDto> {
     return this.paymentLinks.archive(authCtx, id, { ipAddress: ip }, installmentId);
+  }
+
+  @Get(":id/regenerate/preview")
+  @Permissions("invoice.issue")
+  async regeneratePreview(
+    @Param("id") id: string,
+    @CurrentUser() authCtx: AuthContext,
+  ): Promise<RegenerateInvoicePreviewDto> {
+    return this.service.previewRegenerateCancelled(authCtx, id);
+  }
+
+  @Post(":id/regenerate")
+  @Permissions("invoice.issue")
+  async regenerate(
+    @Param("id") id: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Ip() ip: string,
+    @Body(new ZodValidationPipe(regenerateInvoiceSchema)) input: RegenerateInvoiceInput = {},
+  ): Promise<RegenerateInvoiceResponseDto> {
+    const { chargesCarried, previousPlan, ...invoice } = await this.service.regenerateCancelled(authCtx, id, { ipAddress: ip }, input ?? {});
+    return { invoice, replacesInvoiceId: id, chargesCarried, previousPlan };
   }
 
   @Post(":id/cancel")

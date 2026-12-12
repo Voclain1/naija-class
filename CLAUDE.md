@@ -35,7 +35,7 @@ If the work touches multi-tenancy, money, or AI, also read the "Hard rules" sect
   10 s acquire timeout — `connection_limit` in a URL is ignored). The CLI's
   config, including the migration URL (`DIRECT_URL`) and the seed command, is
   `packages/db/prisma.config.ts`.
-- PostgreSQL: 16.x (with `pgvector` extension)
+- PostgreSQL: 18.x (with `pgvector` extension)
 - Redis: 7.x
 - Expo SDK: 57.x (React Native 0.86.x, React 19.2.x — upgraded from SDK 52 in
   Phase 6 / Slice 1, 2026-08-15. SDK 52 was the last SDK on React 18, so this

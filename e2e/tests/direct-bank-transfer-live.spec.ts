@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { withTenant } from "@school-kit/db";
 import { createPortalGuardian, PORTAL_BASE_URL, type PortalGuardian } from "../fixtures/guardian.js";
+import { apiCreateEnrollment, apiCreateFeeCategory, apiCreateFeeItem } from "../fixtures/finance.js";
 import { loginAsAdmin, setupAcademicStructure, uniqueSuffix } from "../fixtures/index.js";
 
 async function expectPdf(page: Page) {
@@ -286,5 +287,93 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
     await parentContext.close();
     await admin.context.close();
     await admin.api.dispose();
+  }
+});
+
+test("guardian sees only the latest issued replacement and an old public checkout stays closed", async ({ browser }) => {
+  const database = new URL(process.env.DATABASE_URL ?? "postgres://invalid");
+  expect(["localhost", "127.0.0.1", "[::1]"]).toContain(database.hostname);
+  const admin = await loginAsAdmin(browser);
+  const parentContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const publicContext = await browser.newContext();
+  try {
+    const suffix = uniqueSuffix();
+    const academic = await setupAcademicStructure(admin.api, { arms: [{ name: "Replacement test", code: `r-${suffix}` }] });
+    const classArmId = academic.arms[0]!.id;
+    const guardian = await createPortalGuardian(admin.api, { suffix, schoolId: admin.schoolId });
+    await apiCreateEnrollment(admin.api, { studentId: guardian.studentId, termId: academic.termId, classArmId });
+    const category = await apiCreateFeeCategory(admin.api, { name: `Replacement fees ${suffix}` });
+    const tuition = await apiCreateFeeItem(admin.api, {
+      categoryId: category.id, name: "Original tuition", amount: 3_000_000, classLevelId: academic.classLevelId,
+      termId: academic.termId, academicYearId: academic.academicYearId,
+    });
+    await withTenant(admin.schoolId, (db) => db.school.update({
+      where: { id: admin.schoolId },
+      data: { featureSwitches: { "direct-bank-transfer": true }, directBankTransferEnabled: true,
+        bankName: "Fixture Bank", bankAccountName: "Fictional School", bankAccountNumber: "0001234567" },
+    }));
+    const issued = await admin.api.post("invoices/arm/generate", { data: { termId: academic.termId, classArmId } });
+    expect(issued.ok(), await issued.text()).toBe(true);
+    const { invoices: [original] } = (await issued.json()) as { invoices: Array<{ id: string }> };
+    expect(original).toBeDefined();
+
+    const parent = await parentContext.newPage();
+    await signInGuardian(parent, guardian);
+    await parent.goto(`${PORTAL_BASE_URL}/students/${guardian.studentId}`);
+    await expect(parent.getByText(/Original tuition/)).toBeVisible();
+
+    await admin.page.goto(`/staff/finance/invoices/${original!.id}`);
+    const links = admin.page.getByRole("region", { name: "Public payment links" });
+    await links.getByRole("button", { name: "Generate public payment link" }).click();
+    const field = links.getByLabel("New public payment link");
+    await expect(field).toHaveValue(/\/pay\//);
+    const oldLink = await field.inputValue();
+
+    expect((await admin.api.post(`invoices/${original!.id}/cancel`)).ok()).toBe(true);
+    await parent.reload();
+    await expect(parent.getByText("No invoices yet for this child.")).toBeVisible();
+    const pdfPath = (invoiceId: string) => `${PORTAL_BASE_URL}/api/portal/students/${guardian.studentId}/invoices/${invoiceId}/invoice.pdf`;
+    expect((await parent.request.get(pdfPath(original!.id))).status()).toBe(404);
+
+    await withTenant(admin.schoolId, (db) => db.feeItem.update({
+      where: { id: tuition.id }, data: { name: "Updated tuition", amount: 4_000_000 },
+    }));
+    const issueReplacement = async (id: string) => {
+      const response = await admin.api.post(`invoices/${id}/regenerate`);
+      expect(response.ok(), await response.text()).toBe(true);
+      // The regenerate endpoint returns the nested RegenerateInvoiceResponseDto
+      // (PR #605 phase 2): the replacement invoice lives under `invoice`,
+      // with replacesInvoiceId / chargesCarried / previousPlan alongside.
+      // The staff web client already unwraps it; this journey must too, so
+      // the downstream replacement.id accesses hit the real replacement.
+      const body = (await response.json()) as {
+        invoice: { id: string; status: string; totalDue: number };
+        replacesInvoiceId: string;
+        chargesCarried: { count: number; totalKobo: number };
+        previousPlan: { hadPlan: boolean };
+      };
+      expect(body.replacesInvoiceId).toBe(id);
+      return body.invoice;
+    };
+    const replacement = await issueReplacement(original!.id);
+    expect(replacement).toMatchObject({ status: "ISSUED", totalDue: 4_000_000 });
+    expect(replacement.id).not.toBe(original!.id);
+    expect((await admin.api.post(`invoices/${replacement.id}/cancel`)).ok()).toBe(true);
+    const latest = await issueReplacement(replacement.id);
+    expect(latest.id).not.toBe(replacement.id);
+
+    await parent.reload();
+    await expect(parent.getByText(/Updated tuition/)).toHaveCount(1);
+    await expect(parent.getByText(/Original tuition/)).toHaveCount(0);
+    const pdf = await parent.request.get(pdfPath(latest.id));
+    expect(pdf.ok(), await pdf.text()).toBe(true);
+    expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+
+    const anonymous = await publicContext.newPage();
+    await anonymous.goto(oldLink);
+    await expect(anonymous.getByText("This invoice is closed.")).toBeVisible();
+    await expect(anonymous.getByRole("button", { name: /Direct bank transfer|Pay with Paystack/ })).toHaveCount(0);
+  } finally {
+    await Promise.all([parentContext.close(), publicContext.close(), admin.context.close(), admin.api.dispose()]);
   }
 });

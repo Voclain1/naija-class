@@ -8,6 +8,8 @@ import { z } from "zod";
 // filter on GET /invoices share this one list.
 export const PAYABLE_INVOICE_STATUSES = ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] as const;
 
+export const INVOICE_STATUSES_HIDDEN_FROM_FAMILIES = ["DRAFT", "CANCELLED"] as const;
+
 export const invoiceStatusValues = [
   "DRAFT",
   "ISSUED",
@@ -19,9 +21,25 @@ export const invoiceStatusValues = [
 ] as const;
 export type InvoiceStatus = (typeof invoiceStatusValues)[number];
 
-export type InvoiceKind = "TERM" | "SUPPLEMENTARY";
+/** Amount that can still be collected, independent of the original invoice snapshot. */
+export function invoicePayableBalance({ status, totalDue, totalPaid }: {
+  status: string; totalDue: number; totalPaid: number;
+}): number {
+  return PAYABLE_INVOICE_STATUSES.some((payable) => payable === status)
+    ? Math.max(0, totalDue - totalPaid)
+    : 0;
+}
+
+/**
+ * Sequence semantics (PR #605 phase 6, D-E01): 0 = current term invoice,
+ * positive = supplementary, negative = re-keyed cancelled term history.
+ * "HISTORY" is additive: older consumers that only distinguished
+ * SUPPLEMENTARY keep working, and `isHistorical` carries the same fact for
+ * consumers that cannot accept a new kind value.
+ */
+export type InvoiceKind = "TERM" | "SUPPLEMENTARY" | "HISTORY";
 export function invoiceKind(sequence: number): InvoiceKind {
-  return sequence <= 0 ? "TERM" : "SUPPLEMENTARY";
+  return sequence < 0 ? "HISTORY" : sequence === 0 ? "TERM" : "SUPPLEMENTARY";
 }
 
 // ---------------------------------------------------------------------------
@@ -55,6 +73,13 @@ export interface InvoiceLineItemDto {
 // ---------------------------------------------------------------------------
 
 export interface InvoiceDto {
+  archivedAt?: Date | null;
+  /** Lineage, populated (null when none) by staff detail AND list reads. */
+  replacesInvoiceId?: string | null;
+  replacementInvoiceId?: string | null;
+  canRegenerate?: boolean;
+  /** True for re-keyed cancelled history (stored sequence < 0). Additive. */
+  isHistorical?: boolean;
   id: string;
   schoolId: string;
   studentId: string;
@@ -80,8 +105,8 @@ export interface InvoiceDto {
   classArmId: string | null;
   status: InvoiceStatus;
   /**
-   * Phase 9 / CP5.1 — 0 is the term invoice; 1, 2, … are supplementary
-   * invoices for charges raised after it went out.
+   * Stored sequence, reported truthfully (no clamp): 0 term, positive
+   * supplementary, negative re-keyed cancelled history (see invoiceKind).
    */
   sequence: number;
   kind: InvoiceKind;
@@ -118,13 +143,12 @@ export const previewInvoicesSchema = z.object({
 export type PreviewInvoicesInput = z.infer<typeof previewInvoicesSchema>;
 
 export const listInvoicesSchema = z.object({
+  archived: z.enum(["true", "false"]).optional(),
   termId: z.string().uuid().optional(),
   classArmId: z.string().uuid().optional(),
   studentId: z.string().uuid().optional(),
   status: z.enum(invoiceStatusValues).optional(),
-  // Record payment (2026-10-30): find a student's bills by name or admission
-  // number, without student.read — a bursar holds invoice.read only. Matches
-  // the student, not the bill, and returns that student's bills.
+  // Record payment (2026-10-30): find a student's bills by name or admission number, without student.read — a bursar holds invoice.read only. Matches the student, not the bill, and returns that student's bills.
   search: z.string().trim().min(2).max(100).optional(),
   // Only bills that can still take a payment (ISSUED, PARTIALLY_PAID, OVERDUE).
   unpaid: z.enum(["true", "false"]).optional(),
@@ -171,9 +195,87 @@ export interface GenerateInvoicesResponseDto {
   invoices: InvoiceDto[];
 }
 
+/**
+ * POST /invoices/:id/regenerate response (PR #605 phase 2, spec §7.1).
+ * The replacement invoice plus what moved onto it: the OPEN charges the
+ * cancel had released (count + total kobo, carried onto the replacement by
+ * generateForArmInTransaction) and whether the cancelled invoice had an
+ * instalment plan — so staff can prompt the guardian to request a new plan
+ * for the replacement. Nothing is auto-copied to the replacement.
+ */
+export interface RegenerateInvoiceResponseDto {
+  invoice: InvoiceDto;
+  replacesInvoiceId: string;
+  chargesCarried: { count: number; totalKobo: number };
+  previousPlan: { hadPlan: boolean };
+}
+
 export interface PaginatedInvoicesDto {
   data: InvoiceDto[];
   total: number;
   page: number;
   limit: number;
+}
+
+// ---------------------------------------------------------------------------
+// Regeneration (B5 historical fallback, PR #605 phase 6)
+// ---------------------------------------------------------------------------
+
+/** Why a student with no current ENROLLED enrolment may still owe this term. */
+export const historicalRegenerationBases = [
+  "WITHDRAWN_AFTER_BILLING",
+  "GRADUATED_AFTER_BILLING",
+  "TRANSFERRED_AFTER_BILLING",
+  "TERM_COMPLETED_HISTORICAL",
+] as const;
+export type HistoricalRegenerationBasis = (typeof historicalRegenerationBases)[number];
+
+/**
+ * POST /invoices/:id/regenerate body. Empty/absent stays valid for the
+ * standard path (exactly one current ENROLLED enrolment) so existing
+ * clients keep working. The historical fallback (no current enrolment)
+ * additionally requires reason + confirm + a basis that matches the
+ * server-derived eligibility — the server never trusts the basis alone.
+ */
+export const regenerateInvoiceSchema = z.object({
+  reason: z.string().trim().min(5).max(500).optional(),
+  confirm: z.literal(true).optional(),
+  historicalBasis: z.enum(historicalRegenerationBases).optional(),
+}).refine((input) => Boolean(input.reason) === Boolean(input.confirm), {
+  message: "Supply a reason and explicit confirmation together, or omit both.",
+});
+export type RegenerateInvoiceInput = z.infer<typeof regenerateInvoiceSchema>;
+
+export type RegenerationEligibility =
+  | "STANDARD_ENROLLED"
+  | "HISTORICAL_FALLBACK"
+  | "INELIGIBLE";
+
+/** Impact preview shown before a replacement creates a new payable obligation. */
+export interface RegenerateInvoicePreviewDto {
+  sourceInvoiceId: string;
+  studentId: string;
+  termId: string;
+  eligibility: RegenerationEligibility;
+  /** Server-derived basis for the fallback; null on the standard path. */
+  derivedBasis: HistoricalRegenerationBasis | null;
+  requiresHistoricalConfirmation: boolean;
+  snapshot: {
+    classArmId: string | null;
+    totalDue: number;
+    issuedAt: Date | null;
+    archivedAt: Date | null;
+  };
+  studentStatus: string | null;
+  enrolmentStatus: string | null;
+  enrolmentClassArmId: string | null;
+  proposedClassArmId: string | null;
+  armChangedFromSnapshot: boolean;
+  /** Priced from current fees/discounts/charges for the proposed arm. */
+  proposedTotalDue: number | null;
+  totalDueDelta: number | null;
+  chargesCarried: { count: number; totalKobo: number };
+  previousPlan: { hadPlan: boolean };
+  blockers: string[];
+  warnings: string[];
 }

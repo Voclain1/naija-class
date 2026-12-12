@@ -12,6 +12,7 @@ import { useTheme } from "../../src/theme/theme-provider";
 import { AppMenu, MenuButton, useAppMenu } from "../../src/components/app-menu";
 import { guardianDestinations } from "../../src/lib/navigation/destinations";
 import { childHighlight, initials } from "../../src/lib/family/today";
+import { FAMILY_FEES_STALE_TIME_MS } from "../../src/lib/family/fees";
 import { CallSchool } from "../../src/components/call-school";
 import { greeting } from "../../src/lib/when";
 import { fontSizes, fonts, radii, spacing } from "../../src/theme/tokens";
@@ -51,7 +52,7 @@ export default function StudentsScreen() {
       {
         queryKey: queryKeys.invoices(student.id),
         queryFn: () => listInvoices(student.id),
-        staleTime: 5 * 60_000,
+        staleTime: FAMILY_FEES_STALE_TIME_MS,
       },
       {
         queryKey: queryKeys.results(student.id),

@@ -18,6 +18,7 @@ import {
   Screen,
 } from "../../src/components/ui";
 import { FreshnessLabel } from "../../src/components/freshness-label";
+import { FAMILY_FEES_STALE_TIME_MS } from "../../src/lib/family/fees";
 
 // A student's own fees. READ ONLY, and that is the whole design.
 //
@@ -36,8 +37,6 @@ function outstanding(invoice: PortalInvoiceDto): number {
   return invoice.totalDue - invoice.totalPaid;
 }
 
-const FIVE_MINUTES_MS = 1000 * 60 * 5;
-
 export default function MyFeesScreen() {
   const { status, principal } = useSession();
 
@@ -47,7 +46,7 @@ export default function MyFeesScreen() {
     enabled: status === "authenticated" && principal === "student",
     // Short, unlike results: a parent may pay at any moment, and a stale
     // "you owe this" is the one figure here a child might repeat out loud.
-    staleTime: FIVE_MINUTES_MS,
+    staleTime: FAMILY_FEES_STALE_TIME_MS,
   });
 
   if (status === "guest") return <Redirect href="/login" />;
