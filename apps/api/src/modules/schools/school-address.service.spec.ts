@@ -203,9 +203,16 @@ describe("the school's public front page data", () => {
     const dto = await svc.get(a.slug.toUpperCase());
     expect(dto).toMatchObject({ code: next, name: `Addr public ${runId}`, phone: "+2348012345678", email: "office@example.test", address: "1 School Road, Enugu", resultChecker: false });
     expect(Object.keys(dto).sort()).toEqual(["address", "admissionsOpen", "code", "email", "logoUrl", "motto", "name", "phone", "resultChecker", "seo", "website"]);
-    // Search details: canonical links, the school's own words, its town and levels. Nothing about people.
-    expect(Object.keys(dto.seo).sort()).toEqual(["description", "founded", "levels", "town", "updatedAt", "urls"]);
+    // Search details: canonical links, the school's own words, its town and levels,
+    // and whether the school may be indexed at all (seo.indexable, the API's
+    // schoolSearchEligibility decision — docs/technical-seo.md). Nothing about people.
+    expect(Object.keys(dto.seo).sort()).toEqual(["description", "founded", "indexable", "levels", "town", "updatedAt", "urls"]);
     expect(dto.seo.town).toBe("Enugu");
+    expect(dto.seo.indexable).toBe(true);
+    // Flagged as an internal test school: still served in full, no longer indexable.
+    await basePrisma.school.update({ where: { id: a.schoolId }, data: { isInternalTestSchool: true } });
+    expect((await svc.get(next)).seo.indexable).toBe(false);
+    await basePrisma.school.update({ where: { id: a.schoolId }, data: { isInternalTestSchool: false } });
     // Nothing on the website yet: no sections beyond the basics.
     expect(dto.website).toMatchObject({ cover: null, about: null, events: [], announcements: [], leaders: [], preview: false });
 

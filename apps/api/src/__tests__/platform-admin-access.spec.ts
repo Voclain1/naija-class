@@ -431,9 +431,15 @@ describe("Platform admin access (2026-08-02)", () => {
     //   - featureSwitches                 2026-11-06 (docs/modules/feature-switches.md):
     //     the read for PATCH .../features. Operator-set status about the
     //     tenancy, like aiEnabled and smartImportEnabled.
+    //   - isInternalTestSchool            2026-11-28 (docs/technical-seo.md):
+    //     the read for PATCH .../internal-test, so flagging SchoolKit's own
+    //     test/demo/QA tenancy is not a blind write. Operator-set status
+    //     about the tenancy, like staffMobileEnabled; it changes only the
+    //     school's search state, never its access.
     expect(Object.keys(row).sort()).toEqual(
       [
         "featureSwitches",
+        "isInternalTestSchool",
         "aiEnabled",
         "smsSenderId",
         "smsSenderStatus",
@@ -464,6 +470,7 @@ describe("Platform admin access (2026-08-02)", () => {
     expect(row.staffCount).toBeGreaterThanOrEqual(5);
     expect(row.slug).toBe(`platform-admin-a-${runId}`);
     expect(row.hasOwner).toBe(true);
+    expect(row.isInternalTestSchool).toBe(false);
     // Every known feature, resolved, and off for a school nobody switched on.
     expect(row.featureSwitches).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false });
   });
