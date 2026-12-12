@@ -1,5 +1,7 @@
 "use client";
 
+import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
+
 import { ListPlus, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -104,27 +106,24 @@ export default function ClassArmsPage() {
   }, []);
 
   return (
-    <div className="flex w-full flex-col gap-8">
-      <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Class arms</h1>
-          <p className="text-sm text-muted-foreground">
-            Each class level can have multiple arms (e.g. JSS 1A, JSS 1B).
-            Assign a class teacher and an optional capacity per arm.
-          </p>
-        </div>
-        <Button
-          onClick={() => {
-            setEditing(undefined);
-            setDefaultLevelId(levels[0]?.id);
-            setDialogOpen(true);
-          }}
-          disabled={levels.length === 0}
-        >
-          <ListPlus className="mr-1 h-4 w-4" />
-          Add class arm
-        </Button>
-      </header>
+    <div className="flex w-full min-w-0 flex-col gap-6">
+      <CoreWorkspaceHeading
+        title="Class arms"
+        subtitle="Each class level can have multiple arms (e.g. JSS 1A, JSS 1B). Assign a class teacher and an optional capacity per arm."
+        actions={
+          <Button
+            onClick={() => {
+              setEditing(undefined);
+              setDefaultLevelId(levels[0]?.id);
+              setDialogOpen(true);
+            }}
+            disabled={levels.length === 0}
+          >
+            <ListPlus className="mr-1 h-4 w-4" />
+            Add class arm
+          </Button>
+        }
+      />
 
       <div className="flex items-center gap-2 text-sm">
         <input
