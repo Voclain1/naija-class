@@ -15,6 +15,16 @@ import type { PortalInvoiceDto, SchoolBankDetails } from "@school-kit/types";
 // checkout.ts opens the hosted page and poll.ts asks the SERVER what happened,
 // because the browser closing proves nothing.
 
+/**
+ * Freshness bound for every family fee/invoice display (PR #605, D-E05):
+ * a cancelled or paid invoice must stop being shown as owed within five
+ * minutes of the server change, on every screen that observes the fees
+ * query. One shared value so screens cannot drift apart again — the
+ * student-home owed line previously used 30 minutes on the same query.
+ * Money itself is always server-gated; this bounds stale DISPLAY only.
+ */
+export const FAMILY_FEES_STALE_TIME_MS = 5 * 60_000;
+
 /** Invoice states a parent can still pay against — the portal's own set. */
 export const PAYABLE_STATUSES: ReadonlySet<PortalInvoiceDto["status"]> = new Set([
   "ISSUED",

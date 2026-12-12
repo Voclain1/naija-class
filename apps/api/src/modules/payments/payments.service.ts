@@ -25,7 +25,10 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { StorageService } from "../../common/storage/storage.service.js";
-import { PaymentLinkInvalidationService } from "../invoices/payment-link-invalidation.service.js";
+import {
+  ARCHIVE_CLAIM_PREFIX,
+  PaymentLinkInvalidationService,
+} from "../invoices/payment-link-invalidation.service.js";
 import { PaymentPlanService } from "./payment-plan.service.js";
 import { installmentOutstanding } from "./installment-progress.js";
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
@@ -344,7 +347,7 @@ export class PaymentsService {
       if (!invoice || invoice.schoolId !== authCtx.schoolId) {
         throw new NotFoundError("Invoice not found.");
       }
-      if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
         throw new ConflictError(
           "INVOICE_NOT_PAYABLE",
           `Invoice cannot accept payments in status ${invoice.status}.`,
@@ -469,6 +472,16 @@ export class PaymentsService {
       idempotencyKey: string;
       claimId: string;
       confirmUnapplied: boolean;
+      /**
+       * Explicit replacement allocation (PR #605 finding 1): the officer
+       * selected this invoice to receive the ENTIRE verified credit.
+       * Enforced here, under the invoice lock, against the fresh balance —
+       * a concurrent payment that shrank the balance after pre-lock
+       * validation makes the whole approval fail atomically. Not
+       * bypassable by confirmUnapplied. Ordinary approvals (no explicit
+       * target) keep the held-unapplied behaviour unchanged.
+       */
+      requireFullAllocation?: boolean;
       ipAddress: string | null;
     },
   ): Promise<{ payment: PaymentRow; allocated: number; unapplied: number; invoiceStatus: InvoiceStatus; totalPaid: number }> {
@@ -479,13 +492,28 @@ export class PaymentsService {
     });
     if (!invoice || invoice.schoolId !== input.schoolId) throw new NotFoundError("Invoice not found.");
 
-    const closed = invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
+    const closed = invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
     const invoiceBalance = Math.max(0, invoice.totalDue - invoice.totalPaid);
     const targetBalance = input.installmentId
       ? ((await installmentOutstanding(db, input.schoolId, input.invoiceId, input.installmentId, invoice.totalPaid)) ?? 0)
       : invoiceBalance;
     const allocated = closed ? 0 : Math.min(input.amount, targetBalance, invoiceBalance);
     const unapplied = input.amount - allocated;
+    if (input.requireFullAllocation && unapplied > 0) {
+      throw new ConflictError(
+        closed ? "BANK_TRANSFER_TARGET_NOT_PAYABLE" : "BANK_TRANSFER_TARGET_INSUFFICIENT_BALANCE",
+        closed
+          ? "The replacement invoice cannot take this payment. Refresh the claim and choose another target, or refund the money."
+          : "The replacement invoice has less outstanding than the verified amount. Choose another invoice or refund the difference.",
+        {
+          verifiedKobo: input.amount,
+          appliedKobo: allocated,
+          unappliedKobo: unapplied,
+          invoiceStatus: invoice.status,
+          targetInvoiceId: input.invoiceId,
+        },
+      );
+    }
     if (unapplied > 0 && !input.confirmUnapplied) {
       throw new ConflictError(
         "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED",
@@ -577,7 +605,7 @@ export class PaymentsService {
       if (!invoice || invoice.schoolId !== authCtx.schoolId) {
         throw new NotFoundError("Invoice not found.");
       }
-      if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
         throw new ConflictError(
           "INVOICE_NOT_PAYABLE",
           `Invoice cannot accept payments in status ${invoice.status}.`,
@@ -852,7 +880,7 @@ export class PaymentsService {
         : currentLink.expires_at && paidAt >= currentLink.expires_at ? "PAYMENT_LINK_EXPIRED"
         : (archiveCutoff && paidAt >= archiveCutoff) ||
           (!archiveCutoff && ["ARCHIVE_PENDING", "ARCHIVED"].includes(currentLink.status)) ? "PAYMENT_LINK_INVALIDATED"
-        : ["CANCELLED", "REFUNDED"].includes(invoice.status) ? "CLOSED_INVOICE"
+        : ["DRAFT", "CANCELLED", "REFUNDED"].includes(invoice.status) ? "CLOSED_INVOICE"
         : currentLink.status === "PAID" ? "PAYMENT_LINK_ALREADY_PAID"
         : null;
       const targetBalance = link.installmentId
@@ -862,10 +890,20 @@ export class PaymentsService {
       const surplus = link.amount - allocated;
       if (surplus) await recordPaystackException(db, schoolId, invoiceId, reference, reason ?? "INVOICE_OVERPAYMENT",
         link.amount, transaction.amount, transaction.currency, surplus);
-      if (!reason) await db.paymentLink.updateMany({
-        where: { id: linkId, schoolId, invoiceId, status: { in: ["LIVE", "ARCHIVE_PENDING"] } },
-        data: { status: "PAID", paidAt, hostedUrl: null, failureCode: null },
-      });
+      // PAID transition under the link row lock taken above. Preserve an
+      // active archival lease (ARCHIVE_CLAIM token in failure_code, with its
+      // last_attempt_at ownership stamp untouched) so the holder can still
+      // complete via the PAID branch; clear only ordinary failure codes.
+      // Erasing the token would void Phase 10 exclusivity mid-provider-call
+      // and lose the holder's completion/audit (PR #605 phase 11).
+      if (!reason) await db.$executeRaw`
+        UPDATE payment_links
+        SET status = 'PAID', paid_at = ${paidAt}, hosted_url = NULL,
+            failure_code = CASE
+              WHEN starts_with(COALESCE(failure_code, ''), ${ARCHIVE_CLAIM_PREFIX})
+              THEN failure_code ELSE NULL END
+        WHERE id = ${linkId} AND school_id = ${schoolId} AND invoice_id = ${invoiceId}
+          AND status IN ('LIVE', 'ARCHIVE_PENDING')`;
 
       const payment = await db.payment.create({
           data: {
@@ -1336,7 +1374,7 @@ export class PaymentsService {
         "VERIFICATION_MISMATCH", payment.amount, paystackData.amount, paystackData.currency);
       return false;
     }
-    const closed = invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
+    const closed = invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
     const targetBalance = payment.installmentId
       ? await installmentOutstanding(db, payment.schoolId, payment.invoiceId, payment.installmentId, invoice.totalPaid) ?? 0
       : payment.amount;

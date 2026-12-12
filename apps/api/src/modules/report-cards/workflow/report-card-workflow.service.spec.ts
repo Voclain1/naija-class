@@ -496,7 +496,7 @@ describe("ReportCardWorkflowService (cp1 — state machine + gates)", () => {
     await workflow.setPromotionStatus(owner, f.cardIds[0]!, { promotionStatus: "PROMOTED_ON_TRIAL" }, reqCtx);
     await workflow.setPromotionStatus(owner, f.cardIds[1]!, { promotionStatus: "GRADUATED" }, reqCtx);
     await workflow.approve(owner, { termId: f.termId, classArmId: f.armId }, reqCtx);
-    await workflow.reopen(owner, { termId: f.termId, classArmId: f.armId, reason: "Wrong exam score" }, reqCtx);
+    await workflow.reopen(owner, { termId: f.termId, classArmId: f.armId, reason: "Wrong exam score", typedPhrase: "REOPEN RESULTS", currentPassword: "Correct-Horse-9" }, reqCtx);
 
     const after = await withTenant(f.schoolId, (db) =>
       db.reportCard.findMany({ where: { id: { in: f.cardIds } }, select: { status: true, promotionStatus: true }, orderBy: { id: "asc" } }),

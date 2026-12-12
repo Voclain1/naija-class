@@ -17,6 +17,7 @@ import { QueueModule } from "./common/queue";
 import { StorageModule } from "./common/storage";
 import { AcademicCalendarModule } from "./modules/academic-calendar/academic-calendar.module";
 import { AcademicYearsModule } from "./modules/academic-years/academic-years.module";
+import { AcademicChangesModule } from "./modules/academic-changes/academic-changes.module";
 import { AssessmentModule } from "./modules/assessment/assessment.module";
 import { AttendanceModule } from "./modules/attendance/attendance.module";
 import { AuthModule } from "./modules/auth/auth.module";
@@ -100,6 +101,7 @@ import { StudentCorrectionsModule } from "./modules/student-corrections/student-
 import { SubjectAttendanceModule } from "./modules/subject-attendance/subject-attendance.module";
 import { SubjectsModule } from "./modules/subjects/subjects.module";
 import { TeacherAssignmentsModule } from "./modules/teacher-assignments/teacher-assignments.module";
+import { StaffModule } from "./modules/staff/staff.module";
 import { TeacherProfilesModule } from "./modules/teacher-profiles/teacher-profiles.module";
 import { TeacherScopeModule } from "./modules/teacher-scope/teacher-scope.module";
 import { TermsModule } from "./modules/terms/terms.module";
@@ -198,6 +200,7 @@ const isProd = process.env.NODE_ENV === "production";
     GuardiansModule,
     EnrollmentsModule,
     PromotionsModule,
+    StaffModule,
     TeacherProfilesModule,
     TeacherAssignmentsModule,
     TeacherScopeModule,
@@ -212,6 +215,7 @@ const isProd = process.env.NODE_ENV === "production";
     StudentScanModule,
     GradingModule,
     AssessmentModule,
+    AcademicChangesModule,
     AttendanceModule,
     SubjectAttendanceModule,
     ReportCardsModule,

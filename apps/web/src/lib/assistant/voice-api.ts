@@ -33,8 +33,8 @@ export const assistantVoiceApi = {
   heartbeat: (id: string) => apiFetch<VoiceSessionDto>(`${session(id)}/heartbeat`, {
     method: "POST", body: {},
   }),
-  turn: (id: string, input: VoiceTurnInput) => apiFetch<VoiceTurnDto>(`${session(id)}/turns`, {
-    method: "POST", body: input,
+  turn: (id: string, input: VoiceTurnInput, signal?: AbortSignal) => apiFetch<VoiceTurnDto>(`${session(id)}/turns`, {
+    method: "POST", body: input, signal,
   }),
   interrupt: (id: string, input: VoiceInterruptInput) => apiFetch<VoiceSessionDto>(
     `${session(id)}/interrupt`, { method: "POST", body: input },

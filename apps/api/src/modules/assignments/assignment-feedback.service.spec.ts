@@ -175,6 +175,29 @@ describe("AssignmentFeedbackService (integration)", () => {
     await setSwitch(false);
   });
 
+  it("fails a queued draft before calling the model when its teaching assignment is released", async () => {
+    await setSwitch(true);
+    try {
+      const id = await S.homework();
+      await assignments.collect(teacher(), id, { totalMarks: 10 }, reqCtx);
+      await submit(S.child, id);
+      await feedback.draftOne(teacher(), await latestId(id, S.child), null);
+      await withTenant(S.schoolId, (db) => db.teacherAssignment.updateMany({
+        where: { schoolId: S.schoolId, teacherId: S.teacherId }, data: { isActive: false },
+      }));
+      try {
+        await expect(feedback.generate(queue.added[0]!.data)).rejects.toThrow(/AUTHORITY_REVOKED/);
+        expect(port.calls).toHaveLength(0);
+      } finally {
+        await withTenant(S.schoolId, (db) => db.teacherAssignment.updateMany({
+          where: { schoolId: S.schoolId, teacherId: S.teacherId }, data: { isActive: true },
+        }));
+      }
+    } finally {
+      await setSwitch(false);
+    }
+  });
+
   it("drafts with names removed and ids-only jobs; a draft is never a mark and never reaches the family", async () => {
     await setSwitch(true);
     const id = await S.homework();

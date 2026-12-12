@@ -20,6 +20,8 @@ import type {
   PaystackInitResponseDto,
   PortalBankDetailsResponse,
   PortalInvoiceDto,
+  PortalInvoiceListResponse,
+  PortalReceiptEntryDto,
   PortalParentSummaryDto,
   PortalStudentDto,
   SchoolBankDetails,
@@ -57,6 +59,8 @@ type LoadState =
       kind: "loaded";
       student: PortalStudentDto;
       invoices: PortalInvoiceDto[];
+      historicalReceipts: PortalReceiptEntryDto[];
+      withdrawnPendingTransferCount: number;
       // Phase 5 / Slice 5. Fetched alongside the other two, but its failure is
       // NOT allowed to fail the page: a school that has never switched weekly
       // summaries on returns an empty list, and a transient error on this one
@@ -135,8 +139,20 @@ export default function StudentDetailPage() {
   const router = usePortalRouter();
   const [options, setOptions] = useState<{ studentId: string; invoices: PortalPaymentOptionDto[]; legacy: boolean }>();
   const [optionsFailed, setOptionsFailed] = useState(false);
+  const [invoiceRefresh, setInvoiceRefresh] = useState(0);
   const [optionsRetry, setOptionsRetry] = useState(0);
   const [state, setState] = useState<LoadState>({ kind: "loading" });
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") {
+        setInvoiceRefresh((value) => value + 1);
+        setOptionsRetry((value) => value + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -156,7 +172,7 @@ export default function StudentDetailPage() {
       try {
         const [studentRes, invoicesRes, summariesRes, bankRes] = await Promise.all([
           fetch(`/api/portal/students/${params.id}`),
-          fetch(`/api/portal/students/${params.id}/invoices`),
+          fetch(`/api/portal/students/${params.id}/invoices`, { cache: "no-store" }),
           // Deliberately not included in the status checks below. See the
           // note on LoadState.summaries: this endpoint is additive, and a
           // failure here must not take the page down.
@@ -219,7 +235,7 @@ export default function StudentDetailPage() {
         }
 
         const student = (await studentRes.json()) as PortalStudentDto;
-        const invoices = ((await invoicesRes.json()) as { data: PortalInvoiceDto[] }).data;
+        const { data: invoices, historicalReceipts = [], withdrawnPendingTransferCount = 0 } = (await invoicesRes.json()) as PortalInvoiceListResponse;
 
         let summaries: PortalParentSummaryDto[] = [];
         if (summariesRes?.ok) {
@@ -240,7 +256,7 @@ export default function StudentDetailPage() {
           }
         }
 
-        if (!cancelled) setState({ kind: "loaded", student, invoices, summaries, bankTransfer });
+        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, summaries, bankTransfer });
       } catch {
         if (!cancelled) {
           setState({
@@ -255,7 +271,7 @@ export default function StudentDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [params.id, router]);
+  }, [params.id, router, invoiceRefresh]);
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
@@ -388,6 +404,25 @@ export default function StudentDetailPage() {
                 legacyMethods={options?.legacy === true} methodsFailed={optionsFailed} onRetryMethods={() => { setOptionsFailed(false); setOptionsRetry((n) => n + 1); }}
                 option={options?.studentId === params.id ? options.invoices.find((item) => item.invoiceId === invoice.id) : undefined} />
             ))}
+
+            {state.withdrawnPendingTransferCount > 0 && (
+              <p className="rounded-lg border border-amber-300 p-3 text-sm" role="status">
+                {state.withdrawnPendingTransferCount === 1
+                  ? "A bank transfer for a cancelled invoice is still awaiting school verification."
+                  : `${state.withdrawnPendingTransferCount} bank transfers for cancelled invoices are still awaiting school verification.`}
+              </p>
+            )}
+
+            {state.historicalReceipts.length > 0 && (
+              <section aria-label="Payments on withdrawn invoices" className="rounded-lg border p-4 text-sm">
+                <h3 className="font-semibold">Payments on withdrawn invoices</h3>
+                {state.historicalReceipts.map((receipt) => <div key={receipt.paymentId} className="mt-3">
+                  <p>Funds received: {formatNaira(receipt.amountKobo)}{receipt.receiptNumber ? ` · ${receipt.receiptNumber}` : ""}</p>
+                  {receipt.receiptAvailable ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(params.id)}/payments/${encodeURIComponent(receipt.paymentId)}/receipt.pdf`} />
+                    : <p>{receipt.receiptStatus === "VOID" ? "Payment reversed" : receipt.receiptStatus === "UNAPPLIED" ? "Funds awaiting reconciliation" : "Receipt unavailable"}</p>}
+                </div>)}
+              </section>
+            )}
 
             {/* Below the invoices, not above: card payment stays the primary
                 path (it settles the invoice automatically), and transfer is

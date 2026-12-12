@@ -209,6 +209,11 @@ continue_run() { touch "$SK/deployments/.continue"; }
 make_all_releases() {
   say "building release fixtures (images are pushed to the local registry; digests are real)"
   mk_release r0 good good 20270101000000_baseline:m1_baseline || return 1
+  if [ "${#ONLY[@]}" = 0 ] || [[ " ${ONLY[*]} " == *" s41 "* ]]; then
+    mk_release staff-cutover staff-auth good 20270101000000_baseline:m1_baseline 20270301120000_session_revocation_tombstone:m6_staff_cutover || return 1
+  fi
+  if [ "${#ONLY[@]}" = 1 ] && [ "${ONLY[0]}" = s41 ]; then return 0; fi
+
   mk_release app good good 20270101000000_baseline:m1_baseline || return 1         # same schema, new images
   mk_release app2 good good 20270101000000_baseline:m1_baseline || return 1
   mk_release add good good 20270101000000_baseline:m1_baseline 20270201000000_receipt_note:m2_additive || return 1

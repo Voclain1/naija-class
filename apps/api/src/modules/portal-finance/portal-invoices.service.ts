@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma, withGuardian, withTenant, type PrismaClient } from "@school-kit/db";
 import {
   InternalError,
+  INVOICE_STATUSES_HIDDEN_FROM_FAMILIES,
   type InvoiceLineItemDto,
   type InvoiceStatus,
   type PortalInvoiceDto,
@@ -103,7 +104,7 @@ function toPortalInvoiceDto(row: InvoiceRow, term: PortalInvoiceTermRefDto): Por
 
 @Injectable()
 export class PortalInvoicesService {
-  // GET /portal/students/:id/invoices — every invoice for one child, most
+  // GET /portal/students/:id/invoices — family-visible invoices for one child, most
   // recent first. Same withTenant + withGuardian() composition as
   // PortalStudentsService.findById (Slice 3) — a caller-supplied studentId
   // path param always needs the explicit check, unlike a query filtered by
@@ -121,7 +122,7 @@ export class PortalInvoicesService {
       withGuardian(guardianCtx.guardianId, studentId, db, async (db2) =>
         // Receipt metadata and pending-claim counts are for GUARDIANS (and the native app that signs in as one):
         // the receipt PDF endpoint is guardian-authorised, so the student portal's list does not carry them.
-        this.withReceipts(db2, guardianCtx.schoolId, await this.listForStudentInTenant(db2, studentId)),
+        this.withReceipts(db2, guardianCtx.schoolId, await this.listForStudentInTenant(db2, studentId), studentId),
       ),
     );
   }
@@ -132,12 +133,23 @@ export class PortalInvoicesService {
     db: PrismaClient,
     schoolId: string,
     list: PortalInvoiceListResponse,
+    studentId: string,
   ): Promise<PortalInvoiceListResponse> {
     const invoiceIds = list.data.map((i) => i.id);
-    if (invoiceIds.length === 0) return list;
+    const withdrawn = await db.invoice.findMany({
+      where: { schoolId, studentId, status: "CANCELLED" },
+      select: { id: true },
+    });
+
     const [payments, pending] = await Promise.all([
       db.payment.findMany({
-        where: { schoolId, invoiceId: { in: invoiceIds }, status: { in: ["SUCCESS", "REVERSED"] } },
+        where: {
+          schoolId, status: { in: ["SUCCESS", "REVERSED"] },
+          OR: [
+            { invoiceId: { in: invoiceIds } },
+            { invoice: { schoolId, studentId, status: "CANCELLED" } },
+          ],
+        },
         orderBy: [{ paidAt: "desc" }, { id: "desc" }],
         select: {
           id: true, invoiceId: true, method: true, amount: true, allocatedKobo: true, status: true, paidAt: true,
@@ -146,32 +158,39 @@ export class PortalInvoicesService {
       }),
       db.bankTransferClaim.groupBy({
         by: ["invoiceId"],
-        where: { schoolId, status: "PENDING", invoiceId: { in: invoiceIds } },
+        where: { schoolId, studentId, status: "PENDING", invoiceId: { in: [...invoiceIds, ...withdrawn.map(({ id }) => id)] } },
         _count: { _all: true },
       }),
     ]);
     const pendingBy = new Map(pending.map((p) => [p.invoiceId, p._count._all]));
+    const visible = new Set(invoiceIds);
+    const toReceipt = (p: (typeof payments)[number]): PortalReceiptEntryDto => {
+      const state = deriveReceiptState(p);
+      const applied = p.allocatedKobo ?? p.amount;
+      return {
+        ...state,
+        paymentId: p.id,
+        method: p.method,
+        amountKobo: p.amount,
+        appliedKobo: applied,
+        unappliedKobo: p.amount - applied,
+        paidAt: p.paidAt ? p.paidAt.toISOString() : null,
+        receiptAvailable: state.receiptStatus === "ISSUED",
+      };
+    };
+    const history = payments.filter((p) => !visible.has(p.invoiceId)).map(toReceipt);
+    const withdrawnPendingTransferCount = pending.reduce(
+      (count, row) => visible.has(row.invoiceId) ? count : count + row._count._all,
+      0,
+    );
     return {
       data: list.data.map((inv) => ({
         ...inv,
         pendingBankTransferClaims: pendingBy.get(inv.id) ?? 0,
-        receipts: payments
-          .filter((p) => p.invoiceId === inv.id)
-          .map((p): PortalReceiptEntryDto => {
-            const state = deriveReceiptState(p);
-            const applied = p.allocatedKobo ?? p.amount;
-            return {
-              ...state,
-              paymentId: p.id,
-              method: p.method,
-              amountKobo: p.amount,
-              appliedKobo: applied,
-              unappliedKobo: p.amount - applied,
-              paidAt: p.paidAt ? p.paidAt.toISOString() : null,
-              receiptAvailable: state.receiptStatus === "ISSUED",
-            };
-          }),
+        receipts: payments.filter((p) => p.invoiceId === inv.id).map(toReceipt),
       })),
+      ...(history.length > 0 ? { historicalReceipts: history } : {}),
+      ...(withdrawnPendingTransferCount > 0 ? { withdrawnPendingTransferCount } : {}),
     };
   }
 
@@ -188,7 +207,7 @@ export class PortalInvoicesService {
     studentId: string,
   ): Promise<PortalInvoiceListResponse> {
     const rows = await db.invoice.findMany({
-      where: { studentId },
+      where: { studentId, archivedAt: null, status: { notIn: [...INVOICE_STATUSES_HIDDEN_FROM_FAMILIES] } },
       orderBy: { createdAt: "desc" },
       select: INVOICE_SELECT,
     });

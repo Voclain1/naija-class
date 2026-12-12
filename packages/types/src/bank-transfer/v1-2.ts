@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { ReceiptStatus } from "../finance/payment.dto.js";
 
-import type { BankTransferUnavailableReason } from "./index.js";
+import type { BankTransferUnavailableReason, StaffBankTransferClaimDto } from "./index.js";
 
 const NOTE_MAX = 300;
 
@@ -64,6 +64,15 @@ export const approveBankTransferClaimV12Schema = z
     confirmUnapplied: z.boolean().default(false),
     acknowledgeDestinationChange: z.boolean().default(false),
     note: z.string().trim().max(NOTE_MAX).optional(),
+    /**
+     * PR #605 phase 2 (C6): the live replacement invoice to post this verified
+     * credit to, when the claim's own invoice is CANCELLED. Only for the
+     * cancelled-source case — a live source invoice with a different target is
+     * refused (BANK_TRANSFER_TARGET_MISMATCH). When a target is demanded and it
+     * cannot take the money, approval fails (BANK_TRANSFER_TARGET_NOT_PAYABLE)
+     * instead of silently holding the funds unapplied.
+     */
+    applyToInvoiceId: idSchema.optional(),
   })
   .strict()
   .refine((v) => !(v.bankTransactionId && v.useParentReference), {
@@ -204,9 +213,9 @@ export const studentFinanceSearchSchema = z.object({
 export type StudentFinanceSearchInput = z.infer<typeof studentFinanceSearchSchema>;
 
 /**
- *  NO_CURRENT_TERM — the school has no term marked current: only arrears are shown.
- *  NO_INVOICE      — a current term exists and this student has no (non-cancelled) invoice in it.
- *  UNPAID | PARTIAL | PAID — the current-term invoice(s) position (worst wins: UNPAID > PARTIAL > PAID).
+ * NO_CURRENT_TERM — the school has no term marked current: only arrears are shown.
+ * NO_INVOICE      — a current term exists and this student has no (non-cancelled) invoice in it.
+ * UNPAID | PARTIAL | PAID — the current-term invoice(s) position (worst wins: UNPAID > PARTIAL > PAID).
  */
 export type StudentCurrentTermState = "NO_CURRENT_TERM" | "NO_INVOICE" | "UNPAID" | "PARTIAL" | "PAID";
 
@@ -278,3 +287,42 @@ export interface PortalPaymentOptionsDto {
   studentId: string;
   invoices: PortalPaymentOptionDto[];
 }
+
+// ---------------------------------------------------------------------------
+// 6. Re-pointing verified unapplied funds (PR #605 phase 2, C6 / T3)
+// ---------------------------------------------------------------------------
+
+/**
+ * POST /finance/bank-transfers/:id/repoint (owner / admin / bursar).
+ * Moves the whole verified amount of an APPROVED claim whose funds were held
+ * unapplied against a CANCELLED invoice onto its live replacement invoice.
+ * The claim keeps its original invoiceId (the record of what was claimed);
+ * the payment's allocation moves, via the shared re-application primitive,
+ * with the original attribution preserved on the reconciliation exception row
+ * and in audit metadata. Partial re-points are refused: re-point the whole
+ * verified amount or refund it (BANK_TRANSFER_REPOINT_PARTIAL).
+ */
+export const repointBankTransferClaimSchema = z
+  .object({
+    replacementInvoiceId: idSchema,
+    reason: z.string().trim().min(5).max(500),
+    confirm: z.literal(true),
+  })
+  .strict();
+export type RepointBankTransferClaimInput = z.infer<typeof repointBankTransferClaimSchema>;
+
+export interface RepointBankTransferClaimResultDto {
+  claim: StaffBankTransferClaimDto;
+  paymentId: string;
+  appliedKobo: number;
+  unappliedKobo: number;
+  sourceInvoiceId: string;
+  replacementInvoiceId: string;
+  receiptIssued: boolean;
+  receiptNumber: string | null;
+  /** True when the funds were already re-pointed by an earlier identical call. */
+  replayed: boolean;
+}
+
+/** Where an approved claim's verified funds ended up. */
+export type BankTransferUnappliedDisposition = "HELD_FOR_REPLACEMENT" | "APPLIED_TO_REPLACEMENT" | "REFUNDED";

@@ -23,7 +23,7 @@ Concrete choices, optimised for solo development with Claude Code, Nigerian mark
 | Mobile | Expo (React Native) + TypeScript | Share types with web; one codebase for iOS and Android |
 | UI components | shadcn/ui + Radix | Owned components, easy to customise per school's branding |
 | Backend | NestJS (Node.js + TypeScript) | Modular structure maps cleanly to school modules; opinionated enough for Claude Code |
-| Database | PostgreSQL 16 | Row-level security for multi-tenancy; mature; pgvector lives here |
+| Database | PostgreSQL 18 | Row-level security for multi-tenancy; mature; pgvector lives here |
 | ORM | Prisma | Type-safe, generates clean migrations |
 | Cache + queues | Redis + BullMQ | Background jobs (report-card generation, SMS sends, AI batches) |
 | Object storage | Cloudflare R2 | S3-compatible, zero egress cost — important for serving photos to mobile users |

@@ -2,15 +2,20 @@
 
 This file tells Claude Code how School Kit is built. Read it before doing anything in this repo.
 
+## Mandatory parallel development protocol
+
+Before making changes, read [docs/development/parallel-development-protocol.md](docs/development/parallel-development-protocol.md) and complete its preflight. This applies to every agent and human contributor, including existing sessions before their next merge. Use isolated branches, worktrees and test resources; coordinate shared files and migrations; record dependencies, handoffs and exact test evidence; obtain explicit maintainer approval for merges and releases. The protocol supplements all existing hard rules. Its scoped handoff rule controls global documentation ownership during parallel work.
+
 ## Project
 
 School Kit — multi-tenant school management platform for Nigerian private schools. Solo build with Claude Code. AI-assisted learning is a first-class feature, not an add-on.
 
 ## Read first (in this order)
 
-1. `docs/ARCHITECTURE.md` — system overview
-2. This file (`CLAUDE.md`)
-3. The relevant `docs/modules/<module>.md` for the work at hand
+1. `docs/development/parallel-development-protocol.md` — mandatory preflight and coordination
+2. `docs/ARCHITECTURE.md` — system overview
+3. This file (`CLAUDE.md`)
+4. The relevant `docs/modules/<module>.md` for the work at hand
 
 If the work touches multi-tenancy, money, or AI, also read the "Hard rules" section below carefully — those are the failure modes that will cause real damage.
 
@@ -30,7 +35,7 @@ If the work touches multi-tenancy, money, or AI, also read the "Hard rules" sect
   10 s acquire timeout — `connection_limit` in a URL is ignored). The CLI's
   config, including the migration URL (`DIRECT_URL`) and the seed command, is
   `packages/db/prisma.config.ts`.
-- PostgreSQL: 16.x (with `pgvector` extension)
+- PostgreSQL: 18.x (with `pgvector` extension)
 - Redis: 7.x
 - Expo SDK: 57.x (React Native 0.86.x, React 19.2.x — upgraded from SDK 52 in
   Phase 6 / Slice 1, 2026-08-15. SDK 52 was the last SDK on React 18, so this
@@ -388,8 +393,8 @@ Discipline for every function in this category:
 |---|---|---|---|
 | `messaging_resolve_termii_school(account, reference)` | `20270106120000_shared_termii_routing` | Finds a single tenant by exact authenticated provider account and SMS reference before applying that tenant’s RLS. Ambiguous references return no match. | Contacts, content, credentials, financial data, and delivery IDs. |
 | `auth_check_signup_uniqueness(email, phone)` | `20260515000000_add_signup_uniqueness_function` | Distinguishes `EMAIL_TAKEN` vs `PHONE_TAKEN` at signup (FORCE RLS strips P2002 target). | Row ids, names, school_id — returns only two booleans. |
-| `auth_resolve_session(token_hash)` | `20260516000000_add_auth_lookup_functions`; return shape extended `20261007120000_platform_admin_school_lifecycle` | AuthGuard session lookup pre-tenant; resolves bearer token to `{ session_id, user_id, school_id, expires_at, user_is_active, school_suspended }`. `school_suspended` (2026-10-07) is the platform-admin suspension of the whole school, returned beside the person's own signal so the guard can answer `SCHOOL_SUSPENDED`. | `password_hash`, email/phone/names, roles/permissions. |
-| `auth_lookup_user_for_login(email)` | `20260516000000_add_auth_lookup_functions` | Login service user lookup pre-tenant; returns `{ user_id, school_id, password_hash, is_active }`. | phone, names, role grants, session rows. |
+| `auth_resolve_session(token_hash)` | `20260516000000_add_auth_lookup_functions`; return shape extended `20261007120000_platform_admin_school_lifecycle` | AuthGuard session lookup pre-tenant; resolves bearer token to `{ session_id, user_id, school_id, expires_at, user_is_active, school_suspended, session_revoked_at }`. `school_suspended` (2026-10-07) is the platform-admin suspension of the whole school, returned beside the person's own signal so the guard can answer `SCHOOL_SUSPENDED`. | `password_hash`, email/phone/names, roles/permissions. |
+| `auth_lookup_user_for_login(email)` | `20260516000000_add_auth_lookup_functions` | Login service user lookup pre-tenant; returns `{ user_id, school_id, password_hash, is_active, access_version }`. | phone, names, role grants, session rows. |
 | `auth_resolve_invitation_by_token_hash(token_hash)` | `20260517000000_invitation_names_and_lookup` | Public invitation endpoints (GET /invitations/:token, POST /invitations/:token/accept) resolve a token hash to `{ invitation_id, school_id, email, role_key, first_name, last_name, invited_by, expires_at, accepted_at }` before withTenant() can apply. | `token_hash`, `phone`, `created_at` — caller already has the token; phone is Phase-4 territory; created_at is read tenant-scoped from the pending-invitations list. |
 | `create_audit_log_partition(p_year, p_month)` | `20260628000000_phase_3_slice_3_audit_partitioning` | Called by `PartitionService` at startup and on the monthly cron; creates the named monthly child partition of `audit_logs`. `app_user` cannot `CREATE TABLE` directly; this runs as `school_kit`. | Returns VOID. Table name derived from integer arithmetic only; quoted via `%I` in the function body — no caller input reaches the DDL string. |
 | `encrypt_bvn(p_bvn_plaintext)` | `20260708010000_phase_3_slice_12_bvn_encryption_functions` | Wraps `pgp_sym_encrypt` for staff BVN capture (`BvnService.captureBvn`). `pgp_sym_encrypt`/`pgp_sym_decrypt` have EXECUTE revoked from PUBLIC in the same migration, so this is the only path to producing BVN ciphertext. Pure crypto primitive — no table access, no school_id/user_id params; the row UPDATE stays ordinary `app_user` SQL under `withTenant`/RLS. | Nothing beyond the ciphertext — there is no row here. |

@@ -6,13 +6,16 @@ import {
   HttpCode,
   Ip,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from "@nestjs/common";
 import {
+  GRADING_PRESETS,
   createGradingComponentSchema,
   replaceGradeBoundariesSchema,
   replaceGradingComponentsSchema,
@@ -22,6 +25,8 @@ import {
   type CreateGradingComponentInput,
   type GradeBoundaryDto,
   type GradingComponentDto,
+  type GradingPresetDto,
+  type GradingRevisionDto,
   type GradingSchemeDto,
   type ReplaceGradeBoundariesInput,
   type ReplaceGradingComponentsInput,
@@ -55,8 +60,27 @@ export class GradingSchemeController {
 
   @Get()
   @Permissions("grading-scheme.read")
-  async getScheme(@CurrentUser() authCtx: AuthContext): Promise<GradingSchemeDto> {
-    return this.service.getScheme(authCtx);
+  async getScheme(
+    @CurrentUser() authCtx: AuthContext,
+    @Query("termId", new ParseUUIDPipe({ optional: true })) termId?: string,
+    @Query("classLevelId", new ParseUUIDPipe({ optional: true })) classLevelId?: string,
+    @Query("subjectId", new ParseUUIDPipe({ optional: true })) subjectId?: string,
+  ): Promise<GradingSchemeDto> {
+    return this.service.getScheme(authCtx, termId, { classLevelId, subjectId });
+  }
+
+  // Every revision the school has had, newest first (the scheme's version history).
+  @Get("revisions")
+  @Permissions("grading-scheme.update")
+  async listRevisions(@CurrentUser() authCtx: AuthContext): Promise<GradingRevisionDto[]> {
+    return this.service.listRevisions(authCtx);
+  }
+
+  // Ready-made schemes the editor offers (Midterm 30 + Exam 70, CA 40 + Exam 60 …).
+  @Get("presets")
+  @Permissions("grading-scheme.read")
+  presets(): readonly GradingPresetDto[] {
+    return GRADING_PRESETS;
   }
 
   @Patch()

@@ -68,7 +68,7 @@ async function ask(page: Page, text: string) {
 
 const SERVER_PREVIEW = /^Show the server['’]s preview$/;
 
-test("a model turn prepares invoices, a follow-up revises the same card, 'yes' approves nothing, and the person approves the new preview", async ({ browser }) => {
+test("a model turn prepares invoices, a follow-up revises the same card, 'yes' approves nothing, and the person approves the new preview", async ({ browser }, info) => {
   const { admin, page, structure, scaffold } = await setup(browser);
   const names = scaffold.students.flatMap((s) => [s.firstName, s.lastName, s.admissionNumber]);
   try {
@@ -117,9 +117,23 @@ test("a model turn prepares invoices, a follow-up revises the same card, 'yes' a
     await expect(panel.getByText(/Tick the box on the card/)).toBeVisible();
     expect((await apiListInvoices(admin.api, { termId: structure.termId })).total).toBe(0);
 
-    // The person approves the NEW preview with the card's own control.
-    await card.getByRole("checkbox", { name: /I checked this preview/ }).check();
-    await card.getByRole("button", { name: "Approve and issue invoices" }).click();
+    // The person approves the new preview using the card's keyboard controls.
+    const acknowledgement = card.getByRole("checkbox", { name: /I checked this preview/ });
+    const approve = card.getByRole("button", { name: "Approve and issue invoices" });
+    const startingViewport = page.viewportSize();
+    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 950 });
+      await approve.scrollIntoViewIfNeeded();
+      const box = await approve.boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+      await page.screenshot({ path: info.outputPath(`assistant-approval-${width}-preview.png`) });
+    }
+    await acknowledgement.focus();
+    await acknowledgement.press("Space");
+    await expect(acknowledgement).toBeChecked();
+    await expect(approve).toBeEnabled();
+    await approve.press("Enter");
+    if (startingViewport) await page.setViewportSize(startingViewport);
     await expect(card.getByText(/Done: 3 invoices issued/)).toBeVisible();
     const done = await admin.api.get(`assistant/billing/runs/${runs[1]}`);
     expect((await done.json()).status).toBe("COMPLETED");
@@ -222,4 +236,94 @@ test("blocked text, an outage and a lost answer: nothing approved, nothing repla
     await expect(panel.getByText(/Nothing was approved or changed/)).toHaveCount(2);
     expect(calls).toBe(3); // one request per send: nothing retried
   } finally { await admin.context.close(); await admin.api.dispose(); }
+});
+
+test("insight cards use staff reports and keep restricted figures hidden", async ({ browser }, info) => {
+  const { admin, structure, page } = await setup(browser);
+  try {
+    const termId = structure.termId;
+    await fakeModel(page, () => ({
+      reply: "Here are the available reports.",
+      actions: ["finance", "debtors", "attendance", "academic", "exams"].map((insight) => ({ kind: "insight", insight, termId })),
+    }));
+    await page.route("**/api/v1/dashboard?*", (route) => route.fulfill({ json: {
+      enrolled: { count: 30 }, fees: { collected: 9832700, billed: 9999900, percent: 98 },
+      outstanding: { debtorCount: 2, amount: 167200 },
+    } }));
+    await page.route("**/reports/attendance?*", (route) => route.fulfill({ json: { term: { id: termId } } }));
+    await page.route("**/reports/academic?*", (route) => route.fulfill({ status: 403, json: {
+      error: { code: "FORBIDDEN", message: "Restricted report" },
+    } }));
+    await page.route("**/cbt/sittings", (route) => route.fulfill({ json: [
+      { id: termId, title: "Fictional science exam", status: "PUBLISHED", candidateCount: 3 },
+    ] }));
+    await page.route("**/assistant/voice/capabilities", (route) => route.fulfill({ json: {
+      available: false, blockers: ["APPROVAL_PENDING"], transports: ["webrtc"], connection: "server-mediated",
+    } }));
+    await page.goto("/finance/invoices");
+    const panel = await open(page);
+    await ask(page, "Show school insights");
+    for (const heading of ["Fee collection", "Outstanding fees", "Attendance", "Academic performance", "Online examinations"]) {
+      await expect(panel.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    }
+    await expect(panel.getByText("Your account can’t see this report.")).toBeVisible();
+    await expect(panel.getByText("fewer than 5 candidates")).toBeVisible();
+    await expect(panel.getByText("₦1,672.00")).toHaveCount(0);
+    await expect(panel.getByText(/Contact SchoolKit about voice approval/)).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Start voice" })).toHaveCount(0);
+    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 950 });
+      expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      if (width === 390 || width === 1440) {
+        await page.screenshot({ path: info.outputPath(`assistant-insights-${width}-preview.png`) });
+      }
+    }
+  } finally {
+    await admin.context.close();
+    await admin.api.dispose();
+  }
+});
+
+test("ending voice during session creation cleans up the late session without asking for the microphone", async ({ browser }) => {
+  const { admin, page } = await setup(browser);
+  const ended: string[] = [];
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  try {
+    await page.addInitScript(() => {
+      document.addEventListener("DOMContentLoaded", () => {
+        document.documentElement.dataset.microphoneRequests ??= "0";
+      });
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: () => {
+          document.documentElement.dataset.microphoneRequests = "1";
+          return Promise.reject(new Error("Unexpected microphone request"));
+        },
+      });
+    });
+    await page.route("**/assistant/voice/capabilities", (route) => route.fulfill({ json: {
+      available: true, blockers: [], transports: ["webrtc"],
+    } }));
+    await page.route("**/assistant/voice/sessions", async (route) => {
+      await delayed;
+      await route.fulfill({ json: { session: { sessionId: "late-session" } } });
+    });
+    await page.route("**/assistant/voice/sessions/*/end", async (route) => {
+      ended.push(route.request().url());
+      await route.fulfill({ json: {} });
+    });
+    await page.goto("/finance/invoices");
+    const panel = await open(page);
+    await panel.getByRole("button", { name: "Start voice" }).click();
+    await panel.getByRole("button", { name: "Cancel connection" }).click();
+    release();
+    await expect.poll(() => ended.length).toBe(1);
+    expect(ended[0]).toContain("/late-session/end");
+    await expect(page.locator("html")).toHaveAttribute("data-microphone-requests", "0");
+    await expect(panel.getByRole("button", { name: "Start voice" })).toBeEnabled();
+  } finally {
+    release();
+    await admin.context.close();
+    await admin.api.dispose();
+  }
 });

@@ -1,3 +1,5 @@
+import type { StorageObjectKey } from "../../common/storage/storage.types";
+import { currentPdfKey } from "./report-card-pdf-key";
 import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable } from "@nestjs/common";
 import type { Queue } from "bullmq";
@@ -38,6 +40,8 @@ import { wakeRenderWorker } from "./render/wake-render-worker";
 import { isFinalTerm } from "./workflow/final-term";
 import { cascadeSubjectReviewedIfComplete } from "./workflow/subject-reviewed-cascade";
 import { hiddenSubjectIds } from "../subject-hides/hidden-subjects";
+import { boundariesOfSet, columnsOfRevision, loadResolutionContext, lockAcademicConfigShared, resolveCellIn, termBoundaries, termColumns } from "../grading/grading-resolution";
+import { loadBoundaryContext, resolveBoundaryCellIn } from "../grading/boundary-resolution";
 
 interface CumulativeSnapshot {
   average: number;
@@ -78,6 +82,7 @@ export class ReportCardService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const term = await db.term.findUnique({ where: { id: input.termId }, select: { id: true } });
       if (!term) throw new NotFoundError("Term not found.");
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
@@ -114,6 +119,13 @@ export class ReportCardService {
       // 1. Fresh positions FIRST, atomically in this tx (Q1b). The full pass sets
       //    subjectPosition + classPosition on every Assessment row in the arm.
       await this.aggregation.aggregateArmInTx(db, input.termId, input.classArmId);
+
+      // The configuration this card is built under, stamped on it so a later
+      // change to the scheme or the grade bands never silently rewrites it.
+      // Resolved for this class level: a level with its own scheme or grading system is stamped with it.
+      const armLevel = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { classLevelId: true } });
+      const revisionStamp = resolveCellIn(await loadResolutionContext(db), { termId: input.termId, classLevelId: armLevel?.classLevelId ?? null });
+      const boundaryStamp = resolveBoundaryCellIn(await loadBoundaryContext(db), { termId: input.termId, classLevelId: armLevel?.classLevelId ?? null });
 
       // 3. Each student's Assessment rows → the rollup snapshot.
       //    A subject hidden from this arm's results counts in no total.
@@ -199,6 +211,7 @@ export class ReportCardService {
               cumulativeSubjects: Prisma.DbNull,
             };
 
+        const stamp = { gradingRevisionId: revisionStamp.revisionId, boundarySetId: boundaryStamp.setId, configStampBasis: "BUILT" };
         await db.reportCard.upsert({
           where: {
             schoolId_studentId_termId: {
@@ -217,6 +230,7 @@ export class ReportCardService {
             overallAverage,
             overallPosition: rollup.classPosition,
             subjectsCount,
+            ...stamp,
             ...attendance,
             ...cumulative,
           },
@@ -229,6 +243,7 @@ export class ReportCardService {
             overallAverage,
             overallPosition: rollup.classPosition,
             subjectsCount,
+            ...stamp,
             ...attendance,
             ...cumulative,
           },
@@ -392,6 +407,7 @@ export class ReportCardService {
         card.termId,
         readCumulativeSubjects(card.cumulativeSubjects),
         card.classArmId,
+        card.gradingRevisionId,
       );
       const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, reportCardDesign: true } });
       const customFieldDefinitions = planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement())
@@ -412,6 +428,7 @@ export class ReportCardService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
 
     const result = await withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
       if (!arm) throw new NotFoundError("Class arm not found.");
 
@@ -508,7 +525,7 @@ export class ReportCardService {
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({
         where: { id },
-        select: { studentId: true, termId: true, classArmId: true, pdfStatus: true },
+        select: { studentId: true, termId: true, classArmId: true, pdfStatus: true, pdfRevision: true },
       });
       if (!card) throw new NotFoundError("Report card not found.");
       await this.assertCanReadArm(db, authCtx, card.classArmId);
@@ -518,9 +535,36 @@ export class ReportCardService {
 
       const signedUrl = await this.storage.signUrl(
         authCtx.schoolId,
-        { kind: "report-card", termId: card.termId, studentId: card.studentId },
+        currentPdfKey(card),
         PDF_URL_TTL_SECONDS,
       );
+      return { signedUrl, expiresAt: new Date(Date.now() + PDF_URL_TTL_SECONDS * 1000) };
+    });
+  }
+
+  // GET /report-cards/:id/versions/:revision/pdf — a saved version's PDF, signed on demand.
+  // Owner/admin only. A superseded version is read from its own file; the current
+  // version is the card's current file. 404 when that revision never had a PDF:
+  // nothing is regenerated or made up for a version that no longer exists.
+  async getRevisionPdfUrl(authCtx: AuthContext, id: string, revision: number): Promise<ReportCardPdfUrlDto> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const card = await db.reportCard.findUnique({ where: { id }, select: { studentId: true, termId: true, pdfStatus: true, pdfRevision: true, revisionNumber: true } });
+      if (!card) throw new NotFoundError("Report card not found.");
+      let key: StorageObjectKey | null = null;
+      if (revision === card.revisionNumber) {
+        // The file belongs to this revision only if it was rendered for it (an older card's
+        // revision-less file belongs to revision 1).
+        const ownFile = card.pdfRevision === card.revisionNumber || (card.pdfRevision === null && card.revisionNumber === 1);
+        key = card.pdfStatus === "GENERATED" && ownFile ? currentPdfKey(card) : null;
+      } else {
+        const saved = await db.reportCardRevision.findUnique({ where: { reportCardId_revisionNumber: { reportCardId: id, revisionNumber: revision } }, select: { snapshot: true } });
+        if (!saved) throw new NotFoundError("That version of the report card does not exist.");
+        const snap = saved.snapshot as { pdfStatus?: string; pdfRevision?: number | null };
+        if (snap.pdfStatus === "GENERATED") key = currentPdfKey({ termId: card.termId, studentId: card.studentId, pdfRevision: snap.pdfRevision ?? null });
+      }
+      if (!key) throw new NotFoundError("There is no PDF for that version.");
+      const signedUrl = await this.storage.signUrl(authCtx.schoolId, key, PDF_URL_TTL_SECONDS);
       return { signedUrl, expiresAt: new Date(Date.now() + PDF_URL_TTL_SECONDS * 1000) };
     });
   }
@@ -542,6 +586,8 @@ export class ReportCardService {
         schoolId: true,
         releasedAt: true,
         principalApprovedAt: true,
+        boundarySetId: true,
+        gradingRevisionId: true,
         studentId: true,
         termId: true,
         classArmId: true,
@@ -589,10 +635,11 @@ export class ReportCardService {
       card.termId,
       ranked ? readCumulativeSubjects(card.cumulativeSubjects) : [],
       card.classArmId,
+      card.gradingRevisionId,
     );
 
     const [gradeKey, classSize, nextTerm] = await Promise.all([
-      db.gradeBoundary.findMany({ orderBy: { orderIndex: "asc" }, select: { letter: true, minScore: true, maxScore: true, remark: true } }),
+      (card.boundarySetId ? boundariesOfSet(db, card.boundarySetId) : termBoundaries(db, card.termId)).then((rows) => rows.map(({ letter, minScore, maxScore, remark }) => ({ letter, minScore, maxScore, remark }))),
       db.reportCard.count({ where: { termId: card.termId, classArmId: card.classArmId } }),
       db.term.findFirst({ where: { startDate: { gt: term.endDate } }, orderBy: { startDate: "asc" }, select: { startDate: true } }),
     ]);
@@ -683,6 +730,7 @@ export class ReportCardService {
     termId: string,
     cumulative: CumulativeSubject[] = [],
     classArmId: string | null = null,
+    stampedRevisionId: string | null = null,
   ): Promise<ReportCardDetailDto["subjects"]> {
     const cumulativeBySubject = new Map(cumulative.map((c) => [c.subjectId, c]));
     const hidden = classArmId ? await hiddenSubjectIds(db, termId, classArmId) : new Set<string>();
@@ -695,6 +743,8 @@ export class ReportCardService {
         remark: true,
         subjectPosition: true,
         subjectComment: true,
+        gradingRevisionId: true,
+        boundarySetId: true,
       },
     });
     // A subject hidden from this arm's results does not show (subjects-by-class.md).
@@ -712,8 +762,24 @@ export class ReportCardService {
       where: { studentId, termId, subjectId: { in: subjectIds } },
       select: { subjectId: true, componentId: true, score: true },
     });
-    const components = await db.gradingComponent.findMany({ select: { id: true, label: true, orderIndex: true, weight: true } });
-    const componentLabel = new Map(components.map((c) => [c.id, c.label]));
+    // The columns the card was BUILT under (its stamp), so an issued card keeps
+    // reading as it was issued whatever the school's grading says today. A card
+    // with no stamp (none exist after the backfill) falls back to its term's.
+    // Each subject reads the columns of the revision ITS total was computed under
+    // (overrides can give two subjects of one card different columns); a result
+    // written before that was recorded reads the card's stamp, as it always did.
+    const fallbackRevisionId = stampedRevisionId;
+    const termFallback = stampedRevisionId ? null : await termColumns(db, termId);
+    const columnsByRevision = new Map<string, Awaited<ReturnType<typeof columnsOfRevision>>>();
+    const columnsFor = async (revisionId: string | null) => {
+      if (!revisionId) return termFallback ?? [];
+      if (!columnsByRevision.has(revisionId)) columnsByRevision.set(revisionId, await columnsOfRevision(db, revisionId));
+      return columnsByRevision.get(revisionId)!;
+    };
+    const subjectRevision = new Map(assessments.map((a) => [a.subjectId, a.gradingRevisionId ?? fallbackRevisionId]));
+    for (const rev of new Set(subjectRevision.values())) await columnsFor(rev);
+    const componentLabel = new Map<string, string>();
+    for (const cols of [...columnsByRevision.values(), ...(termFallback ? [termFallback] : [])]) for (const c of cols) componentLabel.set(c.id, c.label);
 
     const scoresBySubject = new Map<string, { componentId: string; label: string; score: number }[]>();
     for (const s of scores) {
@@ -722,9 +788,12 @@ export class ReportCardService {
       scoresBySubject.set(s.subjectId, list);
     }
 
-    return assessments
-      .sort((a, b) => (subjectName.get(a.subjectId) ?? "").localeCompare(subjectName.get(b.subjectId) ?? ""))
-      .map((a) => ({
+    const rows: ReportCardDetailDto["subjects"] = [];
+    for (const a of [...assessments].sort((x, y) => (subjectName.get(x.subjectId) ?? "").localeCompare(subjectName.get(y.subjectId) ?? ""))) {
+      const components = await columnsFor(subjectRevision.get(a.subjectId) ?? null);
+      rows.push({
+        gradingRevisionId: a.gradingRevisionId,
+        boundarySetId: a.boundarySetId,
         subjectId: a.subjectId,
         subjectName: subjectName.get(a.subjectId) ?? "",
         totalScore: a.totalScore,
@@ -738,7 +807,9 @@ export class ReportCardService {
         })),
         cumulativeAverage: cumulativeBySubject.get(a.subjectId)?.average ?? null,
         cumulativeTerms: cumulativeBySubject.get(a.subjectId)?.terms ?? null,
-      }));
+      });
+    }
+    return rows;
   }
 
   private async writeAudit(
@@ -769,6 +840,8 @@ export class ReportCardService {
 // Exported so ReportCardWorkflowService's comment-edit can return a ReportCardDto
 // without duplicating the select/mapper (slice 6 cp2).
 export const REPORT_CARD_SELECT = {
+  gradingRevisionId: true,
+  boundarySetId: true,
   id: true,
   studentId: true,
   termId: true,
