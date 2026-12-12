@@ -80,8 +80,15 @@ interface TermContext {
 // Service
 // ---------------------------------------------------------------------------
 
-function blocksTermGeneration(slot: { status: string; totalPaid: number } | undefined): boolean {
-  return !!slot && (slot.status !== "CANCELLED" || slot.totalPaid !== 0);
+function blocksTermGeneration(
+  slot: { status: string; totalPaid: number; archivedAt: Date | null } | undefined,
+): boolean {
+  // Restore-first (PR #605 finding 2): an archived invoice is never
+  // replaceable by arm generation, billing runs or regeneration until it
+  // is restored — archiving is an administrative hold, not a cancellation
+  // shortcut. The final re-key UPDATE repeats this as archived_at IS NULL
+  // so a concurrent archive cannot be raced.
+  return !!slot && (!!slot.archivedAt || slot.status !== "CANCELLED" || slot.totalPaid !== 0);
 }
 
 /** Anchor statuses a supplementary billing run may bill against (C5): payable term invoices, plus PAID (a charge raised after full payment is a genuine new obligation, billed on a supplementary — the settled term invoice is never reopened). */
@@ -335,7 +342,8 @@ export class InvoiceGenerationService {
                 AND history.term_id = ${dto.termId} AND history.sequence < 0
             )
             WHERE school_id = ${authCtx.schoolId} AND id = ${existing.id}
-              AND sequence = 0 AND status = 'CANCELLED' AND total_paid = 0`;
+              AND sequence = 0 AND status = 'CANCELLED' AND total_paid = 0
+              AND archived_at IS NULL`;
           if (moved !== 1) {
             skipped += 1;
             continue;
@@ -479,7 +487,7 @@ export class InvoiceGenerationService {
   private async termInvoiceSlots(db: PrismaClient, schoolId: string, termId: string, studentIds: string[]) {
     const invoices = await db.invoice.findMany({
       where: { schoolId, termId, sequence: 0, studentId: { in: studentIds } },
-      select: { id: true, studentId: true, status: true, totalPaid: true },
+      select: { id: true, studentId: true, status: true, totalPaid: true, archivedAt: true },
     });
     return new Map(invoices.map((invoice) => [invoice.studentId, invoice]));
   }

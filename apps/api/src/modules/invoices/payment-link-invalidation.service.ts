@@ -141,9 +141,15 @@ export class PaymentLinkInvalidationService {
         where: { id: link.id, schoolId, status: "ARCHIVE_PENDING" },
         data: { ...details, status: "ARCHIVED" },
       });
-      if (!archived.count) await db.paymentLink.updateMany({
-        where: { id: link.id, schoolId, status: "PAID" }, data: details,
-      });
+      // PAID links keep their PAID financial status; only archivedAt is
+      // stamped. Exactly one successful-archival audit per completed link:
+      // if neither update matched (status moved mid-flight), write none.
+      const paidArchived = archived.count
+        ? { count: 0 }
+        : await db.paymentLink.updateMany({
+            where: { id: link.id, schoolId, status: "PAID" }, data: details,
+          });
+      if (!archived.count && !paidArchived.count) return;
       await db.auditLog.create({
         data: {
           schoolId,

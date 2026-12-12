@@ -142,7 +142,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
   async function makeLink(
     fx: { schoolId: string; studentId: string; ownerId: string },
     invoiceId: string,
-    extra: { status?: PaymentLinkStatus; requestCode?: string; retryCount?: number; lastAttemptAt?: Date | null; expiresAt?: Date | null; invalidatedAt?: Date | null; failureCode?: string | null } = {},
+    extra: { status?: PaymentLinkStatus; requestCode?: string; retryCount?: number; lastAttemptAt?: Date | null; expiresAt?: Date | null; invalidatedAt?: Date | null; failureCode?: string | null; paidAt?: Date | null; archivedAt?: Date | null } = {},
   ) {
     return withTenant(fx.schoolId, (db) =>
       db.paymentLink.create({
@@ -163,6 +163,8 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
           expiresAt: extra.expiresAt ?? new Date(Date.now() + 7 * 86_400_000),
           invalidatedAt: extra.invalidatedAt ?? new Date(Date.now() - 60_000),
           failureCode: extra.failureCode ?? "PAYSTACK_PAYMENT_REQUEST_ARCHIVE_FAILED",
+          paidAt: extra.paidAt ?? null,
+          archivedAt: extra.archivedAt ?? null,
         },
         select: { id: true, status: true, retryCount: true, requestCode: true },
       }),
@@ -445,5 +447,151 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     const callsForThisLink = paystack.archivePaymentRequest.mock.calls.filter(([code]) => code === link.requestCode);
     expect(callsForThisLink).toHaveLength(1);
     expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+  });
+
+  it("P2-C7-11: PAID unarchived request is retried durably; failure then recovery preserves PAID", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT, "PAID");
+    const paidAt = new Date(Date.now() - 3_600_000);
+    const link = await makeLink(fx, invoiceId, {
+      status: "PAID", paidAt, retryCount: 1, lastAttemptAt: new Date(Date.now() - 20 * 60_000),
+    });
+    // Provider down: attempt recorded, PAID untouched, no audit.
+    const down = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(downPaystack() as never));
+    await down.sweepStuckLinks();
+    let row = await linkRow(fx, link.id);
+    expect(row.status).toBe("PAID");
+    expect(row.archivedAt).toBeNull();
+    expect(row.retryCount).toBe(2);
+    expect(row.paidAt?.getTime()).toBe(paidAt.getTime());
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(0);
+    // Before backoff (retryCount 2 → 20 min): not attempted again.
+    const early = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(downPaystack() as never));
+    await early.sweepStuckLinks(new Date(Date.now() + 5 * 60_000));
+    expect((await linkRow(fx, link.id)).retryCount).toBe(2);
+    // Provider recovers (restart-safe: a fresh sweeper instance): archived,
+    // PAID financial status and paidAt preserved, exactly one audit + POST.
+    const paystack = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    const recovered = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    await recovered.sweepStuckLinks(new Date(Date.now() + 21 * 60_000));
+    row = await linkRow(fx, link.id);
+    expect(row.status).toBe("PAID");
+    expect(row.archivedAt).not.toBeNull();
+    expect(row.paidAt?.getTime()).toBe(paidAt.getTime());
+    expect(row.failureCode).toBeNull();
+    expect(paystack.archivePaymentRequest.mock.calls.filter(([c]) => c === link.requestCode)).toHaveLength(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+    // Already-archived PAID and request-code-less PAID are never selected.
+    const done = await makeLink(fx, invoiceId, { status: "PAID", paidAt, archivedAt: new Date(), retryCount: 0, lastAttemptAt: new Date(Date.now() - 60 * 60_000) });
+    await recovered.sweepStuckLinks(new Date(Date.now() + 60 * 60_000));
+    expect(paystack.archivePaymentRequest.mock.calls.filter(([c]) => c === done.requestCode)).toHaveLength(0);
+  });
+
+  it("P2-C7-12: retry-due selection precedes the batch limit — not-due blockers cannot starve due links", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const now = new Date();
+    // 10 blockers in backoff (retryCount 7 → 6 h; attempted 2 h ago).
+    const blockers: Awaited<ReturnType<typeof makeLink>>[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      blockers.push(await makeLink(fx, invoiceId, {
+        status: i % 2 ? "PAID" : "ARCHIVE_PENDING",
+        paidAt: i % 2 ? new Date(now.getTime() - 7_200_000) : null,
+        retryCount: 7, lastAttemptAt: new Date(now.getTime() - 2 * 3_600_000),
+      }));
+    }
+    const duePaid = await makeLink(fx, invoiceId, {
+      status: "PAID", paidAt: new Date(now.getTime() - 3_600_000),
+      retryCount: 0, lastAttemptAt: new Date(now.getTime() - 10 * 60_000),
+    });
+    const duePending = await makeLink(fx, invoiceId, {
+      retryCount: 0, lastAttemptAt: new Date(now.getTime() - 10 * 60_000),
+    });
+    const paystack = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    const sweeper = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    await sweeper.sweepStuckLinks(now);
+    // Both due links attempted in one run despite 10 older not-due rows.
+    expect((await linkRow(fx, duePaid.id)).archivedAt).not.toBeNull();
+    expect((await linkRow(fx, duePaid.id)).status).toBe("PAID");
+    expect((await linkRow(fx, duePending.id)).status).toBe("ARCHIVED");
+    for (const blocker of blockers) {
+      const row = await linkRow(fx, blocker.id);
+      expect(row.retryCount).toBe(7);
+      expect(row.archivedAt).toBeNull();
+      expect(paystack.archivePaymentRequest.mock.calls.filter(([c]) => c === blocker.requestCode)).toHaveLength(0);
+    }
+  });
+
+  it("P2-C7-13: more than one batch drains across runs; concurrent PAID sweepers archive exactly once", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const links: Awaited<ReturnType<typeof makeLink>>[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      links.push(await makeLink(fx, invoiceId, {
+        status: i % 2 ? "PAID" : "ARCHIVE_PENDING",
+        paidAt: i % 2 ? new Date() : null,
+        retryCount: 0, lastAttemptAt: new Date(Date.now() - (60 - i) * 60_000),
+      }));
+    }
+    const paystack = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    const sweeper = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    await sweeper.sweepStuckLinks();
+    await sweeper.sweepStuckLinks();
+    await sweeper.sweepStuckLinks();
+    for (const link of links) {
+      const row = await linkRow(fx, link.id);
+      expect(row.archivedAt).not.toBeNull();
+      expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+    }
+    expect(paystack.archivePaymentRequest.mock.calls).toHaveLength(25);
+    // Concurrent sweepers on one PAID link: one POST, one audit, PAID kept.
+    const paid = await makeLink(fx, invoiceId, {
+      status: "PAID", paidAt: new Date(), retryCount: 0,
+      lastAttemptAt: new Date(Date.now() - 20 * 60_000),
+    });
+    const a = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    const b = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    await Promise.all([a.sweepStuckLinks(), b.sweepStuckLinks()]);
+    expect((await linkRow(fx, paid.id)).status).toBe("PAID");
+    expect(paystack.archivePaymentRequest.mock.calls.filter(([c]) => c === paid.requestCode)).toHaveLength(1);
+    expect(await auditCount(fx, paid.id, "payment-link.archive")).toBe(1);
+  });
+
+  it("P2-C7-14: global budget is allocated fairly — every school with due work progresses", async () => {
+    // 11 schools × 10 due links = 110 due, global cap 100. Sequential
+    // allocation would starve the tail school entirely; round-robin gives
+    // every school 9–10. archivePending is stubbed to capture allocation
+    // (provider behaviour is covered by C7-11…13).
+    const captured = new Map<string, number>();
+    const stub = {
+      archivePending: vi.fn().mockImplementation(async (schoolId: string, _i: unknown, _e: unknown, ids: string[]) => {
+        captured.set(schoolId, (captured.get(schoolId) ?? 0) + ids.length);
+      }),
+    };
+    const seeded: string[] = [];
+    for (let sIdx = 0; sIdx < 11; sIdx += 1) {
+      const fx = await setupSchool();
+      seeded.push(fx.schoolId);
+      const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+      for (let i = 0; i < 10; i += 1) {
+        await makeLink(fx, invoiceId, { retryCount: 0, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+      }
+    }
+    const sweeper = new PaymentLinkArchiveSweeperService(stub as never);
+    const attempted = await sweeper.sweepStuckLinks();
+    expect(attempted).toBe(100);
+    for (const schoolId of seeded) {
+      expect(captured.get(schoolId) ?? 0).toBeGreaterThanOrEqual(9);
+      expect(captured.get(schoolId) ?? 0).toBeLessThanOrEqual(10);
+    }
   });
 });

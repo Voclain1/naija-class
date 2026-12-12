@@ -4,7 +4,7 @@ import { Cron } from "@nestjs/schedule";
 import { basePrisma, withTenant } from "@school-kit/db";
 
 import {
-  nextArchiveRetryAt,
+  archiveRetryDelayMs,
   PaymentLinkInvalidationService,
 } from "./payment-link-invalidation.service.js";
 
@@ -22,6 +22,19 @@ import {
 // for up to 7 days without this; 15 minutes bounds the blockage to about
 // half an hour after a transient Paystack failure.
 //
+// Eligible work (finding 3, phase 9): ARCHIVE_PENDING links AND PAID links
+// whose provider request is not yet archived (archivedAt null, requestCode
+// present). A PAID link whose event-driven archival failed must be retried
+// durably exactly like a pending one; successful archival stamps archivedAt
+// and preserves the PAID financial status (markArchived never rewrites it).
+// Retry-due selection happens in SQL BEFORE the per-school batch limit:
+// backoff varies by retryCount, so ordering by lastAttemptAt and limiting
+// first let not-yet-due links starve due ones run after run. Due buckets
+// are generated from archiveRetryDelayMs so selection cannot drift from
+// the backoff formula. The global budget is then allocated round-robin
+// across schools (per-school cap 10) so tail schools make fair progress
+// instead of the first schools consuming every run.
+//
 // Backoff per link (from retryCount): 5 min, 10 min, 20 min, … capped at
 // 6 h. The sweeper never gives up automatically — the provider URL stays
 // live until Paystack confirms archival, so abandoning the retry would
@@ -29,6 +42,32 @@ import {
 // error (staff visibility is the stuck-link list) and keeps retrying at the
 // 6 h cap. Holds no in-memory state: a restart mid-run loses nothing; the
 // next run picks the link up again.
+
+interface DueLink {
+  id: string;
+  invoiceId: string;
+  retryCount: number;
+  lastAttemptAt: Date;
+}
+
+const PER_SCHOOL_CAP = 10;
+const GLOBAL_CAP = 100;
+
+/** Due buckets: retryCount c is due once lastAttemptAt <= now - delay(c). */
+function dueBuckets(now: Date) {
+  const buckets = [0, 1, 2, 3, 4, 5, 6].map((count) => ({
+    retryCount: count === 0 ? { lte: 0 } : count,
+    lastAttemptAt: { lte: new Date(now.getTime() - archiveRetryDelayMs(count)) },
+  }));
+  return [
+    ...buckets,
+    {
+      retryCount: { gte: 7 },
+      lastAttemptAt: { lte: new Date(now.getTime() - archiveRetryDelayMs(7)) },
+    },
+  ];
+}
+
 @Injectable()
 export class PaymentLinkArchiveSweeperService {
   private readonly logger = new Logger(PaymentLinkArchiveSweeperService.name);
@@ -42,12 +81,55 @@ export class PaymentLinkArchiveSweeperService {
   // precedent in scheduled-jobs.spec.ts).
   @Cron("*/15 * * * *", { name: "sweepStuckLinks" })
   async sweepStuckLinks(now: Date = new Date()): Promise<number> {
-    const schools = await basePrisma.school.findMany({ select: { id: true } });
-    let attempted = 0;
+    const schools = await basePrisma.school.findMany({ select: { id: true }, orderBy: { id: "asc" } });
+
+    // Phase 1: collect retry-due work per school (due filter in SQL,
+    // before the per-school cap). One school's read failure is isolated.
+    const dueBySchool = new Map<string, DueLink[]>();
     for (const { id: schoolId } of schools) {
-      if (attempted >= 100) break;
       try {
-        attempted += await this.sweepSchool(schoolId, now, 100 - attempted);
+        const due = await this.dueLinks(schoolId, now);
+        if (due.length > 0) dueBySchool.set(schoolId, due);
+      } catch (err) {
+        this.logger.error(`payment-link archive sweep failed for school ${schoolId}: ${String(err)}`);
+      }
+    }
+
+    // Phase 2: allocate the global budget round-robin so every school
+    // with due work makes progress in the same run.
+    const allocated = new Map<string, DueLink[]>();
+    let budget = GLOBAL_CAP;
+    let progressed = true;
+    while (budget > 0 && progressed) {
+      progressed = false;
+      for (const [schoolId, due] of dueBySchool) {
+        if (budget === 0) break;
+        const taken = allocated.get(schoolId) ?? [];
+        if (taken.length < due.length) {
+          taken.push(due[taken.length]!);
+          allocated.set(schoolId, taken);
+          budget -= 1;
+          progressed = true;
+        }
+      }
+    }
+
+    // Phase 3: archive per school; failure isolation as before.
+    let attempted = 0;
+    for (const [schoolId, links] of allocated) {
+      try {
+        for (const link of links) {
+          if (link.retryCount >= 20) {
+            this.logger.error(
+              `payment-link archive stuck for school ${schoolId}, invoice ${link.invoiceId}, link ${link.id}: ${link.retryCount} failed attempts; still retrying at the 6 h cap`,
+            );
+          }
+        }
+        // One archival implementation, two triggers: the sweeper passes
+        // exactly the retry-due link ids; archivePending does the
+        // GET-verify, the POST, the failure accounting and the audit rows.
+        await this.invalidation.archivePending(schoolId, undefined, undefined, links.map((l) => l.id));
+        attempted += links.length;
       } catch (err) {
         this.logger.error(`payment-link archive sweep failed for school ${schoolId}: ${String(err)}`);
       }
@@ -56,30 +138,20 @@ export class PaymentLinkArchiveSweeperService {
     return attempted;
   }
 
-  private async sweepSchool(schoolId: string, now: Date, budget: number): Promise<number> {
-    const links = await withTenant(schoolId, (db) =>
+  private async dueLinks(schoolId: string, now: Date): Promise<DueLink[]> {
+    return withTenant(schoolId, (db) =>
       db.paymentLink.findMany({
-        where: { schoolId, status: "ARCHIVE_PENDING", requestCode: { not: null }, archivedAt: null },
+        where: {
+          schoolId,
+          status: { in: ["ARCHIVE_PENDING", "PAID"] },
+          requestCode: { not: null },
+          archivedAt: null,
+          OR: dueBuckets(now),
+        },
         select: { id: true, invoiceId: true, retryCount: true, lastAttemptAt: true },
-        orderBy: { lastAttemptAt: "asc" },
-        take: Math.min(10, budget),
+        orderBy: [{ lastAttemptAt: "asc" }, { id: "asc" }],
+        take: PER_SCHOOL_CAP,
       }),
     );
-    const eligible = links.filter(
-      (link) => !link.lastAttemptAt || now >= nextArchiveRetryAt(link.lastAttemptAt, link.retryCount, now),
-    );
-    if (eligible.length === 0) return 0;
-    for (const link of eligible) {
-      if (link.retryCount >= 20) {
-        this.logger.error(
-          `payment-link archive stuck for school ${schoolId}, invoice ${link.invoiceId}, link ${link.id}: ${link.retryCount} failed attempts; still retrying at the 6 h cap`,
-        );
-      }
-    }
-    // One archival implementation, two triggers: the sweeper passes exactly
-    // the backoff-eligible link ids; archivePending does the GET-verify,
-    // the POST, the failure accounting and the audit rows.
-    await this.invalidation.archivePending(schoolId, undefined, undefined, eligible.map((l) => l.id));
-    return eligible.length;
   }
 }

@@ -690,6 +690,171 @@ describe("Bank transfer lifecycle phase 2 (C6 / §6 primitive)", () => {
       const history2 = list2.body.historicalReceipts ?? [];
       expect(history2.find((h: { paymentId: string }) => h.paymentId === approved.body.paymentId)).toBeUndefined();
     });
+    it("P2-C6-13: concurrent payment shrinks replacement — targeted approval fails atomically, claim PENDING, retry does not duplicate (PR #605 finding 1)", async () => {
+      const fx = await setupSchool();
+      const invoiceId = await makeRegenerableInvoice(fx, AMOUNT);
+      const { claimId } = await pendingClaim(fx, invoiceId, AMOUNT);
+      await cancelInvoice(fx, invoiceId);
+      const replacement = await regenerateInvoice(fx, invoiceId);
+      // Winning payment: ₦144,000 of the ₦145,000 replacement, held
+      // uncommitted under the invoice row lock while approval runs.
+      const winningAmount = AMOUNT - 100_000;
+      let releaseHolder!: () => void;
+      let holderEntered!: () => void;
+      const gate = new Promise<void>((r) => { releaseHolder = r; });
+      const entered = new Promise<void>((r) => { holderEntered = r; });
+      const holder = withTenant(fx.schoolId, async (db) => {
+        await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${fx.schoolId} AND id = ${replacement.id} FOR UPDATE`;
+        const winning = await db.payment.create({
+          data: {
+            schoolId: fx.schoolId, invoiceId: replacement.id, studentId: fx.studentId,
+            amount: winningAmount, allocatedKobo: winningAmount, method: "CASH",
+            status: "SUCCESS", recordedBy: fx.ownerId, paidAt: new Date(),
+          },
+          select: { id: true },
+        });
+        await db.invoice.update({
+          where: { id: replacement.id },
+          data: { status: "PARTIALLY_PAID", totalPaid: winningAmount },
+        });
+        holderEntered();
+        await gate;
+        return winning.id;
+      });
+      await entered;
+      // confirmUnapplied: true must NOT bypass the full-allocation demand.
+      const body = approveBody(AMOUNT, { applyToInvoiceId: replacement.id, confirmUnapplied: true });
+      const approveAttempt = approve(fx.bursar, claimId, body).then((r) => r); // supertest is lazy until awaited
+      for (let i = 0; i < 100; i += 1) {
+        const [{ c }] = await basePrisma.$queryRaw<{ c: number }[]>`
+          SELECT count(*)::int AS c FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+        if (c > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      releaseHolder();
+      const winningId = await holder;
+      const res = await approveAttempt;
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe("BANK_TRANSFER_TARGET_INSUFFICIENT_BALANCE");
+      // Atomic failure: claim still PENDING, no payment/receipt/exception/
+      // approval audit from the failed attempt; winning payment intact.
+      const claim = await claimRow(fx, claimId);
+      expect(claim).toMatchObject({ status: "PENDING", paymentId: null });
+      const paymentsAfter = await withTenant(fx.schoolId, (db) =>
+        db.payment.findMany({ where: { schoolId: fx.schoolId }, select: { id: true, invoiceId: true, amount: true, allocatedKobo: true, receiptNumber: true } }),
+      );
+      expect(paymentsAfter).toEqual([
+        expect.objectContaining({ id: winningId, invoiceId: replacement.id, amount: winningAmount, allocatedKobo: winningAmount }),
+      ]);
+      expect(await withTenant(fx.schoolId, (db) => db.paystackPaymentException.count({ where: { schoolId: fx.schoolId } }))).toBe(0);
+      expect(await withTenant(fx.schoolId, (db) =>
+        db.auditLog.count({ where: { schoolId: fx.schoolId, entityId: claimId, action: "bank-transfer.claim.approve" } }),
+      )).toBe(0);
+      expect(await inv(fx, replacement.id)).toMatchObject({ status: "PARTIALLY_PAID", totalPaid: winningAmount });
+      // Retry as an ordinary held approval (same credit identity): succeeds
+      // exactly once, funds held — never duplicated onto the replacement.
+      const retry = await approve(fx.bursar, claimId, { ...body, applyToInvoiceId: undefined });
+      expect(retry.status).toBe(200);
+      expect(retry.body).toMatchObject({ appliedKobo: 0, unappliedKobo: AMOUNT, unappliedDisposition: "HELD_FOR_REPLACEMENT" });
+      expect(await withTenant(fx.schoolId, (db) => db.payment.count({ where: { schoolId: fx.schoolId } }))).toBe(2);
+      expect((await inv(fx, replacement.id)).totalPaid).toBe(winningAmount);
+      const held = await paymentRow(fx, retry.body.paymentId);
+      expect(held).toMatchObject({ invoiceId, amount: AMOUNT, allocatedKobo: 0, status: "SUCCESS" });
+    });
+
+    it("P2-C6-14: approve replay identity includes the target; outcome is the original snapshot (PR #605 finding 1)", async () => {
+      const fx = await setupSchool();
+      // Targeted approval: exact replay returns the original outcome;
+      // dropping or changing the target is a different instruction → 409.
+      const invoiceId = await makeRegenerableInvoice(fx, AMOUNT);
+      const { claimId } = await pendingClaim(fx, invoiceId, AMOUNT);
+      await cancelInvoice(fx, invoiceId);
+      const replacement = await regenerateInvoice(fx, invoiceId);
+      const body = approveBody(AMOUNT, { applyToInvoiceId: replacement.id });
+      const first = await approve(fx.bursar, claimId, body);
+      expect(first.status).toBe(200);
+      const exact = await approve(fx.bursar, claimId, body);
+      expect(exact.status).toBe(200);
+      expect(exact.body).toMatchObject({
+        paymentId: first.body.paymentId, replayed: true, appliedKobo: AMOUNT,
+        unappliedKobo: 0, unappliedDisposition: "APPLIED_TO_REPLACEMENT", appliedToInvoiceId: replacement.id,
+      });
+      const dropped = await approve(fx.bursar, claimId, { ...body, applyToInvoiceId: undefined });
+      expect(dropped.status).toBe(409);
+      expect(dropped.body.error.code).toBe("BANK_TRANSFER_CLAIM_NOT_PENDING");
+      const { invoiceId: otherId } = await makeInvoice(fx, AMOUNT);
+      const changed = await approve(fx.bursar, claimId, { ...body, applyToInvoiceId: otherId });
+      expect(changed.status).toBe(409);
+      expect(changed.body.error.code).toBe("BANK_TRANSFER_CLAIM_NOT_PENDING");
+      expect(await withTenant(fx.schoolId, (db) => db.payment.count({ where: { schoolId: fx.schoolId, invoiceId: replacement.id } }))).toBe(1);
+
+      // Ordinary held approval: adding a target on replay → 409; after a
+      // later repoint, replaying the original approval still reports the
+      // original held outcome, not the repointed one.
+      const inv2 = await makeRegenerableInvoice(fx, AMOUNT);
+      const c2 = await pendingClaim(fx, inv2, AMOUNT);
+      await cancelInvoice(fx, inv2);
+      const heldBody = approveBody(AMOUNT, { confirmUnapplied: true });
+      const held = await approve(fx.bursar, c2.claimId, heldBody);
+      expect(held.status).toBe(200);
+      const rep2 = await regenerateInvoice(fx, inv2);
+      const added = await approve(fx.bursar, c2.claimId, { ...heldBody, applyToInvoiceId: rep2.id });
+      expect(added.status).toBe(409);
+      expect(added.body.error.code).toBe("BANK_TRANSFER_CLAIM_NOT_PENDING");
+      const moved = await repoint(fx.bursar, c2.claimId, { replacementInvoiceId: rep2.id, reason: "Parent paid the cancelled invoice", confirm: true });
+      expect(moved.status).toBe(200);
+      const replayAfterRepoint = await approve(fx.bursar, c2.claimId, heldBody);
+      expect(replayAfterRepoint.status).toBe(200);
+      expect(replayAfterRepoint.body).toMatchObject({
+        paymentId: held.body.paymentId, replayed: true, appliedKobo: 0,
+        unappliedKobo: AMOUNT, unappliedDisposition: "HELD_FOR_REPLACEMENT", appliedToInvoiceId: null,
+      });
+    });
+
+    it("P2-C6-15: live source cannot be bypassed by a target; repoint replay refuses reversed/partial (PR #605 finding 1)", async () => {
+      const fx = await setupSchool();
+      // Source still live: naming a different target is a mismatch.
+      // (Separate school: a plain makeInvoice in fx.termId would occupy the
+      // sequence-0 slot the regenerable fixtures below need.)
+      const fxLive = await setupSchool();
+      const { invoiceId } = await makeInvoice(fxLive, AMOUNT);
+      const { claimId } = await pendingClaim(fxLive, invoiceId, AMOUNT);
+      const { invoiceId: otherId } = await makeInvoice(fxLive, AMOUNT);
+      const bypass = await approve(fxLive.bursar, claimId, approveBody(AMOUNT, { applyToInvoiceId: otherId }));
+      expect(bypass.status).toBe(409);
+      expect(bypass.body.error.code).toBe("BANK_TRANSFER_TARGET_MISMATCH");
+      expect((await claimRow(fxLive, claimId)).status).toBe("PENDING");
+
+      // Repoint replay: reversed payment sitting on the target.
+      const invA = await makeRegenerableInvoice(fx, AMOUNT);
+      const cA = await pendingClaim(fx, invA, AMOUNT);
+      await cancelInvoice(fx, invA);
+      const heldA = await approve(fx.bursar, cA.claimId, approveBody(AMOUNT, { confirmUnapplied: true }));
+      expect(heldA.status).toBe(200);
+      const repA = await regenerateInvoice(fx, invA);
+      const movedA = await repoint(fx.bursar, cA.claimId, { replacementInvoiceId: repA.id, reason: "Parent paid the cancelled invoice", confirm: true });
+      expect(movedA.status).toBe(200);
+      await withTenant(fx.schoolId, (db) => db.payment.update({ where: { id: heldA.body.paymentId }, data: { status: "REVERSED" } }));
+      const reversedReplay = await repoint(fx.bursar, cA.claimId, { replacementInvoiceId: repA.id, reason: "Parent paid the cancelled invoice", confirm: true });
+      expect(reversedReplay.status).toBe(409);
+      expect(reversedReplay.body.error.code).toBe("PAYMENT_REVERSED");
+
+      // Repoint replay: only part of the payment sits on the target.
+      const invB = await makeRegenerableInvoice(fx, AMOUNT);
+      const cB = await pendingClaim(fx, invB, AMOUNT);
+      await cancelInvoice(fx, invB);
+      const heldB = await approve(fx.bursar, cB.claimId, approveBody(AMOUNT, { confirmUnapplied: true }));
+      expect(heldB.status).toBe(200);
+      const repB = await regenerateInvoice(fx, invB);
+      await withTenant(fx.schoolId, (db) => db.payment.update({
+        where: { id: heldB.body.paymentId },
+        data: { invoiceId: repB.id, allocatedKobo: 100_000 },
+      }));
+      const partialReplay = await repoint(fx.bursar, cB.claimId, { replacementInvoiceId: repB.id, reason: "Parent paid the cancelled invoice", confirm: true });
+      expect(partialReplay.status).toBe(409);
+      expect(partialReplay.body.error.code).toBe("BANK_TRANSFER_REPOINT_PARTIAL");
+    });
   });
 
   // ─── §6 primitive ─────────────────────────────────────────────────────────

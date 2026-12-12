@@ -469,6 +469,16 @@ export class PaymentsService {
       idempotencyKey: string;
       claimId: string;
       confirmUnapplied: boolean;
+      /**
+       * Explicit replacement allocation (PR #605 finding 1): the officer
+       * selected this invoice to receive the ENTIRE verified credit.
+       * Enforced here, under the invoice lock, against the fresh balance —
+       * a concurrent payment that shrank the balance after pre-lock
+       * validation makes the whole approval fail atomically. Not
+       * bypassable by confirmUnapplied. Ordinary approvals (no explicit
+       * target) keep the held-unapplied behaviour unchanged.
+       */
+      requireFullAllocation?: boolean;
       ipAddress: string | null;
     },
   ): Promise<{ payment: PaymentRow; allocated: number; unapplied: number; invoiceStatus: InvoiceStatus; totalPaid: number }> {
@@ -486,6 +496,21 @@ export class PaymentsService {
       : invoiceBalance;
     const allocated = closed ? 0 : Math.min(input.amount, targetBalance, invoiceBalance);
     const unapplied = input.amount - allocated;
+    if (input.requireFullAllocation && unapplied > 0) {
+      throw new ConflictError(
+        closed ? "BANK_TRANSFER_TARGET_NOT_PAYABLE" : "BANK_TRANSFER_TARGET_INSUFFICIENT_BALANCE",
+        closed
+          ? "The replacement invoice cannot take this payment. Refresh the claim and choose another target, or refund the money."
+          : "The replacement invoice has less outstanding than the verified amount. Choose another invoice or refund the difference.",
+        {
+          verifiedKobo: input.amount,
+          appliedKobo: allocated,
+          unappliedKobo: unapplied,
+          invoiceStatus: invoice.status,
+          targetInvoiceId: input.invoiceId,
+        },
+      );
+    }
     if (unapplied > 0 && !input.confirmUnapplied) {
       throw new ConflictError(
         "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED",

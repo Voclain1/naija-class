@@ -352,33 +352,54 @@ export class BankTransferStaffService {
     const identifier = resolveIdentifier(input, claim.bankReference);
 
     if (claim.status === "APPROVED") {
-      // Idempotent replay: the SAME confirmation (same figures, same identifier) returns the original result.
+      // Idempotent replay: the SAME confirmation (same figures, same
+      // identifier, SAME requested allocation target) returns the original
+      // result. A replay that adds, drops or changes applyToInvoiceId is a
+      // different instruction and must never silently substitute the
+      // original target or outcome (PR #605 finding 1). The original
+      // requested target is read from the approval audit row — payment.
+      // invoiceId is mutable via repoint and cannot prove what was asked.
       const storedId = claim.bankTxnId ? normalizeBankTransactionId(claim.bankTxnId) : null;
       const sameId = (identifier.raw ? normalizeBankTransactionId(identifier.raw) : null) === storedId;
+      const approveAudit = await db.auditLog.findFirst({
+        where: { schoolId: authCtx.schoolId, action: AUDIT_APPROVE, entityType: "bank_transfer_claim", entityId: claim.id },
+        orderBy: { createdAt: "asc" },
+        select: { metadata: true },
+      });
+      const originalTarget =
+        approveAudit && typeof approveAudit.metadata === "object" && approveAudit.metadata !== null
+          ? ((approveAudit.metadata as Record<string, unknown>).applyToInvoiceId as string | null | undefined) ?? null
+          : null;
       const same =
-        claim.verifiedKobo === input.verifiedAmountKobo && claim.bankCreditedAt?.getTime() === creditedAt.getTime() && sameId;
+        claim.verifiedKobo === input.verifiedAmountKobo &&
+        claim.bankCreditedAt?.getTime() === creditedAt.getTime() &&
+        sameId &&
+        (input.applyToInvoiceId ?? null) === originalTarget;
       if (!same || !claim.paymentId) {
         // Already posted: say where, never post again.
         throw new ConflictError("BANK_TRANSFER_CLAIM_NOT_PENDING", "This claim has already been decided.", {
           existing: await this.describeClaimRecord(db, authCtx.schoolId, claim.id),
         });
       }
-      const inv = await db.invoice.findUniqueOrThrow({ where: { id: claim.invoiceId }, select: { status: true } });
+      // Outcome from the original approval snapshot, not from wherever the
+      // payment sits now: a later repoint is a separate move (visible via
+      // claim.repointedToInvoiceId), not a rewrite of this approval.
       const replayApplied = claim.appliedKobo ?? 0;
       const replayUnapplied = (claim.verifiedKobo ?? 0) - replayApplied;
-      const replayPayment = claim.paymentId
-        ? await db.payment.findUnique({ where: { id: claim.paymentId }, select: { invoiceId: true } })
-        : null;
-      const replayTarget = replayPayment && replayPayment.invoiceId !== claim.invoiceId ? replayPayment.invoiceId : null;
+      const allocationInvoiceId = originalTarget ?? claim.invoiceId;
+      const inv = await db.invoice.findUniqueOrThrow({ where: { id: allocationInvoiceId }, select: { status: true } });
       return {
         paymentId: claim.paymentId,
         replayed: true,
         applied: replayApplied,
         unapplied: replayUnapplied,
         invoiceStatus: inv.status,
-        unappliedDisposition:
-          replayUnapplied > 0 ? "HELD_FOR_REPLACEMENT" : replayTarget ? "APPLIED_TO_REPLACEMENT" : undefined,
-        appliedToInvoiceId: replayTarget ?? (replayApplied > 0 ? claim.invoiceId : null),
+        unappliedDisposition: originalTarget
+          ? "APPLIED_TO_REPLACEMENT"
+          : replayUnapplied > 0
+            ? "HELD_FOR_REPLACEMENT"
+            : undefined,
+        appliedToInvoiceId: replayApplied > 0 ? allocationInvoiceId : null,
       };
     }
     if (claim.status !== "PENDING") {
@@ -449,13 +470,16 @@ export class BankTransferStaffService {
       recordedBy: authCtx.userId,
       idempotencyKey: `btc:${claim.id}`,
       claimId: claim.id,
-      confirmUnapplied: input.confirmUnapplied,
+      // A demanded target must take the ENTIRE verified credit, enforced
+      // in the poster under the target lock; confirmUnapplied cannot
+      // bypass it. Ordinary approvals keep held-unapplied handling.
+      confirmUnapplied: targetInvoiceId ? false : input.confirmUnapplied,
+      requireFullAllocation: targetInvoiceId !== null,
       ipAddress: reqCtx.ipAddress,
     });
-    if (targetInvoiceId && posted.allocated === 0) {
-      // The target died between validation and posting (a concurrent cancel
-      // won the invoice lock). Throwing here rolls the whole approval back:
-      // a demanded target is never silently held unapplied.
+    if (targetInvoiceId && posted.allocated !== input.verifiedAmountKobo) {
+      // Unreachable if the poster's full-allocation guard holds; kept as
+      // an invariant assert with rollback semantics.
       throw new ConflictError(
         "BANK_TRANSFER_TARGET_NOT_PAYABLE",
         "The replacement invoice cannot take this payment. Refresh the claim and choose another target, or refund the money.",
@@ -551,8 +575,13 @@ export class BankTransferStaffService {
     targetId: string,
     verifiedKobo: number,
   ): Promise<string> {
+    // Lock the target BEFORE validating it (lock order claim → advisory →
+    // invoice, as everywhere else): validation then reads committed-fresh
+    // balance/status and competitors queue behind this approval. The
+    // poster's full-allocation guard remains the invariant under the lock.
+    await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${schoolId} AND id = ${targetId} FOR UPDATE`;
     const [source, target] = await Promise.all([
-      db.invoice.findFirst({ where: { id: claim.invoiceId, schoolId }, select: { termId: true } }),
+      db.invoice.findFirst({ where: { id: claim.invoiceId, schoolId }, select: { termId: true, status: true } }),
       db.invoice.findFirst({
         where: { id: targetId, schoolId },
         select: { id: true, studentId: true, termId: true, sequence: true, status: true, totalDue: true, totalPaid: true },
@@ -571,6 +600,22 @@ export class BankTransferStaffService {
       throw new ConflictError(
         "BANK_TRANSFER_TARGET_NOT_PAYABLE",
         "The replacement invoice cannot take payments.",
+      );
+    }
+    // Contract (v1-2): a live source invoice cannot be bypassed by naming
+    // a different target — the money belongs to the bill the parent was
+    // shown unless that bill is dead.
+    if (
+      source &&
+      target &&
+      target.id !== claim.invoiceId &&
+      source.status !== "DRAFT" &&
+      source.status !== "CANCELLED" &&
+      source.status !== "REFUNDED"
+    ) {
+      throw new ConflictError(
+        "BANK_TRANSFER_TARGET_MISMATCH",
+        "The claim's invoice is still live; approve against it or cancel it first.",
       );
     }
     if (!source || target.termId !== source.termId || target.sequence !== 0) {
@@ -622,10 +667,20 @@ export class BankTransferStaffService {
       });
       if (!payment) throw new NotFoundError("Payment not found.");
       if (payment.invoiceId === input.replacementInvoiceId) {
-        // Already re-pointed (an earlier identical call, or an approve with
-        // this target): return the original result, move nothing.
+        // Replay only a genuinely completed full allocation. A reversed
+        // payment or a partial allocation sitting on the target is not a
+        // successful repoint and must not replay as one.
+        if (payment.status !== "SUCCESS") {
+          throw new ConflictError("PAYMENT_REVERSED", "This payment has been reversed and cannot be re-pointed.");
+        }
         const applied = payment.allocatedKobo ?? payment.amount;
-        return { paymentId: payment.id, appliedKobo: applied, unappliedKobo: payment.amount - applied, replayed: true };
+        if (applied !== payment.amount) {
+          throw new ConflictError(
+            "BANK_TRANSFER_REPOINT_PARTIAL",
+            "Only part of this payment is applied to that invoice. Re-pointing the remainder is not supported — refund it instead.",
+          );
+        }
+        return { paymentId: payment.id, appliedKobo: applied, unappliedKobo: 0, replayed: true };
       }
       if ((payment.allocatedKobo ?? payment.amount) > 0) {
         // Part of the money already landed on the source invoice; the
