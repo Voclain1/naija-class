@@ -15,7 +15,13 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { isPaystackPaymentRequestCode, PAYSTACK_PAYMENT_REQUEST_BASE } from "../../common/paystack/payment-request-code.js";
 import { installmentOutstanding } from "../payments/installment-progress.js";
 import { PaystackService } from "../../common/paystack/paystack.service.js";
-import { nextArchiveRetryAt } from "./payment-link-invalidation.service.js";
+import {
+  claimArchiveAttempt,
+  completeArchiveAttempt,
+  failArchiveAttempt,
+  nextArchiveRetryAt,
+  releaseArchiveAttempt,
+} from "./payment-link-invalidation.service.js";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -412,24 +418,52 @@ export class PaymentLinksService {
       );
     }
     // Provider truth first: the archive may have succeeded while our retry
-    // was failing to record it.
-    const fetched = await this.paystack.getPaymentRequest(stuck.requestCode);
+    // was failing to record it. Claim the archival lease first so this
+    // verification cannot race an active sweeper/event/manual attempt or
+    // duplicate its completion audit.
+    const token = await withTenant(authCtx.schoolId, (db) =>
+      claimArchiveAttempt(db, authCtx.schoolId, stuck.id),
+    );
+    if (!token) {
+      throw new ConflictError(
+        "PAYMENT_LINK_ARCHIVE_IN_PROGRESS",
+        "This payment link is already being archived.",
+      );
+    }
+    let fetched: Awaited<ReturnType<PaystackService["getPaymentRequest"]>>;
+    try {
+      fetched = await this.paystack.getPaymentRequest(stuck.requestCode);
+    } catch (error) {
+      await withTenant(authCtx.schoolId, (db) =>
+        releaseArchiveAttempt(db, authCtx.schoolId, stuck.id, token, {
+          failureCode: stuck.failureCode,
+          lastAttemptAt: stuck.lastAttemptAt,
+        }),
+      );
+      throw error;
+    }
     if (fetched.archived) {
-      await withTenant(authCtx.schoolId, async (db) => {
-        await db.paymentLink.updateMany({
-          where: { id: stuck.id, schoolId: authCtx.schoolId, status: "ARCHIVE_PENDING" },
-          data: { status: "ARCHIVED", hostedUrl: null, failureCode: null, lastAttemptAt: new Date() },
-        });
-        await db.auditLog.create({
-          data: {
-            schoolId: authCtx.schoolId, userId: authCtx.userId, action: "payment-link.archive",
-            entityType: "payment_link", entityId: stuck.id, ipAddress: reqCtx.ipAddress,
-            metadata: { invoiceId, requestCode: stuck.requestCode, reason: "verified-archived-on-bypass-check" },
+      await withTenant(authCtx.schoolId, (db) =>
+        completeArchiveAttempt(
+          db,
+          authCtx.schoolId,
+          { id: stuck.id, invoiceId, requestCode: stuck.requestCode },
+          token,
+          {
+            userId: authCtx.userId,
+            ipAddress: reqCtx.ipAddress,
+            metadata: { reason: "verified-archived-on-bypass-check" },
           },
-        });
-      });
+        ),
+      );
       return this.get(authCtx, invoiceId, stuck.installmentId);
     }
+    await withTenant(authCtx.schoolId, (db) =>
+      releaseArchiveAttempt(db, authCtx.schoolId, stuck.id, token, {
+        failureCode: stuck.failureCode,
+        lastAttemptAt: stuck.lastAttemptAt,
+      }),
+    );
     await withTenant(authCtx.schoolId, (db) =>
       db.auditLog.create({
         data: {
@@ -476,14 +510,10 @@ export class PaymentLinksService {
         );
       }
 
-      const reserved = await db.paymentLink.updateMany({
-        where: {
-          id: active.id, schoolId: authCtx.schoolId, invoiceId, installmentId,
-          OR: [{ status: "LIVE" }, { status: "ARCHIVE_PENDING", failureCode: "PAYSTACK_PAYMENT_REQUEST_ARCHIVE_FAILED" }],
-        },
-        data: { status: "ARCHIVE_PENDING", hostedUrl: null, lastAttemptAt: new Date(), failureCode: null },
-      });
-      if (reserved.count !== 1) {
+      // Same exclusive lease as event-driven/scheduled archival: an active
+      // attempt by any path makes manual retry conflict, never overlap.
+      const token = await claimArchiveAttempt(db, authCtx.schoolId, active.id, { allowLive: true });
+      if (!token) {
         throw new ConflictError(
           "PAYMENT_LINK_ARCHIVE_IN_PROGRESS",
           "This payment link is already being archived.",
@@ -494,6 +524,7 @@ export class PaymentLinksService {
       return {
         id: active.id,
         requestCode: active.requestCode,
+        token,
       };
     });
 
@@ -501,39 +532,24 @@ export class PaymentLinksService {
       await this.paystack.archivePaymentRequest(link.requestCode);
     } catch (error) {
       await withTenant(authCtx.schoolId, (db) =>
-        db.paymentLink.updateMany({
-          where: { id: link.id, schoolId: authCtx.schoolId, status: "ARCHIVE_PENDING" },
-          data: {
-            failureCode: "PAYSTACK_PAYMENT_REQUEST_ARCHIVE_FAILED",
-            retryCount: { increment: 1 },
-            lastAttemptAt: new Date(),
-          },
-        }),
+        failArchiveAttempt(db, authCtx.schoolId, link.id, link.token),
       );
       throw error;
     }
 
-    await withTenant(authCtx.schoolId, async (db) => {
-      const details = { archivedAt: new Date(), hostedUrl: null, failureCode: null, lastAttemptAt: new Date() };
-      const archived = await db.paymentLink.updateMany({
-        where: { id: link.id, schoolId: authCtx.schoolId, status: "ARCHIVE_PENDING" },
-        data: { ...details, status: "ARCHIVED" },
-      });
-      if (!archived.count) await db.paymentLink.updateMany({
-        where: { id: link.id, schoolId: authCtx.schoolId, status: "PAID" }, data: details,
-      });
-      await db.auditLog.create({
-        data: {
-          schoolId: authCtx.schoolId,
+    await withTenant(authCtx.schoolId, (db) =>
+      completeArchiveAttempt(
+        db,
+        authCtx.schoolId,
+        { id: link.id, invoiceId, requestCode: link.requestCode },
+        link.token,
+        {
           userId: authCtx.userId,
-          action: "payment-link.archive",
-          entityType: "payment_link",
-          entityId: link.id,
           ipAddress: reqCtx.ipAddress,
-          metadata: { invoiceId, requestCode: link.requestCode, reason: "manually-requested" },
+          metadata: { reason: "manually-requested" },
         },
-      });
-    });
+      ),
+    );
     return this.get(authCtx, invoiceId, installmentId);
   }
 }

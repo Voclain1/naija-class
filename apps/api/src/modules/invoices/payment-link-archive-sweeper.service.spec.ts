@@ -594,4 +594,295 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
       expect(captured.get(schoolId) ?? 0).toBeLessThanOrEqual(10);
     }
   });
+
+  // Phase 10 — atomic archival ownership. The pre-fix claim was only a
+  // lastAttemptAt stamp: a second caller that read the row AFTER the first
+  // caller stamped it matched its own claim predicate and acquired the same
+  // attempt. These tests hold caller A inside its provider call while
+  // caller B (scheduled-path call, manual retry) tries to start.
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+
+  it("P2-C7-15: caller B cannot acquire an active attempt (scheduled path + manual retry)", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { retryCount: 1, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+    const getGate = deferred<{ archived: boolean }>();
+    const paystackA = {
+      getPaymentRequest: vi.fn().mockImplementation(() => getGate.promise),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    const a = new PaymentLinkInvalidationService(paystackA as never);
+    const runA = a.archivePending(fx.schoolId, invoiceId);
+    await vi.waitFor(() => expect(paystackA.getPaymentRequest).toHaveBeenCalledTimes(1));
+
+    // Scheduled path: exactly the call the sweeper makes with collected ids.
+    const paystackB = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    const b = new PaymentLinkInvalidationService(paystackB as never);
+    await b.archivePending(fx.schoolId, undefined, undefined, [link.id]);
+    expect(paystackB.getPaymentRequest).toHaveBeenCalledTimes(0);
+    expect(paystackB.archivePaymentRequest).toHaveBeenCalledTimes(0);
+
+    // Manual retry must respect the same active ownership.
+    const manual = new PaymentLinksService(paystackB as never);
+    await expect(manual.archive(staffCtx(fx), invoiceId, reqCtx)).rejects.toMatchObject({
+      code: "PAYMENT_LINK_ARCHIVE_IN_PROGRESS",
+    });
+    expect(paystackB.archivePaymentRequest).toHaveBeenCalledTimes(0);
+
+    getGate.resolve({ archived: false });
+    await runA;
+    expect((await linkRow(fx, link.id)).status).toBe("ARCHIVED");
+    expect(paystackA.archivePaymentRequest.mock.calls.filter(([c]) => c === link.requestCode)).toHaveLength(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+  });
+
+  it("P2-C7-16: expired claim is recovered; stale failure cannot overwrite completion (PAID preserved)", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT, "PAID");
+    const paidAt = new Date(Date.now() - 3_600_000);
+    const link = await makeLink(fx, invoiceId, {
+      status: "PAID", paidAt, retryCount: 1, lastAttemptAt: new Date(Date.now() - 20 * 60_000),
+    });
+    const postGate = deferred<void>();
+    const paystackA = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockImplementation(() => postGate.promise),
+    };
+    const a = new PaymentLinkInvalidationService(paystackA as never);
+    const runA = a.archivePending(fx.schoolId, invoiceId);
+    await vi.waitFor(() => expect(paystackA.archivePaymentRequest).toHaveBeenCalledTimes(1));
+
+    // Worker A is presumed dead: its claim lease expires (backdated stamp).
+    await withTenant(fx.schoolId, (db) =>
+      db.paymentLink.update({ where: { id: link.id }, data: { lastAttemptAt: new Date(Date.now() - 10 * 60_000) } }),
+    );
+    // Worker B recovers the expired claim; provider already archived.
+    const paystackB = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: true }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    const b = new PaymentLinkInvalidationService(paystackB as never);
+    await b.archivePending(fx.schoolId, invoiceId);
+    const completed = await linkRow(fx, link.id);
+    expect(completed.status).toBe("PAID");
+    expect(completed.archivedAt).not.toBeNull();
+    expect(completed.paidAt?.getTime()).toBe(paidAt.getTime());
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+
+    // Duplicate completion attempt: no provider call, no second audit.
+    await b.archivePending(fx.schoolId, invoiceId);
+    expect(paystackB.getPaymentRequest).toHaveBeenCalledTimes(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+
+    // Stale worker A finally fails: it must not increment retryCount, stamp
+    // a failure, or move archivedAt after B completed archival.
+    postGate.reject(new Error("provider connection lost"));
+    await runA;
+    const after = await linkRow(fx, link.id);
+    expect(after.status).toBe("PAID");
+    expect(after.archivedAt?.getTime()).toBe(completed.archivedAt?.getTime());
+    expect(after.retryCount).toBe(completed.retryCount);
+    expect(after.failureCode).toBeNull();
+    expect(after.paidAt?.getTime()).toBe(paidAt.getTime());
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+  });
+
+  it("P2-C7-17: stale success after recovery does not duplicate transition or audit", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { retryCount: 0, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+    const postGate = deferred<void>();
+    const paystackA = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockImplementation(() => postGate.promise),
+    };
+    const a = new PaymentLinkInvalidationService(paystackA as never);
+    const runA = a.archivePending(fx.schoolId, invoiceId);
+    await vi.waitFor(() => expect(paystackA.archivePaymentRequest).toHaveBeenCalledTimes(1));
+    await withTenant(fx.schoolId, (db) =>
+      db.paymentLink.update({ where: { id: link.id }, data: { lastAttemptAt: new Date(Date.now() - 10 * 60_000) } }),
+    );
+    const paystackB = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    await new PaymentLinkInvalidationService(paystackB as never).archivePending(fx.schoolId, invoiceId);
+    const completed = await linkRow(fx, link.id);
+    expect(completed.status).toBe("ARCHIVED");
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+    // A finally succeeds provider-side; locally it is stale and must no-op.
+    postGate.resolve(undefined);
+    await runA;
+    const after = await linkRow(fx, link.id);
+    expect(after.archivedAt?.getTime()).toBe(completed.archivedAt?.getTime());
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+  });
+
+  it("P2-C7-18: provider success with lost response recovers via GET, no second POST", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { retryCount: 0, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+    let providerArchived = false;
+    const paystack = {
+      getPaymentRequest: vi.fn().mockImplementation(async () => ({ archived: providerArchived })),
+      archivePaymentRequest: vi.fn().mockImplementation(async () => {
+        providerArchived = true;
+        throw new Error("response lost");
+      }),
+    };
+    const svc = new PaymentLinkInvalidationService(paystack as never);
+    await svc.archivePending(fx.schoolId, invoiceId);
+    let row = await linkRow(fx, link.id);
+    expect(row.status).toBe("ARCHIVE_PENDING");
+    expect(row.retryCount).toBe(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(0);
+    await svc.archivePending(fx.schoolId, invoiceId);
+    row = await linkRow(fx, link.id);
+    expect(row.status).toBe("ARCHIVED");
+    expect(paystack.archivePaymentRequest).toHaveBeenCalledTimes(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+  });
+
+  // Phase 10 — cross-run fairness. archivePending is stubbed to capture
+  // allocation; links stay due (continuously eligible) across runs.
+  async function seedDueSchool(linkCount: number): Promise<string> {
+    n += 1;
+    const tag = `${runId}f${n}`;
+    const school = await basePrisma.school.create({
+      data: { name: `Fair ${tag}`, slug: `fair-${tag}`, status: "ACTIVE" },
+      select: { id: true },
+    });
+    schools.add(school.id);
+    await withTenant(school.id, async (db) => {
+      const year = await db.academicYear.create({
+        data: { schoolId: school.id, label: `2026/2027-${tag}`, startDate: new Date("2026-09-01"), endDate: new Date("2027-07-31") },
+        select: { id: true },
+      });
+      const term = await db.term.create({
+        data: { schoolId: school.id, academicYearId: year.id, sequence: 1, name: "First Term", startDate: new Date("2026-09-01"), endDate: new Date("2026-12-15") },
+        select: { id: true },
+      });
+      const student = await db.student.create({
+        data: { schoolId: school.id, admissionNumber: `ADM-${tag}`, firstName: "Ada", lastName: "Obi", dateOfBirth: new Date("2015-01-01"), gender: "FEMALE" },
+        select: { id: true },
+      });
+      const invoice = await db.invoice.create({
+        data: {
+          schoolId: school.id, studentId: student.id, termId: term.id, academicYearId: year.id,
+          status: "ISSUED", items: [], totalAmount: AMOUNT, totalDiscount: 0, totalDue: AMOUNT, totalPaid: 0,
+          issuedAt: new Date(),
+        },
+        select: { id: true },
+      });
+      for (let i = 0; i < linkCount; i += 1) {
+        await db.paymentLink.create({
+          data: {
+            schoolId: school.id, invoiceId: invoice.id, status: "ARCHIVE_PENDING", amount: AMOUNT,
+            requestCode: `PRQ_${runId}_F${++linkSeq}`, hostedUrl: null, createdBy: "phase10-fixture",
+            retryCount: 0, lastAttemptAt: new Date(Date.now() - 20 * 60_000),
+            expiresAt: new Date(Date.now() + 7 * 86_400_000),
+            invalidatedAt: new Date(Date.now() - 60_000),
+            failureCode: "PAYSTACK_PAYMENT_REQUEST_ARCHIVE_FAILED",
+          },
+        });
+      }
+    });
+    return school.id;
+  }
+
+  it("P2-C7-19: 101 continuously due schools — every school served within ceil(S/100) slots", async () => {
+    const seeded: string[] = [];
+    for (let i = 0; i < 101; i += 1) seeded.push(await seedDueSchool(1));
+    // Bound is in total schools S (rotation window over the full school
+    // list), so derive the run count from the actual DB, not just seeds.
+    const totalSchools = await basePrisma.school.count();
+    const runs = Math.ceil(totalSchools / 100);
+    const slotMs = 15 * 60_000;
+    const t0 = new Date(Math.floor(Date.now() / slotMs) * slotMs);
+    const served = new Set<string>();
+    for (let run = 0; run < runs; run += 1) {
+      const captured = new Map<string, number>();
+      const stub = {
+        archivePending: vi.fn().mockImplementation(async (schoolId: string, _i: unknown, _e: unknown, ids: string[]) => {
+          captured.set(schoolId, (captured.get(schoolId) ?? 0) + ids.length);
+        }),
+      };
+      // Fresh instance per run: restart must not reset fairness. Each run
+      // is the next 15-minute cron slot.
+      const attempted = await new PaymentLinkArchiveSweeperService(stub as never)
+        .sweepStuckLinks(new Date(t0.getTime() + run * slotMs));
+      expect(attempted).toBe(100);
+      for (const id of seeded) if ((captured.get(id) ?? 0) > 0) served.add(id);
+    }
+    expect(served.size).toBe(101);
+  });
+
+  it("P2-C7-20: overlapping sweeps share a window without starving tail; large backlog cannot monopolize", async () => {
+    const big = await seedDueSchool(10);
+    const seeded: string[] = [big];
+    for (let i = 0; i < 100; i += 1) seeded.push(await seedDueSchool(1));
+    const totalSchools = await basePrisma.school.count();
+    const runs = Math.ceil(totalSchools / 100);
+    const slotMs = 15 * 60_000;
+    const t0 = new Date(Math.floor(Date.now() / slotMs) * slotMs);
+    const served = new Set<string>();
+    let bigTotal = 0;
+    const capture = () => {
+      const captured = new Map<string, number>();
+      const stub = {
+        archivePending: vi.fn().mockImplementation(async (schoolId: string, _i: unknown, _e: unknown, ids: string[]) => {
+          captured.set(schoolId, (captured.get(schoolId) ?? 0) + ids.length);
+        }),
+      };
+      return { captured, stub };
+    };
+    // Overlapping execution in the same slot: identical window/allocation,
+    // per-school cap intact, no systematic tail starvation across slots.
+    const first = capture();
+    const second = capture();
+    const [attemptedA, attemptedB] = await Promise.all([
+      new PaymentLinkArchiveSweeperService(first.stub as never).sweepStuckLinks(t0),
+      new PaymentLinkArchiveSweeperService(second.stub as never).sweepStuckLinks(t0),
+    ]);
+    expect(attemptedA).toBe(100);
+    expect(attemptedB).toBe(100);
+    for (const id of seeded) {
+      expect(second.captured.get(id) ?? 0).toBe(first.captured.get(id) ?? 0);
+      if ((first.captured.get(id) ?? 0) > 0) served.add(id);
+    }
+    bigTotal += first.captured.get(big) ?? 0;
+    expect(first.captured.get(big) ?? 0).toBeLessThanOrEqual(10);
+    for (let run = 1; run < runs; run += 1) {
+      const { captured, stub } = capture();
+      const attempted = await new PaymentLinkArchiveSweeperService(stub as never)
+        .sweepStuckLinks(new Date(t0.getTime() + run * slotMs));
+      expect(attempted).toBe(100);
+      expect(captured.get(big) ?? 0).toBeLessThanOrEqual(10);
+      bigTotal += captured.get(big) ?? 0;
+      for (const id of seeded) if ((captured.get(id) ?? 0) > 0) served.add(id);
+    }
+    expect(served.size).toBe(101);
+    expect(bigTotal).toBeLessThanOrEqual(10 * runs);
+  });
+
+  it("P2-C7-21: overlapping sweepers with provider down attempt once — backoff not bypassed", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { retryCount: 1, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+    const paystack = downPaystack();
+    const a = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    const b = new PaymentLinkArchiveSweeperService(new PaymentLinkInvalidationService(paystack as never));
+    await Promise.all([a.sweepStuckLinks(), b.sweepStuckLinks()]);
+    expect(paystack.getPaymentRequest.mock.calls.filter(([c]) => c === link.requestCode)).toHaveLength(1);
+    expect((await linkRow(fx, link.id)).retryCount).toBe(2);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(0);
+  });
 });

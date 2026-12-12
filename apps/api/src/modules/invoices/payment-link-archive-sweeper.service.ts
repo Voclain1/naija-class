@@ -32,8 +32,26 @@ import {
 // first let not-yet-due links starve due ones run after run. Due buckets
 // are generated from archiveRetryDelayMs so selection cannot drift from
 // the backoff formula. The global budget is then allocated round-robin
-// across schools (per-school cap 10) so tail schools make fair progress
-// instead of the first schools consuming every run.
+// across schools (per-school cap 10).
+//
+// Cross-run fairness (phase 10): round-robin alone serves the first
+// GLOBAL_CAP due schools in list order, so with a fixed id-ascending order
+// due schools past position GLOBAL_CAP starved on every run while the
+// first schools stayed due (exactly the provider-outage scenario). The
+// school list is therefore rotated by GLOBAL_CAP positions per 15-minute
+// cron slot (rotationOffset below): successive windows are adjacent arcs,
+// so ceil(S/GLOBAL_CAP) consecutive slots cover all S schools, and a
+// school inside a slot's window has at most GLOBAL_CAP-1 schools ahead of
+// it in rotated order — round-robin's first pass always reaches it if due.
+// A continuously-due school is allocated within ceil(S/GLOBAL_CAP) slots
+// (S=101 -> 2 slots) regardless of due-set churn or backlog depth.
+// Stateless and clock-derived: restarts lose nothing, same-slot
+// overlapping runs allocate identically (the lease claim in
+// archivePending prevents duplicate provider effect, and the sweeper's
+// expected-lastAttemptAt guard prevents an overlapping run re-attempting
+// after a failure, bypassing backoff). Assumes a run starts each slot
+// while the API is up — do not add waitForCompletion or a skip-if-running
+// lock to this job without revisiting this bound.
 //
 // Backoff per link (from retryCount): 5 min, 10 min, 20 min, … capped at
 // 6 h. The sweeper never gives up automatically — the provider URL stays
@@ -52,6 +70,14 @@ interface DueLink {
 
 const PER_SCHOOL_CAP = 10;
 const GLOBAL_CAP = 100;
+const SLOT_MS = 15 * 60_000; // must match the @Cron cadence below
+
+/** Deterministic cross-run rotation offset (see header). Pure; unit-tested. */
+export function rotationOffset(now: Date, schoolCount: number): number {
+  if (schoolCount <= 1) return 0;
+  const slot = Math.floor(now.getTime() / SLOT_MS);
+  return (((slot % schoolCount) + schoolCount) % schoolCount) * GLOBAL_CAP % schoolCount;
+}
 
 /** Due buckets: retryCount c is due once lastAttemptAt <= now - delay(c). */
 function dueBuckets(now: Date) {
@@ -81,7 +107,9 @@ export class PaymentLinkArchiveSweeperService {
   // precedent in scheduled-jobs.spec.ts).
   @Cron("*/15 * * * *", { name: "sweepStuckLinks" })
   async sweepStuckLinks(now: Date = new Date()): Promise<number> {
-    const schools = await basePrisma.school.findMany({ select: { id: true }, orderBy: { id: "asc" } });
+    const listed = await basePrisma.school.findMany({ select: { id: true }, orderBy: { id: "asc" } });
+    const offset = rotationOffset(now, listed.length);
+    const schools = [...listed.slice(offset), ...listed.slice(0, offset)];
 
     // Phase 1: collect retry-due work per school (due filter in SQL,
     // before the per-school cap). One school's read failure is isolated.
@@ -126,15 +154,26 @@ export class PaymentLinkArchiveSweeperService {
           }
         }
         // One archival implementation, two triggers: the sweeper passes
-        // exactly the retry-due link ids; archivePending does the
-        // GET-verify, the POST, the failure accounting and the audit rows.
-        await this.invalidation.archivePending(schoolId, undefined, undefined, links.map((l) => l.id));
+        // exactly the retry-due link ids plus the lastAttemptAt observed
+        // at selection, so an overlapping run/manual attempt that already
+        // ran (success or failure) is not re-attempted past backoff.
+        await this.invalidation.archivePending(
+          schoolId,
+          undefined,
+          undefined,
+          links.map((l) => l.id),
+          new Map(links.map((l) => [l.id, l.lastAttemptAt])),
+        );
         attempted += links.length;
       } catch (err) {
         this.logger.error(`payment-link archive sweep failed for school ${schoolId}: ${String(err)}`);
       }
     }
-    if (attempted > 0) this.logger.log(`payment-link archive sweep: attempted ${attempted} stuck link(s)`);
+    if (attempted > 0) {
+      this.logger.log(
+        `payment-link archive sweep: attempted ${attempted} stuck link(s) (rotation offset ${offset}/${listed.length})`,
+      );
+    }
     return attempted;
   }
 
