@@ -36,12 +36,7 @@ const nextConfig = {
   async redirects() {
     return [
       { source: "/", destination: BASE_PATH, basePath: false, permanent: false },
-      // robots.txt is excluded since the SEO Sprint 1 corrections: the
-      // rewrite below serves the staff app's robots policy at the host
-      // root directly. The exclusion is load-bearing — redirects are
-      // evaluated before rewrites in Next, so without it the rewrite
-      // never runs and /robots.txt keeps its 307 hop.
-      { source: "/:path((?!staff(?:/|$)|robots\\.txt$).*)", destination: `${BASE_PATH}/:path`, basePath: false, permanent: false },
+      { source: "/:path((?!staff(?:/|$)).*)", destination: `${BASE_PATH}/:path`, basePath: false, permanent: false },
       // The staff list's own pages were /staff/… before the move, and now sit
       // at /staff/staff/…. The older forms of those that cannot be pages of
       // their own under /staff (no route is called /invite, /import or an id)
@@ -54,20 +49,6 @@ const nextConfig = {
         basePath: false,
         permanent: false,
       },
-    ];
-  },
-  async rewrites() {
-    return [
-      // GET /robots.txt on the staff host answers 200 with the staff
-      // app's robots policy, instead of the old chain — a 307 hop to
-      // /staff/robots.txt that ended in a 404 before Sprint 1, and a
-      // redirect hop after it. Crawlers fetch /robots.txt first; the
-      // policy must be the first thing they get. The policy itself lives
-      // in src/app/robots.ts (served at /staff/robots.txt); basePath:
-      // false keeps the source at the host root, not under /staff.
-      // Removing this rewrite and the robots.txt exclusion in the
-      // catch-all redirect above restores the previous behaviour exactly.
-      { source: "/robots.txt", destination: "/staff/robots.txt", basePath: false },
     ];
   },
   // Preview builds send the browser's API calls through /api/preview-api (see

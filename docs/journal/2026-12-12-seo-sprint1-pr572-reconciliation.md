@@ -28,8 +28,13 @@ What the corrections add, on top of Sprint 1's sitemap hygiene:
   an owner decision before merge/deploy.
 - Staff host robots policy split by crawl-vs-index: public auth pages
   stay crawlable so their layout `noindex` is honoured, everything else
-  disallowed, `/robots.txt` rewritten directly (200, no redirect hop).
-  Private routes remain behind the middleware session gate.
+  disallowed. The host's `/robots.txt` reaches the policy through the
+  catch-all redirect (307 to `/staff/robots.txt`, then 200): the
+  corrections' direct-200 rewrite is forbidden by Next.js
+  (`basePath: false` rewrites may only route externally), which this
+  reconciliation's first CI build proved; direct root serving would be
+  an edge change and an owner decision. Private routes remain behind
+  the middleware session gate.
 - Regression tests: eligibility truth table, portal metadata noindex,
   portal robots route handler, staff robots exact allow-list.
 

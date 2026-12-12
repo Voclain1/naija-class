@@ -117,9 +117,13 @@ and the per-school sitemaps.
 
 `app.schoolkit.ng` is not a search surface, but its entry pages are
 public and discoverable, so the two tools are split deliberately
-(`apps/web/src/app/robots.ts`, served at the host's `/robots.txt` —
-`next.config.mjs` rewrites it directly to the app's robots file, a 200
-with no redirect hop):
+(`apps/web/src/app/robots.ts`, served at `/staff/robots.txt`; the host's
+`/robots.txt` reaches it through the `next.config.mjs` catch-all redirect
+— 307, then a 200; crawlers follow robots.txt redirects. A direct-200
+rewrite at the host root is not available in Next.js: a rewrite with
+`basePath: false` may only route externally, which PR #572's CI build
+proved on 2026-12-12. Direct root serving would be an edge
+(Caddy/Cloudflare) change and an owner decision):
 
 - **Crawlable, so their `noindex` is seen:** `/staff/login`,
   `/staff/signup`, `/staff/forgot-password`, `/staff/super-admin/login`,

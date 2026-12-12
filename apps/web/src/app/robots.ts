@@ -29,10 +29,15 @@ import type { MetadataRoute } from "next";
 // allowed so the pages above can be rendered for verification, the same
 // reasoning as the portal's own robots file.
 //
-// This file is served at /staff/robots.txt (the basePath); since the SEO
-// Sprint 1 corrections, next.config.mjs also rewrites the host's
-// /robots.txt to it directly (a 200, no redirect hop), so the file every
-// crawler fetches first does not depend on the legacy-URL redirect chain.
+// This file is served at /staff/robots.txt (the basePath); the host's
+// /robots.txt reaches it through the next.config.mjs catch-all redirect
+// (307 to /staff/robots.txt, then this file's 200 — crawlers follow
+// robots.txt redirects). A direct-200 rewrite at the host root was tried
+// in the SEO Sprint 1 corrections and Next.js forbids it: a rewrite with
+// basePath: false may only route externally (invalid-external-rewrite),
+// which the PR #572 CI build proved on 2026-12-12. Serving it directly at
+// the root would be an edge (Caddy/Cloudflare) change — an owner decision,
+// not app code.
 // At a school's own address, /robots.txt is the PORTAL's file and its
 // `Disallow: /staff` there is deliberate and unchanged: the canonical
 // staff entry is this host, and school-host staff pages are duplicates.
