@@ -101,6 +101,7 @@ import { StudentCorrectionsModule } from "./modules/student-corrections/student-
 import { SubjectAttendanceModule } from "./modules/subject-attendance/subject-attendance.module";
 import { SubjectsModule } from "./modules/subjects/subjects.module";
 import { TeacherAssignmentsModule } from "./modules/teacher-assignments/teacher-assignments.module";
+import { StaffModule } from "./modules/staff/staff.module";
 import { TeacherProfilesModule } from "./modules/teacher-profiles/teacher-profiles.module";
 import { TeacherScopeModule } from "./modules/teacher-scope/teacher-scope.module";
 import { TermsModule } from "./modules/terms/terms.module";
@@ -199,6 +200,7 @@ const isProd = process.env.NODE_ENV === "production";
     GuardiansModule,
     EnrollmentsModule,
     PromotionsModule,
+    StaffModule,
     TeacherProfilesModule,
     TeacherAssignmentsModule,
     TeacherScopeModule,

@@ -19,7 +19,7 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
-import { assertUserActiveAndHasOneOf, userHoldsPermission } from "../../common/auth/role-check";
+import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys, userHoldsPermission } from "../../common/auth/role-check";
 import { redactEmail } from "../../common/redact";
 import { USER_RESPONSE_SELECT } from "../auth/auth.service";
 import { staffSiteUrl } from "../../common/school-site-url";
@@ -135,9 +135,22 @@ export class UsersService {
     input: InviteAdminInput,
     reqCtx: RequestContext,
   ): Promise<InviteAdminResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    const actorRoleKeys = await getActiveUserRoleKeys(authCtx);
+    if (!actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
+      throw new ForbiddenError("This action requires one of the following roles: owner, admin.");
+    }
 
     const roleKey = input.roleKey ?? "admin";
+    // Only an owner may create another admin — the same rule the staff
+    // role-change route enforces. An invitation must not be a side door
+    // around it (a compromised admin inviting an alt admin).
+    if (roleKey === "admin" && !actorRoleKeys.includes("owner")) {
+      throw new ForbiddenError(
+        "ADMIN_OWNER_ONLY",
+        "Only an owner can invite a new administrator.",
+        { code: "ADMIN_OWNER_ONLY" },
+      );
+    }
     if (roleKey !== "admin" && roleKey !== "bursar" && roleKey !== "teacher" && roleKey !== "health_officer" && roleKey !== "librarian" && roleKey !== "house_master" && roleKey !== "storekeeper") {
       // Unreachable via the HTTP path (ZodValidationPipe/inviteAdminSchema
       // already rejects anything outside the enum) — this is the
@@ -274,7 +287,10 @@ export class UsersService {
     invitationId: string,
     reqCtx: RequestContext,
   ): Promise<ResendStaffInvitationResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    const actorRoleKeys = await getActiveUserRoleKeys(authCtx);
+    if (!actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
+      throw new ForbiddenError("This action requires one of the following roles: owner, admin.");
+    }
 
     const rawToken = crypto.randomBytes(32).toString("base64url");
     const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
@@ -282,6 +298,15 @@ export class UsersService {
 
     const created = await withTenant(authCtx.schoolId, async (db) => {
       const old = await this.findStaffInvitation(db, invitationId);
+      // Resending an admin invitation re-issues admin access: owner only,
+      // exactly as inviting one.
+      if (old.roleKey === "admin" && !actorRoleKeys.includes("owner")) {
+        throw new ForbiddenError(
+          "ADMIN_OWNER_ONLY",
+          "Only an owner can resend an administrator invitation.",
+          { code: "ADMIN_OWNER_ONLY" },
+        );
+      }
       if (old.acceptedAt) {
         throw new ConflictError("INVITATION_ALREADY_ACCEPTED", "This invitation has already been accepted.");
       }

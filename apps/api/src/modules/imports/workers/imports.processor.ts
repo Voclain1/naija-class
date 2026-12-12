@@ -11,6 +11,7 @@ import {
   IMPORTS_QUEUE,
   tenantWorker,
 } from "../../../common/queue";
+import { assertBackgroundAuthority } from "../../../common/auth/background-authority.js";
 import { StorageService } from "../../../common/storage";
 import type { CommitJobData, ValidateJobData } from "../imports.service";
 import { runGuardianValidationEngine } from "../validate-guardians.engine";
@@ -70,6 +71,12 @@ export class ImportsProcessor extends WorkerHost {
   private readonly handleValidate = tenantWorker<ValidateJobData, void>(
     async (job, db) => {
       const { jobId, schoolId } = job.data;
+      await assertBackgroundAuthority({
+        schoolId,
+        userId: job.data.userId,
+        allowedRoleKeys: ["owner", "admin"],
+        jobLabel: "import validate",
+      });
 
       const existing = await db.importJob.findUnique({
         where: { id: jobId },
@@ -217,6 +224,12 @@ export class ImportsProcessor extends WorkerHost {
         `commit: job ${job.id ?? "(no id)"} missing schoolId/jobId; refusing to run`,
       );
     }
+    await assertBackgroundAuthority({
+      schoolId: job.data.schoolId,
+      userId: job.data.userId,
+      allowedRoleKeys: ["owner", "admin"],
+      jobLabel: "import commit",
+    });
     await runCommitHandler({
       jobId: job.data.jobId,
       schoolId: job.data.schoolId,
