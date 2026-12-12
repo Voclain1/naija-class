@@ -3,7 +3,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -36,7 +36,8 @@ ROUTES = (
 
 def mock(route, actor, state):
     assert route.request.method in ("GET", "OPTIONS"), route.request.method
-    path = urlparse(route.request.url).path.split("/api/v1", 1)[-1]
+    url = urlparse(route.request.url)
+    path = url.path.split("/api/v1", 1)[-1]
     if path == "/auth/me":
         permissions = ["*"] if actor == "owner" else ["attendance.mark", "attendance.read"]
         return route.fulfill(json={
@@ -53,7 +54,10 @@ def mock(route, actor, state):
     if path == "/users":
         return route.fulfill(json=[])
     if path == "/admissions/applications":
-        return route.fulfill(json={"items": [APPLICANT], "counts": {"SUBMITTED": 1}})
+        return route.fulfill(json={"items": [APPLICANT], "counts": {
+            "SUBMITTED": 1, "UNDER_REVIEW": 0, "OFFERED": 0, "OFFER_ACCEPTED": 0,
+            "ADMITTED": 0, "REJECTED": 0, "WITHDRAWN": 0,
+        }})
     if path == "/students":
         return route.fulfill(json={"data": [STUDENT], "meta": {"cursor": None}})
     if path == "/enrollments":
@@ -63,14 +67,15 @@ def mock(route, actor, state):
         }], "meta": {"cursor": None}})
     if path == "/teacher-scope/me":
         if state == "error":
-            return route.fulfill(status=503, json={"message": "Fictional class list unavailable"})
+            return route.fulfill(status=503, json={"error": {"code": "FIXTURE_UNAVAILABLE", "message": "Fictional class list unavailable"}})
         return route.fulfill(json={
             "classArms": [] if state == "empty" else [ARM], "formTeacherArmIds": [school.TERM],
             "subjectsByArm": {school.TERM: [{"id": school.YEAR, "name": "Mathematics"}]},
             "currentTerm": {"id": school.TERM, "name": "First term"},
         })
     if path == "/attendance/register":
-        return route.fulfill(json={"lastMarkedAt": None, "rows": [{
+        return route.fulfill(json={"date": parse_qs(url.query)["date"][0], "classArmId": school.TERM,
+                                   "termId": school.TERM, "records": [{
             "studentId": school.STUDENT, "fullName": "Fictional Student",
             "admissionNumber": "QA-002", "status": None, "note": None,
         }]})
