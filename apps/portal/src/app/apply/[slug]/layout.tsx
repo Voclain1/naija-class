@@ -21,7 +21,10 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     title: { absolute: title },
     description,
     alternates: { canonical: school.seo.urls.apply },
-    robots: school.admissionsOpen ? { index: true, follow: true } : { index: false, follow: true },
+    // Open admissions make the form indexable only for an indexable school
+    // (seo.indexable, the API's eligibility decision — docs/technical-seo.md):
+    // a test or onboarding school's form works, but is not for search.
+    robots: school.admissionsOpen && school.seo.indexable ? { index: true, follow: true } : { index: false, follow: true },
     openGraph: { type: "website", url: school.seo.urls.apply, siteName: school.name, title, description, locale: "en_NG", images: [{ url: `${school.seo.urls.home.replace(/\/$/, "")}/share-image`, width: 1200, height: 630 }] },
   };
 }

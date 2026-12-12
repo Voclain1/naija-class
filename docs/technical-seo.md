@@ -2,14 +2,17 @@
 
 How search engines see SchoolKit, what is indexable, and the rules that keep
 it that way. Written in Sprint 1 (2026-11-28) from a live audit of production
-and both repositories; keep it current when any surface below changes.
+and both repositories, and corrected the same day after independent review —
+where the first version of this document overstated audit findings about the
+marketing site, the corrected wording is in "Follow-ups in the landing repo"
+below. Keep this document current when any surface below changes.
 
 ## The surfaces
 
 | Host | Served by | What it is |
 | --- | --- | --- |
 | `schoolkit.ng` (+ `www`) | `schoolkit-landing` (separate repo) | Marketing site: home, features, pricing, blog, tools, legal pages. Its own `robots.txt` and `sitemap.xml` (41 URLs at audit). |
-| `app.schoolkit.ng` | `apps/web` (this repo) | Staff app. Authenticated; not a search surface. Layout metadata is `noindex, nofollow` and `src/app/robots.ts` disallows the whole host (both since 2026-11-28; before that the host's `/robots.txt` redirected to a 404 and its pages carried no robots policy). |
+| `app.schoolkit.ng` | `apps/web` (this repo) | Staff app. Authenticated; not a search surface. Every page carries the root layout's `noindex, nofollow` metadata, and `src/app/robots.ts` implements the crawl-vs-index policy in "Staff app host" below (both since 2026-11-28; before that the host's `/robots.txt` redirected to a 404 and its pages carried no robots policy). |
 | `portal.schoolkit.ng` | `apps/portal` (this repo) | Parent portal **and** every school's public website host. Host-aware `robots.txt` and `sitemap.xml`. |
 | `<code>.schoolkit.ng` | `apps/portal` + `apps/api` (this repo) | One school's public website: front page, `/news`, `/gallery`, `/apply`, `/results`, plus its signed-in `/parents` and `/staff` areas. |
 | `api.schoolkit.ng` | `apps/api` | API only. Never indexed. |
@@ -19,58 +22,125 @@ Each school's canonical address is its own `https://<code>.schoolkit.ng/`;
 the same pages under `portal.schoolkit.ng/school/<code>` canonicalise to it
 (`apps/portal/src/lib/school-seo.ts`).
 
-## Indexing policy
+## Crawl prevention is not index prevention
 
-**Indexable, on purpose**
+Two different tools, and confusing them is how pages leak into the index:
 
-- Marketing pages and blog posts on the apex (landing repo).
-- A school's front page, news list and posts, gallery, admission form
-  (while admissions are open) and result checker (while in use) — metadata
-  in `apps/portal/src/lib/school-seo.ts`, sitemap membership decided by the
-  API (`SchoolWebsitePublicService.sitemap`), which lists only what the
-  page itself shows.
+- **robots.txt** controls *crawling*. A crawler told not to fetch a URL
+  never sees anything on that page — including a `noindex` on it. A
+  blocked URL can still appear in search results as a bare link (from
+  other pages' links to it), and a `noindex` behind a block is never
+  honoured. (Google Search Central, "Block Search Indexing with
+  `noindex`".)
+- **`noindex`** (robots metadata, or an `X-Robots-Tag` header) controls
+  *indexing*, and only works on pages a crawler may fetch.
 
-**Never indexable**
+So: a page that must stay out of the index **and** can be public (a login
+page, a test school's front page) is served crawlable with `noindex`. A
+page that must stay *private* is protected by authentication and tenant
+isolation first; robots and `noindex` are only a second layer. Never
+weaken auth or a robots rule to chase indexing. This codebase uses
+`noindex` via page metadata everywhere; `X-Robots-Tag` headers are not
+used anywhere in the repo (no header infrastructure exists) and are not
+needed while every noindex decision is made where the page's metadata is
+built.
 
-- Parent, staff, student and admin areas; admission tracking links
-  (`/apply/<code>/track`); previews (`?preview=`); CBT (`apps/cbt` sets
-  `robots: { index: false, follow: false }`); anything behind a session.
-- The portal root and its signed-in pages: `portalRobotsTxt` allows only
-  `/school/`, `/apply/`, `/result-checker/`, sitemap and render assets,
-  then `Disallow: /`.
-- A school host allows its public pages and disallows `/parents`,
-  `/staff`, `/apply/track` and previews (`schoolRobotsTxt`).
-- Private content is protected by authentication and tenant isolation
-  first; robots and `noindex` are only a second layer. Never weaken auth
-  or a robots rule to chase indexing.
+## School indexing policy
 
-## School lifecycle and search
+One decision, made once, in the API:
+`schoolSearchEligibility` (`apps/api/src/common/slug/school-code.ts`)
+returns one of three outcomes for a school, and every public surface
+follows it:
 
-| School state | Public pages | In sitemap index |
-| --- | --- | --- |
-| `ONBOARDING` | Served (setup/preview) | No — index lists `ACTIVE` only |
-| `ACTIVE`, not suspended | Served, indexable | Yes |
-| Suspended (`suspendedAt`) | 404 on every public surface | No |
-| Deletion started (`deletionStartedAt`) | 404 (since 2026-11-28) | No (since 2026-11-28) |
-| Deleted (row gone) | 404 | No |
-| Internal test/demo school | Served (QA needs it) | **No** (since 2026-11-28) |
+| Outcome | Which schools | Public pages | Sitemaps | Page metadata |
+| --- | --- | --- | --- | --- |
+| `INDEXABLE` | Real schools, `ACTIVE`, not suspended, not deleting | Served | In the portal sitemap index; per-school sitemap served | `index, follow` |
+| `NOINDEX_FUNCTIONAL` | Internal test schools; `ONBOARDING`; `ARCHIVED` | Served exactly as before — sign-in, parents, admissions, result checking, previews all work | Out of the sitemap index; per-school sitemap answers 404 | `noindex, follow` |
+| `RESTRICTED` | Suspended (`suspendedAt` set); deletion started (`deletionStartedAt` set) | 404 on every public surface — front page, website pages, admissions, result checker | Out of the index; per-school sitemap 404 | — (no page is served) |
 
-The sitemap index is `GET /school-addresses/sitemap-index`, built by
-`listPublicSchoolCodes` (`apps/api/src/common/slug/school-code.ts`): the
-live-school filter is `status: "ACTIVE", suspendedAt: null,
-deletionStartedAt: null` — the same filter the messaging paths use — plus
-`isInternalTestSchoolSlug`, which excludes the slug prefixes the team uses
-for throwaway schools (`test-`, `demo-`, `schoolkit-test-`, `db-check-`,
-and the bare `test`/`demo`). Before Sprint 1 the index had no deletion or
-test-school exclusion: on 2026-11-28 it listed ~130 sitemaps including
-`test-school`, `test-school-nigeria`, `schoolkit-test-school` and
+A deleted school (row gone) answers 404 everywhere, as a school that
+never existed does. There is no deletion tombstone, so a 410 is not
+distinguishable and is deliberately not attempted.
+
+How the surfaces consume it:
+
+- The sitemap index (`GET /school-addresses/sitemap-index`,
+  `listPublicSchoolCodes`) lists `INDEXABLE` schools only.
+- The front-page DTO (`SchoolPublicService`) carries the decision as
+  `seo.indexable`; the portal ANDs it into every robots decision it makes
+  for the school — front page, news, gallery and posts
+  (`pageMetadata` in `apps/portal/src/lib/school-seo.ts`), the admission
+  form and the result checker (their layouts). The portal never re-derives
+  a school's state itself.
+- News, gallery, admission and result-checker pages are served on both
+  tenant hosts (the school's own address and
+  `portal.schoolkit.ng/school/<code>`); both render the same metadata
+  from the same DTO, so the two hosts can never disagree about a school's
+  index state. Canonicals always name the school's own address.
+- The website service (`SchoolWebsitePublicService`) applies the policy
+  in its one school gate: `RESTRICTED` 404s every page, and the
+  per-school sitemap additionally requires `INDEXABLE`.
+
+**The internal-test classification.** The durable signal is the
+operator-set `School.isInternalTestSchool` column (default `false`,
+migration `20270302120000_school_internal_test_school`), toggled only
+through `PATCH /platform-admin/schools/:schoolId/internal-test` (audited)
+and read through `platform_admin_list_schools()`. Flagging a school
+changes only its search state — never its access, name or data — and
+clearing the flag restores it. The migration backfills the flag for
+schools already classified as fictional for AI purposes
+(`aiDataClassification = 'FICTIONAL'` — which is how the fictional QA
+pilot school is marked) and for slugs matching the safety-net patterns;
+that backfill list is printed in the migration header and is the one
+place a slug ever classifies a school — review it before deploying.
+
+The slug patterns (`isInternalTestSchoolSlug`: `test-`, `demo-`,
+`schoolkit-test-`, `db-check-` prefixes and the bare `test`/`demo`) stay
+OR'd into the policy **as a safety net only**: they catch a freshly
+provisioned throwaway row before an operator flags it. They are not the
+registry — they cannot see a test school with an ordinary slug (that is
+what the flag is for), and a real school whose slug matches a pattern
+stays out of search until it is renamed (Settings → school address);
+widening the patterns is never the fix.
+
+Before this policy (Sprint 1, 2026-11-28) the index excluded nothing but
+suspended schools: it listed ~130 sitemaps including `test-school`,
+`test-school-nigeria`, `schoolkit-test-school` and
 `db-check-1785792821`, whose pages are one-word placeholders — a concrete
-contributor to "Crawled — currently not indexed" in Search Console.
+contributor to "Crawled — currently not indexed" in Search Console. The
+first Sprint 1 fix excluded those slugs from the index only; sitemap
+removal alone does not stop indexing (a linked page is still crawled and
+indexed), which is why the policy above now also governs page metadata
+and the per-school sitemaps.
 
-Operators: the durable fix for a throwaway school is to suspend or delete
-it; the slug filter is a safety net, not a registry. If a real school's
-slug ever matches a pattern, rename the school (Settings → school address)
-rather than widening the patterns.
+## Staff app host
+
+`app.schoolkit.ng` is not a search surface, but its entry pages are
+public and discoverable, so the two tools are split deliberately
+(`apps/web/src/app/robots.ts`, served at the host's `/robots.txt` —
+`next.config.mjs` rewrites it directly to the app's robots file, a 200
+with no redirect hop):
+
+- **Crawlable, so their `noindex` is seen:** `/staff/login`,
+  `/staff/signup`, `/staff/forgot-password`, `/staff/super-admin/login`,
+  and the render assets under `/staff/_next/static/`. Every page of the
+  app carries the root layout's `robots: { index: false, follow: false }`
+  metadata; allowing the fetch is what lets Google honour it and drop
+  these URLs from the index instead of holding them as blocked entries.
+- **Disallowed:** everything else (`Disallow: /`). The app home is not
+  allowed either — a plain `Allow: /staff/` would prefix-match the whole
+  app. Token-bearing pages (`reset-password`, invitations) and
+  post-signup pages (`onboarding`) stay disallowed on purpose:
+  unguessable URLs gain nothing from crawling.
+- Private routes are protected by the middleware session gate first: an
+  unauthenticated fetch is redirected to the login page and never reaches
+  private HTML. Robots rules are the second layer, never the protection.
+
+Two deliberate divergences not to "fix": at a school's own address the
+portal's robots file disallows `/staff` (the canonical staff entry is
+this host; school-host staff pages are duplicates), and the CBT app's
+robots stance is its own (`apps/cbt` sets `noindex, nofollow` metadata
+and has no robots file).
 
 ## Canonicals, redirects, sitemaps
 
@@ -82,41 +152,82 @@ rather than widening the patterns.
 - Sitemap `lastmod` is the school's own `updatedAt` / post dates — never
   the crawl date, never fabricated.
 - Apex www→non-www and http→https are enforced at the edge
-  (Cloudflare/Caddy), not in app code. Verify after any proxy change:
-  `https://www.schoolkit.ng/<path>` must 301 to the same path on
-  `https://schoolkit.ng`, in one hop, and tenant/app subdomains must never
-  be redirected to the apex.
+  (Cloudflare/Caddy), not in app code. Known state at audit:
+  `http://www.schoolkit.ng/<path>` takes **two** hops (308 to
+  `https://www…`, then 301 to the apex). A proposal to collapse it to one
+  hop with a single Cloudflare redirect rule — hostname-exact, so tenant,
+  app and API hosts and webhook paths can never match — is recorded in
+  the Sprint 1 workspace (`edge-redirect-proposal.md`); it is an edge
+  change, needs owner approval, and does not block anything in this repo.
+  After any edge change, verify: `https://www.schoolkit.ng/<path>` 301s
+  to the same path on `https://schoolkit.ng` in one hop, query strings
+  survive, and tenant/app subdomains are never redirected to the apex.
 
-## Known follow-ups outside this repo (from the Sprint 1 audit)
+## Follow-ups in the landing repo
 
-The marketing surface lives in `schoolkit-landing`; these confirmed
-defects belong to a sprint there, not to this repo:
+The marketing surface lives in `schoolkit-landing`; work there belongs to
+a sprint in that repo, not to this one. Status below separates what the
+Sprint 1 audit **confirmed** against live pages and raw HTML from what it
+**disproved** and what remains **unverified** — the first version of this
+section stated the first three items as confirmed defects; the
+independent review showed they are not, and they are corrected here so
+nobody builds a sprint on them.
 
-- One identical meta description is served on every sampled marketing
-  page (home, pricing, features, tools, about, blog, posts).
-- A `Product` JSON-LD block with a ₦0 offer is templated onto pages
-  including `/pricing` and blog posts; blog posts surface no `Article`
-  schema. Never add ratings, review counts or prices that are not the
-  page's own real data.
-- Marketing hero headings appear to render as H2 with no H1 (blog
-  template is correct) — confirm in raw HTML before changing.
-- The apex sitemap's freshest `lastmod` was 2026-10-21 at audit; the
-  `/demo` page is in the sitemap — decide whether a demo page belongs in
-  the index at all.
+**Confirmed (minor):**
+
+- The `Organization` JSON-LD's `sameAs` array is empty — no social/profile
+  links are declared.
+- The blog index's `og:url` is relative (`/blog`) while other pages use
+  absolute URLs.
+
+**Disproven — do not re-audit as defects:**
+
+- "One identical meta description on every marketing page." The landing
+  codebase has a per-page metadata system (feature-page
+  `seoTitle`/`seoDescription` fields; blog frontmatter descriptions), so
+  the claim as stated does not hold. Whether every *live* page actually
+  serves a distinct description is **unverified** — settle it by fetching
+  each live page's `<meta name="description">` before proposing any
+  metadata work.
+- "Marketing pages have no H1." The live homepage's raw HTML contains
+  exactly one H1. Inner-page templates (features/pricing/tools) are
+  **unverified** — check each template's raw HTML.
+- "Blog posts surface no Article schema; a Product JSON-LD with a ₦0
+  offer is templated onto pages." The homepage's raw HTML carries a
+  `FAQPage` block, and the code emits `BlogPosting` for posts and
+  `FAQPage` for the homepage, features and pricing; the price-bearing
+  block is `SoftwareApplication` with the real plan offers (Free ₦0,
+  ₦45,000, ₦90,000, ₦180,000) — there is no `Product`-typed block. Live
+  rendering of the post-level schema is **unverified**.
+
+**Confirmed facts, decision still open:**
+
+- The apex sitemap's freshest `lastmod` was 2026-10-21 at audit, and
+  `/demo` is listed in the sitemap — whether a demo page belongs in the
+  index is a product decision for the landing sprint.
 
 ## Verifying a change
 
-1. `pnpm --filter @school-kit/portal test` and the API slug/website specs
-   (`school-code.spec.ts`, `school-seo.spec.ts`,
-   `school-website.service.spec.ts`) pass.
+1. The portal suite (`pnpm --filter @school-kit/portal test`), the web
+   suite (which pins the staff robots policy in
+   `src/app/robots.spec.ts`), and the API suites — including
+   `school-code.spec.ts` (the eligibility truth table),
+   `school-seo.spec.ts`, and the Postgres-backed
+   `school-website.service.spec.ts` — pass in CI.
 2. On a school host: `/robots.txt` disallows `/parents`, `/staff`,
-   `/apply/track`; `/sitemap.xml` lists only pages the site shows.
-3. On the portal host: `/sitemap.xml` is an index with no test/demo or
-   deletion-started school; `/robots.txt` ends in `Disallow: /` with the
-   public allows above it.
-4. A suspended or deletion-started school's front page and sitemap
-   return 404.
-5. Search Console: resubmit `https://portal.schoolkit.ng/sitemap.xml`
+   `/apply/track` and names the sitemap at the canonical address;
+   `/sitemap.xml` lists only pages the site shows.
+3. On the portal host: `/sitemap.xml` is an index with no test/demo,
+   onboarding or deletion-started school; `/robots.txt` ends in
+   `Disallow: /` with the public allows above it.
+4. A suspended or deletion-started school's front page, sitemap,
+   admission form and result checker return the restricted response
+   (404 / unknown-school); a test school's front page still serves, with
+   `noindex` metadata, and its sitemap 404s.
+5. On the staff host: `/robots.txt` answers 200 directly with the entry
+   pages allowed; `/staff/login` serves with its `noindex` metadata;
+   an unauthenticated private URL still redirects to login.
+6. Search Console: resubmit `https://portal.schoolkit.ng/sitemap.xml`
    and `https://schoolkit.ng/sitemap.xml` after deploy, and watch the
    Page indexing report — do not claim improvement until Google reports
    it.

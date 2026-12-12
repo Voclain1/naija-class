@@ -13,7 +13,7 @@ import {
 } from "@school-kit/types";
 
 import { schoolSeoUrls } from "../../common/school-site-url.js";
-import { resolveSchoolCode } from "../../common/slug/school-code.js";
+import { resolveSchoolCode, schoolSearchEligibility, type SchoolSearchEligibility } from "../../common/slug/school-code.js";
 import { loadAdmissionSettings, openClassLevels } from "../admissions/admissions.shared.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import type { TenantDb } from "../attendance/shared/attendance-shared.util.js";
@@ -30,13 +30,22 @@ const NOT_FOUND = "There is no school at this address.";
 export class SchoolWebsitePublicService {
   constructor(private readonly storage: StorageService) {}
 
-  private async school<T>(rawCode: string, fn: (db: TenantDb, schoolId: string) => Promise<T>): Promise<T> {
+  private async school<T>(rawCode: string, fn: (db: TenantDb, schoolId: string, eligibility: SchoolSearchEligibility) => Promise<T>): Promise<T> {
     const found = await resolveSchoolCode(rawCode);
     if (!found) throw new NotFoundError(NOT_FOUND);
     return withTenant(found.schoolId, async (db) => {
-      const school = await db.school.findUnique({ where: { id: found.schoolId }, select: { suspendedAt: true, deletionStartedAt: true } });
-      if (!school || school.suspendedAt || school.deletionStartedAt) throw new NotFoundError(NOT_FOUND);
-      return fn(db, found.schoolId);
+      const school = await db.school.findUnique({
+        where: { id: found.schoolId },
+        select: { slug: true, status: true, suspendedAt: true, deletionStartedAt: true, isInternalTestSchool: true },
+      });
+      if (!school) throw new NotFoundError(NOT_FOUND);
+      // The one eligibility policy (docs/technical-seo.md): a suspended or
+      // deleting school has no public website pages; a test, onboarding or
+      // archived school keeps its pages (served noindex by the portal) and
+      // only its sitemap goes away — see sitemap() below.
+      const eligibility = schoolSearchEligibility(school);
+      if (eligibility === "RESTRICTED") throw new NotFoundError(NOT_FOUND);
+      return fn(db, found.schoolId, eligibility);
     });
   }
 
@@ -97,7 +106,13 @@ export class SchoolWebsitePublicService {
    * photos, the admission form while open, the result checker while in use.
    */
   async sitemap(rawCode: string): Promise<SchoolSitemapDto> {
-    return this.school(rawCode, async (db, schoolId) => {
+    return this.school(rawCode, async (db, schoolId, eligibility) => {
+      // A sitemap is an advertisement to search engines: only an INDEXABLE
+      // school has one. A NOINDEX_FUNCTIONAL school's pages still serve
+      // (above), but it serves no sitemap — the portal turns this 404 into
+      // a 404 for the school's sitemap.xml, and its robots.txt Sitemap line
+      // corrects itself the moment the school becomes eligible.
+      if (eligibility !== "INDEXABLE") throw new NotFoundError(NOT_FOUND);
       const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { slug: true, updatedAt: true } });
       const urls = schoolSeoUrls(school.slug);
       const { limits } = await readWebsiteLimits(db, schoolId);

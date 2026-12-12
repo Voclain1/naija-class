@@ -1,18 +1,46 @@
 import type { MetadataRoute } from "next";
 
-// The staff app (app.schoolkit.ng, and /staff on each school's own address)
-// is a signed-in product: nothing on it is for search engines. This file is
-// served at /staff/robots.txt (the app's basePath); the host's /robots.txt
-// redirects here under the next.config.mjs catch-all, so after 2026-11-28
-// (SEO Sprint 1) the app host finally answers robots.txt with a real file
-// instead of a 404. The layout metadata says the same thing per page
-// (robots: noindex, nofollow). Public marketing lives on schoolkit.ng and
-// schools' public pages on their own addresses — neither is this app, and
-// neither is affected by this disallow.
+// The staff app's robots policy (docs/technical-seo.md, "Staff app host").
+// Crawl prevention and index prevention are different tools, and this file
+// is only the first:
+//
+//   - The public entry pages — login, signup, forgot-password and the
+//     platform-admin login — are deliberately ALLOWED below. They are
+//     already discoverable (the marketing site links to signup; the pages
+//     returned 200 with no noindex before 2026-11-28), and every page of
+//     this app carries the root layout's `robots: noindex, nofollow`
+//     metadata. Google can only honour a noindex it is allowed to fetch:
+//     a noindex on a robots-blocked URL is never seen, and the URL can
+//     linger in the index as a blocked entry indefinitely (Google Search
+//     Central, "Block Search Indexing with noindex"). So these pages stay
+//     crawlable precisely so their noindex is observed.
+//   - Everything else stays disallowed: the signed-in app was never meant
+//     to be crawled, and its private routes are protected again by the
+//     middleware session gate — an unauthenticated fetch is redirected to
+//     the login page and never reaches private HTML. Token-bearing pages
+//     (reset-password, invitations) and post-signup pages (onboarding)
+//     stay disallowed on purpose: unguessable URLs gain nothing from
+//     crawling. The app home stays disallowed too: a plain
+//     `Allow: /staff/` would prefix-match the whole app.
+//
+// Paths are HOST-ROOT paths. This app lives under the /staff basePath, so
+// the login page's URL is /staff/login, not /login — writing the
+// app-relative path here would match nothing. The render assets are
+// allowed so the pages above can be rendered for verification, the same
+// reasoning as the portal's own robots file.
+//
+// This file is served at /staff/robots.txt (the basePath); since the SEO
+// Sprint 1 corrections, next.config.mjs also rewrites the host's
+// /robots.txt to it directly (a 200, no redirect hop), so the file every
+// crawler fetches first does not depend on the legacy-URL redirect chain.
+// At a school's own address, /robots.txt is the PORTAL's file and its
+// `Disallow: /staff` there is deliberate and unchanged: the canonical
+// staff entry is this host, and school-host staff pages are duplicates.
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: "*",
+      allow: ["/staff/login", "/staff/signup", "/staff/forgot-password", "/staff/super-admin/login", "/staff/_next/static/"],
       disallow: "/",
     },
   };

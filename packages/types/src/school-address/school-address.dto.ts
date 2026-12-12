@@ -121,6 +121,17 @@ export interface SchoolPublicDto {
  */
 export interface SchoolSeoDto {
   urls: { home: string; news: string; gallery: string; apply: string; results: string };
+  /**
+   * Whether this school's public pages may be indexed at all, decided by
+   * the API through schoolSearchEligibility (docs/technical-seo.md): only a
+   * real, ACTIVE school is indexable. Test/demo schools, schools still
+   * onboarding and archived schools are served as usual but with noindex,
+   * so the portal ANDs this into every robots decision it makes for the
+   * school instead of re-deriving the school's state. Suspended and
+   * deleting schools never reach a page — this DTO is not returned for
+   * them at all.
+   */
+  indexable: boolean;
   /** The school's own words for Google, or null to compose one. */
   description: string | null;
   /** Typed in the editor, else taken from the address; null if neither. */

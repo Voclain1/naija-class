@@ -39,6 +39,11 @@ export function SearchPreview({
     website: { cover: d.welcome ? { welcome: d.welcome } : null },
     seo: {
       urls: { home: school.siteUrls.home, news: "", gallery: "", apply: "", results: "" },
+      // The preview renders the signed-in school's own appearance; the
+      // metadata builders only read indexable for their robots decision,
+      // and this preview is not served to crawlers. Required on
+      // SchoolSeoDto since the SEO Sprint 1 corrections.
+      indexable: true,
       description: d.searchDescription,
       town,
       levels: factsOpen ? d.levels.map((l) => WEBSITE_LEVEL_LABELS[l]) : [],

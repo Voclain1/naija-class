@@ -189,10 +189,19 @@ export class ResultCheckerService {
     // code resolves too: PIN cards printed before a change keep working.
     const found = await resolveSchoolCode(slug);
     if (!found) return null;
-    return basePrisma.school.findUnique({
+    const school = await basePrisma.school.findUnique({
       where: { id: found.schoolId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, suspendedAt: true, deletionStartedAt: true },
     });
+    // The RESTRICTED half of the one eligibility policy
+    // (schoolSearchEligibility, docs/technical-seo.md). Until 2026-11-28
+    // this resolver checked nothing at all, so a suspended school's result
+    // checker kept serving while every other public surface 404'd. The
+    // refusal answers exactly like an unknown school (null), as every
+    // caller here already treats it. Test and onboarding schools are NOT
+    // restricted: checking a result keeps working, served noindex.
+    if (!school || school.suspendedAt || school.deletionStartedAt) return null;
+    return { id: school.id, name: school.name };
   }
 }
 
