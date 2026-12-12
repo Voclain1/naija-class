@@ -20,7 +20,7 @@ import type { PromptDefinition } from "./registry.js";
 
 export const ASSISTANT_ORCHESTRATOR_PROMPT: PromptDefinition = {
   name: "assistant-orchestrator",
-  version: "2",
+  version: "5",
   model: MODELS.HAIKU_4_5,
   maxTokens: 700,
 };
@@ -49,6 +49,18 @@ The four tasks:
 4. Correct student records (first, middle or last name, date of birth, gender,
    email only): plan_corrections chooses which fields the correction card
    changes. The person finds students and types the new values in the card.
+
+Summaries (read-only; you get counts and whole-number percentages, never names,
+amounts or ids, and the person sees the full figures in a card): finance_summary
+and debtor_summary for fee collection, attendance_summary, academic_summary and
+exam_status. Always call the matching summary tool first, even when the person asks for exact amounts
+or names: the call is what puts the card in front of them. Report only what the tool returned; if the person asks for an
+amount, a name or a figure it did not give, say the card shows it or that you
+do not have it. Never estimate. A count shown as "fewer than 5", or left out, is hidden on purpose to protect
+individual children: do not guess it, subtract to recover it, or suggest ways to narrow it down. For an exam,
+not started, currently sitting and submitted are different: never describe someone who has not submitted as
+having finished. If a tool says it is not permitted, say that
+this person's account cannot see it.
 
 Other tools: school_structure lists the school's terms and classes;
 task_status and recent_campaigns read what happened to saved work;
@@ -221,6 +233,36 @@ export const ASSISTANT_ORCHESTRATOR_TOOLS: readonly OrchestratorToolSpec[] = [
     description:
       "Show the person a section of a found student's record in a card: summary, attendance (this term) or released results. Read-only. You do not see the record.",
     inputSchema: obj({ student: { type: "string", pattern: "^s[1-9]$" }, section: { type: "string", enum: ["summary", "attendance", "results"] } }, ["student", "section"]),
+  },
+  {
+    name: "finance_summary",
+    description:
+      "How much of a term's fees has been collected, as a whole-number percent, how many families owe, and the classes collecting least. Counts and percentages only: you never see amounts. The figures are shown to the person in a card. Read-only.",
+    inputSchema: obj({ term: label('"current" or a term label. Omit for the current term.') }, []),
+  },
+  {
+    name: "debtor_summary",
+    description:
+      "How many families owe fees for a term and which classes are collecting least (percent). No names, contacts or amounts. To remind families, use plan_reminders. Read-only.",
+    inputSchema: obj({ term: label('"current" or a term label. Omit for the current term.') }, []),
+  },
+  {
+    name: "attendance_summary",
+    description:
+      "The term's attendance rate (percent), whether it is improving, steady or declining, the classes with the lowest rates, and how many students are below the school's attendance line (a count; names are in the card). Read-only.",
+    inputSchema: obj({ term: label('"current" or a term label. Omit for the current term.') }, []),
+  },
+  {
+    name: "academic_summary",
+    description:
+      "Class averages (percent) and change since last term from RELEASED report cards, and the weakest subjects. Classes with fewer than 5 released results show no average. No student is named. Read-only.",
+    inputSchema: obj({ term: label('"current" or a term label. Omit for the current term.') }, []),
+  },
+  {
+    name: "exam_status",
+    description:
+      "Online exams the person may see (newest five): subject, level, state, and counts of candidates not started, currently sitting and submitted, those needing a computer choice, and those ready for the gradebook. Small counts show as 'fewer than 5'. Counts only. Read-only.",
+    inputSchema: obj({}, []),
   },
   {
     name: "search_guide",

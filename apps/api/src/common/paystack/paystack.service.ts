@@ -749,6 +749,10 @@ export class PaystackService {
     if (!this.secretKey) throw new Error("PAYSTACK_SECRET_KEY is not configured on this server");
     const res = await fetch(`${this.baseUrl}/paymentrequest/${encodeURIComponent(code)}`, {
       headers: { Authorization: `Bearer ${this.secretKey}` },
+      // C7: a hung GET must fail fast — the sweeper's GET-verify-before-POST
+      // cannot stall the whole run on one link (cf. the push-notify send
+      // loop). Same 15 s precedent as initialize/verifyTransaction.
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       throw new InternalError(
@@ -766,6 +770,8 @@ export class PaystackService {
     const res = await fetch(`${this.baseUrl}/paymentrequest/archive/${encodeURIComponent(code)}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${this.secretKey}` },
+      // C7: same 15 s bound as getPaymentRequest above.
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       throw new InternalError(

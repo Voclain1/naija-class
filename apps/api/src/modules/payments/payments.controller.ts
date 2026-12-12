@@ -113,6 +113,14 @@ export class PaymentsController {
     return this.service.getReceiptUrl(authCtx, id);
   }
 
+  // v1.2: idempotent retry of a missing receipt (never a second number). Declared before ":id" routes.
+  @Post(":id/receipt/retry")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  async retryReceipt(@CurrentUser() authCtx: AuthContext, @Param("id") id: string) {
+    return this.service.retryReceipt(authCtx, id);
+  }
+
   // Re-issue in the current design; keeps the number and date (D4). Audited.
   @Post(":id/receipt/reissue")
   @HttpCode(200)

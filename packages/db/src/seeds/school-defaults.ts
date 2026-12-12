@@ -50,11 +50,7 @@ import type { Prisma } from "../generated/prisma/client.js";
 
 import { defaultArmFor } from "./class-arms.js";
 import { DEFAULT_CLASS_LEVELS } from "./class-levels.js";
-import {
-  DEFAULT_GRADE_BOUNDARIES,
-  DEFAULT_GRADING_COMPONENTS,
-  DEFAULT_GRADING_SCHEME_NAME,
-} from "./grading.js";
+import { seedDefaultGradingScheme } from "./grading.js";
 import { SUBJECT_CATALOGUE } from "./subject-catalogue.js";
 
 export async function applySchoolDefaults(
@@ -116,32 +112,5 @@ export async function applySchoolDefaults(
   // components (CA1/CA2/Exam = 20/20/60, sum 100) and the nine WAEC grade
   // boundaries (A1..F9). Upserted rather than created because we need the
   // scheme's id to attach components to.
-  const gradingScheme = await tx.gradingScheme.upsert({
-    where: { schoolId },
-    update: {},
-    create: { schoolId, name: DEFAULT_GRADING_SCHEME_NAME },
-    select: { id: true },
-  });
-  await tx.gradingComponent.createMany({
-    data: DEFAULT_GRADING_COMPONENTS.map((component) => ({
-      schoolId,
-      schemeId: gradingScheme.id,
-      key: component.key,
-      label: component.label,
-      weight: component.weight,
-      orderIndex: component.orderIndex,
-    })),
-    skipDuplicates: true,
-  });
-  await tx.gradeBoundary.createMany({
-    data: DEFAULT_GRADE_BOUNDARIES.map((boundary) => ({
-      schoolId,
-      letter: boundary.letter,
-      minScore: boundary.minScore,
-      maxScore: boundary.maxScore,
-      remark: boundary.remark,
-      orderIndex: boundary.orderIndex,
-    })),
-    skipDuplicates: true,
-  });
+  await seedDefaultGradingScheme(tx, schoolId);
 }

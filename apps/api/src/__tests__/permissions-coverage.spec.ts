@@ -1397,6 +1397,8 @@ describe("CBT1 RBAC coverage: online exam sittings", () => {
       publish: ["cbt.manage"],
       unpublish: ["cbt.manage"],
       close: ["cbt.manage"],
+      // Recovery of a lab computer's signed export of refused answers: staff only, audited.
+      recoverAnswers: ["cbt.manage"],
       // CBT3 — results: reading them is cbt.read; the teacher's decisions
       // (theory marks, which computer counts) are cbt.manage.
       getResults: ["cbt.read"],

@@ -14,9 +14,18 @@ import { PUSH_JOB_RECEIPTS, PUSH_JOB_SEND } from "../../common/queue";
 const SCHOOL = "school-1";
 
 const deleteMany = vi.fn(async (..._args: unknown[]) => ({ count: 1 }));
+const registered = new Set<string>();
 vi.mock("@school-kit/db", () => ({
   withTenant: (_schoolId: string, fn: (db: unknown) => unknown) =>
-    fn({ deviceToken: { deleteMany: (...a: unknown[]) => deleteMany(...a) } }),
+    fn({
+      deviceToken: {
+        deleteMany: (...a: unknown[]) => deleteMany(...a),
+        findMany: async (args: { where: { expoPushToken: { in: string[] } } }) =>
+          args.where.expoPushToken.in
+            .filter((t) => registered.size === 0 || registered.has(t))
+            .map((expoPushToken) => ({ expoPushToken })),
+      },
+    }),
 }));
 
 function make(expo: { send?: unknown; getReceipts?: unknown }) {
@@ -36,6 +45,7 @@ describe("PushProcessor", () => {
   beforeEach(() => {
     deleteMany.mockClear();
     deleteMany.mockResolvedValue({ count: 1 });
+    registered.clear();
   });
 
   it("refuses a job with no schoolId rather than processing it", async () => {
@@ -71,6 +81,27 @@ describe("PushProcessor", () => {
     expect(add.mock.calls[0]?.[1]).toEqual({
       schoolId: SCHOOL,
       tickets: { "ticket-1": "ExponentPushToken[a]" },
+    });
+  });
+
+  it("does not send to a token deregistered after queueing (suspension)", async () => {
+    registered.add("ExponentPushToken[live]");
+    const send = vi.fn(async () => [{ status: "ok", id: "ticket-live" }]);
+    const { service, add } = make({ send });
+    await service.process(
+      job(PUSH_JOB_SEND, {
+        schoolId: SCHOOL,
+        tokens: ["ExponentPushToken[gone]", "ExponentPushToken[live]"],
+        title: "School",
+        body: "Something happened",
+      }),
+    );
+    expect(send).toHaveBeenCalledWith([
+      expect.objectContaining({ to: "ExponentPushToken[live]" }),
+    ]);
+    expect(add.mock.calls[0]?.[1]).toEqual({
+      schoolId: SCHOOL,
+      tickets: { "ticket-live": "ExponentPushToken[live]" },
     });
   });
 

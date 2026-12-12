@@ -93,6 +93,7 @@ export class AdmissionsService {
           assessmentKind: true,
           assessmentAt: true,
           assessmentNote: true,
+          assessmentResult: true,
           offerLetter: true,
           offeredAt: true,
           acceptedAt: true,
@@ -147,6 +148,7 @@ export class AdmissionsService {
       assessmentKind: string | null;
       assessmentAt: Date | null;
       assessmentNote: string | null;
+      assessmentResult: string | null;
       offerLetter: string | null;
       offeredAt: Date | null;
       acceptedAt: Date | null;
@@ -192,6 +194,7 @@ export class AdmissionsService {
               note: row.assessmentNote,
             }
           : null,
+      assessmentResult: row.assessmentResult,
       offerLetter: row.offerLetter,
       offeredAt: row.offeredAt,
       acceptedAt: row.acceptedAt,

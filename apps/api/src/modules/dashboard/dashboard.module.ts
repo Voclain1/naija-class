@@ -13,5 +13,6 @@ import { DashboardService } from "./dashboard.service.js";
   // accident rather than merely discouraged.
   controllers: [DashboardController],
   providers: [DashboardService],
+  exports: [DashboardService],
 })
 export class DashboardModule {}

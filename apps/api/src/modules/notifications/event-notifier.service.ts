@@ -183,6 +183,45 @@ export class EventNotifierService {
     });
   }
 
+  /** Direct Bank Transfer: a parent submitted a claim — tell the people who can verify it. */
+  async bankTransferSubmitted(args: { schoolId: string; claimId: string }): Promise<void> {
+    await this.safely("bankTransferSubmitted", async () => {
+      const { school, staff } = await withTenant(args.schoolId, async (db) => ({
+        school: await db.school.findUniqueOrThrow({ where: { id: args.schoolId }, select: { name: true } }),
+        staff: await db.user.findMany({
+          where: { schoolId: args.schoolId, isActive: true, roles: { some: { role: { key: { in: ["owner", "admin", "bursar"] } } } } },
+          select: { id: true },
+        }),
+      }));
+      for (const user of staff) {
+        await this.dispatch.notifyOfEvent({
+          schoolId: args.schoolId, principal: { type: "STAFF", userId: user.id },
+          eventType: "bank-transfer.submitted", eventId: args.claimId,
+          title: school.name, body: "A bank transfer is waiting for you to check it.",
+          data: { screen: "fees" },
+        });
+      }
+    });
+  }
+
+  /** Direct Bank Transfer: the school could not confirm a transfer. No amount on the lock screen. */
+  async bankTransferRejected(args: { schoolId: string; guardianId: string; claimId: string }): Promise<void> {
+    await this.safely("bankTransferRejected", async () => {
+      const school = await withTenant(args.schoolId, (db) =>
+        db.school.findUniqueOrThrow({ where: { id: args.schoolId }, select: { name: true } }),
+      );
+      await this.dispatch.notifyOfEvent({
+        schoolId: args.schoolId,
+        principal: { type: "GUARDIAN", guardianId: args.guardianId },
+        eventType: "bank-transfer.rejected",
+        eventId: args.claimId,
+        title: school.name,
+        body: "The school could not confirm your bank transfer yet. Open the app to see why.",
+        data: { screen: "fees" },
+      });
+    });
+  }
+
   async installmentRequestUpdated(args: {
     schoolId: string;
     guardianId: string;

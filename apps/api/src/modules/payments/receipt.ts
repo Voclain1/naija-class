@@ -1,3 +1,4 @@
+import { ReceiptFailure } from "./receipt-state.js";
 import { Logger } from "@nestjs/common";
 
 import type { PrismaClient } from "@school-kit/db";
@@ -408,21 +409,19 @@ async function loadLogoDataUri(storage: StorageService, schoolId: string, logoUr
 }
 
 /**
- * Gather, render and store a payment's receipt. `receiptNumber` is passed on
- * re-issue (the number never changes); otherwise one is drawn.
+ * Everything a receipt shows, read from the database. Shared by the stored HTML
+ * receipt (issueReceipt) and the on-demand PDF so the two can never disagree.
  */
-export async function issueReceipt(
+export async function buildReceiptData(
   db: PrismaClient,
-  storage: StorageService,
   args: {
     schoolId: string;
     paymentId: string;
     totalPaidAfter: number;
-    receiptNumber?: string;
-    /** From loadReceiptLogo, fetched before the transaction opened. */
+    receiptNumber: string;
     logoDataUri: string | null;
   },
-): Promise<{ receiptNumber: string; receiptUrl: string }> {
+): Promise<ReceiptData> {
   const payment = await db.payment.findUniqueOrThrow({
     where: { id: args.paymentId },
     select: {
@@ -477,10 +476,8 @@ export async function issueReceipt(
       : Promise.resolve(null),
   ]);
 
-  const receiptNumber = args.receiptNumber ?? (await allocateReceiptNumber(db, args.schoolId, lagosYear(paidAt)));
-
-  const html = buildBrandedReceiptHtml({
-    receiptNumber,
+  return {
+    receiptNumber: args.receiptNumber,
     paidAt,
     school: {
       name: school.name,
@@ -509,14 +506,58 @@ export async function issueReceipt(
           role: recorder.roles[0]?.role.name ?? null,
         }
       : null,
-  });
+  };
+}
 
-  const receiptUrl = await storage.put(
-    args.schoolId,
-    { kind: "payment-receipt", paymentId: args.paymentId },
-    Buffer.from(html, "utf8"),
-    "text/html",
-    "inline",
-  );
+/**
+ * Gather, render and store a payment's receipt. `receiptNumber` is passed on
+ * re-issue (the number never changes); otherwise one is drawn.
+ */
+export async function issueReceipt(
+  db: PrismaClient,
+  storage: StorageService,
+  args: {
+    schoolId: string;
+    paymentId: string;
+    totalPaidAfter: number;
+    receiptNumber?: string;
+    /** From loadReceiptLogo, fetched before the transaction opened. */
+    logoDataUri: string | null;
+  },
+): Promise<{ receiptNumber: string; receiptUrl: string }> {
+  const paidRow = await db.payment.findUniqueOrThrow({
+    where: { id: args.paymentId },
+    select: { paidAt: true, createdAt: true },
+  });
+  const receiptNumber =
+    args.receiptNumber ?? (await allocateReceiptNumber(db, args.schoolId, lagosYear(paidRow.paidAt ?? paidRow.createdAt)));
+
+  let html: string;
+  try {
+    html = buildBrandedReceiptHtml(
+      await buildReceiptData(db, {
+        schoolId: args.schoolId,
+        paymentId: args.paymentId,
+        totalPaidAfter: args.totalPaidAfter,
+        receiptNumber,
+        logoDataUri: args.logoDataUri,
+      }),
+    );
+  } catch (err) {
+    throw new ReceiptFailure("DATA", err);
+  }
+
+  let receiptUrl: string;
+  try {
+    receiptUrl = await storage.put(
+      args.schoolId,
+      { kind: "payment-receipt", paymentId: args.paymentId },
+      Buffer.from(html, "utf8"),
+      "text/html",
+      "inline",
+    );
+  } catch (err) {
+    throw new ReceiptFailure("STORAGE", err);
+  }
   return { receiptNumber, receiptUrl };
 }

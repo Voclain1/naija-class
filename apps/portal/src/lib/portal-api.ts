@@ -4,7 +4,7 @@ import { buildLoginUrl, errorCodeFromBody, reasonFromErrorCode } from "@/lib/ses
 // parent to sign in, back to this page afterwards; any other failure comes
 // back as the API's own message.
 
-export type PortalResult<T> = { ok: true; body: T } | { ok: false; message: string; redirected?: boolean };
+export type PortalResult<T> = { ok: true; body: T } | { ok: false; message: string; redirected?: boolean; code?: string; status?: number };
 
 export async function portalJson<T>(path: string, init: RequestInit & { json?: unknown } = {}, onUnauthorised?: (url: string) => void): Promise<PortalResult<T>> {
   try {
@@ -22,7 +22,7 @@ export async function portalJson<T>(path: string, init: RequestInit & { json?: u
         body !== null && typeof body === "object" && "error" in body
           ? ((body as { error?: { message?: string } }).error?.message ?? "Something went wrong. Try again.")
           : "Could not reach the server. Try again in a moment.";
-      return { ok: false, message };
+      return { ok: false, message, code: errorCodeFromBody(body) ?? undefined, status: res.status };
     }
     return { ok: true, body: body as T };
   } catch {

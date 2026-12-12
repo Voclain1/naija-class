@@ -2,6 +2,9 @@
 
 import { ArrowLeft, ClipboardCheck, Loader2, Printer, RefreshCw } from "lucide-react";
 import Link from "next/link";
+import { CbtRecoveryPanel } from "@/components/cbt-recovery-panel";
+import { useAuth } from "@/lib/auth/use-auth";
+import { hasPermission } from "@/lib/auth/has-permission";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -30,6 +33,7 @@ type Busy = "publish" | "unpublish" | "close" | "delete" | null;
 export default function CbtSittingPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const { permissions } = useAuth();
   const [sitting, setSitting] = useState<CbtSittingDto | null>(null);
   const [candidates, setCandidates] = useState<CbtCandidateRowDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -116,6 +120,9 @@ export default function CbtSittingPage() {
           </p>
         </div>
       </section>
+
+      {sitting.status !== "DRAFT" && hasPermission(permissions, "cbt.manage") &&
+        <CbtRecoveryPanel key={id} id={id} candidates={candidates} onImported={load} />}
 
       <section className="flex flex-wrap gap-2" aria-label="Actions">
         {sitting.status === "DRAFT" ? (
@@ -217,7 +224,17 @@ export default function CbtSittingPage() {
         {candidates === null ? null : candidates.length === 0 ? (
           <p className="rounded-md bg-muted/30 p-4 text-sm text-muted-foreground">No students.</p>
         ) : (
-          <div className="overflow-x-auto rounded-md border">
+          <>
+          <ul className="divide-y rounded-xl border bg-card sm:hidden">
+            {candidates.map((candidate) => (
+              <li key={candidate.studentId} className="space-y-1.5 p-3 text-sm [overflow-wrap:anywhere]">
+                <p className="font-semibold">{candidate.lastName}, {candidate.firstName}</p>
+                <p className="text-muted-foreground">{candidate.admissionNumber} · {candidate.armName} · Version {candidate.version}</p>
+                {sitting.status !== "DRAFT" ? <p>{cbtProgressLabel(candidate.progress, sitting.objectiveQuestionCount)}</p> : null}
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-md border sm:block" tabIndex={0} role="region" aria-label="Student register">
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
@@ -247,6 +264,7 @@ export default function CbtSittingPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
     </div>

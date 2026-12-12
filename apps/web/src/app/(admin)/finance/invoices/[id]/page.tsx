@@ -1,13 +1,16 @@
 "use client";
 
+import { InvoicePendingTransfers } from "@/components/finance/pending-transfers";
+import { PublicPaymentLinks } from "@/components/finance/public-payment-links";
 import { StaffInstallmentRequests } from "./installment-requests";
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Archive, Copy, ExternalLink, Link2, MessageCircle, Receipt, RefreshCw } from "lucide-react";
 
 import {
   invoiceStatusLabel,
+  invoicePayableBalance,
   paymentStatusLabel,
   type CreatePaymentPlanInput,
   type InvoiceDto,
@@ -33,7 +36,7 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { formatKobo } from "@/lib/finance/format";
 import { canCancelInvoice, hasPermission } from "@/lib/finance/invoice-cancel";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
-import { archivePaymentLink, createPaymentLink, getInvoice, getPaymentLink } from "@/lib/finance/invoices-api";
+import { archivePaymentLink, createPaymentLink, downloadInvoicePdf, getInvoice, getPaymentLink, previewRegenerateCancelledInvoice, regenerateCancelledInvoice } from "@/lib/finance/invoices-api";
 import {
   createPaymentPlan,
   deletePaymentPlan,
@@ -112,12 +115,17 @@ function buildAutoSplit(count: number, totalDue: number): InstallmentFormRow[] {
 // ─── Page component ───────────────────────────────────────────────────────────
 
 export default function InvoiceDetailPage() {
+  const router = useRouter();
   const { id } = useParams<{ id: string }>();
   // Cancelling is `@Permissions("invoice.cancel")` on the server. Status alone
   // used to decide whether this page offered the action; it now checks the
   // signed-in user's grant too, via the same shared helper the invoice list
   // uses — this page previously kept its own duplicate status set.
   const { permissions, roles } = useAuth();
+  const [replacementBusy, setReplacementBusy] = useState(false);
+  const [replacementError, setReplacementError] = useState("");
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   const [invoice, setInvoice] = useState<InvoiceDto | null>(null);
   const [student, setStudent] = useState<StudentDetailDto | null>(null);
@@ -239,6 +247,13 @@ export default function InvoiceDetailPage() {
       })
       .finally(() => setLoading(false));
   }, [id]);
+
+  useEffect(() => {
+    if (loading || !id) return;
+    const anchor = window.location.hash.slice(1);
+    if (anchor !== "payment-history" && anchor !== "record-payment") return;
+    document.getElementById(anchor)?.focus();
+  }, [id, loading]);
 
   // When invoice loads and plan mode is auto, seed the plan rows.
   useEffect(() => {
@@ -571,23 +586,88 @@ export default function InvoiceDetailPage() {
           {relatedDataError} Information already shown has not been changed.
         </InlineAlert>
       )}
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
+        <InvoicePendingTransfers invoiceId={invoice.id} />}
+
+      {invoice.status === "CANCELLED" && (
+        <InlineAlert title="Cancelled / Void — Do not pay">
+          The original invoice figures are kept for reference. No payment is due on this invoice.
+        </InlineAlert>
+      )}
+
       {/* Header */}
       <div className="finance-page-heading flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">
-            {invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : "Invoice"}
+            {studentLabel}
           </h1>
+          <h2 className="mt-1 text-sm font-semibold">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : invoice.kind === "HISTORY" ? "Cancelled history invoice" : "Term invoice"}</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">{termLabel}</p>
           {invoice.kind === "SUPPLEMENTARY" && (
             <p className="mt-1 text-sm text-muted-foreground">
               For charges raised after this term&apos;s invoice was issued.
             </p>
           )}
-          <p className="mt-0.5 font-mono text-sm text-muted-foreground">{invoice.id}</p>
         </div>
         <Badge variant={STATUS_VARIANTS[invoice.status]} className="px-3 py-1 text-sm">
-          {invoiceStatusLabel[invoice.status]}
+          {invoice.archivedAt ? "Archived" : invoiceStatusLabel[invoice.status]}
         </Badge>
       </div>
+
+      <dl className="finance-summary-grid grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-3">
+        <div>
+          <dt className="text-muted-foreground">{invoice.status === "CANCELLED" ? "Original total due" : "Total due"}</dt>
+          <dd className="font-mono text-lg font-semibold tabular-nums">{formatKobo(invoice.totalDue)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Paid</dt>
+          <dd className="font-mono text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+            {formatKobo(invoice.totalPaid)}
+          </dd>
+        </div>
+        {invoice.status !== "CANCELLED" && invoice.totalPaid > invoice.totalDue ? (
+          <div>
+            <dt className="text-muted-foreground">Overpaid</dt>
+            <dd className="font-mono text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+              {formatKobo(invoice.totalPaid - invoice.totalDue)}
+            </dd>
+          </div>
+        ) : (
+          <div>
+            <dt className="text-muted-foreground">{PAYABLE.has(invoice.status) || invoice.status === "PAID" ? "Outstanding balance" : "Payable balance"}</dt>
+            <dd className="font-mono text-lg font-semibold tabular-nums">
+              <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : PAYABLE.has(invoice.status) && invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(invoicePayableBalance(invoice))}</strong>
+            </dd>
+          </div>
+        )}
+      </dl>
+
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
+        <PublicPaymentLinks key={invoice.id} invoiceId={invoice.id} installments={plan?.installments ?? []}
+          payable={["ISSUED", "PARTIALLY_PAID"].includes(invoice.status) && invoice.totalDue > invoice.totalPaid}
+          canWrite={hasPermission(permissions, "payment.record")} />}
+
+
+      <nav aria-label="Invoice actions" className="flex flex-wrap gap-2 print:hidden">
+        {hasPermission(permissions, "invoice.read") && <Button variant="outline" size="sm" disabled={pdfBusy}
+          onClick={() => {
+            setPdfBusy(true);
+            setPdfError(null);
+            downloadInvoicePdf(invoice.id)
+              .catch((e) => { logFinanceError("downloadInvoicePdf", e); setPdfError(financeErrorMessage(e)); })
+              .finally(() => setPdfBusy(false));
+          }}>
+          {pdfBusy ? "Preparing…" : "Download PDF"}
+        </Button>}
+        {hasPermission(permissions, "payment.read") && <Button variant="outline" size="sm" asChild>
+          <Link href="#payment-history">Payment history</Link>
+        </Button>}
+        {hasPermission(permissions, "payment.record") && PAYABLE.has(invoice.status) && <Button size="sm" asChild>
+          <Link href="#record-payment">Record this payment</Link>
+        </Button>}
+      </nav>
+
+      {pdfError && <p role="alert" className="text-sm text-destructive print:hidden">{pdfError}</p>}
 
       {/* Snapshot banner */}
       {invoice.issuedAt && (
@@ -675,33 +755,7 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Payment summary */}
-      <dl className="finance-summary-grid grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-3">
-        <div>
-          <dt className="text-muted-foreground">Total due</dt>
-          <dd className="font-mono text-lg font-semibold tabular-nums">{formatKobo(invoice.totalDue)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Paid</dt>
-          <dd className="font-mono text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-            {formatKobo(invoice.totalPaid)}
-          </dd>
-        </div>
-        {invoice.totalPaid > invoice.totalDue ? (
-          <div>
-            <dt className="text-muted-foreground">Overpaid</dt>
-            <dd className="font-mono text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
-              {formatKobo(invoice.totalPaid - invoice.totalDue)}
-            </dd>
-          </div>
-        ) : (
-          <div>
-            <dt className="text-muted-foreground">Balance</dt>
-            <dd className="font-mono text-lg font-semibold tabular-nums">
-              {formatKobo(invoice.totalDue - invoice.totalPaid)}
-            </dd>
-          </div>
-        )}
-      </dl>
+
 
       {/* Two online payments can both land on one invoice (docs/deferred.md,
           "Double-PENDING overpayment"); the API records both, because the
@@ -823,7 +877,7 @@ export default function InvoiceDetailPage() {
       )}
 
       {/* Payment history */}
-      <div>
+      <div id="payment-history" tabIndex={-1} className="scroll-mt-24">
         <h2 className="mb-3 text-base font-semibold text-foreground">Payments</h2>
         {lastRecorded && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
@@ -947,7 +1001,7 @@ export default function InvoiceDetailPage() {
         {plan ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">{plan.name}</p>
-            <div className="mb-3 flex flex-wrap gap-2">
+            {PAYABLE.has(invoice.status) && <div className="mb-3 flex flex-wrap gap-2">
               {hasPermission(permissions, "payment.record") && plan.installments.some((entry) => !entry.paid) && (
                 <Button size="sm" variant="outline" disabled={installmentLinkPending !== null} onClick={() => void preparePlanLinks()}>
                   Prepare payable links
@@ -960,7 +1014,7 @@ export default function InvoiceDetailPage() {
               <Button asChild size="sm" variant="outline">
                 <a href={buildNoRecipientWhatsAppUrl(planShareText())} target="_blank" rel="noreferrer">Share plan on WhatsApp</a>
               </Button>
-            </div>
+            </div>}
             <div className="rounded-lg border">
               <Table stackOnMobile>
                 <TableHeader>
@@ -969,7 +1023,7 @@ export default function InvoiceDetailPage() {
                     <TableHead>Due date</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead className="text-right">Paid</TableHead>
-                    <TableHead className="text-right">Outstanding</TableHead>
+                    <TableHead className="text-right">Payable balance</TableHead>
                     <TableHead className="text-center">Status</TableHead>
                     <TableHead>Payment link</TableHead>
                   </TableRow>
@@ -980,24 +1034,24 @@ export default function InvoiceDetailPage() {
                     return (
                     <TableRow key={inst.id}>
                       <TableCell>{index + 1}</TableCell>
-                      <TableCell className={inst.isOverdue ? "font-medium text-destructive" : "text-muted-foreground"}>
+                      <TableCell className={PAYABLE.has(invoice.status) && inst.isOverdue ? "font-medium text-destructive" : "text-muted-foreground"}>
                         {inst.dueDate}
-                        {inst.isOverdue && (
+                        {PAYABLE.has(invoice.status) && inst.isOverdue && (
                           <Badge variant="destructive" className="ml-2">Overdue</Badge>
                         )}
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums">{formatKobo(inst.amount)}</TableCell>
                       <TableCell className="text-right">{inst.amountPaid === undefined ? "—" : formatKobo(inst.amountPaid)}</TableCell>
-                      <TableCell className="text-right">{inst.outstanding === undefined ? "—" : formatKobo(inst.outstanding)}</TableCell>
+                      <TableCell className="text-right">{!PAYABLE.has(invoice.status) ? formatKobo(0) : inst.outstanding === undefined ? "—" : formatKobo(inst.outstanding)}</TableCell>
                       <TableCell className="text-center">
                         {inst.paid ? (
                           <Badge variant="success">✓ Paid</Badge>
                         ) : (
-                          <Badge variant="muted">Pending</Badge>
+                          <Badge variant="muted">{PAYABLE.has(invoice.status) ? "Pending" : "Closed"}</Badge>
                         )}
                       </TableCell>
                       <TableCell>
-                        {!inst.paid && !["CANCELLED", "REFUNDED"].includes(invoice.status) && (
+                        {!inst.paid && PAYABLE.has(invoice.status) && (
                           <div className="flex flex-wrap gap-2">
                             {link?.state === "LIVE" && (!link.expiresAt || Date.parse(link.expiresAt) > linkClock) ? (
                               <>
@@ -1163,8 +1217,50 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Record payment form */}
-      {PAYABLE.has(invoice.status) && (
-        <div className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+      {invoice.canRegenerate && hasPermission(permissions, "invoice.issue") && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" disabled={replacementBusy} onClick={async () => {
+            setReplacementBusy(true);
+            setReplacementError("");
+            try {
+              const preview = await previewRegenerateCancelledInvoice(invoice.id);
+              if (preview.eligibility === "INELIGIBLE") {
+                setReplacementError(`Replacement is not eligible: ${preview.blockers.join(", ")}.`);
+                return;
+              }
+              let input = {};
+              if (preview.requiresHistoricalConfirmation) {
+                const reason = window.prompt(
+                  `This student has no current enrolment (${preview.derivedBasis}). ` +
+                  `Proposed total differs by ${preview.totalDueDelta ?? 0} kobo from the cancelled invoice. ` +
+                  "Enter the reason for issuing this historical replacement:");
+                if (!reason || reason.trim().length < 5) return;
+                if (!window.confirm("Issue this historical replacement as a new payable obligation? The cancelled invoice will be kept as history.")) return;
+                input = { reason: reason.trim(), confirm: true as const, historicalBasis: preview.derivedBasis ?? undefined };
+              } else if (!window.confirm("Issue a replacement for this student using current fees, discounts and charges? The cancelled invoice will be kept.")) return;
+              const replacement = await regenerateCancelledInvoice(invoice.id, input);
+              // The response is nested (PR #605 phase 2): the replacement
+              // invoice, what rode onto it, and whether the cancelled invoice
+              // had an instalment plan (staff must offer a fresh plan — plans
+              // are never copied). The prompt lives on the replacement page.
+              router.push(`/finance/invoices/${replacement.invoice.id}${replacement.previousPlan.hadPlan ? "?planPrompt=1" : ""}`);
+            } catch (error) {
+              setReplacementError(financeErrorMessage(error));
+            } finally {
+              setReplacementBusy(false);
+            }
+          }}>{replacementBusy ? "Generating…" : "Generate replacement invoice"}</Button>
+          {replacementError && <p role="alert" className="text-sm text-destructive">{replacementError}</p>}
+        </div>
+      )}
+      {(invoice.replacesInvoiceId || invoice.replacementInvoiceId) && (
+        <nav aria-label="Related invoices" className="flex flex-wrap gap-3 text-sm">
+          {invoice.replacesInvoiceId && <Link className="underline" href={`/finance/invoices/${invoice.replacesInvoiceId}`}>View original cancelled invoice</Link>}
+          {invoice.replacementInvoiceId && <Link className="underline" href={`/finance/invoices/${invoice.replacementInvoiceId}`}>View replacement invoice</Link>}
+        </nav>
+      )}
+      {hasPermission(permissions, "payment.record") && PAYABLE.has(invoice.status) && (
+        <div id="record-payment" tabIndex={-1} className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
           <h2 className="text-base font-semibold text-foreground">Record payment</h2>
           <form onSubmit={handleRecordPayment} className="space-y-3">
             {plan && (
@@ -1260,6 +1356,12 @@ export default function InvoiceDetailPage() {
           canDecide={hasPermission(permissions, "payment-plan.create")}
           canConfigure={roles.some((role) => ["owner", "admin"].includes(role.key))}
           onApprove={() => window.location.reload()} />
+      )}
+
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") && (
+        <Button asChild variant="outline">
+          <Link href={`/finance/bank-transfers?invoiceId=${encodeURIComponent(invoice.id)}`}>Review bank transfer submissions</Link>
+        </Button>
       )}
 
       {canCancelInvoice(invoice.status, permissions) && (

@@ -16,8 +16,11 @@ import { z } from "zod";
  *   NOT_SUBMITTED  never finished — the answers are what arrived last
  *   AFTER_CLOSE    answers arrived after the exam was closed
  *   LEFT_WINDOW    the student left the exam window (see focusLosses)
+ *   EXTRA_TIME     extra minutes were added on that computer (see extraMinutes). The
+ *                  figure comes from the lab computer, so a teacher sees it beside
+ *                  OVER_TIME rather than having it silently widen the allowance.
  */
-export const CBT_ATTEMPT_FLAGS = ["LATE_START", "OVER_TIME", "NOT_SUBMITTED", "AFTER_CLOSE", "LEFT_WINDOW"] as const;
+export const CBT_ATTEMPT_FLAGS = ["LATE_START", "OVER_TIME", "NOT_SUBMITTED", "AFTER_CLOSE", "LEFT_WINDOW", "EXTRA_TIME"] as const;
 export type CbtAttemptFlag = (typeof CBT_ATTEMPT_FLAGS)[number];
 
 export interface CbtAttemptResultDto {

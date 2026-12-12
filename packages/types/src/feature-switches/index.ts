@@ -55,6 +55,11 @@ export const FEATURE_KEYS = [
   // (ASSISTANT_VOICE_APPROVAL, pending) and the API refuses it in production
   // until that is recorded. Off by default and for every school.
   "assistant-voice",
+  // Direct Bank Transfer (docs/direct-bank-transfer-api.md): parents transfer to
+  // the school's own account and submit a claim; finance staff confirm the real
+  // credit before anything posts. No gateway, no model. This is the platform's
+  // rollout switch; the school also opts in itself. Off by default.
+  "direct-bank-transfer",
 ] as const;
 
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
@@ -74,6 +79,7 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   "assistant-workspace": "SchoolKit Assistant",
   "assistant-model-routing": "SchoolKit Assistant: AI understanding",
   "assistant-voice": "SchoolKit Assistant: voice",
+  "direct-bank-transfer": "Direct bank transfer",
 };
 
 /** Narrows an arbitrary string (an audit row, an env entry) to a known key. */

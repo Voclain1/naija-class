@@ -232,6 +232,30 @@ describe("Admission decisions (integration)", () => {
     );
   });
 
+  it("records the assessment result for the school only: shown to staff, never emailed, never on the tracking page, never in an audit row", async () => {
+    const a = await apply(A);
+    email.sent = [];
+    await decisions.recordResult(ctx(A.schoolId, A.officerId), a.id, { result: "72/100, recommended" }, reqCtx);
+    expect(email.sent).toHaveLength(0);
+    expect(await status(A, a.id)).toBe("SUBMITTED");
+    expect((await staff.get(ctx(A.schoolId, A.officerId), a.id)).decision.assessmentResult).toBe("72/100, recommended");
+    expect(JSON.stringify(await pub.track(A.slug, a.token))).not.toContain("72/100");
+
+    await decisions.recordResult(ctx(A.schoolId, A.adminId), a.id, { result: "75/100" }, reqCtx);
+    expect((await staff.get(ctx(A.schoolId, A.adminId), a.id)).decision.assessmentResult).toBe("75/100");
+    const rows = await withTenant(A.schoolId, (db) => db.auditLog.findMany({ where: { entityId: a.id, action: "admission.assessment-result" } }));
+    expect(rows).toHaveLength(2);
+    expect(JSON.stringify(rows)).not.toMatch(/72\/100|75\/100/);
+  });
+
+  it("the result cannot be recorded by a plain teacher, on another school's application, or once the application has closed", async () => {
+    const a = await apply(A);
+    await expect(decisions.recordResult(ctx(A.schoolId, A.teacherId), a.id, { result: "60" }, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(decisions.recordResult(ctx(B.schoolId, B.adminId), a.id, { result: "60" }, reqCtx)).rejects.toBeInstanceOf(NotFoundError);
+    await decisions.reject(ctx(A.schoolId, A.adminId), a.id, {}, reqCtx);
+    await expect(decisions.recordResult(ctx(A.schoolId, A.adminId), a.id, { result: "60" }, reqCtx)).rejects.toBeInstanceOf(ConflictError);
+  });
+
   it("an offer carries its letter in full, by email and on the tracking page, and the family accepts there", async () => {
     const a = await apply(A);
     email.sent = [];

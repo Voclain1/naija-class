@@ -15,10 +15,12 @@ import {
 } from "@nestjs/common";
 import {
   createTeacherProfileSchema,
+  legacyDeactivateSchema,
   listTeacherProfilesQuerySchema,
   updateMyTeacherProfileSchema,
   updateTeacherProfileSchema,
   type CreateTeacherProfileInput,
+  type LegacyDeactivateInput,
   type ListTeacherProfilesQuery,
   type TeacherProfileDto,
   type TeacherProfileListResponse,
@@ -121,18 +123,25 @@ export class TeacherProfilesController {
     });
   }
 
+  /**
+   * DEPRECATED: use POST /staff/:id/suspend. Runs the same suspension; needs
+   * { reason, currentPassword } in the body (staff-management-v2-api-contract.md, rev 2).
+   */
   @Delete(":id")
   @HttpCode(204)
   @Permissions("teacher-profile.delete")
   async delete(
     @CurrentUser() authCtx: AuthContext,
     @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(legacyDeactivateSchema)) body: LegacyDeactivateInput,
     @Ip() ip: string,
     @Req() req: Request,
   ): Promise<void> {
-    await this.service.delete(authCtx, id, {
-      ipAddress: ip,
-      userAgent: req.header("user-agent") ?? null,
-    });
+    await this.service.delete(
+      authCtx,
+      id,
+      { ipAddress: ip, userAgent: req.header("user-agent") ?? null },
+      body,
+    );
   }
 }

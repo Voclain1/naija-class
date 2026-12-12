@@ -9,6 +9,7 @@ import type {
   TeacherImportRow,
 } from "@school-kit/types";
 
+import { assertBackgroundAuthority } from "../../../common/auth/background-authority.js";
 import { StorageService } from "../../../common/storage";
 import { runGuardianValidationEngine } from "../validate-guardians.engine";
 import { runStudentValidationEngine } from "../validate-students.engine";
@@ -252,7 +253,19 @@ export async function runCommitHandler(
       : [],
   );
 
+  let rowsSeen = 0;
   for (const good of engineResult.good) {
+    rowsSeen += 1;
+    if (rowsSeen % 50 === 0) {
+      // Authority can be revoked mid-commit; rows already committed stay
+      // (partial-commit semantics), later rows must not be written.
+      await assertBackgroundAuthority({
+        schoolId,
+        userId,
+        allowedRoleKeys: ["owner", "admin"],
+        jobLabel: "import commit",
+      });
+    }
     try {
       await withTenant(schoolId, (rowDb) => {
         if (type === "STUDENTS") {

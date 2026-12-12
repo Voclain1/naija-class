@@ -188,7 +188,37 @@ those; it doesn't replace them.
   (`c:\Users\acer\Desktop\Naija-class\`) and Claude Code's memory directory
   (derived from the folder name). Don't rename either mid-session.
 
-## Latest state (updated 2026-11-25)
+## Latest state (updated 2026-12-03)
+CBT frontend durability and recovery are under draft review. See [CBT durability](journal/2026-12-10-cbt-durability.md).
+Assistant frontend insights and voice handling are under draft review. See [Assistant frontend](journal/2026-12-10-assistant-frontend.md).
+
+
+CBT frontend durability and recovery are under draft review. See [CBT durability](journal/2026-12-10-cbt-durability.md).
+
+Assistant frontend insights and voice handling are under draft review. See [Assistant frontend](journal/2026-12-10-assistant-frontend.md).
+
+### Finance 2.0 implementation
+
+Draft #588 now includes a PostgreSQL-backed Playwright acceptance spec and a dedicated CI screenshot artifact. Confirm that run before relying on seeded coverage.
+
+Owner approved Round 2 in draft #587 with student search first. Application changes live on `feat/finance-2-workspace`. See the [implementation review](reviews/finance-2.0/integrated/README.md) for scope, review evidence and pending acceptance. The separate #586 overflow fix must retain its shared-component behavior.
+
+### Prior handoff (2026-12-01)
+
+### Direct Bank Transfer v1.2 frontend
+
+Draft [#584](https://github.com/Voclain1/naija-class/pull/584) implements issue
+[#582](https://github.com/Voclain1/naija-class/issues/582) against backend PR
+[#583](https://github.com/Voclain1/naija-class/pull/583). See the
+[session notes](journal/2026-12-01-direct-bank-transfer-v12-frontend.md).
+
+### Direct Bank Transfer frontend (2026-11-30)
+
+[#578](https://github.com/Voclain1/naija-class/issues/578) is stacked on
+[#577](https://github.com/Voclain1/naija-class/issues/577)'s v1 contract.
+See the [frontend audit and integration gates](modules/direct-bank-transfer-frontend.md).
+Tests use fictional school fixtures. Keep provider-hosted Paystack links and
+the existing guardian receipt surfaces in place.
 
 Batch 1 production evidence work continues on draft PR #563 without merge or
 deployment. The owner confirmed that SchoolKit has never activated an SMS

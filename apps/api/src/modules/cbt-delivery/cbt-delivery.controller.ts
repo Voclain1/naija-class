@@ -24,19 +24,31 @@ import { CbtDeliveryService } from "./cbt-delivery.service.js";
 // the download limit is not an enumeration defence the way the Result
 // Checker's is.
 
+// Per-address limits per minute, sized for the largest lab we qualify (500
+// computers behind one router, docs/runbooks/cbt-go-live.md): a computer syncs
+// about twice a minute, and when the timer ends every computer sends its final
+// snapshot in the same second on top of that, so 1,200 syncs/minute was too
+// close at 500 (1,000 steady + 500 burst). Overridable without a rebuild.
+function limitFromEnv(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n >= 1 ? n : fallback;
+}
+const DOWNLOADS_PER_MINUTE = () => limitFromEnv("CBT_DOWNLOADS_PER_MINUTE", 1200);
+const SYNCS_PER_MINUTE = () => limitFromEnv("CBT_SYNCS_PER_MINUTE", 3000);
+
 @Controller("cbt-delivery")
 export class CbtDeliveryController {
   constructor(private readonly delivery: CbtDeliveryService) {}
 
   @Get(":slug/packs/:accessCode")
-  @Throttle({ default: { ttl: 60000, limit: 600 } })
+  @Throttle({ default: { ttl: 60000, limit: DOWNLOADS_PER_MINUTE } })
   async pack(@Param("slug") slug: string, @Param("accessCode") accessCode: string): Promise<CbtPackDownloadDto> {
     return this.delivery.downloadPack(slug, accessCode);
   }
 
   @Post(":slug/sittings/:sittingId/answers")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 60000, limit: 1200 } })
+  @Throttle({ default: { ttl: 60000, limit: SYNCS_PER_MINUTE } })
   async answers(
     @Param("slug") slug: string,
     @Param("sittingId") sittingId: string,

@@ -40,6 +40,7 @@ Every button name in **bold** in this guide is exactly what you will see on your
 - [When a parent pays at the school](#when-a-parent-pays-at-the-school)
 - [Following up unpaid fees](#following-up-unpaid-fees)
 - [Letting parents pay online](#letting-parents-pay-online)
+- [Letting parents pay by bank transfer](#letting-parents-pay-by-bank-transfer)
 - [Sending a message to parents or staff](#sending-a-message-to-parents-or-staff)
 - [The school calendar](#the-school-calendar)
 
@@ -343,6 +344,7 @@ Parents can see their children's fees, results, timetable and school messages on
 
 **Getting parents' consent.** Nigerian data protection law asks you to get each parent's consent before you keep their child's details, and separate consent before you record health information. Go to **Settings → Data protection** and use **Letter to parents**: it tells families that your school uses SchoolKit, what you keep and why, and has a slip for them to sign and return. Press **Copy** to paste it into an email or WhatsApp, **Print** to hand it out, or **Download** to keep a copy. Keep the signed slips with each child's file. Families who apply through your online admission form give consent on the form.
 
+
 **Giving a parent access to the parent portal**
 
 1. The parent must have an **email address** saved.
@@ -391,6 +393,10 @@ At the start of each term, create the term's invoices one class at a time.
 Children who already have an invoice for that term are skipped, so **pressing it twice will not bill anyone twice**.
 
 To see all invoices, press the **Invoice list** tab. Click any invoice to open it.
+
+**Downloading invoices as PDF.** To keep or print an invoice, open it and press **Download PDF**, or press **PDF** at the end of its row in the **Invoice list**. To download many at once, tick the invoices you want and press **Download selected as zip**, or press **Download all matching as zip** to take everything the current term, class and status filters show. You get a zip with one PDF per invoice. One zip carries at most 500 invoices; if you have more, narrow the filters. The PDF shows the figures frozen when the invoice was issued, with the balance at the time you download it. Each zip download is recorded in the audit log (how many, and by whom).
+
+Parents can download the same PDF from the parents' page and from the SchoolKit app (the app opens the phone's share sheet, so they can save it or send it on): each invoice has a **Download PDF** link, and a child with more than one invoice also has **Download all invoices (zip)**. Parents never see draft invoices.
 
 **Invoice assistant (limited pilot, normally hidden):** if SchoolKit has enabled
 it for your school, the **Prepare a billing run** button can prepare several
@@ -496,6 +502,37 @@ We set it up and tell you when it is done. **There is nothing to copy or paste**
 - **What the parent receives:** an email from **your school's name** ("<your school> via SchoolKit") saying how much was received for which child, the payment reference, and what is left to pay. It says **your school will issue the receipt**, so send it as you do for cash. Parents with the SchoolKit app also get a "payment recorded" notification.
 - **Why parents may see "SchoolKit":** online payments for every school go through SchoolKit's Paystack account and are passed straight on to yours. So the parent's bank statement, and Paystack's payment page, may name SchoolKit. The line under every **Pay** button tells parents this before they pay.
 
+## Letting parents pay by bank transfer
+
+Some parents would rather pay straight from their banking app. **Bank transfer with your confirmation is optional and switched off until we turn it on for your school.** It works beside cash, POS and online payment; nothing about them changes.
+
+**How it works.** The parent transfers to your school's own bank account and tells SchoolKit they have done it (the amount, who paid, when, and, if they like, a screenshot or PDF of the transfer). **Nothing is recorded as paid yet.** Someone on your finance team then checks your bank statement and **confirms the money really arrived**. Only then does SchoolKit record the payment, update the invoice and issue the receipt. A screenshot is never treated as proof by itself.
+
+**Setting it up.** Once we have turned it on for you:
+
+1. Open your school's **payment settings** (the same place as your bank details).
+2. Check your **bank**, **name on the account** and **account number** (10 digits).
+3. Switch on bank transfer for parents.
+
+Changing the bank account asks you to **confirm it is really you**, because a changed number sends every parent's money somewhere new. Anything a parent was already shown is then marked out of date, and a parent who had already paid the old account is asked to say so. Each change is written to the audit trail with the old and new details.
+
+**Confirming a transfer.** Open the **bank transfers** list in Finance. Each waiting transfer shows who claims to have paid, how much, the date, and any proof they attached. Open your bank statement and find the credit, then:
+
+- **Confirm:** type the amount that **actually reached the account** and when it was credited. If your statement shows the bank's own transaction number, type it; that is the strongest check. If it does not, tick that you checked the statement. If you have recorded another credit of the same amount around the same time, SchoolKit shows it and asks you to confirm this is a separate payment. The amount can differ from what the parent said; yours is the one recorded.
+- **Reject:** choose a reason (for example *not received* or *wrong amount*). The parent is told and can send it again with corrections unless you say they cannot.
+
+Good to know:
+
+- A specific bank transaction number can only ever be confirmed once, on any invoice. Without one, the checks are yours and the audit trail's: SchoolKit cannot prove a credit with no bank number is unique.
+- If more money arrived than the invoice needs (or the invoice changed since the parent paid), SchoolKit asks you to confirm before it records it. The extra is kept as **unapplied funds** on the invoice's reconciliation list so it is never lost; if you send it back, a refund closes the entry.
+- If the receipt cannot be made straight away (for example storage is down), the payment still stands and SchoolKit keeps trying for you. If it still fails, the payment shows a receipt problem and you can retry it. Parents see the receipt as soon as it exists.
+- Proof files are checked when they are uploaded, and are only ever downloaded, never opened inside SchoolKit. If a file cannot be checked it is held, and you can still decide from your bank statement.
+- Parents who can pay by transfer see it as one more way to pay; parents are **never** shown another family's details.
+
+**Sending a private payment link.** On any unpaid invoice you can create a private bank-transfer payment link to send to a parent. The parent just opens it, with no account needed, and sees what is owed (only their child's first name and the school's name), picks how to pay, gets your bank details, and can follow the progress and download the receipt once you confirm. Links expire (14 days unless you choose otherwise, 60 at most) and you can revoke one at any time. A link only ever works for that one invoice or instalment.
+
+**Receipts.** A parent can download a PDF receipt for any confirmed payment from the parents' area, and from the private link for transfers they sent through it.
+
 ## Sending a message to parents or staff
 
 Go to **Announcements** in the menu and press **New announcement**.
@@ -514,6 +551,10 @@ To show an announcement on your school's public page too, tick **Show on the sch
 Go to **Event Calendar** in the menu and press **Add event** to add a PTA meeting, open day, mid‑term break and so on. Everyone at your school can see the calendar, including parents. Nigerian public holidays are already on it; you can hide any your school does not observe. Tick **Show on the school website** to show an event on your school's public page until it is over.
 
 ---
+
+## Reviewing admission applications
+
+In **Admissions**, open an application to review it, book an assessment and offer a place. After the assessment, press **Record the result** and type the score or outcome, for example "72/100, recommended". It stays in the school's own records and nothing is emailed. Under an offer letter, press **Print or save as PDF** to print it with the school's name. Press **Export** above the list to download the applications on screen as CSV, Excel or PDF; each Excel or PDF download is recorded in the school's activity log.
 
 # Part 3 — Exams, results and report cards
 

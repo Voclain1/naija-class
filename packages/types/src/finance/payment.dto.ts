@@ -19,6 +19,17 @@ export type PaymentStatus = (typeof paymentStatusValues)[number];
 // DTO
 // ---------------------------------------------------------------------------
 
+/**
+ *  ISSUED         — a receipt exists and can be downloaded.
+ *  PENDING        — payment confirmed; the receipt is being generated or retried automatically.
+ *  FAILED         — automatic attempts are exhausted; staff action (retry) needed.
+ *  UNAPPLIED      — money received but entirely held (nothing applied to an invoice): no receipt.
+ *  VOID           — the payment was reversed/refunded; its receipt is void.
+ *  NOT_APPLICABLE — not a confirmed payment (pending, failed).
+ */
+export const receiptStatusValues = ["ISSUED", "PENDING", "FAILED", "UNAPPLIED", "VOID", "NOT_APPLICABLE"] as const;
+export type ReceiptStatus = (typeof receiptStatusValues)[number];
+
 export interface PaymentDto {
   id: string;
   schoolId: string;
@@ -38,6 +49,11 @@ export interface PaymentDto {
   updatedAt: Date;
   allocatedKobo?: number;
   unappliedKobo?: number;
+  /** v1.2: where the receipt stands, on every payment surface. */
+  receiptStatus?: ReceiptStatus;
+  receiptAttempts?: number;
+  /** STORAGE | DATA | OTHER — a coarse class, never a raw error. */
+  receiptLastErrorClass?: string | null;
 }
 
 export interface PaginatedPaymentsDto {

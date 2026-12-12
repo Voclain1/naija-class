@@ -21,6 +21,7 @@
 // structure as applied to that student for that term. See this slice's
 // plan-first §2 for the full reasoning.
 
+import type { PortalReceiptEntryDto } from "../bank-transfer/v1-2.js";
 import type {
   InvoiceLineItemDto,
   InvoiceStatus,
@@ -64,6 +65,10 @@ export interface PortalInvoiceDto {
   totalDue: number; // kobo
   totalPaid: number; // kobo
   installments?: PortalInvoiceInstallmentDto[];
+  /** v1.2: every confirmed payment on this invoice with its receipt status, for the web portal and the native app. */
+  receipts?: PortalReceiptEntryDto[];
+  /** v1.2: bank-transfer claims waiting for the school to check them. */
+  pendingBankTransferClaims?: number;
   dueDate: string | null; // ISO date string (DATE col, no time)
   issuedAt: Date | null;
   createdAt: Date;
@@ -75,4 +80,8 @@ export interface PortalInvoiceDto {
 // roster-scale list.
 export interface PortalInvoiceListResponse {
   data: PortalInvoiceDto[];
+  /** Financial history for withdrawn invoices, separate from payable bills. Guardians only. */
+  historicalReceipts?: PortalReceiptEntryDto[];
+  /** Pending claims for withdrawn invoices, without exposing a payable invoice. Guardians only. */
+  withdrawnPendingTransferCount?: number;
 }

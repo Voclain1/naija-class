@@ -24,4 +24,6 @@ export interface FinanceDashboardDto {
   // Expenses — Expense has no termId; scoped by the term's own date range.
   totalExpenses: number; // kobo — sum(Expense.amount) where incurredAt is within [term.startDate, term.endDate]
   netPosition: number; // totalCollected - totalExpenses
+  /** v1.2: bank-transfer claims waiting for the finance team (whole school, not term-scoped); null for viewers without finance roles. */
+  pendingBankTransfers?: { pendingCount: number; oldestPendingAt: string | null; href: string } | null;
 }

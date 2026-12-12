@@ -41,6 +41,11 @@ export const reportCardArmReopenSchema = z
     termId: z.string().trim().min(1),
     classArmId: z.string().trim().min(1),
     reason: z.string().trim().min(1, "A reason is required to reopen an arm."),
+    // A RELEASED class needs the same Danger Zone confirmation as the reviewed
+    // RESULT_REOPEN change: the typed phrase "REOPEN RESULTS", a reason of at
+    // least 3 characters, and the person's password again.
+    typedPhrase: z.string().optional(),
+    currentPassword: z.string().max(200).optional(),
   })
   .strict();
 export type ReportCardArmReopenInput = z.infer<typeof reportCardArmReopenSchema>;

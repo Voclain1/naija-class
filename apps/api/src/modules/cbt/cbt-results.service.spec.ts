@@ -178,8 +178,15 @@ describe("CbtResultsService (integration)", () => {
     r = await results.results(S.owner, id);
     expect(adaRow().theoryMark).toBe(7);
 
+    // Duplicates collapse (last wins), and null clears a mark — in one statement.
+    r = await results.saveTheoryMarks(S.owner, id, { marks: [{ studentId: ada!.studentId, theoryMark: 2 }, { studentId: ada!.studentId, theoryMark: 3 }] }, meta);
+    expect(adaRow().theoryMark).toBe(3);
+    r = await results.saveTheoryMarks(S.owner, id, { marks: [{ studentId: ada!.studentId, theoryMark: null }] }, meta);
+    expect(adaRow()).toMatchObject({ theoryMark: null, total: null });
+    await results.saveTheoryMarks(S.owner, id, { marks: [{ studentId: ada!.studentId, theoryMark: 7 }] }, meta);
+
     const audited = await withTenant(S.schoolId, (db) => db.auditLog.count({ where: { entityId: id, action: "cbt-result.theory-marks" } }));
-    expect(audited).toBe(1);
+    expect(audited).toBe(4);
   });
 
   it("two computers need the teacher's choice; the choice can move, one at a time", async () => {
