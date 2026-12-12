@@ -74,6 +74,34 @@ describe("/api/preview-api (preview deployments only)", () => {
     expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe('{"email":"a@b.test"}');
   });
 
+  it.each([
+    ["staff", "staff-id", "roles"],
+    ["staff", "staff-id", "suspend"],
+    ["staff", "staff-id", "reactivate"],
+    ["staff", "staff-id", "sessions", "revoke"],
+  ])("passes the exact idempotency key to %j", (...path) => {
+    return expectForwardedKey(path, "staff-intention_123");
+  });
+
+  it.each([
+    ["staff", "staff-id", "roles", "preview"],
+    ["users", "invite"],
+  ])("does not send the idempotency header to %j", (...path) => {
+    return expectForwardedKey(path, null);
+  });
+
+  async function expectForwardedKey(path: string[], expected: string | null) {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+    const response = await POST(new NextRequest(`${ORIGIN}/api/preview-api/${path.join("/")}`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "Idempotency-Key": "staff-intention_123" },
+      body: "{}",
+    }), ctx(path));
+    expect(response.status).toBe(200);
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(new Headers(init.headers).get("idempotency-key")).toBe(expected);
+  }
+
   it("sends no Authorization header when there is no session cookie", async () => {
     cookieValue.current = undefined;
     fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));

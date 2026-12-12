@@ -43,7 +43,8 @@ import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider.js";
 // The argon2 package's CJS exports are non-configurable.
 import * as password from "../../common/auth/password";
 import { createSession } from "../../common/auth/sessions";
-import { invalidateSessionCache } from "../../common/auth/session-cache.js";
+import { revokeUserSessionCache } from "../../common/auth/session-cache.js";
+import { LoginLockoutService, lockoutIdentity } from "../../common/auth/login-lockout.js";
 import { redactEmail } from "../../common/redact";
 import { portalBaseUrl } from "../../common/portal-url";
 import { generateUniqueSchoolSlug } from "../../common/slug/school-slug.js";
@@ -128,6 +129,7 @@ interface LookupUserForLoginRow {
   school_id: string;
   password_hash: string;
   is_active: boolean;
+  access_version: number;
 }
 
 interface LookupUserForPasswordResetRow {
@@ -400,6 +402,7 @@ export class AuthService {
         JSON.stringify({
           userId: row.user_id,
           schoolId: row.school_id,
+          accessVersion: row.access_version,
           audience,
           deviceId: "deviceId" in input ? input.deviceId : null,
           deviceName: "deviceName" in input ? input.deviceName : null,
@@ -416,8 +419,10 @@ export class AuthService {
         deviceId: (input as StaffMobileLoginInput).deviceId,
         deviceName: (input as StaffMobileLoginInput).deviceName,
         ttlMs: staffMobileTtlMs(),
-      } : undefined,
+        expectedAccessVersion: row.access_version,
+      } : { expectedAccessVersion: row.access_version },
     );
+    await this.clearReauthLockout(row.school_id, row.user_id);
 
     const user = await withTenant(row.school_id, async (db) => {
       // Touch lastLoginAt + read back the public-shape user payload.
@@ -521,7 +526,7 @@ export class AuthService {
     }
 
     const challenge = JSON.parse(raw) as {
-      userId: string; schoolId: string; audience?: "WEB" | "STAFF_MOBILE";
+      userId: string; schoolId: string; accessVersion?: number; audience?: "WEB" | "STAFF_MOBILE";
       deviceId?: string | null; deviceName?: string | null;
     };
     const { userId, schoolId } = challenge;
@@ -570,8 +575,10 @@ export class AuthService {
         deviceId: challenge.deviceId ?? undefined,
         deviceName: challenge.deviceName ?? undefined,
         ttlMs: staffMobileTtlMs(),
-      } : undefined,
+        expectedAccessVersion: challenge.accessVersion,
+      } : { expectedAccessVersion: challenge.accessVersion },
     );
+    await this.clearReauthLockout(schoolId, userId);
 
     const user = await withTenant(schoolId, async (db) => {
       const updatedUser = await db.user.update({
@@ -607,9 +614,23 @@ export class AuthService {
     return this.loginWithChallenge(input, ctx, "STAFF_MOBILE");
   }
 
+  /**
+   * A fresh full sign-in (password, plus 2FA where enabled) or a password
+   * reset proves the person, so it clears any staff re-authentication
+   * lockout. Without this, a stolen session could keep the legitimate
+   * administrator locked out of high-risk confirmations. Best-effort: a
+   * Redis failure here must not fail a sign-in that already succeeded.
+   */
+  private async clearReauthLockout(schoolId: string, userId: string): Promise<void> {
+    if (!this.redis) return;
+    await new LoginLockoutService(this.redis)
+      .clear(lockoutIdentity("staff-reauth", schoolId, userId))
+      .catch(() => undefined);
+  }
+
   async listSessions(authCtx: AuthContext): Promise<StaffSessionListResponse> {
     const sessions = await withTenant(authCtx.schoolId, (db) => db.session.findMany({
-      where: { userId: authCtx.userId, expiresAt: { gt: new Date() } },
+      where: { userId: authCtx.userId, revokedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: "desc" },
       select: { id: true, clientType: true, deviceName: true, createdAt: true, lastSeenAt: true, expiresAt: true },
     }));
@@ -630,7 +651,9 @@ export class AuthService {
       }});
       return target.tokenHash;
     });
-    await invalidateSessionCache(this.redis, [tokenHash]);
+    // Marker + delete: a concurrent request that resolved this session
+    // before the delete must not repopulate the cache and resurrect it.
+    await revokeUserSessionCache(this.redis, authCtx.userId, [tokenHash]);
   }
 
   // Deletes the session row matching the current bearer token and writes an
@@ -671,7 +694,7 @@ export class AuthService {
     });
 
     if (tokenHash) {
-      await invalidateSessionCache(this.redis, [tokenHash]);
+      await revokeUserSessionCache(this.redis, authCtx.userId, [tokenHash]);
     }
   }
 
@@ -821,7 +844,9 @@ export class AuthService {
 
       await db.user.update({
         where: { id: row.user_id },
-        data: { passwordHash },
+        // Bump the credential epoch: a login that proved the OLD password
+        // before this reset must not mint a session that survives it.
+        data: { passwordHash, accessVersion: { increment: 1 } },
       });
 
       // Kill every existing session for this user — see method-level
@@ -855,7 +880,8 @@ export class AuthService {
     // authenticating from the 30s session cache (session-cache.ts) even
     // after the "kill all sessions" reset above — defeating the whole
     // point of that step.
-    await invalidateSessionCache(this.redis, killedTokenHashes);
+    await revokeUserSessionCache(this.redis, row.user_id, killedTokenHashes);
+    await this.clearReauthLockout(row.school_id, row.user_id);
 
     return { message: "Password reset. Please sign in with your new password." };
   }
@@ -1029,12 +1055,19 @@ export class AuthService {
       throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid password.");
     }
 
+    // Same attempt budget as staff re-authentication: this endpoint must
+    // not be a faster password oracle than the confirmations it bypasses.
+    const lockout = this.redis ? new LoginLockoutService(this.redis) : null;
+    const identity = lockoutIdentity("staff-reauth", schoolId, userId);
+    if (lockout) await lockout.check(identity, { slideHardLock: false, subject: "confirmation" });
     const passwordOk = await password
       .verifyPassword(user.passwordHash, input.currentPassword)
       .catch(() => false);
     if (!passwordOk) {
+      if (lockout) await lockout.recordFailure(identity).catch(() => undefined);
       throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid password.");
     }
+    if (lockout) await lockout.clear(identity).catch(() => undefined);
 
     await withTenant(schoolId, async (db) => {
       await db.user.update({

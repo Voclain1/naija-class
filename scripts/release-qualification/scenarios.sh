@@ -1201,5 +1201,54 @@ run_scenarios() {
   scenario s38 "CBT first-time activation: a manifest may carry the exam app while off; activation is the operator's, then a normal release ships it" s38
   scenario s39 "CBT configuration survives routine releases and a rollback to the previous exam release" s39
   scenario s40 "CBT enabled but the manifest has no exam app (release or rollback): left as is, stated, never silent" s40
+  scenario s41 "staff cutover clears only auth keys and fences ingress until the revoked-session probe passes" s41
   scenario s23 "tool installer: verified, atomic, never under a running release" s23
+}
+
+s41() {
+  stack_reset || return 1
+  local redis creds rc
+  redis=$(cid_of redis)
+  creds=$SK/deployments
+  docker exec "$redis" redis-cli MSET session:old legacy session-revoked:old marker unrelated:keep fixture >/dev/null || return 1
+  (umask 077; printf '%s\n' qual-active-staff-session > "$creds/staff-auth-active.token")
+  (umask 077; printf '%s\n' qual-wrong-staff-session > "$creds/staff-auth-revoked.token")
+  approve staff-cutover >/dev/null
+  RELEASE_ACCEPT_WINDOW=2 R apply "$W/m/staff-cutover.json"; rc=$?
+  check "the wrong revoked credential blocks the release" eq "$rc" 6
+  check "ingress remains fenced" eq "$(edge "$APIH" /api/v1/health)" 503
+  check "staff cache and marker are removed" eq "$(docker exec "$redis" redis-cli EXISTS session:old session-revoked:old)" 0
+  check "unrelated Redis key is preserved" eq "$(docker exec "$redis" redis-cli GET unrelated:keep)" fixture
+  (umask 077; printf '%s\n' qual-revoked-staff-session > "$creds/staff-auth-revoked.token")
+  RELEASE_ACCEPT_WINDOW=10 R apply "$W/m/staff-cutover.json" --fix-forward; rc=$?
+  check "forward recovery accepts both authentication probes" eq "$rc" 0
+  check "ingress reopens only after verified acceptance" eq "$(edge "$APIH" /api/v1/health)" 200
+  check "durable acceptance includes the staff check" grep -q staff-auth-cutover "$creds/acceptance/$(rid staff-cutover).json"
+
+  # Test an inconsistent starting point separately: the database is already
+  # upgraded but the retained release still points to pre-cutover images.
+  stack_reset || return 1
+  local root_manifest="$W/m/r0.json" staff_manifest="$W/m/staff-cutover.json" raw
+  raw=$(python3 "$TOOLS/release_tool.py" jget "$staff_manifest" migrate_image)
+  docker run --rm --network skq_default -e "DIRECT_URL=postgresql://school_kit:qual-migration-role@postgres:5432/school_kit" "$raw" migrate deploy || return 1
+  python3 - "$root_manifest" "$staff_manifest" "$W/m/staff-noop.json" <<'PYTHON'
+import json, sys
+from pathlib import Path
+old, new = (json.loads(Path(p).read_text()) for p in sys.argv[1:3])
+for field in ("images", "inputs", "provenance"):
+    if field in old:
+        new[field] = old[field]
+new["release_id"] = "20261127T125900Z-" + new["git_sha"][:12]
+Path(sys.argv[3]).write_text(json.dumps(new))
+PYTHON
+  local out
+  out=$(R apply "$W/m/staff-noop.json" 2>&1); rc=$?
+  check "a pre-applied cutover cannot take the no-op path" eq "$rc" 3
+  check "the no-op refusal names the fence requirement" contains "$out" "without a fenced application switch"
+  out=$(R apply "$staff_manifest" 2>&1); rc=$?
+  check "a pre-applied cutover still requires approval" eq "$rc" 3
+  check "the refusal names the missing approval" contains "$out" "needs an owner approval"
+  out=$(R adopt --manifest "$staff_manifest" 2>&1); rc=$?
+  check "a recorded old baseline cannot be replaced by adoption" eq "$rc" 3
+  check "adoption directs the operator to the fenced path" contains "$out" "must use the fenced apply path"
 }
