@@ -59,6 +59,15 @@ async function forward(req: NextRequest, path: string[]): Promise<NextResponse> 
   if (accept) headers.set("accept", accept);
   if (token) headers.set("authorization", `Bearer ${token}`);
 
+  // Revision 2 staff confirmations accept this header. Keep the allowlist
+  // scoped to those writes so unrelated proxy routes cannot acquire it.
+  const key = req.headers.get("idempotency-key");
+  const staffConfirmation = path[0] === "staff" && !!path[1] && (
+    (path.length === 3 && ["roles", "suspend", "reactivate"].includes(path[2]!)) ||
+    (path.length === 4 && path[2] === "sessions" && path[3] === "revoke")
+  );
+  if (method === "POST" && staffConfirmation && key !== null) headers.set("idempotency-key", key);
+
   const target = `${apiBase()}/${path.map(encodeURIComponent).join("/")}${req.nextUrl.search}`;
   let upstream: Response;
   try {

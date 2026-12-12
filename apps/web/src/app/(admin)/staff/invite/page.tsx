@@ -65,17 +65,23 @@ export default function InviteStaffPage() {
   const [created, setCreated] = useState<InviteAdminResponse | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const { permissions, roles } = useAuth();
+  const canInviteAdmin = roles.some((role) => role.key === "owner");
+
   const form = useForm<FormValues>({
     resolver: zodResolver(inviteFormSchema),
-    defaultValues: { email: "", firstName: "", lastName: "", roleKey: "admin", salary: "" },
+    defaultValues: { email: "", firstName: "", lastName: "", roleKey: "teacher", salary: "" },
     mode: "onSubmit",
   });
-  const { permissions } = useAuth();
   const canSetPay = hasPermission(permissions, "payroll.process");
 
   const roleKey = form.watch("roleKey");
 
   const onSubmit = form.handleSubmit(async (values) => {
+    if (values.roleKey === "admin" && !canInviteAdmin) {
+      form.setError("roleKey", { message: "Only a school owner can invite an administrator." });
+      return;
+    }
     try {
       // Strip blank optional names to undefined — the API schema accepts the
       // fields absent but rejects empty strings (.min(1)).
@@ -89,7 +95,7 @@ export default function InviteStaffPage() {
       const res = await inviteStaff(payload);
       setCreated(res);
       setCopied(false);
-      form.reset({ email: "", firstName: "", lastName: "", roleKey: "admin", salary: "" });
+      form.reset({ email: "", firstName: "", lastName: "", roleKey: "teacher", salary: "" });
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.code === "EMAIL_TAKEN") {
@@ -256,7 +262,7 @@ export default function InviteStaffPage() {
             className="rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             {...form.register("roleKey")}
           >
-            <option value="admin">Admin</option>
+            {canInviteAdmin && <option value="admin">Admin</option>}
             <option value="bursar">Bursar</option>
             <option value="teacher">Teacher</option>
             <option value="health_officer">Health officer</option>
