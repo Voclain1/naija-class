@@ -25,7 +25,10 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { StorageService } from "../../common/storage/storage.service.js";
-import { PaymentLinkInvalidationService } from "../invoices/payment-link-invalidation.service.js";
+import {
+  ARCHIVE_CLAIM_PREFIX,
+  PaymentLinkInvalidationService,
+} from "../invoices/payment-link-invalidation.service.js";
 import { PaymentPlanService } from "./payment-plan.service.js";
 import { installmentOutstanding } from "./installment-progress.js";
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
@@ -887,10 +890,20 @@ export class PaymentsService {
       const surplus = link.amount - allocated;
       if (surplus) await recordPaystackException(db, schoolId, invoiceId, reference, reason ?? "INVOICE_OVERPAYMENT",
         link.amount, transaction.amount, transaction.currency, surplus);
-      if (!reason) await db.paymentLink.updateMany({
-        where: { id: linkId, schoolId, invoiceId, status: { in: ["LIVE", "ARCHIVE_PENDING"] } },
-        data: { status: "PAID", paidAt, hostedUrl: null, failureCode: null },
-      });
+      // PAID transition under the link row lock taken above. Preserve an
+      // active archival lease (ARCHIVE_CLAIM token in failure_code, with its
+      // last_attempt_at ownership stamp untouched) so the holder can still
+      // complete via the PAID branch; clear only ordinary failure codes.
+      // Erasing the token would void Phase 10 exclusivity mid-provider-call
+      // and lose the holder's completion/audit (PR #605 phase 11).
+      if (!reason) await db.$executeRaw`
+        UPDATE payment_links
+        SET status = 'PAID', paid_at = ${paidAt}, hosted_url = NULL,
+            failure_code = CASE
+              WHEN starts_with(COALESCE(failure_code, ''), ${ARCHIVE_CLAIM_PREFIX})
+              THEN failure_code ELSE NULL END
+        WHERE id = ${linkId} AND school_id = ${schoolId} AND invoice_id = ${invoiceId}
+          AND status IN ('LIVE', 'ARCHIVE_PENDING')`;
 
       const payment = await db.payment.create({
           data: {

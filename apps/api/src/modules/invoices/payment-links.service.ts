@@ -529,7 +529,14 @@ export class PaymentLinksService {
     });
 
     try {
-      await this.paystack.archivePaymentRequest(link.requestCode);
+      // GET-verify first, consistent with scheduled/event-driven archival:
+      // if Paystack already shows the request archived (lost response to an
+      // earlier POST), complete locally without a duplicate POST. A GET
+      // failure fails closed into the same guarded failure accounting.
+      const remote = await this.paystack.getPaymentRequest(link.requestCode);
+      if (!remote.archived) {
+        await this.paystack.archivePaymentRequest(link.requestCode);
+      }
     } catch (error) {
       await withTenant(authCtx.schoolId, (db) =>
         failArchiveAttempt(db, authCtx.schoolId, link.id, link.token),

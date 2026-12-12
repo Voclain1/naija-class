@@ -7,6 +7,8 @@ import { basePrisma, withTenant, type InvoiceStatus, type PaymentLinkStatus } fr
 
 import * as password from "../../common/auth/password.js";
 import { createSession } from "../../common/auth/sessions.js";
+import { PaymentPlanService } from "../payments/payment-plan.service.js";
+import { PaymentsService } from "../payments/payments.service.js";
 import { PaymentLinkArchiveSweeperService } from "./payment-link-archive-sweeper.service.js";
 import { PaymentLinkInvalidationService } from "./payment-link-invalidation.service.js";
 import { PaymentLinksService } from "./payment-links.service.js";
@@ -883,6 +885,223 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     await Promise.all([a.sweepStuckLinks(), b.sweepStuckLinks()]);
     expect(paystack.getPaymentRequest.mock.calls.filter(([c]) => c === link.requestCode)).toHaveLength(1);
     expect((await linkRow(fx, link.id)).retryCount).toBe(2);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(0);
+  });
+
+  // Phase 11 — webhook lease preservation + manual lost-response recovery.
+  // The PAID webhook transition used to clear failureCode unconditionally,
+  // erasing an active ARCHIVE_CLAIM lease while its holder's provider call
+  // was in flight; manual archive() POSTed blind, so a lost-response retry
+  // re-POSTed against an already-archived request.
+  it("P2-C7-22: valid webhook during manual archival preserves the lease; holder completes exactly once", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { status: "LIVE", failureCode: null });
+    const requestId = 991_001;
+    await withTenant(fx.schoolId, async (db) => {
+      await db.paymentLink.update({
+        where: { id: link.id },
+        data: {
+          requestId: BigInt(requestId),
+          paystackCustomerCode: "CUS_phase11",
+          hostedUrl: `https://paystack.com/pay/${link.requestCode}`,
+          failureCode: null,
+        },
+      });
+      await db.$executeRaw`UPDATE payment_links SET invalidated_at = NULL WHERE id = ${link.id}`;
+    });
+    const reference = `P11-${runId}`;
+    const metadata = { schoolKitPaymentLinkId: link.id, schoolId: fx.schoolId, invoiceId };
+    const postGate = deferred<void>();
+    let paidAt = new Date(Date.now() - 5 * 60_000);
+    const paystack = {
+      getPaymentRequest: vi.fn(async () => ({
+        id: requestId,
+        request_code: link.requestCode,
+        amount: AMOUNT,
+        currency: "NGN",
+        status: "success",
+        archived: false,
+        split_code: fx.splitCode,
+        metadata,
+        customer: { customer_code: "CUS_phase11", email: "parent@schoolkit.ng" },
+        transactions: [{ reference, status: "success", amount: AMOUNT, currency: "NGN" }],
+      })),
+      verifyTransaction: vi.fn(async () => ({
+        status: "success",
+        reference,
+        amount: AMOUNT,
+        currency: "NGN",
+        paid_at: paidAt.toISOString(),
+        split: { split_code: fx.splitCode },
+      })),
+      archivePaymentRequest: vi.fn().mockImplementation(() => postGate.promise),
+    };
+    const invalidation = new PaymentLinkInvalidationService(paystack as never);
+    const manual = new PaymentLinksService(paystack as never);
+    // Begin manual archival; hold the provider operation in flight after
+    // lease acquisition.
+    const manualRun = manual.archive(staffCtx(fx), invoiceId, reqCtx);
+    await vi.waitFor(() => expect(paystack.archivePaymentRequest).toHaveBeenCalledTimes(1));
+    const claimed = await linkRow(fx, link.id);
+    expect(claimed.status).toBe("ARCHIVE_PENDING");
+    expect(claimed.failureCode).toMatch(/^ARCHIVE_CLAIM:/);
+    expect(claimed.invalidatedAt).not.toBeNull();
+    const leaseToken = claimed.failureCode;
+    const leaseStamp = claimed.lastAttemptAt;
+    // Valid verified payment received before the invalidation cutoff.
+    paidAt = new Date(claimed.invalidatedAt!.getTime() - 5 * 60_000);
+    const payments = new PaymentsService(
+      { put: vi.fn(async () => "receipts/p11.html") } as never,
+      paystack as never,
+      new PaymentPlanService(),
+      invalidation,
+    );
+    const webhookRun = payments.handlePaymentRequestWebhook({
+      event: "paymentrequest.success",
+      data: {
+        reference, status: "success", amount: AMOUNT,
+        paid_at: paidAt.toISOString(), metadata, transaction: { reference },
+      },
+    } as never);
+    // Mid-flight: link is PAID, original lease token + stamp preserved, and
+    // the webhook's own post-commit archivePending could not re-claim.
+    await vi.waitFor(async () => {
+      expect((await linkRow(fx, link.id)).status).toBe("PAID");
+    });
+    const midFlight = await linkRow(fx, link.id);
+    expect(midFlight.failureCode).toBe(leaseToken);
+    expect(midFlight.lastAttemptAt?.getTime()).toBe(leaseStamp?.getTime());
+    expect(midFlight.paidAt?.getTime()).toBe(paidAt.getTime());
+    expect(midFlight.archivedAt).toBeNull();
+    expect(paystack.archivePaymentRequest).toHaveBeenCalledTimes(1);
+    // A second worker cannot acquire the active attempt.
+    const paystackB = {
+      getPaymentRequest: vi.fn().mockResolvedValue({ archived: false }),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    await new PaymentLinkInvalidationService(paystackB as never)
+      .archivePending(fx.schoolId, undefined, undefined, [link.id]);
+    expect(paystackB.getPaymentRequest).toHaveBeenCalledTimes(0);
+    expect(paystackB.archivePaymentRequest).toHaveBeenCalledTimes(0);
+    // Release the first provider operation: holder completes exactly once.
+    postGate.resolve(undefined);
+    await manualRun;
+    await webhookRun;
+    const done = await linkRow(fx, link.id);
+    expect(done.status).toBe("PAID");
+    expect(done.paidAt?.getTime()).toBe(paidAt.getTime());
+    expect(done.archivedAt).not.toBeNull();
+    expect(done.failureCode).toBeNull();
+    expect(paystack.archivePaymentRequest).toHaveBeenCalledTimes(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+    expect(await auditCount(fx, link.id, "payment-link.paid")).toBe(1);
+    const financial = await withTenant(fx.schoolId, async (db) => ({
+      invoice: await db.invoice.findUniqueOrThrow({ where: { id: invoiceId } }),
+      payments: await db.payment.findMany({ where: { schoolId: fx.schoolId, invoiceId } }),
+    }));
+    expect(financial.invoice).toMatchObject({ totalPaid: AMOUNT, status: "PAID" });
+    expect(financial.payments).toHaveLength(1);
+    expect(financial.payments[0]).toMatchObject({
+      amount: AMOUNT, allocatedKobo: AMOUNT, status: "SUCCESS", paystackReference: reference,
+    });
+  });
+
+  it("P2-C7-23: webhook clears an ordinary failure code when no lease is held", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const lastAttemptAt = new Date(Date.now() - 20 * 60_000);
+    const link = await makeLink(fx, invoiceId, { retryCount: 1, lastAttemptAt });
+    const requestId = 991_002;
+    const paidAt = new Date(Date.now() - 5 * 60_000);
+    await withTenant(fx.schoolId, async (db) => {
+      await db.paymentLink.update({
+        where: { id: link.id },
+        data: { requestId: BigInt(requestId), paystackCustomerCode: "CUS_phase11b" },
+      });
+      await db.$executeRaw`UPDATE payment_links SET invalidated_at = ${new Date()} WHERE id = ${link.id}`;
+    });
+    const reference = `P11B-${runId}`;
+    const metadata = { schoolKitPaymentLinkId: link.id, schoolId: fx.schoolId, invoiceId };
+    const paystack = {
+      getPaymentRequest: vi.fn(async () => ({
+        id: requestId, request_code: link.requestCode, amount: AMOUNT, currency: "NGN",
+        status: "success", archived: false, split_code: fx.splitCode, metadata,
+        customer: { customer_code: "CUS_phase11b", email: "parent@schoolkit.ng" },
+        transactions: [{ reference, status: "success", amount: AMOUNT, currency: "NGN" }],
+      })),
+      verifyTransaction: vi.fn(async () => ({
+        status: "success", reference, amount: AMOUNT, currency: "NGN",
+        paid_at: paidAt.toISOString(), split: { split_code: fx.splitCode },
+      })),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    // No invalidation service: isolates the PAID transition itself.
+    const payments = new PaymentsService(
+      { put: vi.fn(async () => "receipts/p11b.html") } as never,
+      paystack as never,
+      new PaymentPlanService(),
+    );
+    await payments.handlePaymentRequestWebhook({
+      event: "paymentrequest.success",
+      data: {
+        reference, status: "success", amount: AMOUNT,
+        paid_at: paidAt.toISOString(), metadata, transaction: { reference },
+      },
+    } as never);
+    const row = await linkRow(fx, link.id);
+    expect(row.status).toBe("PAID");
+    expect(row.paidAt?.getTime()).toBe(paidAt.getTime());
+    expect(row.failureCode).toBeNull();
+    expect(row.lastAttemptAt?.getTime()).toBe(lastAttemptAt.getTime());
+  });
+
+  it("P2-C7-24: manual retry after lost response verifies via GET and does not re-POST", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { retryCount: 0, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+    let providerArchived = false;
+    const paystack = {
+      getPaymentRequest: vi.fn().mockImplementation(async () => ({ archived: providerArchived })),
+      archivePaymentRequest: vi.fn().mockImplementation(async () => {
+        providerArchived = true;
+        throw new Error("response lost");
+      }),
+    };
+    const manual = new PaymentLinksService(paystack as never);
+    await expect(manual.archive(staffCtx(fx), invoiceId, reqCtx)).rejects.toThrow("response lost");
+    let row = await linkRow(fx, link.id);
+    expect(row.status).toBe("ARCHIVE_PENDING");
+    expect(row.retryCount).toBe(1);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(0);
+    // Retry: GET shows archived → complete locally, no duplicate POST.
+    const state = await manual.archive(staffCtx(fx), invoiceId, reqCtx);
+    expect(state).toEqual({ state: "NOT_CREATED" });
+    row = await linkRow(fx, link.id);
+    expect(row.status).toBe("ARCHIVED");
+    expect(row.archivedAt).not.toBeNull();
+    expect(row.failureCode).toBeNull();
+    expect(row.retryCount).toBe(1);
+    expect(paystack.archivePaymentRequest).toHaveBeenCalledTimes(1);
+    expect(paystack.getPaymentRequest).toHaveBeenCalledTimes(2);
+    expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
+  });
+
+  it("P2-C7-25: manual archive GET failure fails closed — no POST, one guarded failure increment", async () => {
+    const fx = await setupSchool();
+    const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
+    const link = await makeLink(fx, invoiceId, { retryCount: 0, lastAttemptAt: new Date(Date.now() - 20 * 60_000) });
+    const paystack = {
+      getPaymentRequest: vi.fn().mockRejectedValue(new Error("Paystack down")),
+      archivePaymentRequest: vi.fn().mockResolvedValue(undefined),
+    };
+    const manual = new PaymentLinksService(paystack as never);
+    await expect(manual.archive(staffCtx(fx), invoiceId, reqCtx)).rejects.toThrow("Paystack down");
+    const row = await linkRow(fx, link.id);
+    expect(row.status).toBe("ARCHIVE_PENDING");
+    expect(row.retryCount).toBe(1);
+    expect(row.failureCode).toBe("PAYSTACK_PAYMENT_REQUEST_ARCHIVE_FAILED");
+    expect(paystack.archivePaymentRequest).toHaveBeenCalledTimes(0);
     expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(0);
   });
 });
