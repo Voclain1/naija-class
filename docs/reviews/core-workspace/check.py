@@ -26,7 +26,7 @@ STUDENT = {"id": school.STUDENT, "firstName": "Fictional", "lastName": "Student"
            "dateOfBirth": "2014-07-20", "gender": "FEMALE"}
 ROUTES = (
     ("admissions", "admissions", "Admissions", "Fictional Applicant"),
-    ("students", "students", "Students", "Fictional Student"),
+    ("students", "students", "Students", "QA-002"),
     ("enrollments", "enrollments", "Class placement", "JSS 2 Emerald"),
     ("class-levels", "settings/academic/class-levels", "Class levels", "Which classes does your school run?"),
     ("class-arms", "settings/academic/class-arms", "Class arms", "JSS 2 Emerald"),
@@ -107,6 +107,7 @@ def run(output, before):
                     page.set_viewport_size({"width": 320, "height": 640})
                     page.get_by_role("button", name="Fictional Student Present").click()
                     expect(page.get_by_text("1 unsaved attendance change.", exact=False)).to_be_visible()
+                    page.once("dialog", lambda dialog: dialog.accept())
             if not before:
                 state = "empty"
                 page.reload()
