@@ -87,7 +87,7 @@ export class PublicPaymentLinksService {
         select: { id: true, studentId: true, status: true, totalDue: true, totalPaid: true },
       });
       if (!invoice) throw new NotFoundError("Invoice not found.");
-      if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
         throw new ConflictError("INVOICE_NOT_PAYABLE", `Invoice cannot accept payments in status ${invoice.status}.`);
       }
       if (invoice.status === "PAID" || invoice.totalPaid >= invoice.totalDue) {

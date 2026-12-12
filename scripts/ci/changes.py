@@ -31,7 +31,7 @@ TOOLING = [
     ".github/workflows/mobile-build.yml", ".github/workflows/pr-title.yml", ".github/actions/vps-*/**", "docs/runbooks/**",
 ]
 # Documentation no test reads. (The two files tests DO read are deliberately not here.)
-DOCS = ["docs/**", "*.md", "LICENSE", ".github/ISSUE_TEMPLATE/**", ".github/*.md", "dump.rdb"]
+DOCS = ["docs/**", "*.md", "LICENSE", ".github/ISSUE_TEMPLATE/**", ".github/*.md"]
 DOCS_READ_BY_TESTS = ["docs/onboarding-guide.md", "CLAUDE.md", "AGENTS.md", "WORKFLOW.md"]
 BACKUP_IMAGE = ["infra/vps/postgres/**", ".github/workflows/ci.yml"]
 

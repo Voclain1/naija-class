@@ -244,6 +244,12 @@ export const baseConfig = [
       // the school id list (schools has no RLS); every read and delete of
       // report_exports goes through withTenant per school.
       "**/modules/reports/report-export-sweeper.service.ts",
+      // payment-link-archive-sweeper.service.ts — PR #605 phase 2 / C7. Same
+      // category: a 15-minute system cron that iterates every school.
+      // basePrisma fetches ONLY the school id list (schools has no RLS);
+      // every payment-link read and archive runs through withTenant per
+      // school (via PaymentLinkInvalidationService).
+      "**/modules/invoices/payment-link-archive-sweeper.service.ts",
       // staged-files-sweeper.service.ts — pre-launch sweep (2026-10-19). Same
       // category: a daily cron that iterates every school. basePrisma fetches
       // ONLY the school id list; every read and delete of
@@ -261,6 +267,10 @@ export const baseConfig = [
       // system cron listing schools (no RLS) by stored switch; each school's
       // campaigns are read and processed under withTenant.
       "**/modules/reminder-campaigns/reminder-campaign-runner.service.ts",
+      // academic-execution.service.ts (2026-12-09). Same category: a minute
+      // system sweep listing the schools (no RLS) flagged as having background
+      // academic work; every operation is read and run under withTenant.
+      "**/modules/academic-changes/academic-execution.service.ts",
       // parent-summaries.service.ts — Phase 5 / Slice 5. Same category again:
       // sweepWeeklySummaries is a weekly system cron that iterates every
       // ACTIVE school which has opted into parent summaries. basePrisma
@@ -320,6 +330,10 @@ export const baseConfig = [
       // address, phone and logo printed on the card. Every card, student and
       // staff read goes through withTenant.
       "**/modules/id-cards/id-cards.service.ts",
+      // mark-stale-payment-links.ts — PR #605 D-M06 operator script. Its only
+      // basePrisma use is $disconnect() on exit; every read and write goes
+      // through withTenant for the one reviewed school.
+      "**/scripts/mark-stale-payment-links.ts",
       // admissions-purge.service.ts — the nightly NDPR purge (CP7.1). Same
       // category as the sweeps above: basePrisma fetches ONLY the school id
       // list; every read and delete goes through withTenant per school.

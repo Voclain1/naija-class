@@ -16,6 +16,9 @@ const defaultPolicy: InstallmentPolicy = {
   enabled: false, maxInstallments: 4, minimumFirstKobo: 0, requireWithinTerm: true,
 };
 
+/** Open requests a staff member can still decide on. WITHDRAWN (cancelled invoice), APPROVED and REJECTED are history. */
+const ACTIONABLE_STATUSES = ["PENDING", "COUNTERED"];
+
 @Injectable()
 export class InstallmentRequestsService {
   private readonly logger = new Logger(InstallmentRequestsService.name);
@@ -45,16 +48,30 @@ export class InstallmentRequestsService {
   }
 
   async staffView(ctx: AuthContext, invoiceId: string) {
-    return withTenant(ctx.schoolId, async (db) => ({
-      policy: await this.policy(db, ctx.schoolId),
-      requests: await this.list(db, ctx.schoolId, invoiceId),
-    }));
+    return withTenant(ctx.schoolId, async (db) => {
+      const requests = await this.list(db, ctx.schoolId, invoiceId);
+      return {
+        policy: await this.policy(db, ctx.schoolId),
+        requests,
+        // PR #605 phase 2 (C10): the actionable set is computed server-side —
+        // the UI must never rely on client filtering to hide decide buttons
+        // for WITHDRAWN / decided requests.
+        actionable: requests.filter((r) => ACTIONABLE_STATUSES.includes(r.status)),
+        history: requests.filter((r) => !ACTIONABLE_STATUSES.includes(r.status)),
+      };
+    });
   }
 
   async guardianView(ctx: GuardianAuthContext, studentId: string, invoiceId: string) {
     return withTenant(ctx.schoolId, (db) => withGuardian(ctx.guardianId, studentId, db, async (tx) => {
       await this.invoice(tx, ctx.schoolId, invoiceId, studentId);
-      return { policy: await this.policy(tx, ctx.schoolId), requests: await this.list(tx, ctx.schoolId, invoiceId, ctx.guardianId) };
+      const requests = await this.list(tx, ctx.schoolId, invoiceId, ctx.guardianId);
+      return {
+        policy: await this.policy(tx, ctx.schoolId),
+        requests,
+        actionable: requests.filter((r) => ACTIONABLE_STATUSES.includes(r.status)),
+        history: requests.filter((r) => !ACTIONABLE_STATUSES.includes(r.status)),
+      };
     }));
   }
 
@@ -143,7 +160,7 @@ export class InstallmentRequestsService {
       if (recipient) await this.email.send({
         to: recipient.email, schoolName: recipient.schoolName,
         subject: "Your school updated your instalment request",
-        html: "<p>Sign in to your SchoolKit parent portal to review the school's decision.</p>",
+        html: "<p>Sign in to your SchoolKit parent portal to review the school'\''s decision.</p>",
         purpose: "installment-request-updated",
       });
     } catch {
@@ -177,7 +194,7 @@ export class InstallmentRequestsService {
         (policy.requireWithinTerm && !term) ||
         schedule.some((item, i) => item.dueDate < today || (i > 0 && item.dueDate <= schedule[i - 1]!.dueDate) ||
           (term !== null && item.dueDate > term.endDate.toISOString().slice(0, 10)))) {
-      throw new ConflictError("INSTALLMENT_POLICY_MISMATCH", "Use amounts totalling the invoice and increasing due dates within the school's instalment policy.");
+      throw new ConflictError("INSTALLMENT_POLICY_MISMATCH", "Use amounts totalling the invoice and increasing due dates within the school'\''s instalment policy.");
     }
   }
 

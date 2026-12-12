@@ -2,8 +2,10 @@
 
 import { Mic, MicOff, PhoneOff, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { normaliseVoiceProviderEvent, type VoiceSessionStartDto } from "@school-kit/types";
+import { normaliseVoiceProviderEvent, type VoiceBlocker, type VoiceSessionStartDto } from "@school-kit/types";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth/use-auth";
+import { voiceReadinessCopy } from "@/lib/assistant/voice-readiness";
 import { assistantVoiceApi } from "@/lib/assistant/voice-api";
 
 /**
@@ -11,8 +13,12 @@ import { assistantVoiceApi } from "@/lib/assistant/voice-api";
  * No browser speech-recognition fallback, persistence or analytics.
  * Transcripts are passed to the parent Assistant for its shared conversation.
  */
-export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: string, sessionId: string) => Promise<{ turnId: string; token: string; text: string } | null> }) {
-  const [available, setAvailable] = useState(false);
+export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: string, sessionId: string, signal: AbortSignal) => Promise<{ turnId: string; token: string; text: string } | null> }) {
+  const { roles } = useAuth();
+  const canManage = roles.some((role) => role.key === "owner");
+  const [blockers, setBlockers] = useState<VoiceBlocker[]>([]);
+  const [unsupported, setUnsupported] = useState(false);
+  const [available, setAvailable] = useState<boolean | null>(null);
   const [phase, setPhase] = useState<"idle" | "connecting" | "listening" | "user-speaking" | "thinking" | "speaking" | "error">("idle");
   const [muted, setMuted] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -25,6 +31,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   const heartbeat = useRef<ReturnType<typeof setInterval> | null>(null);
   const connecting = useRef(false);
   const playback = useRef<HTMLAudioElement | null>(null);
+  const turnAbort = useRef<AbortController | null>(null);
   const speechAbort = useRef<AbortController | null>(null);
   const processing = useRef(false);
   const interrupted = useRef(false);
@@ -32,9 +39,15 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
 
   useEffect(() => {
     let alive = true;
-    if (typeof RTCPeerConnection === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    if (typeof RTCPeerConnection === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setUnsupported(true);
+      setAvailable(false);
+      return;
+    }
     void assistantVoiceApi.capabilities().then((cap) => {
-      if (alive) setAvailable(cap.available && cap.transports.includes("webrtc"));
+      if (!alive) return;
+      setBlockers(cap.blockers);
+      setAvailable(cap.available && cap.blockers.length === 0 && cap.transports.includes("webrtc"));
     }).catch(() => { if (alive) setAvailable(false); });
     return () => { alive = false; };
   }, []);
@@ -44,6 +57,9 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     heartbeat.current = null;
     connectingGeneration.current += 1;
     interrupted.current = true;
+    processing.current = false;
+    turnAbort.current?.abort();
+    turnAbort.current = null;
     speechAbort.current?.abort();
     speechAbort.current = null;
     playback.current?.pause();
@@ -66,8 +82,13 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
 
   useEffect(() => () => {
     // Stop capture synchronously on unmount, including account/school change.
+    connectingGeneration.current += 1;
+    interrupted.current = true;
+    turnAbort.current?.abort();
+    turnAbort.current = null;
     speechAbort.current?.abort();
     playback.current?.pause();
+    if (playback.current?.src.startsWith("blob:")) URL.revokeObjectURL(playback.current.src);
     track.current?.stop();
     peer.current?.close();
     if (heartbeat.current) clearInterval(heartbeat.current);
@@ -77,29 +98,43 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   const processTranscript = useCallback(async (text: string) => {
     const id = session.current?.session.sessionId;
     if (!id || processing.current) return;
+    const generation = connectingGeneration.current;
+    const current = () => generation === connectingGeneration.current && session.current?.session.sessionId === id;
     processing.current = true;
     interrupted.current = false;
     setPhase("thinking");
+    const turn = new AbortController();
+    turnAbort.current = turn;
     try {
-      const speech = await onTranscript(text, id);
-      if (!speech || interrupted.current || session.current?.session.sessionId !== id) return;
+      const speech = await onTranscript(text, id, turn.signal);
+      if (!speech || interrupted.current || !current()) return;
       const controller = new AbortController();
       speechAbort.current = controller;
       const response = await assistantVoiceApi.speech(id, { turnId: speech.turnId, token: speech.token, text: speech.text }, controller.signal);
       const blob = await response.blob();
-      if (controller.signal.aborted || interrupted.current || session.current?.session.sessionId !== id) return;
+      if (controller.signal.aborted || interrupted.current || !current()) return;
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       playback.current = audio;
-      audio.onended = () => { URL.revokeObjectURL(url); playback.current = null; setPhase("listening"); };
-      audio.onerror = () => { URL.revokeObjectURL(url); playback.current = null; setError("Could not play the voice reply. The text reply is available."); setPhase("listening"); };
+      const finishPlayback = (failed: boolean) => {
+        if (!current() || playback.current !== audio) return;
+        URL.revokeObjectURL(url);
+        playback.current = null;
+        if (failed) setError("Could not play the voice reply. The text reply is available.");
+        setPhase("listening");
+      };
+      audio.onended = () => finishPlayback(false);
+      audio.onerror = () => finishPlayback(true);
       setPhase("speaking");
-      await audio.play();
+      await audio.play().catch(() => finishPlayback(true));
     } catch {
-      if (session.current && !interrupted.current) setError("Spoken reply unavailable. The text reply is still in the conversation.");
+      if (current() && !interrupted.current) setError("Spoken reply unavailable. The text reply is still in the conversation.");
     } finally {
-      processing.current = false;
-      if (session.current && !playback.current) setPhase("listening");
+      if (current()) {
+        turnAbort.current = null;
+        processing.current = false;
+        if (!playback.current) setPhase("listening");
+      }
     }
   }, [onTranscript]);
 
@@ -131,6 +166,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       pc.addTrack(audioTrack, mic);
       const dc = pc.createDataChannel(started.credential?.dataChannel ?? "oai-events");
       dc.onmessage = (message) => {
+        if (generation !== connectingGeneration.current) return;
         try {
           const event = normaliseVoiceProviderEvent(JSON.parse(message.data));
           if (event.type === "speech.started") {
@@ -160,12 +196,16 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
         }
       };
       pc.onconnectionstatechange = () => {
+        if (generation !== connectingGeneration.current) return;
         if (pc.connectionState === "failed" || pc.connectionState === "closed") {
           setError("Voice disconnected. You can continue typing.");
           stop();
         }
       };
-      await pc.setLocalDescription(await pc.createOffer());
+      const offer = await pc.createOffer();
+      if (generation !== connectingGeneration.current) return;
+      await pc.setLocalDescription(offer);
+      if (generation !== connectingGeneration.current) return;
       let answer: string;
       if (started.credential) {
         const response = await fetch(started.credential.connectUrl, {
@@ -181,12 +221,18 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       }
       if (generation !== connectingGeneration.current) return;
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
+      if (generation !== connectingGeneration.current) return;
       heartbeat.current = setInterval(() => {
         if (session.current) void assistantVoiceApi.heartbeat(session.current.session.sessionId)
           .then((updated) => {
+            if (generation !== connectingGeneration.current) return;
             if (updated.status !== "ACTIVE") { setError("Voice session ended. Continue in text chat."); stop(); return; }
             setRemaining(updated.usage.secondsRemaining);
-          }).catch(() => { stop(); setError("Voice session lost. Continue in text chat."); });
+          }).catch(() => {
+            if (generation !== connectingGeneration.current) return;
+            stop();
+            setError("Voice session lost. Continue in text chat.");
+          });
       }, Math.max(5, started.limits.heartbeatSeconds) * 1000);
       setPhase("listening");
     } catch {
@@ -195,11 +241,13 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
         setError("Voice is unavailable. You can continue with text chat.");
       }
     } finally {
-      connecting.current = false;
+      if (generation === connectingGeneration.current) connecting.current = false;
     }
   }, [processTranscript, stop]);
 
-  if (!available) return null;
+  if (!available) return <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
+    {available === null ? "Checking voice availability…" : voiceReadinessCopy(blockers, canManage, unsupported)}
+  </p>;
   return (
     <section aria-label="Voice assistant" className="border-t border-border px-4 py-2">
       <div className="flex items-center gap-2">
@@ -210,8 +258,8 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
           </Button>
         ) : (
           <>
-            <span role="status" className="mr-auto text-xs text-muted-foreground">{muted ? "Muted" : phase === "speaking" ? "Assistant speaking…" : phase === "thinking" ? "Thinking…" : "Voice connected"}</span>
-            <Button type="button" variant="outline" size="sm" aria-label={muted ? "Unmute microphone" : "Mute microphone"} onClick={() => {
+            <span role="status" className="mr-auto text-xs text-muted-foreground">{muted ? "Muted" : phase === "speaking" ? "Assistant speaking…" : phase === "thinking" ? "Thinking…" : phase === "connecting" ? "Connecting…" : "Voice connected"}</span>
+            <Button type="button" variant="outline" size="sm" aria-label={muted ? "Unmute microphone" : "Mute microphone"} disabled={phase === "connecting"} onClick={() => {
               if (!track.current) return;
               track.current.enabled = muted;
               setMuted(!muted);
@@ -219,6 +267,7 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
             <Button type="button" variant="outline" size="sm" onClick={stop} aria-label="End voice session"><PhoneOff className="h-4 w-4" /></Button>
           </>
         )}
+        {!connected && phase === "connecting" && <Button type="button" variant="ghost" size="sm" onClick={stop}>Cancel connection</Button>}
       </div>
       {connected && remaining !== null && remaining < 120 && <p role="status" className="mt-2 text-xs text-muted-foreground">About {Math.max(1, Math.ceil(remaining / 60))} minute(s) remaining</p>}
       {caption && <p role="status" className="mt-2 text-xs text-muted-foreground">{caption}</p>}

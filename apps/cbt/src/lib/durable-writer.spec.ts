@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { addExtraTime, choose, startAttempt, submit, type LocalAttempt } from "./attempt";
 import { createDurableWriter, isCommitted } from "./durable-writer";
-import { getAttempt, resetStoreConnection, saveAttempt } from "./store";
+import { conflictsFor, getAttempt, resetStoreConnection, saveAttempt } from "./store";
 
 // "Answered" and "Saved on this computer" may only describe what the store COMMITTED (docs/modules/cbt.md D6).
 
@@ -205,6 +205,37 @@ describe("the attempt store: committed or failed", () => {
     await saveAttempt(done);
     await saveAttempt(addExtraTime({ ...a2, seq: done.seq + 5 }, 5)); // a newer seq, but not submitted
     expect((await getAttempt(a1.key))?.submittedAt).not.toBeNull();
+  });
+
+  it("rejects competing equal sequences and a later write based on the losing tab", async () => {
+    const base = fresh();
+    await expect(saveAttempt(base, null)).resolves.toBe("committed");
+    const first = choose(base, "i1", "o1");
+    const second = choose(base, "i1", "o2");
+    await expect(saveAttempt(first, base)).resolves.toBe("committed");
+    await expect(saveAttempt(second, base)).resolves.toBe("conflict");
+    await expect(saveAttempt(base)).resolves.toBe("ignored");
+    const writer = createDurableWriter(saveAttempt, undefined, base);
+    writer.write(second);
+    writer.write(choose(second, "i2", "o2"));
+    expect(await writer.flush()).toMatchObject({ failed: true, failure: "conflict", saved: base });
+    expect(await writer.retry()).toMatchObject({ failure: "conflict", pending: 0 });
+    resetStoreConnection();
+    expect(await getAttempt(base.key)).toEqual(first);
+    const copies = await conflictsFor(base.sittingId);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]?.attempt).toEqual(choose(second, "i2", "o2"));
+    expect(await conflictsFor("another-sitting")).toEqual([]);
+  });
+
+  it("distinguishes competing final snapshots at the same sequence", async () => {
+    const base = fresh();
+    const first = submit(choose(base, "i1", "o1"), t0);
+    const second = submit(choose(base, "i1", "o2"), t0);
+    await expect(saveAttempt(first)).resolves.toBe("committed");
+    await expect(saveAttempt(second)).resolves.toBe("conflict");
+    await expect(saveAttempt(first)).resolves.toBe("committed");
+    expect(await getAttempt(base.key)).toEqual(first);
   });
 
   it("reload recovery: what was committed before the power cut is what the next sign-in resumes from", async () => {

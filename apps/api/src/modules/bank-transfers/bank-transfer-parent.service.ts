@@ -228,7 +228,7 @@ export class BankTransferParentService {
       const destination = assertAvailable(evaluateAvailability(this.features, school));
       const fingerprint = destinationFingerprint(destination);
 
-      if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
         throw new ConflictError("INVOICE_NOT_PAYABLE", `Invoice cannot accept payments in status ${invoice.status}.`);
       }
       const targets = await this.targets(db, scope, invoice);
@@ -407,6 +407,31 @@ export class BankTransferParentService {
         if (!target.resubmissionOf && (checkout.guardianId ?? null) !== scope.guardianId) throw new NotFoundError("Checkout not found.");
         if (!target.resubmissionOf && (checkout.publicLinkId ?? null) !== scope.publicLinkId) throw new NotFoundError("Checkout not found.");
 
+        // C6: the submit hole — this transaction loaded only the checkout and
+        // never the invoice, so a claim could be submitted against an invoice
+        // the school had already cancelled (or never issued). A FRESH claim
+        // against a DRAFT/CANCELLED/REFUNDED invoice is refused outright: the
+        // parent must not be told their money is "being checked" for a dead
+        // invoice. A RESUBMISSION is different — the parent already paid and
+        // is chasing a decision on that payment, so it is accepted and flagged
+        // (invoiceStatus/invoiceWithdrawn on the DTO) for staff to re-point or
+        // refund. Cancel-time checkout expiry is the first line of defence;
+        // this check is the second, for checkouts that were live when the
+        // invoice died. (REFUNDED joins DRAFT/CANCELLED here even though the
+        // spec names only the first two: a refunded invoice is equally dead,
+        // and createCheckoutFor already refuses it.)
+        const invoice = await db.invoice.findFirst({
+          where: { id: checkout.invoiceId, schoolId: scope.schoolId },
+          select: { status: true },
+        });
+        const invoiceDead = invoice?.status === "DRAFT" || invoice?.status === "CANCELLED" || invoice?.status === "REFUNDED";
+        if (!target.resubmissionOf && invoiceDead) {
+          throw new ConflictError(
+            "BANK_TRANSFER_INVOICE_CANCELLED",
+            "This invoice has been withdrawn. Do not pay against it — contact the school about a replacement invoice or a refund.",
+          );
+        }
+
         const school = await db.school.findUniqueOrThrow({ where: { id: scope.schoolId }, select: SCHOOL_TRANSFER_SELECT });
         const destination = assertAvailable(evaluateAvailability(this.features, school));
 
@@ -489,6 +514,7 @@ export class BankTransferParentService {
             // Never the proof, the payer's name or the reference text.
             metadata: {
               invoiceId: created.invoiceId,
+              invoiceStatus: invoice?.status ?? null,
               installmentId: created.installmentId,
               claimedKobo: created.claimedKobo,
               hasProof: stored,
@@ -594,7 +620,7 @@ export class BankTransferParentService {
     scope: PayerScope,
     invoice: { id: string; status: string; totalDue: number; totalPaid: number },
   ): Promise<ParentBankTransferTargetDto[]> {
-    const closed = invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
+    const closed = invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
     const balance = closed ? 0 : Math.max(0, invoice.totalDue - invoice.totalPaid);
     const out: ParentBankTransferTargetDto[] = [{ installmentId: null, label: "Whole invoice", payableKobo: balance }];
     const plan = await db.paymentPlan.findUnique({
@@ -694,13 +720,21 @@ export class BankTransferParentService {
         })
       : [];
     const hasChild = new Set(resubmitted.map((r) => r.resubmissionOf));
+    // C6: the invoice status each claim is against, read once for the batch.
+    // A claim whose invoice row is gone (unreachable behind the FK, but never
+    // trust it) is shown as CANCELLED — flagged, never silently live.
+    const invoiceIds = [...new Set(rows.map((r) => r.invoiceId))];
+    const invoices = invoiceIds.length
+      ? await db.invoice.findMany({ where: { schoolId, id: { in: invoiceIds } }, select: { id: true, status: true } })
+      : [];
+    const invoiceStatusById = new Map(invoices.map((i) => [i.id, i.status]));
     const out: ParentBankTransferClaimDto[] = [];
     for (const row of rows) {
       const can =
         row.status === "REJECTED"
           ? canResubmitClaim(row, await this.chainLength(db, row), hasChild.has(row.id))
           : false;
-      out.push(toParentClaimDto(row, row.paymentId ? (receipts.get(row.paymentId) ?? false) : false, can));
+      out.push(toParentClaimDto(row, row.paymentId ? (receipts.get(row.paymentId) ?? false) : false, can, invoiceStatusById.get(row.invoiceId) ?? "CANCELLED"));
     }
     return out;
   }
@@ -717,6 +751,6 @@ function isSuperseded(c: { destinationFingerprint: string; supersededAt: Date | 
 }
 
 function invoiceStateOf(invoice: { status: string; totalDue: number; totalPaid: number }): "PAYABLE" | "PAID" | "CLOSED" {
-  if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") return "CLOSED";
+  if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") return "CLOSED";
   return invoice.totalPaid >= invoice.totalDue || invoice.status === "PAID" ? "PAID" : "PAYABLE";
 }

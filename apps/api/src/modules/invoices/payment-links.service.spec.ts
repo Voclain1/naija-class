@@ -346,6 +346,9 @@ describe("PaymentLinksService CP2 — real RLS, uniqueness, and lifecycle", () =
       }),
     );
     const paystack = {
+      // Manual archive GET-verifies before POST (phase 11): provider says
+      // not archived, then the POST rejects.
+      getPaymentRequest: vi.fn(async () => ({ archived: false })),
       archivePaymentRequest: vi.fn(async () => {
         throw new Error("Paystack archive unavailable");
       }),

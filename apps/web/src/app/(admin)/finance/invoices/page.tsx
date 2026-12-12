@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   invoiceStatusLabel,
+  invoicePayableBalance,
   type AcademicYearDto,
   type ClassArmDto,
   type InvoiceDto,
@@ -23,6 +24,7 @@ import { InlineAlert } from "@/components/shared/inline-alert";
 import { PrerequisiteNotice } from "@/components/setup/prerequisite-notice";
 import { PrintButton } from "@/components/shared/print-button";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { usePendingTransferCounts } from "@/components/finance/pending-transfers";
 import { hasPermission } from "@/lib/auth/has-permission";
@@ -44,7 +46,7 @@ import {
 } from "@/lib/finance/invoice-identity";
 import { resolveInvoiceListView } from "@/lib/finance/invoice-list-state";
 import { knownId, parseLedgerDeepLink } from "@/lib/finance/ledger-deep-link";
-import { downloadInvoicePdf, downloadInvoicesZip, listInvoices, MAX_BULK_INVOICE_DOWNLOAD, previewInvoices } from "@/lib/finance/invoices-api";
+import { downloadInvoicePdf, downloadInvoicesZip, listInvoices, manageInvoiceLifecycle, MAX_BULK_INVOICE_DOWNLOAD, previewInvoices, type InvoiceLifecycleAction } from "@/lib/finance/invoices-api";
 
 // Export reuses GET /invoices with the same filters currently applied to the
 // list tab, looping the page number (limit 200/page) until every page is
@@ -59,11 +61,11 @@ const INVOICE_EXPORT_COLUMNS: CsvColumn<InvoiceDto>[] = [
   { header: "Student", accessor: (i) => studentDisplayName(i) },
   { header: "Admission number", accessor: (i) => i.admissionNumber ?? "" },
   { header: "Invoice reference", accessor: (i) => invoiceReference(i.id) },
-  { header: "Kind", accessor: (i) => (i.kind === "SUPPLEMENTARY" ? "Supplementary" : "Term") },
+  { header: "Kind", accessor: (i) => (i.kind === "SUPPLEMENTARY" ? "Supplementary" : i.kind === "HISTORY" ? "Cancelled history" : "Term") },
   { header: "Status", accessor: (i) => invoiceStatusLabel[i.status] },
   { header: "Total due", accessor: (i) => formatKobo(i.totalDue) },
   { header: "Paid", accessor: (i) => formatKobo(i.totalPaid) },
-  { header: "Balance", accessor: (i) => formatKobo(i.totalDue - i.totalPaid) },
+  { header: "Payable balance", accessor: (i) => formatKobo(invoicePayableBalance(i)) },
   { header: "Due date", accessor: (i) => i.dueDate ?? "" },
   { header: "Invoice ID", accessor: (i) => i.id },
   { header: "Student ID", accessor: (i) => i.studentId },
@@ -89,6 +91,18 @@ type Tab = "generate" | "list";
 
 const LINK_NOT_FOUND =
   "The term in this link could not be found for your school, so the list is not filtered. Choose a term above.";
+
+const CLEANUP_OUTCOMES: Record<string, string> = {
+  eligible: "Eligible",
+  updated: "Completed",
+  not_found: "Invoice unavailable",
+  not_archived: "Invoice is not archived",
+  already_archived: "Already archived",
+  requires_cancelled: "Only cancelled invoices can be archived",
+  requires_unused_draft: "Only an unissued draft can be deleted",
+  financial_dependencies: "Financial activity requires this record to be kept",
+  invoice_dependencies: "Linked records require this draft to be kept",
+};
 
 export default function InvoicesPage() {
   // Cancelling is `@Permissions("invoice.cancel")` on the server. Read the
@@ -144,6 +158,9 @@ export default function InvoicesPage() {
 
   // List tab
   const [tab, setTab] = useState<Tab>(link.openList ? "list" : "generate");
+  const [view, setView] = useState<"register" | "active" | "archived">("register");
+  const archived = view === "archived";
+  const [studentSearch, setStudentSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | "">("");
   const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
   const canReadTransfers = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read");
@@ -161,6 +178,45 @@ export default function InvoicesPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [zipBusy, setZipBusy] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
+  const [cleanupAction, setCleanupAction] = useState<InvoiceLifecycleAction>("archive");
+  const [cleanup, setCleanup] = useState<{ action: InvoiceLifecycleAction; outcomes: Array<{ id: string; outcome: string }>; done: boolean } | null>(null);
+  const [cleanupReason, setCleanupReason] = useState("");
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupError, setCleanupError] = useState("");
+
+  async function previewCleanup() {
+    const ids = [...selected];
+    setCleanupBusy(true);
+    setCleanupError("");
+    setCleanupReason("");
+    try {
+      setCleanup({ action: cleanupAction, outcomes: await manageInvoiceLifecycle(ids, cleanupAction), done: false });
+    } catch (error) {
+      setCleanupError(financeErrorMessage(error));
+    } finally {
+      setCleanupBusy(false);
+    }
+  }
+
+  async function applyCleanup() {
+    if (!cleanup || cleanupBusy || cleanupReason.trim().length < 5) return;
+    setCleanupBusy(true);
+    setCleanupError("");
+    try {
+      const eligibleIds = cleanup.outcomes.filter(({ outcome }) => outcome === "eligible").map(({ id }) => id);
+      const outcomes = await manageInvoiceLifecycle(eligibleIds, cleanup.action, cleanupReason.trim());
+      const changes = new Map(outcomes.map((item) => [item.id, item]));
+      setCleanup({ ...cleanup, outcomes: cleanup.outcomes.map((item) => changes.get(item.id) ?? item), done: true });
+      setSelected(new Set());
+      setListReloadKey((key) => key + 1);
+    } catch (error) {
+      setCleanupError(financeErrorMessage(error));
+      setListReloadKey((key) => key + 1);
+    } finally {
+      setCleanupBusy(false);
+    }
+  }
+
 
   // Load reference data on mount
   const loadReferenceData = useCallback(() => {
@@ -247,6 +303,9 @@ export default function InvoicesPage() {
       termId: termId || undefined,
       classArmId: armId || undefined,
       status: statusFilter || undefined,
+      archived,
+      unpaid: view === "active",
+      search: studentSearch.trim().length >= 2 ? studentSearch.trim() : undefined,
       page,
       limit: 50,
     })
@@ -271,7 +330,7 @@ export default function InvoicesPage() {
     return () => {
       cancelled = true;
     };
-  }, [tab, termId, armId, statusFilter, page, listReloadKey, linkPending]);
+  }, [tab, termId, armId, statusFilter, view, archived, studentSearch, page, listReloadKey, linkPending]);
 
   const pickerReady = !!termId && !!armId;
 
@@ -316,6 +375,9 @@ export default function InvoicesPage() {
           termId: termId || undefined,
           classArmId: armId || undefined,
           status: statusFilter || undefined,
+          archived,
+          unpaid: view === "active",
+          search: studentSearch.trim().length >= 2 ? studentSearch.trim() : undefined,
           page: exportPage,
           limit: 200,
         });
@@ -338,7 +400,7 @@ export default function InvoicesPage() {
   // class would otherwise ride along invisibly into the next download.
   useEffect(() => {
     setSelected(new Set());
-  }, [termId, armId, statusFilter]);
+  }, [termId, armId, statusFilter, view, archived, studentSearch]);
 
   async function runZip(getIds: () => Promise<string[]>) {
     setZipBusy(true);
@@ -673,7 +735,19 @@ export default function InvoicesPage() {
 
         {/* ── List tab ── */}
         <TabsContent value="list" className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
+          <div className="flex flex-wrap items-end gap-3 print:hidden">
+            <label className="grid gap-1 text-sm">Invoice view
+              <select className={SELECT_CLASSES} value={view}
+                onChange={(e) => { setView(e.target.value as typeof view); setStatusFilter(""); setPage(1); }}>
+                <option value="register">Current register</option>
+                <option value="active">Active payable invoices</option>
+                <option value="archived">Archived invoices</option>
+              </select>
+            </label>
+            <label className="grid gap-1 text-sm">Student name or admission number
+              <input className={SELECT_CLASSES} value={studentSearch} maxLength={100}
+                onChange={(event) => { setStudentSearch(event.target.value); setPage(1); }} />
+            </label>
             <div>
               <label htmlFor="invoice-status" className="mb-1 block text-sm font-medium text-foreground">
                 Status
@@ -681,6 +755,7 @@ export default function InvoicesPage() {
               <select
                 id="invoice-status"
                 className={SELECT_CLASSES}
+                disabled={view === "active"}
                 value={statusFilter}
                 onChange={(e) => { setStatusFilter(e.target.value as InvoiceStatus | ""); setPage(1); }}
               >
@@ -723,6 +798,45 @@ export default function InvoicesPage() {
             </Button>
             <span className="text-xs text-muted-foreground">One PDF per invoice, at most {MAX_BULK_INVOICE_DOWNLOAD} per zip.</span>
           </div>
+          {hasPermission(permissions, "invoice.cancel") && (
+            <div className="flex flex-wrap items-end gap-2 print:hidden">
+              <label className="grid gap-1 text-sm">Manage selected invoices
+                <select className={SELECT_CLASSES} value={cleanupAction} onChange={(event) => setCleanupAction(event.target.value as InvoiceLifecycleAction)}>
+                  <option value="archive">Archive cancelled invoices</option>
+                  <option value="restore">Restore to the cancelled register</option>
+                  <option value="delete-draft">Permanently delete unused drafts</option>
+                </select>
+              </label>
+              <Button type="button" variant="outline" disabled={!selected.size || selected.size > 50 || cleanupBusy}
+                onClick={() => void previewCleanup()}>Preview cleanup</Button>
+              {selected.size > 50 && <p className="text-sm">Select up to 50 invoices for cleanup.</p>}
+            </div>
+          )}
+          {cleanupError && !cleanup && <p role="alert" className="text-sm text-destructive">{cleanupError}</p>}
+          <Dialog open={cleanup !== null} onOpenChange={(open) => { if (!open && !cleanupBusy) setCleanup(null); }}>
+            <DialogContent className="max-h-[90dvh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>{cleanup?.done ? "Invoice cleanup results" : cleanup?.action === "delete-draft" ? "Confirm permanent draft deletion" : "Confirm invoice cleanup"}</DialogTitle>
+                <DialogDescription>Archival keeps the invoice and audit history. Restoring an invoice keeps it cancelled. Deletion is permanent and applies only to unused drafts.</DialogDescription>
+              </DialogHeader>
+              <ul className="space-y-1 text-sm" aria-live="polite">
+                {cleanup?.outcomes.map(({ id, outcome }) => <li key={id}>{invoiceReference(id)} · {CLEANUP_OUTCOMES[outcome] ?? outcome}</li>)}
+              </ul>
+              {cleanupError && cleanup && <p role="alert" className="text-sm text-destructive">{cleanupError}</p>}
+              {cleanup && !cleanup.done && cleanup.outcomes.some((item) => item.outcome === "eligible") && (
+                <>
+                  <label className="grid gap-1 text-sm">Reason for audit history
+                    <textarea className="rounded border bg-background p-2" value={cleanupReason} maxLength={500}
+                      onChange={(event) => setCleanupReason(event.target.value)} />
+                  </label>
+                  <Button type="button" variant={cleanup.action === "delete-draft" ? "destructive" : "default"}
+                    disabled={cleanupBusy || cleanupReason.trim().length < 5} onClick={() => void applyCleanup()}>
+                    {cleanupBusy ? "Saving…" : cleanup.action === "delete-draft" ? "Permanently delete eligible drafts" : "Confirm eligible changes"}
+                  </Button>
+                </>
+              )}
+            </DialogContent>
+          </Dialog>
           {zipError && (
             <p role="alert" className="text-sm text-destructive print:hidden">
               Nothing was downloaded. {zipError}
@@ -753,7 +867,7 @@ export default function InvoicesPage() {
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Total due</TableHead>
                   <TableHead className="text-right">Paid</TableHead>
-                  <TableHead className="text-right">Balance</TableHead>
+                  <TableHead className="text-right">Payable balance</TableHead>
                   <TableHead>Due date</TableHead>
                   <TableHead className="w-40 print:hidden" />
                 </TableRow>
@@ -860,7 +974,7 @@ export default function InvoicesPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={STATUS_VARIANTS[inv.status]}>{invoiceStatusLabel[inv.status]}</Badge>
+                        <Badge variant={STATUS_VARIANTS[inv.status]}>{inv.archivedAt ? "Archived" : invoiceStatusLabel[inv.status]}</Badge>
                         {Boolean(pendingTransfers?.[inv.id]) && <Link className="mt-1 block text-xs font-semibold text-primary underline"
                           href={`/finance/bank-transfers?invoiceId=${inv.id}`}>{pendingTransfers?.[inv.id]} awaiting verification</Link>}
                       </TableCell>
@@ -871,7 +985,7 @@ export default function InvoicesPage() {
                       <TableCell className="text-right tabular-nums" data-finance-balance={
                         inv.status === "OVERDUE" ? "overdue" : inv.status === "PAID" ? "paid" :
                           ["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && inv.totalDue > inv.totalPaid ? "outstanding" : undefined
-                      }>{formatKobo(inv.totalDue - inv.totalPaid)}</TableCell>
+                      }>{formatKobo(invoicePayableBalance(inv))}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">{inv.dueDate ?? "—"}</TableCell>
                       <TableCell className="text-right print:hidden">
                         <div className="flex justify-end gap-3">

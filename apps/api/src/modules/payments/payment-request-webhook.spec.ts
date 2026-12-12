@@ -227,7 +227,13 @@ describe("paymentrequest.success — real database application", () => {
 
   it("invalidates links after manual payment, refund, and invoice cancellation commits", async () => {
     archivePaymentRequest.mockClear();
-    const paystack = { archivePaymentRequest };
+    // C7 GET-verify-before-POST: the invalidation service GETs the request
+    // before archiving it, so the stub must answer the GET (archived: false
+    // → POST the archive, as the first test's stub already does).
+    const paystack = {
+      archivePaymentRequest,
+      getPaymentRequest: vi.fn(async () => ({ archived: false })),
+    };
     const invalidation = new PaymentLinkInvalidationService(paystack as never);
     const plan = new PaymentPlanService();
     const payments = new PaymentsService(

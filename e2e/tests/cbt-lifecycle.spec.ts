@@ -28,7 +28,7 @@ const DURATION = 30;
 
 type Sheet = { accessCode: string; unlockCode: string; schoolSlug: string };
 
-test("an examination from creation to gradebook: versions, offline, power cut, two computers, extra time, auto-submit, late sync, marks, isolation", async ({ browser }) => {
+test("an examination from creation to gradebook: versions, offline, power cut, two computers, extra time, auto-submit, late sync, marks, isolation", async ({ browser }, info) => {
   test.setTimeout(600_000);
   const admin = await loginAsAdmin(browser);
   const other = await loginAsAdmin(browser); // another school, for the isolation checks
@@ -167,6 +167,21 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
       await start(page, pupils[0]!);
       await pick(page, "Solid");
       await expect(page.getByRole("button", { name: "Question 1, answered" })).toBeVisible();
+      const originalViewport = page.viewportSize();
+      try {
+        for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+          await page.setViewportSize({ width, height: 950 });
+          const timer = page.getByRole("timer", { name: "Time left" });
+          const bounds = await timer.boundingBox();
+          expect(bounds).not.toBeNull();
+          expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+          await expect(page.getByRole("progressbar", { name: "Questions answered" })).toHaveAttribute("value", "1");
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+          await page.screenshot({ path: info.outputPath(`cbt-active-exam-${width}-preview.png`) });
+        }
+      } finally {
+        if (originalViewport) await page.setViewportSize(originalViewport);
+      }
 
       await lab1.context.setOffline(true);
       await next(page);
@@ -254,9 +269,25 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
       // 35 of the 40 minutes: still sitting.
       await p3.clock.fastForward("35:00");
       await expect(p3.getByRole("timer", { name: "Time left" })).toHaveText(/^0?[45]:\d\d$/);
-      // Past 40: it submits by itself.
+      // The final write fails on this computer. The next student must wait
+      // until the invigilator restores storage and the actual retry commits.
+      await p3.evaluate(() => {
+        const put = IDBObjectStore.prototype.put;
+        const restore = () => { IDBObjectStore.prototype.put = put; };
+        window.addEventListener("cbt-test-restore-storage", restore, { once: true });
+        IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+          const request = put.apply(this, args);
+          if (this.name === "attempts") this.transaction.abort();
+          return request;
+        };
+      });
       await p3.clock.fastForward("06:00");
       await expect(p3.getByRole("heading", { name: "Time is up" })).toBeVisible({ timeout: 30_000 });
+      await expect(p3.getByText(/could NOT be saved/)).toBeVisible();
+      await expect(p3.getByRole("button", { name: "Next student" })).toBeDisabled();
+      await p3.evaluate(() => window.dispatchEvent(new Event("cbt-test-restore-storage")));
+      await p3.getByRole("button", { name: "Try saving again" }).click();
+      await expect(p3.getByRole("button", { name: "Next student" })).toBeEnabled();
       await expect(p3.getByText("All answers sent to the school")).toBeVisible({ timeout: 45_000 });
       const [attempt] = await attemptsOf("Chi");
       expect(attempt).toMatchObject({ answeredCount: 1, extraMinutes: 10 });
@@ -300,6 +331,26 @@ test("an examination from creation to gradebook: versions, offline, power cut, t
       await expect(results.getByText("Choose which computer counts")).toBeVisible();
       await expect(results.getByText("Extra time added on this computer: 10 min")).toBeVisible();
       await expect(results.getByText("Ran over time")).toHaveCount(0);
+      const originalViewport = results.viewportSize();
+      try {
+        for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+          await results.setViewportSize({ width, height: 950 });
+          const theory = results.getByLabel("Theory mark for Ada Obi");
+          await theory.scrollIntoViewIfNeeded();
+          const box = await theory.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.x).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+          expect(await theory.evaluate((input) => {
+            const region = input.closest("table")?.parentElement?.getBoundingClientRect();
+            const field = input.getBoundingClientRect();
+            return !!region && field.x >= region.x && field.right <= region.right;
+          })).toBe(true);
+          await results.screenshot({ path: info.outputPath(`cbt-staff-results-${width}-preview.png`), fullPage: true });
+        }
+      } finally {
+        if (originalViewport) await results.setViewportSize(originalViewport);
+      }
       // Ada's second computer (1 of 2 right) is the one that counts.
       const buttons = results.getByRole("button", { name: "Use this one" });
       await expect(buttons).toHaveCount(2);

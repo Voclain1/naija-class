@@ -54,6 +54,13 @@ export const BANK_TRANSFER_ERROR_CODES = [
   "BANK_TRANSFER_DUPLICATE_SUBMISSION", // 409 — Idempotency-Key reused with a different submission
   "BANK_TRANSFER_DESTINATION_CHANGED", // 409 — approval needs acknowledgeDestinationChange
   "BANK_TRANSFER_UNAPPLIED_CONFIRMATION_REQUIRED", // 409 — details: { verifiedKobo, appliedKobo, unappliedKobo, invoiceStatus }
+  "BANK_TRANSFER_INVOICE_CANCELLED", // 409 (PR #605 phase 2, C6) — fresh claim submitted against a DRAFT/CANCELLED invoice; resubmissions are accepted and flagged instead
+  "BANK_TRANSFER_TARGET_NOT_PAYABLE", // 409 (C6) — approve-with-target: the chosen replacement cannot take the money at post time; never silently held
+  "BANK_TRANSFER_TARGET_MISMATCH", // 409 (C6) — approve-with-target: target is not the same school/student/term sequence-0 invoice, or the source is live
+  "BANK_TRANSFER_TARGET_INSUFFICIENT_BALANCE", // 409 (C6) — approve-with-target: replacement balance is smaller than the verified amount
+  "BANK_TRANSFER_REPOINT_PARTIAL", // 409 (C6) — re-point refused: the replacement balance is smaller than the whole verified amount; re-point in full or refund
+  "PAYMENT_ALREADY_APPLIED", // 409 (C6/T3) — the unapplied payment was already re-pointed by a concurrent call
+  "PAYMENT_INSTALLMENT_REALLOCATION_UNSUPPORTED", // 409 (C6/T3) — instalment-targeted funds cannot be re-pointed; hold or refund
   "DUPLICATE_BANK_TRANSACTION", // 409 — this specific bank identifier already posted; details.existing (v1.2) is the record
   "BANK_TRANSFER_DUPLICATE_REVIEW_REQUIRED", // 409 (v1.2) — possible duplicates; details.candidates; resend with confirmNoDuplicate
   "BANK_TRANSFER_STATEMENT_VERIFICATION_REQUIRED", // 409 (v1.2) — no statement identifier: resend with statementVerified=true
@@ -243,6 +250,10 @@ export interface ParentBankTransferClaimDto {
   canResubmit: boolean;
   resubmissionOf: string | null;
   decidedAt: string | null;
+  /** Current status of the invoice this claim is against (PR #605 phase 2, C6). */
+  invoiceStatus: string;
+  /** True when the invoice this claim is against is CANCELLED (or DRAFT): the school will apply the money to the replacement or return it — the parent must not pay again. */
+  invoiceWithdrawn: boolean;
 }
 
 /** POST /portal/students/:studentId/invoices/:invoiceId/bank-transfer/checkouts */
@@ -307,6 +318,10 @@ export interface StaffBankTransferClaimDto {
   destinationChanged: boolean;
   /** Current ledger position, for the reviewer. Never mutated by a pending claim. */
   invoiceStatus: string;
+  /** True when the claim's invoice is CANCELLED (or DRAFT) (PR #605 phase 2, C6). */
+  invoiceWithdrawn: boolean;
+  /** The replacement invoice the claim's verified funds were re-pointed to, if any (C6). Null while the funds are held unapplied. */
+  repointedToInvoiceId: string | null;
   invoiceBalanceKobo: number;
   targetBalanceKobo: number;
   /** Another claim (any status) or manual payment already uses the claimed/entered bank reference. */
@@ -390,6 +405,10 @@ export interface ApproveBankTransferClaimResultDto {
   receiptNumber: string | null;
   /** true when this call was a replay of an earlier identical approval. */
   replayed: boolean;
+  /** Where the verified funds ended up (PR #605 phase 2, C6). */
+  unappliedDisposition?: import("./v1-2.js").BankTransferUnappliedDisposition;
+  /** The invoice the money actually landed on: the claim's invoice, or the applyToInvoiceId target. */
+  appliedToInvoiceId?: string | null;
 }
 
 export interface BankTransferProofUrlDto {

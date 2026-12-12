@@ -56,6 +56,9 @@ export function toParentClaimDto(
   claim: ClaimRow,
   receiptIssued: boolean,
   canResubmit: boolean,
+  // Current invoice status, read by the caller (PR #605 phase 2, C6): a
+  // resubmission accepted against a dead invoice must SAY so on the DTO.
+  invoiceStatus: string,
 ): ParentBankTransferClaimDto {
   return {
     id: claim.id,
@@ -82,5 +85,7 @@ export function toParentClaimDto(
     canResubmit,
     resubmissionOf: claim.resubmissionOf,
     decidedAt: claim.decidedAt ? claim.decidedAt.toISOString() : null,
+    invoiceStatus,
+    invoiceWithdrawn: invoiceStatus === "CANCELLED" || invoiceStatus === "DRAFT",
   };
 }

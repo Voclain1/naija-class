@@ -88,7 +88,7 @@ export class PortalPaymentsService {
           if (!invoice || invoice.studentId !== studentId) {
             throw new NotFoundError("Invoice not found.");
           }
-          if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+          if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
             throw new ConflictError(
               "INVOICE_NOT_PAYABLE",
               `Invoice cannot accept payments in status ${invoice.status}.`,

@@ -2,7 +2,7 @@ import { CBT_RECOVERY_FILE_KIND, CBT_SYNC_MAX_ATTEMPTS, signSyncBody, type CbtCr
 
 import { DeliveryError, OfflineError, sendAnswers } from "./api";
 import { toSnapshot, type LocalAttempt } from "./attempt";
-import { attemptsFor, clearRejection, deviceId, getSyncKey, markSent, sentFor } from "./store";
+import { attemptsFor, clearRejection, conflictsFor, deviceId, getSyncKey, markSent, sentFor } from "./store";
 
 // Sending a sitting's saved answers (docs/modules/cbt.md D6): every attempt on
 // this machine whose newest copy the server has not confirmed, in batches.
@@ -170,4 +170,20 @@ export async function rejectedAnswersFiles(sittingId: string): Promise<string[]>
     files.push(JSON.stringify({ kind: CBT_RECOVERY_FILE_KIND, payload, signature: await signSyncBody(key, payload) }));
   }
   return files;
+}
+
+/** A competing copy uses a stable separate recovery identity, never the original device identity. */
+export async function conflictAnswerFile(sittingId: string, id: string): Promise<string> {
+  const key = await getSyncKey(sittingId);
+  if (!key) throw new NoSigningKeyError();
+  const copy = (await conflictsFor(sittingId)).find((item) => item.id === id);
+  if (!copy) throw new Error("Recovery copy unavailable");
+  const payload = JSON.stringify({
+    exportId: copy.id,
+    sittingId,
+    deviceId: copy.id,
+    savedAt: new Date().toISOString(),
+    attempts: [{ ...toSnapshot(copy.attempt), reason: "LOCAL_CONFLICT" }],
+  });
+  return JSON.stringify({ kind: CBT_RECOVERY_FILE_KIND, payload, signature: await signSyncBody(key, payload) });
 }
