@@ -9,7 +9,6 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import { Download, Loader2, Play } from "lucide-react";
-import type { PresenceDayDto } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
