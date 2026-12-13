@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { Injectable } from "@nestjs/common";
 import { withTenant, type PresenceDay, type PresenceEvent, type Prisma, type PrismaClient } from "@school-kit/db";
 import {
@@ -12,7 +14,9 @@ import { portalBaseUrl } from "../../common/portal-url.js";
 import { resolveSchoolCode } from "../../common/slug/school-code.js";
 import { readIdCardToken } from "../id-cards/id-card-token.js";
 import { lagosToday } from "../id-cards/id-cards.service.js";
+import { attendanceIdentities, eventActors } from "./presence-read-identity.js";
 import { foldVisits, lateMinutes } from "./presence-engine.js";
+import { scheduledDay } from "./presence-schedule.js";
 
 const MAX_VISIT_EVENTS = 1000;
 const defaults = {
@@ -28,7 +32,7 @@ class InvalidPresenceCardError extends BaseError {
     super("This card is not valid for gate attendance.");
   }
 }
-const eventDto = ({ id, holderKind, holderId, actorId, stationId, referenceId, action, outcome, reason, schoolDay, capturedAt, receivedAt, policyVersion }: PresenceEvent): PresenceEventDto => ({
+export const eventDto = ({ id, holderKind, holderId, actorId, stationId, referenceId, action, outcome, reason, schoolDay, capturedAt, receivedAt, policyVersion }: PresenceEvent): PresenceEventDto => ({
   id, holderKind: holderKind as PresenceEventDto["holderKind"], holderId, actorId, stationId, referenceId,
   action: action as PresenceEventDto["action"], outcome: outcome as PresenceEventDto["outcome"],
   reason: reason as PresenceEventDto["reason"], schoolDay: schoolDay.toISOString().slice(0, 10),
@@ -44,11 +48,11 @@ function taggedCard(credential: string) {
   return card;
 }
 
-async function lock(db: PrismaClient, schoolId: string, resource: string) {
+export async function lock(db: PrismaClient, schoolId: string, resource: string) {
   await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`presence:${schoolId}:${resource}`}, 0))`;
 }
 
-async function actor(db: PrismaClient, ctx: AuthContext) {
+export async function actor(db: PrismaClient, ctx: AuthContext) {
   const [school] = await db.$queryRaw<{ id: string }[]>`
     SELECT id FROM schools WHERE id = ${ctx.schoolId} AND status = 'ACTIVE'
       AND suspended_at IS NULL AND deletion_started_at IS NULL FOR SHARE`;
@@ -62,7 +66,7 @@ async function actor(db: PrismaClient, ctx: AuthContext) {
   if (!session) throw new UnauthorizedError("INVALID_SESSION", "Session is invalid or has been revoked.");
 }
 
-async function authorize(db: PrismaClient, ctx: AuthContext, permission?: "presence.read" | "presence.review" | "presence.export") {
+export async function authorize(db: PrismaClient, ctx: AuthContext, permission?: "presence.read" | "presence.review" | "presence.export") {
   await actor(db, ctx);
   const grants = await db.userRole.findMany({
     where: { userId: ctx.userId, role: { OR: [{ schoolId: ctx.schoolId }, { schoolId: null }] } },
@@ -74,7 +78,7 @@ async function authorize(db: PrismaClient, ctx: AuthContext, permission?: "prese
   }
 }
 
-async function policyForScan(db: PrismaClient, schoolId: string) {
+export async function policyForScan(db: PrismaClient, schoolId: string) {
   if (!platformEnabled()) throw new ForbiddenError("PRESENCE_DISABLED", "Smart Attendance is disabled.");
   const locked = await db.$queryRaw<{ enabled: boolean }[]>`
     SELECT enabled FROM presence_policies WHERE school_id = ${schoolId} FOR SHARE`;
@@ -82,7 +86,7 @@ async function policyForScan(db: PrismaClient, schoolId: string) {
   return db.presencePolicy.findUniqueOrThrow({ where: { schoolId } });
 }
 
-async function stationForScan(db: PrismaClient, ctx: AuthContext, id: string, direction?: string) {
+export async function stationForScan(db: PrismaClient, ctx: AuthContext, id: string, direction?: string) {
   const [station] = await db.$queryRaw<{ direction: string }[]>`
     SELECT direction FROM presence_stations WHERE school_id = ${ctx.schoolId} AND id = ${id}
       AND operator_id = ${ctx.userId} AND enabled FOR SHARE`;
@@ -92,7 +96,7 @@ async function stationForScan(db: PrismaClient, ctx: AuthContext, id: string, di
   }
 }
 
-async function identify(db: PrismaClient, schoolId: string, cardId: string, day: string) {
+export async function identify(db: PrismaClient, schoolId: string, cardId: string, day: string) {
   // Hold a shared lock while accepting a scan, so cancellation or holder
   // deactivation serializes with it. The authenticated school remains fixed.
   const [card] = await db.$queryRaw<{
@@ -118,19 +122,19 @@ async function identify(db: PrismaClient, schoolId: string, cardId: string, day:
   return { holderKind: card.holder_kind, holderId: card.user_id, displayName: `${holder.first_name} ${holder.last_name}` };
 }
 
-async function audit(db: PrismaClient, ctx: AuthContext, action: string, entityId: string, entityType: string, metadata?: Prisma.InputJsonObject) {
+export async function audit(db: PrismaClient, ctx: AuthContext, action: string, entityId: string, entityType: string, metadata?: Prisma.InputJsonObject) {
   await db.auditLog.create({ data: {
     schoolId: ctx.schoolId, userId: ctx.userId, action, entityId, entityType, metadata,
   } });
 }
 
-const stream = (db: PrismaClient, where: Pick<PresenceDay, "schoolId" | "holderId" | "holderKind" | "schoolDay">) =>
+export const stream = (db: PrismaClient, where: Pick<PresenceDay, "schoolId" | "holderId" | "holderKind" | "schoolDay">) =>
   db.presenceEvent.findMany({
     where: { ...where, outcome: { in: ["RECORDED", "CORRECTED"] } },
     orderBy: [{ capturedAt: "asc" }, { ordinal: "asc" }], take: MAX_VISIT_EVENTS + 1,
   });
 
-function ensureCapacity(events: PresenceEvent[]) {
+export function ensureCapacity(events: PresenceEvent[]) {
   if (events.length >= MAX_VISIT_EVENTS) throw new ConflictError("PRESENCE_DAY_LIMIT", "This gate history has reached its daily event limit.");
 }
 
@@ -193,7 +197,7 @@ export class SmartAttendanceService {
     });
   }
 
-  private async schoolCard(ctx: AuthContext, credential: string) {
+  async schoolCard(ctx: AuthContext, credential: string) {
     const card = taggedCard(credential);
     if ((await resolveSchoolCode(card.slug))?.schoolId !== ctx.schoolId) throw new InvalidPresenceCardError();
     return card.cardId;
@@ -211,17 +215,19 @@ export class SmartAttendanceService {
     });
   }
 
-  async scan(ctx: AuthContext, input: PresenceScanInput): Promise<{ event: PresenceEventDto; replayed: boolean }> {
-    const cardId = await this.schoolCard(ctx, input.credential);
+  async scan(ctx: AuthContext, input: PresenceScanInput, mobile = false): Promise<{ event: PresenceEventDto; replayed: boolean }> {
+    const physicalCardId = mobile ? null : await this.schoolCard(ctx, input.credential);
     return withTenant(ctx.schoolId, async (db) => {
       await actor(db, ctx);
       const policy = await policyForScan(db, ctx.schoolId);
       await stationForScan(db, ctx, input.stationId, input.direction);
       const key = { schoolId: ctx.schoolId, id: input.id };
       await lock(db, ctx.schoolId, `event:${input.id}`);
+      const mobileCard = mobile ? await loadMobileCredential(db, ctx, input.credential, input.id) : null;
+      const cardId = mobileCard?.cardId ?? physicalCardId!;
       const prior = await db.presenceEvent.findUnique({ where: { schoolId_id: key } });
       if (prior) {
-        if (prior.actorId !== ctx.userId || prior.cardId !== cardId || prior.stationId !== input.stationId || prior.action !== input.direction) {
+        if ((mobileCard && mobileCard.consumedBy !== input.id) || prior.actorId !== ctx.userId || prior.cardId !== cardId || prior.stationId !== input.stationId || prior.action !== input.direction) {
           throw new ConflictError("PRESENCE_IDEMPOTENCY_CONFLICT", "This request ID belongs to another gate operation.");
         }
         return { event: eventDto(prior), replayed: true };
@@ -231,7 +237,21 @@ export class SmartAttendanceService {
       await lock(db, ctx.schoolId, `holder:${holderKind}:${holderId}`);
       const now = new Date();
       if (lagosToday(now) !== day) throw new ConflictError("PRESENCE_DAY_CHANGED", "Scan the card again for the new school day.");
-      const scope = { schoolId: ctx.schoolId, holderId, holderKind, schoolDay: new Date(day) };
+      let schoolDay = new Date(day);
+      const extended = holderKind === "STAFF" && await extensionEnabled(db, ctx.schoolId, "schedules");
+      let shift: Awaited<ReturnType<typeof scheduledDay>> = null;
+      if (extended) {
+        const openShift = await db.presenceDay.findFirst({
+          where: { schoolId: ctx.schoolId, holderId, holderKind, openSince: { not: null }, shiftCloseUntil: { gte: now } },
+          orderBy: { schoolDay: "desc" },
+        });
+        if (openShift) schoolDay = openShift.schoolDay;
+        else if (input.direction === "IN") {
+          shift = await scheduledDay(db, ctx.schoolId, holderId, now);
+          if (shift) schoolDay = shift.day;
+        }
+      }
+      const scope = { schoolId: ctx.schoolId, holderId, holderKind, schoolDay };
       const projection = await db.presenceDay.findUnique({ where: { schoolId_holderKind_holderId_schoolDay: scope } });
       const open = !!projection?.openSince;
       const action = input.direction;
@@ -249,6 +269,13 @@ export class SmartAttendanceService {
         data: { ...scope, id: input.id, actorId: ctx.userId, stationId: input.stationId, cardId,
           action, outcome, capturedAt: now, receivedAt: now, policyVersion: version },
       });
+      if (mobileCard) {
+        const claim = await db.presenceMobileCredential.updateMany({
+          where: { schoolId: ctx.schoolId, tokenHash: mobileCard.tokenHash, consumedBy: null, expiresAt: { gt: new Date() } },
+          data: { consumedBy: input.id },
+        });
+        if (claim.count !== 1) throw new InvalidPresenceCardError();
+      }
       if (outcome === "RECORDED") {
         const weekday = scope.schoolDay.getUTCDay() || 7;
         const holiday = !projection && policy.weekdays.includes(weekday) && await db.schoolEvent.findFirst({
@@ -256,9 +283,11 @@ export class SmartAttendanceService {
             startDate: { lte: scope.schoolDay }, endDate: { gte: scope.schoolDay } }, select: { id: true },
         });
         const cutoff = projection ? projection.arrivalCutoff
-          : policy.weekdays.includes(weekday) && !holiday
+          : shift ? shift.arrivalCutoff : policy.weekdays.includes(weekday) && !holiday
             ? (holderKind === "STAFF" ? policy.staffArrival : policy.studentArrival) + policy.graceMinutes : null;
-        await this.project(db, scope, [...events, row], version, cutoff);
+        await this.project(db, scope, [...events, row], version, cutoff, shift ? {
+          shiftEnd: shift.shiftEnd, shiftCloseUntil: shift.shiftCloseUntil, departureGraceMinutes: shift.departureGraceMinutes,
+        } : undefined);
       }
       return { event: eventDto(row), replayed: false };
     });
@@ -290,10 +319,12 @@ export class SmartAttendanceService {
       }
       const now = new Date();
       const capturedAt = input.capturedAt ? new Date(input.capturedAt) : reference.capturedAt;
-      if (capturedAt > now || lagosToday(capturedAt) !== schoolDay.toISOString().slice(0, 10)) {
+      const day = await db.presenceDay.findUnique({ where: { schoolId_holderKind_holderId_schoolDay: scope } });
+      const scheduledTime = day?.shiftCloseUntil && capturedAt <= day.shiftCloseUntil &&
+        +capturedAt >= +schoolDay - 3 * 3600_000;
+      if (capturedAt > now || (!scheduledTime && lagosToday(capturedAt) !== schoolDay.toISOString().slice(0, 10))) {
         throw new ValidationError("PRESENCE_CORRECTION_TIME", "The correction must be within the original school day and cannot be in the future.");
       }
-      const day = await db.presenceDay.findUnique({ where: { schoolId_holderKind_holderId_schoolDay: scope } });
       const version = day?.policyVersion ?? reference.policyVersion;
       const row = await db.presenceEvent.create({
         data: { ...scope, id: input.id, actorId: ctx.userId, referenceId,
@@ -306,33 +337,30 @@ export class SmartAttendanceService {
     });
   }
 
-  private async project(db: PrismaClient, scope: Pick<PresenceDay, "schoolId" | "holderId" | "holderKind" | "schoolDay">,
-    events: PresenceEvent[], policyVersion: number, arrivalCutoff: number | null) {
+  async project(db: PrismaClient, scope: Pick<PresenceDay, "schoolId" | "holderId" | "holderKind" | "schoolDay">,
+    events: PresenceEvent[], policyVersion: number, arrivalCutoff: number | null,
+    shift?: Pick<PresenceDay, "shiftEnd" | "shiftCloseUntil" | "departureGraceMinutes">) {
     const facts = foldVisits(events);
     await db.presenceDay.upsert({
       where: { schoolId_holderKind_holderId_schoolDay: scope },
-      create: { ...scope, ...facts, policyVersion, arrivalCutoff }, update: facts,
+      create: { ...scope, ...facts, policyVersion, arrivalCutoff, ...shift }, update: facts,
     });
   }
 
-  async days(ctx: AuthContext, query: PresenceDayQuery): Promise<{ data: PresenceDayDto[]; hasMore: boolean }> {
+  async days(ctx: AuthContext, query: PresenceDayQuery, named = false) {
     return withTenant(ctx.schoolId, async (db) => {
       await authorize(db, ctx, "presence.read");
       const rows = await db.presenceDay.findMany({
         where: { schoolId: ctx.schoolId, schoolDay: new Date(query.day), holderId: query.holderId, holderKind: query.kind },
         orderBy: [{ holderKind: "asc" }, { holderId: "asc" }], skip: query.offset, take: query.limit + 1,
       });
-      return { hasMore: rows.length > query.limit, data: rows.slice(0, query.limit).map((row) => ({
-        holderId: row.holderId, holderKind: row.holderKind as PresenceDayDto["holderKind"], schoolDay: query.day,
-        firstIn: row.firstIn?.toISOString() ?? null, lastOut: row.lastOut?.toISOString() ?? null,
-        openSince: row.openSince?.toISOString() ?? null, completedMinutes: row.completedMinutes,
-        lateMinutes: lateMinutes(row), missingCheckout: !!row.openSince && query.day < lagosToday(),
-        reviewRequired: row.reviewRequired, policyVersion: row.policyVersion,
-      })) };
+      const data = rows.slice(0, query.limit).map(dayDto);
+      const identify = named ? await attendanceIdentities(db, ctx.schoolId, data) : null;
+      return { hasMore: rows.length > query.limit, data: identify ? data.map((row) => ({ ...row, person: identify(row) })) : data };
     });
   }
 
-  async events(ctx: AuthContext, query: PresenceEventQuery, exportPage = false): Promise<{ data: PresenceEventDto[]; hasMore: boolean }> {
+  async events(ctx: AuthContext, query: PresenceEventQuery, exportPage = false, named = false) {
     return withTenant(ctx.schoolId, async (db) => {
       await authorize(db, ctx, exportPage ? "presence.export" : "presence.read");
       const rows = await db.presenceEvent.findMany({
@@ -341,7 +369,62 @@ export class SmartAttendanceService {
         orderBy: { ordinal: "asc" }, skip: query.offset, take: query.limit + 1,
       });
       if (exportPage) await audit(db, ctx, "presence.events.exported", ctx.schoolId, "presence_event");
-      return { hasMore: rows.length > query.limit, data: rows.slice(0, query.limit).map(eventDto) };
+      const data = rows.slice(0, query.limit).map(eventDto);
+      if (!named) return { hasMore: rows.length > query.limit, data };
+      const identify = await attendanceIdentities(db, ctx.schoolId, data);
+      const actors = await eventActors(db, ctx.schoolId, data.map((row) => row.actorId));
+      return { hasMore: rows.length > query.limit,
+        data: data.map((row) => ({ ...row, person: identify(row), actorDisplayName: actors.get(row.actorId) ?? null })) };
+
     });
   }
+}
+
+export const credentialHash = (value: string) => createHash("sha256").update(value).digest("hex");
+export type ExtensionFeature = "mobile" | "offline" | "schedules" | "notifications";
+
+export async function extensionEnabled(db: PrismaClient, schoolId: string, feature: ExtensionFeature) {
+  if (process.env[`SMART_ATTENDANCE_${feature.toUpperCase()}`] !== "true") return false;
+  const [settings] = await db.$queryRaw<{ mobile: boolean; offline: boolean; schedules: boolean; notifications: boolean }[]>`
+    SELECT mobile, offline, schedules, notifications FROM presence_extensions WHERE school_id = ${schoolId} FOR SHARE`;
+  return settings?.[feature] === true;
+}
+
+export async function requireExtension(db: PrismaClient, schoolId: string, feature: ExtensionFeature) {
+  if (!(await extensionEnabled(db, schoolId, feature))) {
+    throw new ForbiddenError("PRESENCE_EXTENSION_DISABLED", "This gate capability is disabled.");
+  }
+}
+
+export async function loadMobileCredential(db: PrismaClient, ctx: AuthContext, credential: string, replayId?: string) {
+  await requireExtension(db, ctx.schoolId, "mobile");
+  const tokenHash = credentialHash(credential);
+  await lock(db, ctx.schoolId, `mobile:${tokenHash}`);
+  const row = await db.presenceMobileCredential.findUnique({
+    where: { schoolId_tokenHash: { schoolId: ctx.schoolId, tokenHash } },
+  });
+  if (!row || row.userId === ctx.userId ||
+      (row.consumedBy ? row.consumedBy !== replayId : row.expiresAt <= new Date())) {
+    throw new InvalidPresenceCardError();
+  }
+  if (!row.consumedBy) {
+    const session = await db.session.findFirst({
+      where: { id: row.sessionId, userId: row.userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (!session) throw new InvalidPresenceCardError();
+  }
+  return row;
+}
+
+export function dayDto(row: PresenceDay): PresenceDayDto {
+  const schoolDay = row.schoolDay.toISOString().slice(0, 10);
+  return {
+    holderId: row.holderId, holderKind: row.holderKind as PresenceDayDto["holderKind"], schoolDay,
+    firstIn: row.firstIn?.toISOString() ?? null, lastOut: row.lastOut?.toISOString() ?? null,
+    openSince: row.openSince?.toISOString() ?? null, completedMinutes: row.completedMinutes,
+    lateMinutes: lateMinutes(row), missingCheckout: !!row.openSince &&
+      (row.shiftCloseUntil ? row.shiftCloseUntil < new Date() : schoolDay < lagosToday()),
+    reviewRequired: row.reviewRequired, policyVersion: row.policyVersion,
+  };
 }

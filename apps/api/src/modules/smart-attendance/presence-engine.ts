@@ -30,7 +30,10 @@ export function foldVisits(events: Pick<PresenceEvent, "id" | "referenceId" | "a
 }
 
 export function lateMinutes(row: PresenceDay): number | null {
-  return row.firstIn && row.arrivalCutoff !== null
-    ? Math.max(0, lagosMinute(row.firstIn) - row.arrivalCutoff)
-    : null;
+  if (!row.firstIn || row.arrivalCutoff === null) return null;
+  if (row.shiftEnd) {
+    const cutoff = +row.schoolDay + (row.arrivalCutoff - LAGOS_OFFSET_MINUTES) * 60_000;
+    return Math.max(0, Math.floor((+row.firstIn - cutoff) / 60_000));
+  }
+  return Math.max(0, lagosMinute(row.firstIn) - row.arrivalCutoff);
 }

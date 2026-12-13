@@ -16,6 +16,10 @@ import { AuthService } from "../auth/auth.service.js";
 import { idCardToken } from "../id-cards/id-card-token.js";
 import { lagosToday } from "../id-cards/id-cards.service.js";
 import { SmartAttendanceModule } from "./smart-attendance.module.js";
+import { PresenceExtensionsService } from "./presence-extensions.service.js";
+import { gateNoticeCurrent } from "./presence-notice.js";
+import { PresenceReadService } from "./presence-read.service.js";
+import { PresenceReportService } from "./presence-report.service.js";
 import { SmartAttendanceService } from "./smart-attendance.service.js";
 
 @Global()
@@ -215,6 +219,192 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
       where: { schoolId: a.schoolId }, data: { outcome: "NO_OPEN_VISIT" },
     }))).rejects.toThrow();
   });
+
+  it("qualifies device proof, offline replay, invalid clocks, review ordering and revocation", async () => {
+    vi.stubEnv("SMART_ATTENDANCE_OFFLINE", "true");
+    const ext = new PresenceExtensionsService(service);
+    await ext.features(a.owner, { offline: true, mobile: false, schedules: false, notifications: false });
+    const device = await ext.enroll(a.owner, { stationId, label: "Fictional guarded device" });
+    await expect(ext.grant(a.operator, { ...device, deviceKey: "x".repeat(43) })).rejects.toMatchObject({ code: "PRESENCE_DEVICE_UNAVAILABLE" });
+    const grant = await ext.grant(a.operator, device);
+    const arrival = { ...input("IN"), elapsedMs: 0, deviceCapturedAt: grant.startsAt.toISOString() };
+    const departure = { ...input("OUT"), elapsedMs: 0, deviceCapturedAt: grant.startsAt.toISOString() };
+    const drift = { ...input("IN"), elapsedMs: 0, deviceCapturedAt: new Date(+grant.startsAt - 180_000).toISOString() };
+    const batch = { ...device, grantId: grant.id, events: [departure, arrival, drift] };
+    const { items } = await ext.sync(a.operator, batch);
+    expect(items.map((item) => item.reason)).toEqual(["SUPERVISOR_REVIEW_REQUIRED", "SUPERVISOR_REVIEW_REQUIRED", "CLOCK_MISMATCH"]);
+    expect((await ext.sync(a.operator, batch)).items.every((item) => item.replayed)).toBe(true);
+    const approve = { accept: true, reason: "VERIFIED_STATION_LOG" } as const;
+    await expect(ext.review(a.owner, departure.id, approve)).rejects.toMatchObject({ code: "PRESENCE_REVIEW_SEQUENCE" });
+    await ext.review(a.owner, arrival.id, approve);
+    await ext.review(a.owner, departure.id, approve);
+    expect((await ext.review(a.owner, departure.id, approve)).replayed).toBe(true);
+    await ext.revoke(a.owner, device.deviceId);
+    expect((await ext.sync(a.operator, { ...batch, events: [{ ...arrival, id: randomUUID() }] })).items[0]?.reason).toBe("DEVICE_REVOKED");
+    vi.stubEnv("SMART_ATTENDANCE_OFFLINE", "false");
+  });
+
+  it("rotates staff credentials and binds consumption to one supervised scan", async () => {
+    vi.stubEnv("SMART_ATTENDANCE_MOBILE", "true");
+    const ext = new PresenceExtensionsService(service);
+    await ext.features(a.owner, { offline: false, mobile: true, schedules: false, notifications: false });
+    const stale = await ext.mobileCredential(a.owner);
+    const current = await ext.mobileCredential(a.owner);
+    await expect(ext.mobileLookup(a.operator, { stationId, credential: stale.credential })).rejects.toMatchObject({ code: "PRESENCE_CARD_INVALID" });
+    const scan = input("OUT", current.credential);
+    expect(await ext.mobileLookup(a.operator, scan)).toMatchObject({ holderKind: "STAFF" });
+    const repeated = await Promise.all([service.scan(a.operator, scan, true), service.scan(a.operator, scan, true)]);
+    expect(repeated.filter((row) => row.replayed)).toHaveLength(1);
+    await expect(service.scan(a.operator, { ...scan, id: randomUUID() }, true)).rejects.toMatchObject({ code: "PRESENCE_CARD_INVALID" });
+    vi.stubEnv("SMART_ATTENDANCE_MOBILE", "false");
+  });
+
+  it("attributes an overnight visit to its shift and checks report authorization", async () => {
+    vi.stubEnv("SMART_ATTENDANCE_SCHEDULES", "true");
+    const ext = new PresenceExtensionsService(service);
+    const reports = new PresenceReportService();
+    await ext.features(a.owner, { offline: false, mobile: false, schedules: true, notifications: false });
+    await reports.schedule(a.owner, { id: randomUUID(), staffId: a.owner.userId, roleId: null, priority: 0,
+      weekdays: [1, 2, 3, 4, 5, 6, 7], startMinute: 1320, durationMinutes: 480, graceMinutes: 10,
+      departureGraceMinutes: 5, enabled: true });
+    const past = new Date(+new Date(schoolDay()) - 2 * 86_400_000);
+    const next = new Date(+past + 86_400_000);
+    await reports.calendar(a.owner, { day: lagosToday(past), working: true, reason: "SUPERVISOR_REGISTER" });
+    try {
+      vi.setSystemTime(new Date(+past + 21 * 3600_000));
+      const first = await service.scan(a.operator, input("IN", staff.credential));
+      expect(first.event.schoolDay).toBe(lagosToday(past));
+      vi.setSystemTime(new Date(+next + 4 * 3600_000));
+      const last = await service.scan(a.otherOperator, input("OUT", staff.credential, exitId));
+      expect(last.event).toMatchObject({ schoolDay: first.event.schoolDay, outcome: "RECORDED" });
+      const request = { from: first.event.schoolDay, to: first.event.schoolDay, offset: 0, limit: 50, kind: "STAFF" } as const;
+      expect((await reports.report(a.owner, request, true)).data).toMatchObject([{ completedMinutes: 420, earlyDepartureMinutes: 55 }]);
+      await expect(reports.report(a.operator, request, true)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    } finally { vi.useRealTimers(); vi.stubEnv("SMART_ATTENDANCE_SCHEDULES", "false"); }
+  });
+
+  it("fences disabled, corrected and delayed guardian notices without contacting any provider", async () => {
+    const ext = new PresenceExtensionsService(service);
+    const visit = await service.scan(a.operator, input("IN"));
+    const current = () => withTenant(a.schoolId, (db) => gateNoticeCurrent(db, a.schoolId, visit.event.id));
+    expect(await current()).toBe(false);
+    vi.stubEnv("SMART_ATTENDANCE_NOTIFICATIONS", "true");
+    await ext.features(a.owner, { offline: false, mobile: false, schedules: false, notifications: true });
+    try {
+      expect(await current()).toBe(true);
+      expect(await withTenant(a.schoolId, (db) => gateNoticeCurrent(db, a.schoolId, visit.event.id, randomUUID()))).toBe(false);
+      vi.setSystemTime(new Date(Date.now() + 16 * 60_000));
+      expect(await current()).toBe(false);
+      vi.useRealTimers();
+      await service.correct(a.owner, visit.event.id, { id: randomUUID(), action: "VOID", reason: "DUPLICATE" });
+      expect(await current()).toBe(false);
+    } finally { vi.useRealTimers(); vi.stubEnv("SMART_ATTENDANCE_NOTIFICATIONS", "false"); }
+  });
+
+  it("scopes read identities, dashboard, operator selection and receipt of a CSV to authorized staff", async () => {
+    const reads = new PresenceReadService();
+    const day = schoolDay();
+    const { arm, level } = await withTenant(a.schoolId, async (db) => {
+      const level = await db.classLevel.findFirstOrThrow({ where: { schoolId: a.schoolId } });
+      const arm = await db.classArm.create({ data: { schoolId: a.schoolId, classLevelId: level.id, name: "Fixture class", code: "presence-fixture" } });
+      const term = await db.term.create({ data: { schoolId: a.schoolId, academicYearId: a.year.id, sequence: 1,
+        name: "Fixture term", startDate: new Date(day), endDate: new Date(day) } });
+      await db.enrollment.create({ data: { schoolId: a.schoolId, studentId: a.student.id, academicYearId: a.year.id,
+        classArmId: arm.id, termId: term.id } });
+      return { arm, level };
+    });
+    const params = { day, limit: 50, offset: 0 };
+    const dayRows = await service.days(a.owner, params, true);
+    expect(dayRows.data).toEqual(expect.arrayContaining([expect.objectContaining({
+      holderId: a.student.id, person: { displayName: "Fictional Student",
+        classArm: { id: arm.id, name: arm.name }, classLevel: { id: level.id, name: level.name }, staffRoles: [] },
+    })]));
+    expect(dayRows.data).toEqual(expect.arrayContaining([expect.objectContaining({
+      holderId: a.owner.userId, person: expect.objectContaining({ staffRoles: expect.arrayContaining([
+        expect.objectContaining({ name: "Owner" }),
+      ]) }),
+    })]));
+    expect((await service.days(a.owner, params)).data[0]).not.toHaveProperty("person");
+    expect((await service.events(a.owner, params, false, true)).data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ actorDisplayName: "Fictional Operator" }),
+    ]));
+    expect((await service.days(b.owner, params, true)).data).toEqual([]);
+    expect((await reads.dashboard(b.owner, day)).groups.every((group) => group.checkedIn === 0)).toBe(true);
+    expect((await reads.dashboard(a.owner, day)).groups.find((group) => group.kind === "STUDENT")?.checkedIn).toBe(1);
+    expect((await reads.operators(a.owner, { search: "Fictional Operator", offset: 0 })).data)
+      .toEqual([{ id: a.operator.userId, displayName: "Fictional Operator" }]);
+    const ext = new PresenceExtensionsService(service);
+    expect(await ext.reviews(a.owner, 0, true)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ operatorDisplayName: "Fictional Operator" }),
+    ]));
+    for (const blocked of [
+      () => service.days(a.operator, params, true),
+      () => reads.dashboard(a.operator, day),
+      () => reads.operators(a.operator, { search: "", offset: 0 }),
+      () => reads.eventsCsv(a.operator, { from: day, to: day }),
+      () => ext.reviews(a.operator, 0, true),
+    ]) await expect(blocked()).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const token = randomUUID() + randomUUID();
+    await withTenant(a.schoolId, (db) => db.session.update({
+      where: { id: a.owner.sessionId }, data: { tokenHash: createHash("sha256").update(token).digest("hex") },
+    }));
+    const response = await request(app.getHttpServer()).post("/api/v1/smart-attendance/read/exports/days.csv")
+      .set("Authorization", `Bearer ${token}`).send({ from: day, to: day, classArmId: arm.id }).expect(200);
+    expect(response.headers["content-type"]).toMatch(/text\/csv/);
+    expect(response.headers["content-disposition"]).toContain("attachment");
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.text).toContain('"Fictional Student"');
+    expect(response.text).toContain('"Fixture class"');
+    expect(response.text).not.toContain('"Fictional Owner"');
+    expect(response.text).not.toContain(card.credential);
+    const exported = await withTenant(a.schoolId, (db) => db.auditLog.count({
+      where: { schoolId: a.schoolId, action: "presence.days.csv_exported", userId: a.owner.userId },
+    }));
+    expect(exported).toBe(1);
+  });
+
+  it("samples 100 accepted scans at ten per second across two concurrent stations", async () => {
+    const perf = await fixture();
+    const stations = [
+      { id: randomUUID(), name: "Fixture station 1", operatorId: perf.operator.userId, direction: "IN", enabled: true },
+      { id: randomUUID(), name: "Fixture station 2", operatorId: perf.otherOperator.userId, direction: "IN", enabled: true },
+    ] as const;
+    await service.configure(perf.owner, { ...settings, expectedVersion: 0 });
+    for (const station of stations) await service.saveStation(perf.owner, station);
+    const cards = await withTenant(perf.schoolId, async (db) => {
+      const students = Array.from({ length: 400 }, (_, i) => ({
+        id: randomUUID(), schoolId: perf.schoolId, admissionNumber: `PERF-${i}`, firstName: "Fictional", lastName: "Pupil",
+        dateOfBirth: new Date("2014-01-01"), gender: "FEMALE" as const,
+      }));
+      await db.student.createMany({ data: students });
+      const records = students.map((student, i) => ({
+        id: randomUUID(), schoolId: perf.schoolId, studentId: student.id, academicYearId: perf.year.id,
+        issuedBy: perf.owner.userId, cardNumber: `PERF-${i}`, holderKind: "STUDENT" as const,
+      }));
+      await db.idCard.createMany({ data: records });
+      return records.slice(0, 100).map((record) => idCardToken(perf.slug, record.id));
+    });
+    const started = performance.now();
+    const results = await Promise.all(cards.map(async (credential, index) => {
+      await new Promise((resolve) => setTimeout(resolve, Math.floor(index / 2) * 200));
+      const before = performance.now();
+      const i = index % 2;
+      const visit = await service.scan(i ? perf.otherOperator : perf.operator, input("IN", credential, stations[i]!.id));
+      return { ms: performance.now() - before, outcome: visit.event.outcome };
+    }));
+    const times = results.map(({ ms }) => ms).sort((a, b) => a - b);
+    expect(results.every(({ outcome }) => outcome === "RECORDED")).toBe(true);
+    const elapsed = performance.now() - started;
+    const reads = new PresenceReadService();
+    const date = schoolDay();
+    const files = await Promise.all([reads.eventsCsv(perf.owner, { from: date, to: date }),
+      reads.daysCsv(perf.owner, { from: date, to: date })]);
+    for (const file of files) expect(file.toString("utf8").trimEnd().split("\r\n")).toHaveLength(101);
+    console.info(JSON.stringify({ presenceBenchmark: { samples: times.length, offeredPerSecond: 10, stations: 2,
+      fictionalRoster: 400, durationMs: Math.round(elapsed),
+      p50Ms: Math.round(times[49]!), p95Ms: Math.round(times[94]!), maxMs: Math.round(times[99]!) } }));
+  }, 30_000);
 
   it("rejects replaced cards, deactivated holders, and expired academic sessions", async () => {
     const tryCard = (credential: string) => service.lookup(a.operator, { stationId, credential });

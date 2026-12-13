@@ -13,6 +13,7 @@ import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { SmartAttendanceService } from "./smart-attendance.service.js";
+import { PresenceNotificationService } from "./presence-notification.service.js";
 
 const stationQuery = z.object({
   mine: z.enum(["true", "false"]).default("true"),
@@ -23,7 +24,7 @@ const stationQuery = z.object({
 @Controller("smart-attendance")
 @UseGuards(AuthGuard)
 export class SmartAttendanceController {
-  constructor(private readonly service: SmartAttendanceService) {}
+  constructor(private readonly service: SmartAttendanceService, private readonly notifications: PresenceNotificationService) {}
 
   @Get("policy")
   @Header("Cache-Control", "no-store")
@@ -59,8 +60,10 @@ export class SmartAttendanceController {
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
   @Throttle({ default: { limit: 900, ttl: 60_000 } })
-  scan(@CurrentUser() ctx: AuthContext, @Body(new ZodValidationPipe(presenceScanSchema)) body: PresenceScanInput) {
-    return this.service.scan(ctx, body);
+  async scan(@CurrentUser() ctx: AuthContext, @Body(new ZodValidationPipe(presenceScanSchema)) body: PresenceScanInput) {
+    const result = await this.service.scan(ctx, body);
+    await this.notifications.notify(ctx.schoolId, result);
+    return result;
   }
 
   @Post("events/:id/corrections")
