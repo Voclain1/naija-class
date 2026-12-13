@@ -355,7 +355,7 @@ test("owner can configure bank transfer separately with password reauthenticatio
   ]);
 });
 
-test("public checkout works without a session and exposes only an existing Paystack link", async ({ page }, info) => {
+test("public checkout works without a session and requires explicit method selection", async ({ page }, info) => {
   const token = `${invoice}.${"a".repeat(43)}`;
   const publicApi = `/api/public-pay/${token}`;
   await page.setViewportSize({ width: 390, height: 844 });
@@ -371,10 +371,14 @@ test("public checkout works without a session and exposes only an existing Payst
     return route.fulfill({ status: 404 });
   });
   await page.goto(`${portal}/pay/${token}`);
-  await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveAttribute("href", "https://paystack.com/pay/fictional");
+  // Checkout 2.0: the legacy provider URL is never exposed as a link; online
+  // payment is a selectable method that starts only on explicit continue.
+  await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Pay online with Paystack/ })).toBeVisible();
   await expect(page.getByText("Ada F.")).toBeVisible();
   await info.attach("public-methods", { body: await page.screenshot({ path: info.outputPath("public-methods-preview.png") }), contentType: "image/png" });
-  await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
+  await page.getByRole("button", { name: /Direct bank transfer/ }).click();
+  await page.getByRole("button", { name: "Continue with bank transfer" }).click();
   await expect(page.getByText("0001234567")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await info.attach("public-checkout", { body: await page.screenshot({ fullPage: true, path: info.outputPath("public-transfer-preview.png") }), contentType: "image/png" });

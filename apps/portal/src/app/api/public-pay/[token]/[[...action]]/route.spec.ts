@@ -62,13 +62,13 @@ it("forwards Checkout 2.0 online initiation and verification without cookies or 
     context(["online"]),
   );
   expect(start.status).toBe(200);
-  expect(fetcher.mock.calls[0][0]).toMatch(/\/public\/pay\/[^/]+\/online$/);
+  expect(fetcher.mock.calls[0]?.[0]).toMatch(/\/public\/pay\/[^/]+\/online$/);
   const verify = await POST(
     new NextRequest(url, { method: "POST", headers, body: "{}" }),
     context(["online", id, "verify"]),
   );
   expect(verify.status).toBe(200);
-  expect(fetcher.mock.calls[1][0]).toMatch(/\/online\/[^/]+\/verify$/);
+  expect(fetcher.mock.calls[1]?.[0]).toMatch(/\/online\/[^/]+\/verify$/);
 });
 
 it("streams the online attempt receipt PDF and rejects other online actions", async () => {
