@@ -36,6 +36,7 @@ Every button name in **bold** in this guide is exactly what you will see on your
 **Part 2 — Everyday jobs**
 
 - [Taking the daily register](#taking-the-daily-register)
+- [Smart Attendance at the gate](#smart-attendance-at-the-gate)
 - [Billing parents for school fees](#billing-parents-for-school-fees)
 - [When a parent pays at the school](#when-a-parent-pays-at-the-school)
 - [Following up unpaid fees](#following-up-unpaid-fees)
@@ -379,6 +380,43 @@ The **form teacher** normally takes the register each morning, from **Attendance
 **If you need to take a register yourself** (for example when a teacher is away), press **Attendance** on the Dashboard, press the **Attendance today** card, or choose **Attendance** in the main menu. Searching for “attendance” or “class register” opens the same page. Owners and admins can mark any class there.
 
 Only the class's form teacher, you and your admins can mark a class register. If a teacher cannot see their class, check [Step 8](#step-8-choose-a-form-teacher-for-each-class).
+
+## Smart Attendance at the gate
+
+Smart Attendance records who came in and who went out at the school gate,
+using the QR code on each student and staff ID card. It works alongside
+the class register — it does not replace it. Form teachers still take the
+daily register as usual.
+
+**Setting it up** (owner or admin, under **Smart Attendance → Policy** and
+**Smart Attendance → Stations**):
+
+1. Switch Smart Attendance on and set the arrival times for students and
+   staff, plus how many minutes of grace count as on time.
+2. Create a station for each gate or desk, and assign the member of staff
+   who will work it (for example, your security officer or front-desk
+   staff). Only the assigned person can scan at that station.
+3. Make sure students and staff have ID cards issued — see **ID cards**
+   under [More things SchoolKit can do](#more-things-schoolkit-can-do).
+
+**At the gate:** the assigned person opens the **Gate** page, chooses
+**IN** or **OUT**, and scans each card. The person's name appears first —
+check it is really them, then press **Confirm**. If the card will not
+scan, type the code on the card instead. If someone was already recorded
+coming in, the page says so and does not record them twice. If someone
+tries to leave without a recorded arrival, the page says that too, so you
+can sort it out on the spot.
+
+**Checking the day:** **Smart Attendance** shows who is in, who is late
+and who has not checked out. **Exceptions** lists the scans that need a
+second look (for example, a missed scan), where an admin can correct the
+record with a reason. Nothing is ever deleted — corrections are added to
+the history.
+
+**Please note:** web gate scanning needs an internet connection. An enrolled
+SchoolKit mobile device can capture scans offline, but they stay
+**provisional** until the server accepts them — never treat a provisional
+scan as confirmed attendance.
 
 ## Billing parents for school fees
 
