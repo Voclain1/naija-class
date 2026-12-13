@@ -4,60 +4,69 @@
 -- reconciliation: the original timestamp was taken on main by
 -- admission_assessment_result while this PR sat unmerged, and this
 -- migration must sort after every migration already on main (latest:
--- 20270301130000_session_tombstone_legacy_resolver). Content unchanged
--- by the renumbering; platform_admin_list_schools() below is still the
--- 12th revision, diffed against the 11th
--- (20261203120000_school_feature_switches) — the only change is the
--- added is_internal_test_school output column.
+-- 20270301130000_session_tombstone_legacy_resolver).
+--
+-- MAINTAINER AMENDMENT (2026-12-13): the durable operator-controlled flag
+-- is approved in principle, but NO school is classified automatically.
+-- The backfill this migration originally carried — flagging every school
+-- with ai_data_classification = 'FICTIONAL' or a slug matching
+-- 'test'/'demo'/'test-%'/'demo-%'/'schoolkit-test-%'/'db-check-%' — is
+-- REMOVED. This migration now backfills NOTHING: every existing school
+-- keeps is_internal_test_school = false and its exact current search
+-- state. A school is flagged only by an explicit operator action after
+-- owner verification (PATCH /platform-admin/schools/:schoolId/
+-- internal-test, reason required, audited), and clearing the flag
+-- restores a legitimate school's search eligibility under its existing
+-- slug, with no rename. Slug shapes and FICTIONAL classification are
+-- inventory hints for that verification, never classification inputs.
+-- This migration has not been applied anywhere; amending it in the PR
+-- rewrites no applied history.
 --
 -- 1. schools.is_internal_test_school — a standing operator toggle, in the
---    shape of ai_enabled / staff_mobile_enabled: flat column, default false,
---    set only by the platform operator (PATCH
---    /platform-admin/schools/:schoolId/internal-test). Default false is the
---    safe default: the migration itself changes NO existing school's search
---    state except through the explicit backfill in step 3.
+--    shape of ai_enabled / staff_mobile_enabled: flat column, default
+--    false, set only by the platform operator. Default false is the safe
+--    default: the migration itself changes NO existing school's search
+--    state, full stop.
 --
 --    Why a new column and not ai_data_classification = 'FICTIONAL': that
 --    field is an AI-release governance scope. Its setter force-clears the
 --    assistant feature switches, changes the school's AI release, and
---    refuses schools holding records without a fictional-only review — and
---    it defaults to 'LIVE' for the QA/provisioning schools that actually
---    polluted the sitemap index. Search eligibility needs its own flag.
+--    refuses schools holding records without a fictional-only review —
+--    and it defaults to 'LIVE' for the QA/provisioning schools that
+--    actually polluted the sitemap index. Search eligibility needs its
+--    own flag, and the two must never drive each other.
 --
 -- 2. platform_admin_list_schools() — 12th revision (DROP + CREATE, grants
---    restated), adds is_internal_test_school so PATCH .../internal-test is
---    read back rather than a blind write. Operator-set status about the
---    tenancy, like ai_enabled and smart_import_enabled.
+--    restated), adds is_internal_test_school so PATCH .../internal-test
+--    is read back rather than a blind write. Operator-set status about
+--    the tenancy, like ai_enabled and smart_import_enabled. Diffed
+--    against the 11th revision (20261203120000_school_feature_switches):
+--    the only change is the added output column; grants restated
+--    (REVOKE ALL FROM PUBLIC, GRANT EXECUTE TO app_user), search_path
+--    pinned.
 --
 -- SECURITY DEFINER count unchanged at 23.
 --
--- 3. Backfill — the ONLY rows this migration flags:
---      a. every school whose ai_data_classification is 'FICTIONAL'
---         (a fictional-data pilot is a test school by definition), and
---      b. every school whose slug matches the exact internal patterns
---         isInternalTestSchoolSlug (school-code.ts) already used to keep
---         throwaway schools out of the sitemap index in PR #572:
---         'test', 'demo', 'test-%', 'demo-%', 'schoolkit-test-%',
---         'db-check-%' (slugs are stored lower-case; '-' is literal in
---         LIKE, '%' is the only wildcard).
---    The backfill flags schools; it suspends, deletes and renames NOTHING,
---    and a flagged school keeps working in full — only its search state
---    changes. An operator can clear the flag for any school through the
---    same audited endpoint (every set is in audit_logs as
---    platform_admin.schools.set-internal-test).
---
--- Rollback: revert the code that reads the column (schoolSearchEligibility
--- falls back to the PR #572 slug filter), then
---   DROP FUNCTION platform_admin_list_schools();  -- recreate the 11th
---   revision from 20261203120000_school_feature_switches if the roster
---   read must keep working without the column
---   ALTER TABLE "schools" DROP COLUMN "is_internal_test_school";
--- No school data is mutated by rollback beyond losing flags set since
--- deploy — re-derivable from the backfill rules above plus the audit rows.
+-- Rollback (documented, rehearsed in
+-- apps/api/src/__tests__/internal-test-migration-rehearsal.spec.ts):
+--   1. Revert/deploy code that does not read the column first (the API
+--      reads it through Prisma; dropping it under live code breaks every
+--      school read).
+--   2. DROP FUNCTION platform_admin_list_schools(); then recreate the
+--      11th revision — the CREATE FUNCTION + REVOKE/GRANT block in
+--      20261203120000_school_feature_switches/migration.sql, verbatim —
+--      if the roster read must keep working without the column.
+--   3. ALTER TABLE "schools" DROP COLUMN "is_internal_test_school";
+-- No school data is mutated by rollback beyond losing flags operators
+-- set since deploy; those are recoverable from the audit rows
+-- (platform_admin.schools.set-internal-test, with reasons) — there is no
+-- backfill rule to re-derive them from, by design.
 --
 -- Deployment: standard migration deploy (migrations run before the new
 -- code in the VPS deploy). No env changes. The new code reads the column
--- through Prisma, so the API must not be deployed ahead of this migration.
+-- through Prisma, so the API must not be deployed ahead of this
+-- migration. After deploy, flagging is a separate, per-school operator
+-- decision from the verified inventory — never a bulk update.
 
 -- -------------------------------------------------------------------------
 -- 1. schools.is_internal_test_school
@@ -147,16 +156,3 @@ $$;
 
 REVOKE ALL ON FUNCTION platform_admin_list_schools() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform_admin_list_schools() TO app_user;
-
--- -------------------------------------------------------------------------
--- 3. Backfill (see header: FICTIONAL schools + the exact PR #572 slug rules)
--- -------------------------------------------------------------------------
-UPDATE "schools"
-SET "is_internal_test_school" = true
-WHERE "ai_data_classification" = 'FICTIONAL'
-   OR "slug" = 'test'
-   OR "slug" = 'demo'
-   OR "slug" LIKE 'test-%'
-   OR "slug" LIKE 'demo-%'
-   OR "slug" LIKE 'schoolkit-test-%'
-   OR "slug" LIKE 'db-check-%';

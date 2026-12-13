@@ -24,6 +24,7 @@ import { createSession } from "../common/auth/sessions";
 import { HttpExceptionFilter } from "../common/http-exception.filter";
 import { FeatureSwitchesService } from "../common/features/feature-switches.service";
 import { PlatformAdminModule } from "../modules/platform-admin/platform-admin.module";
+import { listPublicSchoolCodes } from "../common/slug/school-code";
 import { InvitationsModule } from "../modules/invitations/invitations.module";
 
 // Platform super-admin — internal, read-only, cross-tenant admin surface
@@ -1128,6 +1129,137 @@ describe("Platform admin access (2026-08-02)", () => {
         .patch("/api/v1/platform-admin/schools/does-not-exist/smart-import")
         .set("Authorization", `Bearer ${platformAdminToken}`)
         .send({ smartImportEnabled: true })).status).toBe(404);
+    });
+  });
+
+  // Search-eligibility classification (docs/technical-seo.md; maintainer
+  // amendment 2026-12-13): operator-only, reason required, audited, and
+  // reversible without a rename. PostgreSQL-backed: the sitemap index list
+  // (listPublicSchoolCodes) is read from the real database after every
+  // write, so these assertions are about served state, not the predicate
+  // alone (school-code.spec.ts holds the pure truth table).
+  describe("PATCH /platform-admin/schools/:schoolId/internal-test + sitemap filtering (2026-12-13)", () => {
+    const url = (schoolId: string) => `/api/v1/platform-admin/schools/${schoolId}/internal-test`;
+    const inSitemapIndex = async (slug: string) =>
+      (await listPublicSchoolCodes()).some((row) => row.slug === slug);
+    const listedFlag = async (schoolId: string): Promise<boolean> => {
+      const res = await request(app.getHttpServer())
+        .get("/api/v1/platform-admin/schools")
+        .set("Authorization", `Bearer ${platformAdminToken}`);
+      expect(res.status).toBe(200);
+      return res.body.find((r: { schoolId: string }) => r.schoolId === schoolId).isInternalTestSchool as boolean;
+    };
+    async function makeFictionalSchool(
+      slug: string,
+      data: {
+        status?: "ACTIVE" | "ONBOARDING" | "ARCHIVED";
+        aiDataClassification?: string;
+        suspendedAt?: Date;
+        deletionStartedAt?: Date;
+      } = {},
+    ) {
+      const row = await basePrisma.school.create({
+        data: { name: `SEO fictional ${slug}`, slug, status: "ACTIVE", ...data },
+        select: { id: true, slug: true },
+      });
+      schoolIdsToCleanup.add(row.id);
+      return row;
+    }
+
+    it("never auto-classifies from slug or FICTIONAL, and lifecycle states filter the sitemap index", async () => {
+      // A legitimate school whose slug matches the old safety-net patterns
+      // AND whose AI data classification is FICTIONAL: neither may push it
+      // out of search. Only an operator flag can.
+      const legit = await makeFictionalSchool(`test-academy-${runId}`, { aiDataClassification: "FICTIONAL" });
+      expect(await inSitemapIndex(legit.slug)).toBe(true);
+      expect(await listedFlag(legit.id)).toBe(false);
+
+      const onboarding = await makeFictionalSchool(`seo-onboarding-${runId}`, { status: "ONBOARDING" });
+      const archived = await makeFictionalSchool(`seo-archived-${runId}`, { status: "ARCHIVED" });
+      const suspended = await makeFictionalSchool(`seo-suspended-${runId}`, { suspendedAt: new Date() });
+      const deleting = await makeFictionalSchool(`seo-deleting-${runId}`, { deletionStartedAt: new Date() });
+      for (const row of [onboarding, archived, suspended, deleting]) {
+        expect(await inSitemapIndex(row.slug), row.slug).toBe(false);
+      }
+    });
+
+    it("flags and restores one school through the audited endpoint, same slug throughout", async () => {
+      const legit = await basePrisma.school.findUniqueOrThrow({
+        where: { slug: `test-academy-${runId}` },
+        select: { id: true, slug: true },
+      });
+
+      // School staff cannot classify; nobody can classify without a reason.
+      const staffAttempt = await request(app.getHttpServer())
+        .patch(url(legit.id))
+        .set("Authorization", `Bearer ${ownerAToken}`)
+        .send({ isInternalTestSchool: true, reason: "staff attempt" });
+      expect(staffAttempt.status).toBe(403);
+      const noReason = await request(app.getHttpServer())
+        .patch(url(legit.id))
+        .set("Authorization", `Bearer ${platformAdminToken}`)
+        .send({ isInternalTestSchool: true });
+      expect(noReason.status).toBe(400);
+      expect(await inSitemapIndex(legit.slug)).toBe(true);
+
+      // Flag after (fictional) owner verification: out of the index, read
+      // back on the roster, audited with the reason.
+      const flagged = await request(app.getHttpServer())
+        .patch(url(legit.id))
+        .set("Authorization", `Bearer ${platformAdminToken}`)
+        .send({ isInternalTestSchool: true, reason: "Owner verified fictional QA tenant (test fixture)" });
+      expect(flagged.status).toBe(200);
+      expect(flagged.body).toEqual({ schoolId: legit.id, isInternalTestSchool: true });
+      expect(await listedFlag(legit.id)).toBe(true);
+      expect(await inSitemapIndex(legit.slug)).toBe(false);
+      const flagAudit = await basePrisma.auditLog.findFirst({
+        where: { action: "platform_admin.schools.set-internal-test", entityId: legit.id },
+        orderBy: { createdAt: "desc" },
+      });
+      expect(flagAudit).toMatchObject({ schoolId: null, userId: platformAdminUserId, entityType: "school" });
+      expect(flagAudit?.metadata).toMatchObject({
+        field: "isInternalTestSchool",
+        from: false,
+        to: true,
+        reason: "Owner verified fictional QA tenant (test fixture)",
+      });
+
+      // Restore: clearing the flag returns the SAME slug to the index.
+      // No rename is involved at any point.
+      const restored = await request(app.getHttpServer())
+        .patch(url(legit.id))
+        .set("Authorization", `Bearer ${platformAdminToken}`)
+        .send({ isInternalTestSchool: false, reason: "Owner verified legitimate school (test fixture)" });
+      expect(restored.status).toBe(200);
+      expect(restored.body).toEqual({ schoolId: legit.id, isInternalTestSchool: false });
+      expect(await listedFlag(legit.id)).toBe(false);
+      expect(await inSitemapIndex(legit.slug)).toBe(true);
+      const audits = await basePrisma.auditLog.findMany({
+        where: { action: "platform_admin.schools.set-internal-test", entityId: legit.id },
+        select: { metadata: true },
+      });
+      expect(audits.map((a) => a.metadata)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ from: false, to: true, reason: "Owner verified fictional QA tenant (test fixture)" }),
+          expect.objectContaining({ from: true, to: false, reason: "Owner verified legitimate school (test fixture)" }),
+        ]),
+      );
+      const after = await basePrisma.school.findUniqueOrThrow({
+        where: { id: legit.id },
+        select: { slug: true, status: true, suspendedAt: true, deletionStartedAt: true },
+      });
+      expect(after).toEqual({ slug: legit.slug, status: "ACTIVE", suspendedAt: null, deletionStartedAt: null });
+    });
+
+    it("rejects non-boolean input and unknown schools", async () => {
+      expect((await request(app.getHttpServer())
+        .patch(url(schoolA))
+        .set("Authorization", `Bearer ${platformAdminToken}`)
+        .send({ isInternalTestSchool: "yes", reason: "not a boolean" })).status).toBe(400);
+      expect((await request(app.getHttpServer())
+        .patch(url("does-not-exist"))
+        .set("Authorization", `Bearer ${platformAdminToken}`)
+        .send({ isInternalTestSchool: true, reason: "unknown school" })).status).toBe(404);
     });
   });
 

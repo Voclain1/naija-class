@@ -1012,17 +1012,21 @@ export class PlatformAdminService {
     return { schoolId: updated.id, staffMobileEnabled: updated.staffMobileEnabled };
   }
 
-  // The internal-test flag (2026-11-28, docs/technical-seo.md): the durable
-  // classification behind schoolSearchEligibility. Flagging a school
-  // changes ONLY its search state — public pages served noindex, out of
-  // the sitemap index, no per-school sitemap. The school itself is never
-  // suspended, renamed or deleted by this, and clearing the flag restores
-  // its search state exactly (subject to the slug safety net in
-  // school-code.ts). Same audited single-column shape as the staff-mobile
-  // toggle above: `schools` has no RLS, so no SECURITY DEFINER function.
+  // The internal-test flag (2026-11-28; maintainer amendment 2026-12-13,
+  // docs/technical-seo.md): the durable, operator-controlled classification
+  // behind schoolSearchEligibility, and the ONLY internal-test signal that
+  // decision reads — never the slug, never aiDataClassification. Flagging
+  // a school changes ONLY its search state — public pages served noindex,
+  // out of the sitemap index, no per-school sitemap. The school itself is
+  // never suspended, renamed or deleted by this, and clearing the flag
+  // restores a legitimate school's search eligibility exactly, under its
+  // existing slug, with no rename. Both directions require a reason (the
+  // owner-verification record) and are audited with it. Same audited
+  // single-column shape as the staff-mobile toggle above: `schools` has no
+  // RLS, so no SECURITY DEFINER function.
   async setInternalTestSchool(
     schoolId: string,
-    input: { isInternalTestSchool: boolean },
+    input: { isInternalTestSchool: boolean; reason: string },
     adminCtx: PlatformAdminContext,
     reqCtx: RequestContext,
   ): Promise<{ schoolId: string; isInternalTestSchool: boolean }> {
@@ -1038,7 +1042,7 @@ export class PlatformAdminService {
       schoolId: null, userId: adminCtx.userId,
       action: SCHOOLS_SET_INTERNAL_TEST_AUDIT_ACTION,
       entityType: "school", entityId: schoolId, ipAddress: reqCtx.ipAddress,
-      metadata: { field: "isInternalTestSchool", from: existing.isInternalTestSchool, to: updated.isInternalTestSchool },
+      metadata: { field: "isInternalTestSchool", from: existing.isInternalTestSchool, to: updated.isInternalTestSchool, reason: input.reason },
     }});
     return { schoolId: updated.id, isInternalTestSchool: updated.isInternalTestSchool };
   }

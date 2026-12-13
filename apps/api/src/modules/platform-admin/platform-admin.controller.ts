@@ -813,8 +813,10 @@ export class PlatformAdminController {
 
   // PATCH /platform-admin/schools/:schoolId/internal-test — mark or clear
   // SchoolKit's own test/demo/QA tenant (2026-11-28, docs/technical-seo.md).
-  // Search state only: the school keeps working in full either way. Same
-  // throttle as the other writes.
+  // Search state only: the school keeps working in full either way, and
+  // clearing restores search eligibility without a rename. A reason is
+  // required in both directions and audited. Same throttle as the other
+  // writes.
   @Patch("schools/:schoolId/internal-test")
   @UseGuards(PlatformAdminGuard)
   @Throttle({ default: { ttl: 60000, limit: 20 } })

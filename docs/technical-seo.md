@@ -81,27 +81,37 @@ How the surfaces consume it:
   in its one school gate: `RESTRICTED` 404s every page, and the
   per-school sitemap additionally requires `INDEXABLE`.
 
-**The internal-test classification.** The durable signal is the
-operator-set `School.isInternalTestSchool` column (default `false`,
-migration `20270302120000_school_internal_test_school`), toggled only
-through `PATCH /platform-admin/schools/:schoolId/internal-test` (audited)
-and read through `platform_admin_list_schools()`. Flagging a school
-changes only its search state — never its access, name or data — and
-clearing the flag restores it. The migration backfills the flag for
-schools already classified as fictional for AI purposes
-(`aiDataClassification = 'FICTIONAL'` — which is how the fictional QA
-pilot school is marked) and for slugs matching the safety-net patterns;
-that backfill list is printed in the migration header and is the one
-place a slug ever classifies a school — review it before deploying.
+**The internal-test classification is operator-only** (maintainer
+amendment, 2026-12-13). The durable signal is the operator-set
+`School.isInternalTestSchool` column (default `false`, migration
+`20270302120000_school_internal_test_school`), toggled only through
+`PATCH /platform-admin/schools/:schoolId/internal-test` — a reason is
+required in both directions and written to the audit log — and read
+through `platform_admin_list_schools()`. Flagging a school changes only
+its search state — never its access, name or data — and clearing the
+flag **restores a legitimate school's search eligibility under its
+existing slug, with no rename**.
 
-The slug patterns (`isInternalTestSchoolSlug`: `test-`, `demo-`,
-`schoolkit-test-`, `db-check-` prefixes and the bare `test`/`demo`) stay
-OR'd into the policy **as a safety net only**: they catch a freshly
-provisioned throwaway row before an operator flags it. They are not the
-registry — they cannot see a test school with an ordinary slug (that is
-what the flag is for), and a real school whose slug matches a pattern
-stays out of search until it is renamed (Settings → school address);
-widening the patterns is never the fix.
+Nothing classifies a school automatically. The migration backfills
+**nothing**: every existing school keeps the flag `false` and its exact
+current search state, and flagging after deploy is a separate per-school
+operator decision from a verified inventory. In particular:
+
+- **Slug shapes never classify.** `slugSuggestsInternalTestSchool`
+  (`test-`, `demo-`, `schoolkit-test-`, `db-check-` prefixes and the bare
+  `test`/`demo`) is an inventory suggestion — a prompt to verify a school
+  with its owner — and is not an input to `schoolSearchEligibility`. A
+  real school can legitimately hold a slug like `test-academy`; under the
+  earlier safety-net design it could never have been restored without a
+  rename, which is why the net was removed. The cost is deliberate: an
+  unflagged throwaway school stays indexable until an operator verifies
+  and flags it.
+- **`aiDataClassification = 'FICTIONAL'` never classifies either.** It is
+  an AI-release governance scope, not a search signal; the two fields
+  must never drive each other. A fictional-data pilot is flagged through
+  the same operator endpoint, after the same owner verification, as any
+  other test tenant — and stays fully functional once flagged, never
+  suspended or deleted by anything in this policy.
 
 Before this policy (Sprint 1, 2026-11-28) the index excluded nothing but
 suspended schools: it listed ~130 sitemaps including `test-school`,
@@ -214,23 +224,30 @@ nobody builds a sprint on them.
 
 1. The portal suite (`pnpm --filter @school-kit/portal test`), the web
    suite (which pins the staff robots policy in
-   `src/app/robots.spec.ts`), and the API suites — including
+   `src/app/robots.spec.ts`), the API suites — including
    `school-code.spec.ts` (the eligibility truth table),
-   `school-seo.spec.ts`, and the Postgres-backed
-   `school-website.service.spec.ts` — pass in CI.
+   `school-seo.spec.ts`, the Postgres-backed sitemap/endpoint cases in
+   `platform-admin-access.spec.ts`, and the populated-baseline migration
+   rehearsal `internal-test-migration-rehearsal.spec.ts` — and the
+   Playwright served-response spec `e2e/tests/seo-search-eligibility.spec.ts`
+   pass in CI.
 2. On a school host: `/robots.txt` disallows `/parents`, `/staff`,
    `/apply/track` and names the sitemap at the canonical address;
    `/sitemap.xml` lists only pages the site shows.
-3. On the portal host: `/sitemap.xml` is an index with no test/demo,
-   onboarding or deletion-started school; `/robots.txt` ends in
+3. On the portal host: `/sitemap.xml` is an index with no
+   operator-flagged internal-test, onboarding or deletion-started school
+   (an unflagged school is listed whatever its slug — classification is
+   the operator's, after owner verification); `/robots.txt` ends in
    `Disallow: /` with the public allows above it.
 4. A suspended or deletion-started school's front page, sitemap,
    admission form and result checker return the restricted response
-   (404 / unknown-school); a test school's front page still serves, with
-   `noindex` metadata, and its sitemap 404s.
-5. On the staff host: `/robots.txt` answers 200 directly with the entry
-   pages allowed; `/staff/login` serves with its `noindex` metadata;
-   an unauthenticated private URL still redirects to login.
+   (404 / unknown-school); a flagged test school's front page still
+   serves, with `noindex` metadata, and its sitemap 404s; clearing the
+   flag restores it to the index under the same slug.
+5. On the staff host: `/robots.txt` redirects (307) to
+   `/staff/robots.txt`, which answers 200 with the entry pages allowed;
+   `/staff/login` serves with its `noindex` metadata; an unauthenticated
+   private URL still redirects to login.
 6. Search Console: resubmit `https://portal.schoolkit.ng/sitemap.xml`
    and `https://schoolkit.ng/sitemap.xml` after deploy, and watch the
    Page indexing report — do not claim improvement until Google reports

@@ -70,19 +70,20 @@ export async function signInSchoolScope(rawCode: string | undefined): Promise<(s
 }
 
 /**
- * Internal test and demo schools are real rows (created by QA, load checks
- * and onboarding rehearsals), so their public pages work — but they are not
- * schools anyone should find in search, and their thin placeholder content
- * was being listed in the sitemap index (Sprint 1 SEO audit, 2026-11-28:
- * `test-school`, `test-school-nigeria`, `schoolkit-test-school` and
- * `db-check-1785792821` were all live in the index). The patterns name the
- * prefixes the team itself uses for throwaway schools; a real school whose
- * slug begins with one of them would need a rename to be listed, which is
- * the safe direction to fail. See docs/technical-seo.md.
+ * Slug shapes the team itself has used for throwaway schools (Sprint 1 SEO
+ * audit, 2026-11-28: `test-school`, `test-school-nigeria`,
+ * `schoolkit-test-school` and `db-check-1785792821` were all live in the
+ * sitemap index). This is an INVENTORY SUGGESTION ONLY — a prompt for an
+ * operator to look at a school and verify it with the owner. It must never
+ * classify a school by itself (maintainer amendment, 2026-12-13): a real
+ * school can legitimately hold a slug like `test-academy`, and classifying
+ * from the slug alone would also make its search eligibility impossible to
+ * restore without a rename. Classification is the operator-set
+ * `isInternalTestSchool` flag and nothing else. See docs/technical-seo.md.
  */
 const INTERNAL_TEST_SLUG_PREFIXES = ["test-", "demo-", "schoolkit-test-", "db-check-"];
 
-export function isInternalTestSchoolSlug(slug: string): boolean {
+export function slugSuggestsInternalTestSchool(slug: string): boolean {
   const s = slug.toLowerCase();
   return s === "test" || s === "demo" || INTERNAL_TEST_SLUG_PREFIXES.some((p) => s.startsWith(p));
 }
@@ -99,23 +100,28 @@ export function isInternalTestSchoolSlug(slug: string): boolean {
  *                      metadata.
  *   NOINDEX_FUNCTIONAL the school works exactly as before — sign-in,
  *                      parents, admissions, result checking, previews —
- *                      but nothing it serves is for search: internal test
- *                      schools, schools still ONBOARDING, ARCHIVED schools.
- *                      Pages are served with noindex metadata, the school
- *                      is out of the sitemap index and serves no
- *                      per-school sitemap. Noindex, not a block: crawlers
- *                      must be able to fetch the pages to see the noindex.
+ *                      but nothing it serves is for search: schools an
+ *                      operator has explicitly flagged internal-test
+ *                      (after owner verification), schools still
+ *                      ONBOARDING, ARCHIVED schools. Pages are served
+ *                      with noindex metadata, the school is out of the
+ *                      sitemap index and serves no per-school sitemap.
+ *                      Noindex, not a block: crawlers must be able to
+ *                      fetch the pages to see the noindex.
  *   RESTRICTED         suspended, or deletion started: no public surface
  *                      at all. Each surface answers with its usual
  *                      not-found, exactly as for a school that never was.
  *
- * The durable classification for a test school is the operator-set
- * `isInternalTestSchool` column (migration 20270302120000); the slug
- * patterns above stay OR'd in as a safety net only, so a freshly
- * provisioned throwaway row is caught before an operator flags it. The
- * net must never become the registry: it cannot see a test school with an
- * ordinary slug, and a real school renamed into a pattern is an operator
- * fix (clear the flag / rename), not a wider pattern.
+ * The ONLY internal-test signal read here is the durable operator-set
+ * `isInternalTestSchool` column (migration 20270302120000). Neither the
+ * slug (slugSuggestsInternalTestSchool above) nor
+ * `aiDataClassification = 'FICTIONAL'` classifies a school: both are
+ * inventory hints for owner verification, never inputs to this decision
+ * (maintainer amendment, 2026-12-13). That is also what makes restore
+ * work: clearing the flag through the audited platform-admin endpoint
+ * returns a legitimate school to INDEXABLE under its existing slug, with
+ * no rename. The cost is deliberate — an unflagged throwaway school stays
+ * indexable until an operator verifies and flags it.
  */
 export type SchoolSearchEligibility = "INDEXABLE" | "NOINDEX_FUNCTIONAL" | "RESTRICTED";
 
@@ -131,7 +137,7 @@ export interface SchoolSearchEligibilityInput {
 export function schoolSearchEligibility(s: SchoolSearchEligibilityInput): SchoolSearchEligibility {
   if (s.suspendedAt || s.deletionStartedAt || s.status === "SUSPENDED") return "RESTRICTED";
   if (s.status !== "ACTIVE") return "NOINDEX_FUNCTIONAL";
-  if (s.isInternalTestSchool || isInternalTestSchoolSlug(s.slug)) return "NOINDEX_FUNCTIONAL";
+  if (s.isInternalTestSchool) return "NOINDEX_FUNCTIONAL";
   return "INDEXABLE";
 }
 
@@ -142,8 +148,10 @@ export function schoolSearchEligibility(s: SchoolSearchEligibilityInput): School
  * docs/technical-seo.md). The live-school part of the filter matches the
  * one the messaging paths use (`status: "ACTIVE", suspendedAt: null,
  * deletionStartedAt: null`); before 2026-11-28 a school whose deletion had
- * started stayed in the index until its row was gone, and test schools
- * were excluded by slug alone.
+ * started stayed in the index until its row was gone. A school leaves the
+ * index only when an operator has flagged it internal-test (or it stops
+ * being ACTIVE/live) — never because of its slug or its AI data
+ * classification.
  * `schools` has no RLS; this reads codes, dates and flags only, never contacts.
  */
 export async function listPublicSchoolCodes(): Promise<{ slug: string; updatedAt: Date }[]> {
