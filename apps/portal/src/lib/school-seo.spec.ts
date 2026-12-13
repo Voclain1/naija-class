@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { schoolPageDescription, schoolPageTitle, townFromAddress, type SchoolPublicDto } from "@school-kit/types";
 
-import { articleJsonLd, frontPageMetadata, jsonLdScript, schoolJsonLd } from "./school-seo";
+import { articleJsonLd, frontPageMetadata, galleryMetadata, jsonLdScript, newsMetadata, postMetadata, schoolJsonLd } from "./school-seo";
 import { portalRobotsTxt, schoolRobotsTxt, sitemapIndexXml, urlsetXml } from "./sitemap-xml";
 
 // Search details for a school's public pages (docs/modules/school-website.md, "Search").
@@ -21,6 +21,7 @@ function school(over: Partial<SchoolPublicDto> = {}, seo: Partial<SchoolPublicDt
     website: { accent: null, cover: { photo: null, welcome: "A caring school in the heart of Enugu" }, about: null, facts: [], leaders: [], admissionsBox: null, events: [{ id: "e1", title: "Sports day", description: null, startDate: "2026-11-07", endDate: "2026-11-07" }], announcements: [], news: null, gallery: null, poweredBy: false, preview: false },
     seo: {
       urls: { home: "https://greenfield.schoolkit.ng/", news: "https://greenfield.schoolkit.ng/news", gallery: "https://greenfield.schoolkit.ng/gallery", apply: "https://greenfield.schoolkit.ng/apply", results: "https://greenfield.schoolkit.ng/results" },
+      indexable: true,
       description: null,
       town: "Enugu",
       levels: ["Nursery", "Primary", "Senior secondary"],
@@ -85,6 +86,21 @@ describe("page metadata and structured data", () => {
     const ld = articleJsonLd(school(), { id: "p1", title: "Sports </script> day", body: "Fun.", publishedAt: "2026-10-01T09:00:00Z", photos: [] });
     expect(ld).toMatchObject({ "@type": "NewsArticle", mainEntityOfPage: "https://greenfield.schoolkit.ng/news/p1" });
     expect(jsonLdScript(ld)).not.toContain("</script>");
+  });
+
+  it("serves a non-indexable school's pages with noindex, canonicals unchanged", () => {
+    // seo.indexable is the API's eligibility decision (test/demo,
+    // onboarding, archived — docs/technical-seo.md). The pages still serve
+    // and still name their canonical address; only the robots directive
+    // changes, and follow stays on.
+    const closed = school({}, { indexable: false });
+    expect(frontPageMetadata(closed, false).robots).toEqual({ index: false, follow: true });
+    expect(newsMetadata(closed).robots).toEqual({ index: false, follow: true });
+    expect(galleryMetadata(closed).robots).toEqual({ index: false, follow: true });
+    expect(postMetadata(closed, { id: "p1", title: "Sports day", body: "Fun.", publishedAt: "2026-10-01T09:00:00Z", photos: [] }).robots).toEqual({ index: false, follow: true });
+    expect(frontPageMetadata(closed, false).alternates?.canonical).toBe("https://greenfield.schoolkit.ng/");
+    // A preview of an indexable school stays stricter than noindex alone.
+    expect(frontPageMetadata(school(), true).robots).toEqual({ index: false, follow: false });
   });
 });
 

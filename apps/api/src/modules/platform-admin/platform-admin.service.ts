@@ -155,6 +155,7 @@ interface ListSchoolsRow {
   ai_enabled: boolean;
   ai_monthly_token_budget: number | null;
   staff_mobile_enabled: boolean;
+  is_internal_test_school: boolean;
   suspended_at: Date | null;
   smart_import_enabled: boolean;
   plan: SchoolPlan;
@@ -301,6 +302,7 @@ const SCHOOLS_CREATE_AUDIT_ACTION = "platform_admin.schools.create";
 const SCHOOLS_SET_EARLY_ACCESS_AUDIT_ACTION = "platform_admin.schools.set-early-access";
 const SCHOOLS_SET_AI_ENABLED_AUDIT_ACTION = "platform_admin.schools.set-ai-enabled";
 const SCHOOLS_SET_STAFF_MOBILE_AUDIT_ACTION = "platform_admin.schools.set-staff-mobile";
+const SCHOOLS_SET_INTERNAL_TEST_AUDIT_ACTION = "platform_admin.schools.set-internal-test";
 const SCHOOLS_SET_SMART_IMPORT_AUDIT_ACTION = "platform_admin.schools.set-smart-import";
 const SCHOOLS_SET_FEATURE_AUDIT_ACTION = "platform_admin.schools.set-feature";
 const SCHOOLS_DECIDE_SMS_SENDER_AUDIT_ACTION = "platform_admin.schools.decide-sms-sender";
@@ -435,6 +437,7 @@ export class PlatformAdminService {
       aiMonthlyTokenBudget: r.ai_monthly_token_budget,
       aiEffectiveMonthlyTokenBudget: r.ai_monthly_token_budget ?? DEFAULT_MONTHLY_TOKEN_BUDGET,
       staffMobileEnabled: r.staff_mobile_enabled,
+      isInternalTestSchool: r.is_internal_test_school,
       suspendedAt: r.suspended_at ? r.suspended_at.toISOString() : null,
       smartImportEnabled: r.smart_import_enabled,
       plan: r.plan,
@@ -1007,6 +1010,41 @@ export class PlatformAdminService {
       metadata: { field: "staffMobileEnabled", from: existing.staffMobileEnabled, to: updated.staffMobileEnabled },
     }});
     return { schoolId: updated.id, staffMobileEnabled: updated.staffMobileEnabled };
+  }
+
+  // The internal-test flag (2026-11-28; maintainer amendment 2026-12-13,
+  // docs/technical-seo.md): the durable, operator-controlled classification
+  // behind schoolSearchEligibility, and the ONLY internal-test signal that
+  // decision reads — never the slug, never aiDataClassification. Flagging
+  // a school changes ONLY its search state — public pages served noindex,
+  // out of the sitemap index, no per-school sitemap. The school itself is
+  // never suspended, renamed or deleted by this, and clearing the flag
+  // restores a legitimate school's search eligibility exactly, under its
+  // existing slug, with no rename. Both directions require a reason (the
+  // owner-verification record) and are audited with it. Same audited
+  // single-column shape as the staff-mobile toggle above: `schools` has no
+  // RLS, so no SECURITY DEFINER function.
+  async setInternalTestSchool(
+    schoolId: string,
+    input: { isInternalTestSchool: boolean; reason: string },
+    adminCtx: PlatformAdminContext,
+    reqCtx: RequestContext,
+  ): Promise<{ schoolId: string; isInternalTestSchool: boolean }> {
+    const existing = await basePrisma.school.findUnique({
+      where: { id: schoolId }, select: { id: true, isInternalTestSchool: true },
+    });
+    if (!existing) throw new NotFoundError("School not found.");
+    const updated = await basePrisma.school.update({
+      where: { id: schoolId }, data: { isInternalTestSchool: input.isInternalTestSchool },
+      select: { id: true, isInternalTestSchool: true },
+    });
+    await basePrisma.auditLog.create({ data: {
+      schoolId: null, userId: adminCtx.userId,
+      action: SCHOOLS_SET_INTERNAL_TEST_AUDIT_ACTION,
+      entityType: "school", entityId: schoolId, ipAddress: reqCtx.ipAddress,
+      metadata: { field: "isInternalTestSchool", from: existing.isInternalTestSchool, to: updated.isInternalTestSchool, reason: input.reason },
+    }});
+    return { schoolId: updated.id, isInternalTestSchool: updated.isInternalTestSchool };
   }
 
   // POST /platform-admin/schools — the surface's first write. Creates the

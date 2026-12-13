@@ -355,8 +355,15 @@ async function resolveSchool(slug: string) {
   // links shared before a change keep working.
   const found = await resolveSchoolCode(slug);
   if (!found) throw new NotFoundError("There is no school at this address.");
-  const school = await basePrisma.school.findUnique({ where: { id: found.schoolId }, select: { id: true, slug: true, name: true, logoUrl: true, suspendedAt: true } });
-  if (!school || school.suspendedAt) throw new NotFoundError("There is no school at this address.");
+  const school = await basePrisma.school.findUnique({ where: { id: found.schoolId }, select: { id: true, slug: true, name: true, logoUrl: true, suspendedAt: true, deletionStartedAt: true } });
+  // The RESTRICTED half of the one eligibility policy
+  // (schoolSearchEligibility, docs/technical-seo.md): suspended, and —
+  // since 2026-11-28 — deletion-started. Before then this helper checked
+  // suspendedAt only, so a school whose deletion had started could still
+  // receive applications while its front page already 404'd. Test and
+  // onboarding schools are NOT restricted here: their forms keep working,
+  // served noindex by the portal.
+  if (!school || school.suspendedAt || school.deletionStartedAt) throw new NotFoundError("There is no school at this address.");
   return school;
 }
 

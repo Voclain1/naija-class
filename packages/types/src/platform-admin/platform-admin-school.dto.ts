@@ -58,6 +58,14 @@ export interface PlatformAdminSchoolDto {
   // an observation. Says nothing about WHICH staff: role grants and the
   // per-principal guards are separate gates.
   staffMobileEnabled: boolean;
+  // SchoolKit's own test/demo/QA tenant (School.isInternalTestSchool,
+  // DEFAULT false). Toggled via PATCH /platform-admin/schools/:schoolId/
+  // internal-test. Present here so that endpoint is not a blind write. A
+  // flagged school keeps working in full; only its search state changes —
+  // its public pages are served noindex, it leaves the sitemap index and
+  // it serves no per-school sitemap (docs/technical-seo.md). Read through
+  // schoolSearchEligibility in the API, never ad hoc.
+  isInternalTestSchool: boolean;
   // When a platform admin suspended the school, or null. While set, every
   // sign-in is refused and live sessions end at their next request.
   suspendedAt: string | null;

@@ -42,7 +42,14 @@ function pageMetadata(
     title: { absolute: page.title },
     description: page.description,
     alternates: { canonical: page.url },
-    robots: opts.preview ? { index: false, follow: false } : { index: true, follow: true },
+    // Indexing is the API's decision (seo.indexable, from
+    // schoolSearchEligibility — docs/technical-seo.md): a test, onboarding
+    // or archived school's pages are served exactly as before but with
+    // noindex. follow stays true — the school's links still lead to real
+    // pages — and the page stays crawlable, because a noindex on a
+    // robots-blocked page is never seen. Previews are stricter: nofollow
+    // too, as they were.
+    robots: opts.preview ? { index: false, follow: false } : school.seo.indexable ? { index: true, follow: true } : { index: false, follow: true },
     icons: school.logoUrl ? { icon: logoUrl(school), apple: logoUrl(school) } : undefined,
     openGraph: {
       type: page.type ?? "website",

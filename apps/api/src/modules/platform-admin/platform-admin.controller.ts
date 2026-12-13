@@ -29,6 +29,7 @@ import {
   platformAdminSetAiEnabledSchema,
   platformAdminSetEarlyAccessSchema,
   platformAdminSetStaffMobileSchema,
+  platformAdminSetInternalTestSchema,
   platformAdminSetPlanSchema,
   platformAdminSetSmartImportSchema,
   platformAdminSetFeatureSchema,
@@ -70,6 +71,8 @@ import {
   type PlatformAdminSetEarlyAccessResponse,
   type PlatformAdminSetStaffMobileInput,
   type PlatformAdminSetStaffMobileResponse,
+  type PlatformAdminSetInternalTestInput,
+  type PlatformAdminSetInternalTestResponse,
   type PlatformAdminUserDto,
   changeSchoolAddressSchema,
   type ChangeSchoolAddressInput,
@@ -804,6 +807,27 @@ export class PlatformAdminController {
     @Req() req: Request,
   ): Promise<PlatformAdminSetStaffMobileResponse> {
     return this.platformAdminService.setStaffMobileEnabled(schoolId, dto, adminCtx, {
+      ipAddress: ip, userAgent: req.header("user-agent") ?? null,
+    });
+  }
+
+  // PATCH /platform-admin/schools/:schoolId/internal-test — mark or clear
+  // SchoolKit's own test/demo/QA tenant (2026-11-28, docs/technical-seo.md).
+  // Search state only: the school keeps working in full either way, and
+  // clearing restores search eligibility without a rename. A reason is
+  // required in both directions and audited. Same throttle as the other
+  // writes.
+  @Patch("schools/:schoolId/internal-test")
+  @UseGuards(PlatformAdminGuard)
+  @Throttle({ default: { ttl: 60000, limit: 20 } })
+  async setInternalTestSchool(
+    @Param("schoolId") schoolId: string,
+    @Body(new ZodValidationPipe(platformAdminSetInternalTestSchema)) dto: PlatformAdminSetInternalTestInput,
+    @CurrentPlatformAdmin() adminCtx: PlatformAdminContext,
+    @Ip() ip: string,
+    @Req() req: Request,
+  ): Promise<PlatformAdminSetInternalTestResponse> {
+    return this.platformAdminService.setInternalTestSchool(schoolId, dto, adminCtx, {
       ipAddress: ip, userAgent: req.header("user-agent") ?? null,
     });
   }

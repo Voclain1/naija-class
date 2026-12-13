@@ -220,6 +220,28 @@ model School {
   //                          AI understanding needs the FICTIONAL release, a
   //                          LIVE school's needs the LIVE release.
   aiDataClassification         String          @default("LIVE") @map("ai_data_classification")
+  //   isInternalTestSchool   SchoolKit's own test/demo/QA tenant (2026-11-28,
+  //                          docs/technical-seo.md). Operator-controlled
+  //                          only (PATCH /platform-admin/schools/:id/
+  //                          internal-test, reason required and audited,
+  //                          both directions). A flagged school keeps
+  //                          working in full — sign-in, parents, staff,
+  //                          payments, AI — but its public pages are served
+  //                          noindex, it is never in the sitemap index, and
+  //                          it serves no per-school sitemap. Clearing the
+  //                          flag restores search eligibility under the
+  //                          existing slug, no rename. Read through
+  //                          schoolSearchEligibility (school-code.ts),
+  //                          never ad hoc. NEVER set automatically: not
+  //                          from the slug, not from aiDataClassification
+  //                          = "FICTIONAL" (maintainer amendment
+  //                          2026-12-13; the migration backfills nothing).
+  //                          The two fields stay separate because a school
+  //                          can be a test tenant without being an AI
+  //                          fictional-data pilot, and reclassifying its
+  //                          AI data scope must never change its search
+  //                          state.
+  isInternalTestSchool         Boolean         @default(false) @map("is_internal_test_school")
   //   smartImportEnabled     Smart Student Import (photograph a register,
   //                          the model transcribes it) for this school
   //                          (2026-10-11). Off by default, switched on by the
