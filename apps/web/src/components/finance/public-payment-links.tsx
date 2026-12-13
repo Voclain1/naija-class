@@ -127,7 +127,10 @@ export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite 
         <Input name="days" className="w-28" type="number" min={1} max={BANK_TRANSFER_LIMITS.publicLinkMaxDays}
           step={1} defaultValue={BANK_TRANSFER_LIMITS.publicLinkDefaultDays} required />
       </label>
-      <Button type="submit" disabled={busy}>{created ? "Create a new link" : "Create SchoolKit payment link"}</Button>
+      {/* "New" whenever a link already exists for this invoice, not only in
+          the session that created one: after navigating away and back the
+          created URL is gone but the listed links remain. */}
+      <Button type="submit" disabled={busy}>{created || links?.length ? "Create a new link" : "Create SchoolKit payment link"}</Button>
     </form>}
     {created && shareText && <div className="grid gap-3 rounded-lg border bg-accent p-3">
       <p className="text-sm font-medium">Copy or share this private link now. SchoolKit can only show it when it is created.</p>
