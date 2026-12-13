@@ -28,7 +28,7 @@ export function CollectionByLevel({
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       {groups.map((group) => (
         <CollectionRow key={group.groupId} group={group} />
       ))}
@@ -41,9 +41,9 @@ function CollectionRow({ group }: { group: DashboardCollectionGroupDto }) {
   const percent = Math.min(100, Math.max(0, group.percent));
 
   return (
-    <div>
+    <div data-finance-measure className="min-w-0">
       <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span className="text-sm font-medium text-foreground">
+        <span className="min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">
           {group.label}
           {unassigned && (
             // Named rather than silently folded in: these are invoices whose
@@ -55,7 +55,7 @@ function CollectionRow({ group }: { group: DashboardCollectionGroupDto }) {
             </span>
           )}
         </span>
-        <span className="text-sm tabular-nums text-muted-foreground">
+        <span className="min-w-0 text-sm tabular-nums text-muted-foreground [overflow-wrap:anywhere]">
           {formatKobo(group.collected)} of {formatKobo(group.billed)}{" "}
           <span className="ml-1 font-medium text-foreground">{group.percent}%</span>
         </span>

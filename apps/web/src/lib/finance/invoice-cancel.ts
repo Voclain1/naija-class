@@ -131,9 +131,9 @@ export function buildCancelConfirmation(
     subject: `Invoice ${reference} for ${who} — ${formatAmount(invoice.totalDue)}.`,
     consequence:
       "The invoice will be marked cancelled and will stop counting towards " +
-      "what this student owes. Any payment link already shared for it stops " +
-      "working. This cannot be undone — to bill the student again you must " +
-      "issue a new invoice.",
+      "what this student owes. SchoolKit invalidates its payment links. A Paystack page " +
+      "may stay reachable until Paystack archives it. Cancellation cannot be undone. " +
+      "To bill the student again, issue a replacement invoice.",
     confirmLabel: "Cancel this invoice",
     dismissLabel: "Keep invoice",
   };
