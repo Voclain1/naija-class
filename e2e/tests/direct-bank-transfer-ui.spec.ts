@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectFinanceBounds } from "../fixtures/finance-boundaries.js";
 import type {
   ParentBankTransferAvailabilityDto,
   ParentBankTransferCheckoutDto,
@@ -100,7 +101,7 @@ test("disabled guardian method leaves the existing Paystack request and redirect
   expect(requests.map((row) => JSON.parse(row.body))).toEqual([{ returnTo: "portal" }]);
 });
 
-for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 }]) {
+for (const viewport of [{ width: 320, height: 844 }, { width: 390, height: 844 }, { width: 1280, height: 960 }]) {
   test(`guardian checkout and partial instalment submission at ${viewport.width}px`, async ({ page }, info) => {
     await page.setViewportSize(viewport);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: portal });
@@ -112,6 +113,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 960 
     await expect(surface.getByText(invoice, { exact: false })).toHaveCount(0);
     await expect(surface.getByText("₦22,500.00")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expectFinanceBounds(surface, "guardian transfer checkout and instalment controls");
     await info.attach("checkout", { body: await surface.screenshot({ path: info.outputPath(`transfer-${viewport.width}-preview.png`) }), contentType: "image/png" });
     await surface.getByRole("button", { name: "Copy account number" }).click();
     await expect(surface.getByText("Account number copied.")).toBeVisible();
@@ -280,27 +282,30 @@ async function staff(page: Page, permissions: string[], settingsPage = false, qu
   return decisions;
 }
 
-test("staff review requires independent and unapplied confirmations", async ({ page }, info) => {
-  const decisions = await staff(page, ["payment.read", "payment.record"]);
-  await page.getByRole("button", { name: /Ada Fixture/ }).click();
-  await expect(page.getByRole("heading", { name: "Ada Fixture" })).toBeVisible();
-  await info.attach("staff-review", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
-  await page.getByLabel("Actual credited amount (₦)").fill("12500.50");
-  await page.getByLabel("Bank transaction ID").fill("BANK-FIXTURE");
-  await page.getByLabel(/Bank credit date and time/).fill("2026-11-30T12:00");
-  await page.getByRole("button", { name: "Confirm and record payment" }).click();
-  expect(decisions).toHaveLength(0);
-  await page.getByLabel(/independently verified/).check();
-  await page.getByRole("button", { name: "Confirm and record payment" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Some funds are unapplied" })).toBeVisible();
-  await page.getByLabel(/leave the remaining funds unapplied/).check();
-  await page.getByRole("button", { name: "Confirm and record payment" }).click();
-  await expect(page.getByRole("heading", { name: "Decision history" })).toBeVisible();
-  await expect(page.getByText("VF-R-001")).toBeVisible();
-  expect(decisions).toHaveLength(2);
-  await page.getByRole("button", { name: "Request receipt link" }).click();
-  await expect(page.getByRole("link", { name: "Open receipt" })).toHaveAttribute("href", "https://example.test/fictional-receipt.pdf");
-});
+for (const width of [390, 1440]) {
+  test(`staff review requires independent and unapplied confirmations at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const decisions = await staff(page, ["payment.read", "payment.record"]);
+    await page.getByRole("button", { name: /Ada Fixture/ }).click();
+    await expect(page.getByRole("heading", { name: "Ada Fixture" })).toBeVisible();
+    await info.attach("staff-review", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await page.getByLabel("Actual credited amount (₦)").fill("12500.50");
+    await page.getByLabel("Bank transaction ID").fill("BANK-FIXTURE");
+    await page.getByLabel(/Bank credit date and time/).fill("2026-11-30T12:00");
+    await page.getByRole("button", { name: "Confirm and record payment" }).click();
+    expect(decisions).toHaveLength(0);
+    await page.getByLabel(/independently verified/).check();
+    await page.getByRole("button", { name: "Confirm and record payment" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Some funds are unapplied" })).toBeVisible();
+    await page.getByLabel(/leave the remaining funds unapplied/).check();
+    await page.getByRole("button", { name: "Confirm and record payment" }).click();
+    await expect(page.getByRole("heading", { name: "Decision history" })).toBeVisible();
+    await expect(page.getByText("VF-R-001")).toBeVisible();
+    expect(decisions).toHaveLength(2);
+    await page.getByRole("button", { name: "Request receipt link" }).click();
+    await expect(page.getByRole("link", { name: "Open receipt" })).toHaveAttribute("href", "https://example.test/fictional-receipt.pdf");
+  });
+}
 
 test("read-only finance staff can view the queue and cannot post or reject", async ({ page }) => {
   const decisions = await staff(page, ["payment.read"]);

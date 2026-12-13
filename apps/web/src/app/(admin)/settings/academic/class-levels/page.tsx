@@ -1,5 +1,7 @@
 "use client";
 
+import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
+
 import { Check, ListPlus, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -114,26 +116,22 @@ export default function ClassLevelsPage() {
   }
 
   return (
-    <div className="flex w-full flex-col gap-8">
-      <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Class levels</h1>
-          <p className="text-sm text-muted-foreground">
-            The 14 standard Nigerian levels (KG 1 through SSS 3) are seeded
-            automatically. Add custom levels or rename the defaults to match
-            your school.
-          </p>
-        </div>
-        <Button
-          onClick={() => {
-            setEditing(undefined);
-            setDialogOpen(true);
-          }}
-        >
-          <ListPlus className="mr-1 h-4 w-4" />
-          Add class level
-        </Button>
-      </header>
+    <div className="flex w-full min-w-0 flex-col gap-6">
+      <CoreWorkspaceHeading
+        title="Class levels"
+        subtitle="The 14 standard Nigerian levels (KG 1 through SSS 3) are seeded automatically. Add custom levels or rename the defaults to match your school."
+        actions={
+          <Button
+            onClick={() => {
+              setEditing(undefined);
+              setDialogOpen(true);
+            }}
+          >
+            <ListPlus className="mr-1 h-4 w-4" />
+            Add class level
+          </Button>
+        }
+      />
 
       {!loading && !error && (
         <section className="rounded-xl border bg-card p-4 sm:p-5">

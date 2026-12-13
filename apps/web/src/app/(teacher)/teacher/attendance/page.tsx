@@ -1,5 +1,7 @@
 "use client";
 
+import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
+
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -134,21 +136,19 @@ export default function AttendanceRegisterPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <div className="flex items-center justify-between">
-          <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Attendance</h1>
+    <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-6">
+      <CoreWorkspaceHeading
+        title="Attendance"
+        subtitle="Mark the daily register for your class."
+        actions={
           <Link
             href="/teacher/attendance/summary"
-            className="text-sm text-muted-foreground hover:text-foreground"
+            className="inline-flex min-h-10 items-center rounded-lg border px-3 text-sm font-medium text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
-            Term summary →
+            Term summary
           </Link>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Mark the daily register for your class. Present, Absent, Late, or Excused.
-        </p>
-      </header>
+        }
+      />
 
       {state.kind === "ready" && state.scope.isManager && <PrerequisiteNotice stepKey="enrollments" because="Attendance needs students enrolled in a class before you can mark a register." />}
 
@@ -180,13 +180,13 @@ export default function AttendanceRegisterPage() {
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-end gap-4">
-            <label className="flex flex-col gap-1.5 text-sm">
+          <div className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2">
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm">
               <span className="font-medium">Class</span>
               <select
                 value={armId ?? ""}
                 onChange={(e) => changeArm(e.target.value)}
-                className="w-full min-w-48 rounded-md border bg-background px-3 py-2 text-sm"
+                className="w-full min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
               >
                 <option value="" disabled>
                   Select a class…
@@ -199,14 +199,14 @@ export default function AttendanceRegisterPage() {
               </select>
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm">
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm">
               <span className="font-medium">Date</span>
               <input
                 type="date"
                 value={date}
                 max={today}
                 onChange={(e) => changeDate(e.target.value)}
-                className="rounded-md border bg-background px-3 py-2 text-sm"
+                className="w-full min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
               />
             </label>
           </div>
