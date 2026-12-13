@@ -80,6 +80,8 @@ export default function SmartAttendanceReportsPage() {
   const report = useAsync(async () => {
     if (!submitted) return null;
     return queryReport({
+      limit: 100,
+      offset: 0,
       from: submitted.from,
       to: submitted.to,
       ...(submitted.kind ? { kind: submitted.kind } : {}),
@@ -121,6 +123,8 @@ export default function SmartAttendanceReportsPage() {
     try {
       if (which === "report") {
         const result = await exportReport({
+          limit: 100,
+          offset: 0,
           from,
           to,
           ...(kind ? { kind } : {}),

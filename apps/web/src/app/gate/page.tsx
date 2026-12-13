@@ -374,7 +374,7 @@ function GateWorkspace() {
       const usable = mine.filter((s) => s.enabled);
       setStations(usable);
       if (usable.length > 0) {
-        setStationId((prev) => (usable.some((s) => s.id === prev) ? prev : usable[0].id));
+        setStationId((prev) => (usable.some((s) => s.id === prev) ? prev : usable[0]!.id));
       }
     } catch (error) {
       setStations([]);
