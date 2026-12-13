@@ -168,7 +168,7 @@ function Review({ claim, canWrite, reload, onChange }: {
   }
 
   const decision = claim.decision;
-  return <article className="grid min-w-0 gap-4 rounded-xl border bg-card p-5" aria-labelledby="transfer-review">
+  return <article className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="transfer-review">
     <header>
       <h2 id="transfer-review" className="break-words text-xl font-semibold">{claim.studentName}</h2>
       <p className="text-sm text-muted-foreground">{statusLabels[claim.status]} · {claim.installmentId ? "Instalment" : "Whole invoice"}</p>
@@ -241,12 +241,12 @@ function Review({ claim, canWrite, reload, onChange }: {
           }
         })}>Retry receipt only</Button>}
     </section>}
-    {claim.status === "PENDING" && canWrite && <section className="grid gap-3 border-t pt-4">
+    {claim.status === "PENDING" && canWrite && <section className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 border-t pt-4">
       <div className="flex flex-wrap gap-2" aria-label="Review decision">
         <Button type="button" variant={mode === "confirm" ? "default" : "outline"} onClick={() => setMode("confirm")}>Confirm bank credit</Button>
         <Button type="button" variant={mode === "reject" ? "default" : "outline"} onClick={() => setMode("reject")}>Reject claim</Button>
       </div>
-      <form key={mode} className="grid gap-3" onSubmit={decide} aria-busy={busy} onChange={(event) => {
+      <form key={mode} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3" onSubmit={decide} aria-busy={busy} onChange={(event) => {
         const target = event.target;
         if (target instanceof HTMLInputElement && ["amount", "reference", "date", "parent-reference"].includes(target.name)) {
           setAllocation(undefined); setDuplicates([]); setHardConflict(undefined); setReviewed(false);
@@ -254,14 +254,16 @@ function Review({ claim, canWrite, reload, onChange }: {
       }}>
         {mode === "confirm" ? <>
           <p className="text-sm text-muted-foreground">Check the school’s bank statement before confirming. A screenshot is supporting evidence only.</p>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
             <TransferField title="Actual credited amount (₦)"><Input name="amount" inputMode="decimal" required /></TransferField>
             <TransferField title="Bank transaction ID (optional)"><Input name="reference" minLength={3} maxLength={64} disabled={useParentReference} /></TransferField>
-            <TransferField title="Bank credit date and time (your local time)"><Input name="date" type="datetime-local" required /></TransferField>
+            <div className="col-span-full min-w-0">
+              <TransferField title="Bank credit date and time (your local time)"><Input name="date" type="datetime-local" required /></TransferField>
+            </div>
           </div>
           {claim.bankReference && <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" name="parent-reference" checked={useParentReference} onChange={(event) => setUseParentReference(event.target.checked)} />
-            Use the parent’s reference ({claim.bankReference}) after finding it on the statement.
+            <input className="mt-1 shrink-0" type="checkbox" name="parent-reference" checked={useParentReference} onChange={(event) => setUseParentReference(event.target.checked)} />
+            <span className="min-w-0 [overflow-wrap:anywhere]">Use the parent’s reference ({claim.bankReference}) after finding it on the statement.</span>
           </label>}
           <p className="text-sm text-muted-foreground">Without a specific bank reference, verify the credit and review any matching payments before approving.</p>
           <Button type="submit" value="preview" formNoValidate variant="outline" disabled={busy}>Review statement matches</Button>
@@ -368,7 +370,7 @@ export default function BankTransfersPage() {
     </div>
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] xl:items-start">
       <section className={`grid min-w-0 gap-3 rounded-xl border bg-card p-4 ${selected ? "max-xl:hidden" : ""}`} aria-label="Transfer queue">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
           <TransferField title="Status"><select className={select} value={status} onChange={(event) => {
             setPage(1); setStatus(event.target.value as BankTransferClaimStatus | "");
           }}>

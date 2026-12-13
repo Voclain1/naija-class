@@ -439,3 +439,103 @@ test.describe("finance — invoice navigation (F-32)", () => {
     await admin.api.dispose();
   });
 });
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`invoice section history stays interactive at ${viewport.width}px`, async ({ browser }) => {
+    const { admin, page, armName, termId, classArmId } = await scaffold(browser);
+    try {
+      await page.setViewportSize(viewport);
+      await page.goto("/finance/invoices");
+      await selectContext(page, armName);
+      await generateViaReview(page);
+      await expect(page.getByText(/3 invoices created, 0 skipped/)).toBeVisible();
+      const { data } = await apiListInvoices(admin.api, { termId, classArmId });
+      const detail = `/finance/invoices/${data[0]!.id}`;
+      await page.goto(detail);
+      const sections = page.getByRole("navigation", { name: "Invoice sections" });
+      await expect(sections).toBeVisible();
+
+      // Advance the feedback delay deterministically even on busy CI runners.
+      const feedback = page.locator("[data-navigation-progress]");
+      const overlay = page.locator('[role="status"].fixed.inset-0');
+      const anchorIds = [
+        "invoice-statement", "payment-history", "invoice-installments", "invoice-administration",
+      ];
+      let invoiceReads = 0;
+      let invoiceRouteFetches = 0;
+      page.on("request", (request) => {
+        if (request.method() === "GET" && new URL(request.url()).pathname.endsWith(`/invoices/${data[0]!.id}`)) {
+          if (request.headers().rsc) invoiceRouteFetches++;
+          else if (request.resourceType() === "fetch") invoiceReads++;
+        }
+      });
+      await page.clock.install();
+      const assertSection = async (id: string) => {
+        await expect(page).toHaveURL(new RegExp(`#${id}$`));
+        await page.clock.runFor(200);
+        await expect(feedback).toHaveCount(0);
+        await expect(overlay).toHaveCount(0);
+      };
+
+      for (const id of anchorIds) {
+        await sections.locator(`a[href$="#${id}"]`).click();
+        await assertSection(id);
+        await expect(page.locator(`#${id}`)).toBeInViewport();
+      }
+      for (let round = 0; round < 2; round++) {
+        for (const id of anchorIds.slice(0, -1).reverse()) {
+          await page.goBack();
+          await assertSection(id);
+        }
+        for (const id of anchorIds.slice(1)) {
+          await page.goForward();
+          await assertSection(id);
+        }
+      }
+      expect(invoiceReads).toBe(0);
+      expect(invoiceRouteFetches).toBe(0);
+
+      // A page may cancel a click after the global capture listener sees it.
+      // Feedback must stay non-blocking and expire even without a route commit.
+      const cancelRouteClick = () => page.evaluate(() => {
+        const cancelled = document.createElement("a");
+        cancelled.href = "/staff/finance/invoices";
+        cancelled.addEventListener("click", (event) => event.preventDefault());
+        document.body.append(cancelled);
+        cancelled.click();
+        cancelled.remove();
+      });
+      await cancelRouteClick();
+      await page.clock.runFor(200);
+      await expect(feedback).toBeVisible();
+      await expect(feedback).toHaveCSS("pointer-events", "none");
+      await expect(overlay).toHaveCount(0);
+      await page.goBack();
+      await assertSection("invoice-installments");
+
+      await cancelRouteClick();
+      await page.clock.runFor(200);
+      await expect(feedback).toBeVisible();
+      await page.clock.fastForward(15_000);
+      await expect(feedback).toHaveCount(0);
+
+      // Browser-native hash entries can lack the Next route state needed
+      // to restore the detail screen after navigating to another route.
+      await page.getByRole("link", { name: /back to invoices/i }).click();
+      await expect(page.locator("#invoice-year")).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(/#invoice-installments$/);
+      await expect(sections).toBeVisible();
+      await expect(feedback).toHaveCount(0);
+      await page.goForward();
+      await expect(page.locator("#invoice-year")).toBeVisible();
+      await expect(feedback).toHaveCount(0);
+    } finally {
+      await admin.context.close();
+      await admin.api.dispose();
+    }
+  });
+}

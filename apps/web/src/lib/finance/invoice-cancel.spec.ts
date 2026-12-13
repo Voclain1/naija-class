@@ -235,6 +235,7 @@ describe("buildCancelConfirmation", () => {
   it("states the consequence in plain language and does not promise an undo", () => {
     expect(confirmation.consequence).toContain("cannot be undone");
     expect(confirmation.consequence).toContain("payment link");
+    expect(confirmation.consequence).toContain("may stay reachable until Paystack archives it");
     expect(confirmation.consequence.toLowerCase()).not.toContain("undo the");
   });
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
+
 import {
   ArrowRight,
   Edit2,
@@ -19,7 +21,7 @@ import type {
   TermDto,
 } from "@school-kit/types";
 
-import { PageHeader, PageSkeleton } from "@/components/layout/page-primitives";
+import { PageSkeleton } from "@/components/layout/page-primitives";
 import { PrerequisiteNotice } from "@/components/setup/prerequisite-notice";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
@@ -320,8 +322,8 @@ export default function EnrollmentsPage() {
   const noArms = arms.length === 0;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
+    <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6">
+      <CoreWorkspaceHeading
         title="Class placement"
         subtitle={
           <>
@@ -347,13 +349,13 @@ export default function EnrollmentsPage() {
         because="There is nobody to place in a class yet — your student roster is empty."
       />
 
-      <section className="flex flex-col gap-3 rounded-md border bg-card p-4 sm:flex-row sm:items-end">
+      <section aria-label="Academic period" className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2">
         <label className="flex flex-1 flex-col gap-1 text-sm">
           <span className="font-medium">Academic year</span>
           <select
             value={selectedYearId ?? ""}
             onChange={(e) => setSelectedYearId(e.target.value || null)}
-            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
           >
             {years.map((y) => (
               <option key={y.id} value={y.id}>
@@ -369,7 +371,7 @@ export default function EnrollmentsPage() {
             value={selectedTermId ?? ""}
             onChange={(e) => setSelectedTermId(e.target.value || null)}
             disabled={loadingTerms || terms.length === 0}
-            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
           >
             {terms.length === 0 && <option value="">No terms yet</option>}
             {terms.map((t) => (
