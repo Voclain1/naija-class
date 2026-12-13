@@ -106,7 +106,7 @@ const secureQueueStorage: QueueStorage = {
     // stale-but-whole only if chunk count is unchanged. Acks replay by
     // UUID server-side, so the worst case is a re-sync, never a loss.
     for (let i = 0; i < chunks.length; i += 1) {
-      await SecureStore.setItemAsync(`${key}_${i}`, chunks[i]);
+      await SecureStore.setItemAsync(`${key}_${i}`, chunks[i] ?? "");
     }
     await SecureStore.setItemAsync(`${key}_meta`, String(chunks.length));
   },
@@ -617,7 +617,7 @@ export default function SmartAttendanceScannerScreen() {
                       ? `Grant active until ${new Date(queue.grant.expiresAt).toLocaleTimeString()} · ${pendingCount} provisional capture(s) queued.`
                       : `No live grant · ${pendingCount} provisional capture(s) queued.`}
                   </Caption>
-                  {queue && pendingCount > 0 ? (
+                  {queue && queue.items[0] ? (
                     <Caption>{provisionalLabel(queue.items[0])}</Caption>
                   ) : null}
                   <ChoiceChips

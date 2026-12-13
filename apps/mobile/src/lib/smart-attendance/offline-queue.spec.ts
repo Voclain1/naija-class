@@ -92,8 +92,8 @@ describe("enqueue", () => {
 
   it("labels every queued item provisional, never confirmed", () => {
     const state = queued(freshQueue(), "uuid-1");
-    expect(provisionalLabel(state.items[0])).toMatch(/Provisional — not yet confirmed/);
-    expect(state.items[0].status).toBe("PROVISIONAL");
+    expect(provisionalLabel(state.items[0]!)).toMatch(/Provisional — not yet confirmed/);
+    expect(state.items[0]!.status).toBe("PROVISIONAL");
   });
 });
 
@@ -149,7 +149,7 @@ describe("applyAcks", () => {
     expect(result.state.items).toHaveLength(1);
     expect(result.state.items[0]).toMatchObject({ status: "PROVISIONAL", attempts: 1, lastRetryReason: "TRY_LATER" });
     expect(result.state.acks).toEqual([]);
-    expect(provisionalLabel(result.state.items[0])).toMatch(/retry/);
+    expect(provisionalLabel(result.state.items[0]!)).toMatch(/retry/);
   });
 
   it("keeps items that received no ack and ignores foreign acks", () => {
