@@ -3,7 +3,7 @@
 import { InvoicePendingTransfers } from "@/components/finance/pending-transfers";
 import { PublicPaymentLinks } from "@/components/finance/public-payment-links";
 import { StaffInstallmentRequests } from "./installment-requests";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Archive, Copy, ExternalLink, Link2, MessageCircle, Receipt, RefreshCw } from "lucide-react";
@@ -113,6 +113,21 @@ function buildAutoSplit(count: number, totalDue: number): InstallmentFormRow[] {
 }
 
 // ─── Page component ───────────────────────────────────────────────────────────
+
+// Next integrates history.pushState with its router. A native fragment
+// navigation creates an entry without that router state, so Back from the
+// register can change the URL without restoring the detail screen.
+function jumpToInvoiceSection(event: MouseEvent<HTMLAnchorElement>) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const { hash } = event.currentTarget;
+  const section = document.getElementById(hash.slice(1));
+  if (!section) return;
+
+  event.preventDefault();
+  if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+  section.scrollIntoView();
+  section.focus({ preventScroll: true });
+}
 
 export default function InvoiceDetailPage() {
   const router = useRouter();
@@ -668,10 +683,10 @@ export default function InvoiceDetailPage() {
       )}
 
       <nav aria-label="Invoice sections" className="invoice-section-nav flex flex-wrap gap-x-5 gap-y-1 border-b print:hidden">
-        <a href="#invoice-statement">Statement</a>
-        <a href="#payment-history">Payments</a>
-        <a href="#invoice-installments">Installment plan</a>
-        <a href="#invoice-administration">Administration</a>
+        <a href="#invoice-statement" onClick={jumpToInvoiceSection}>Statement</a>
+        <a href="#payment-history" onClick={jumpToInvoiceSection}>Payments</a>
+        <a href="#invoice-installments" onClick={jumpToInvoiceSection}>Installment plan</a>
+        <a href="#invoice-administration" onClick={jumpToInvoiceSection}>Administration</a>
       </nav>
 
       <section id="invoice-statement" tabIndex={-1} aria-labelledby="invoice-statement-heading" className="invoice-section space-y-4">
