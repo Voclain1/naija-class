@@ -1,7 +1,10 @@
+import * as Crypto from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
 import { APP_PAYMENT_RETURN_URL } from "@school-kit/types";
 
+import { ApiError } from "../api/client";
 import { initiatePayment, verifyPayment } from "../api/portal";
+import { guardianCheckoutRecovery } from "./method-selection";
 import { pollPaymentOutcome, type CheckoutOutcome } from "./poll";
 
 // Guardian checkout, mobile edition.
@@ -23,12 +26,42 @@ import { pollPaymentOutcome, type CheckoutOutcome } from "./poll";
 // does (redirects back, is closed early, or the parent abandons checkout),
 // the outcome comes from polling the API afterwards. See poll.ts.
 
+// One requestId per click intent, retained across retries (lost response,
+// ambiguous initiation, pending recovery) so the server replays/resumes the
+// same attempt. Cleared only on a terminal outcome or a definitive server
+// rejection — never merely because the browser closed.
+const intents = new Map<string, string>();
+
 export async function runCheckout(
   studentId: string,
   invoiceId: string,
   installmentId?: string,
 ): Promise<CheckoutOutcome> {
-  const init = await initiatePayment(studentId, invoiceId, installmentId);
+  const intentKey = `${studentId}:${invoiceId}:${installmentId ?? "whole"}`;
+  let requestId = intents.get(intentKey);
+  if (!requestId) {
+    requestId = Crypto.randomUUID();
+    intents.set(intentKey, requestId);
+  }
+  let init;
+  try {
+    init = await initiatePayment(studentId, invoiceId, installmentId, requestId);
+  } catch (error) {
+    // Pending-attempt recovery: an earlier attempt already exists. Verify
+    // it before offering any new attempt; do not open a second checkout.
+    const recovery = guardianCheckoutRecovery(error);
+    if (recovery) {
+      const outcome = await pollPaymentOutcome(recovery.reference, verifyPayment);
+      if (outcome.kind === "succeeded" || outcome.kind === "failed") {
+        intents.delete(intentKey);
+      }
+      return outcome;
+    }
+    // Definitive rejection (stale balance, already paid): next tap is a
+    // new intent. Network/unknown errors keep the intent for replay.
+    if (error instanceof ApiError) intents.delete(intentKey);
+    throw error;
+  }
 
   // Resolves when the browser reaches APP_PAYMENT_RETURN_URL ("success" in
   // expo's terms, which only means the redirect happened) or when the parent
@@ -40,5 +73,9 @@ export async function runCheckout(
     controlsColor: "#F7F5EF",
   });
 
-  return pollPaymentOutcome(init.reference, verifyPayment);
+  const outcome = await pollPaymentOutcome(init.reference, verifyPayment);
+  if (outcome.kind === "succeeded" || outcome.kind === "failed") {
+    intents.delete(intentKey);
+  }
+  return outcome;
 }

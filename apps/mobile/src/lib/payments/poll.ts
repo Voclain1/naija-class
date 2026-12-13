@@ -137,7 +137,16 @@ export function describeOutcome(
       const paymentContext = context
         ? ` ${formatKobo(outcome.payment.amount)} was received for ${context.studentName ?? "this child"}'s ${context.termName} invoice.`
         : "";
-      return { title: `Payment confirmed. Thank you.${paymentContext}`, tone: "info" };
+      // Receipt download only once ISSUED (docs/checkout-v2-api.md); while
+      // generation is queued/retrying, say it is coming instead of
+      // offering a PDF that would fail.
+      const receiptNote =
+        outcome.payment.receiptStatus === "ISSUED"
+          ? " Your receipt is available on the invoice."
+          : outcome.payment.receiptStatus
+            ? " Your receipt is still being prepared and will appear on the invoice shortly."
+            : "";
+      return { title: `Payment confirmed. Thank you.${paymentContext}${receiptNote}`, tone: "info" };
     }
     case "failed":
       return { title: "That payment did not go through.", tone: "danger" };

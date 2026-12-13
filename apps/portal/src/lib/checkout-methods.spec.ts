@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PortalPaymentOptionDto } from "@school-kit/types";
 import {
+  guardianCheckoutRecovery,
   isStaleCheckoutStatus,
   paymentOutcomeCopy,
   paystackRedirectUrl,
@@ -60,8 +61,12 @@ describe("paymentOutcomeCopy", () => {
       .toMatchObject({ heading: "Funds received", receiptEligible: false });
     expect(paymentOutcomeCopy({ status: "SUCCESS", allocatedKobo: 300, unappliedKobo: 200 }).body)
       .toContain("Part of your payment was applied");
-    expect(paymentOutcomeCopy({ status: "SUCCESS", allocatedKobo: 500, unappliedKobo: 0 }))
+    expect(paymentOutcomeCopy({ status: "SUCCESS", allocatedKobo: 500, unappliedKobo: 0, receiptStatus: "ISSUED" }))
       .toMatchObject({ heading: "Payment successful", receiptEligible: true });
+    // Receipt not yet issued: no download offered, copy says it is coming.
+    const pendingReceipt = paymentOutcomeCopy({ status: "SUCCESS", allocatedKobo: 500, unappliedKobo: 0, receiptStatus: "PENDING" });
+    expect(pendingReceipt.receiptEligible).toBe(false);
+    expect(pendingReceipt.body).toContain("receipt is still being prepared");
   });
 
   it("never calls PENDING a failure and names REVERSED", () => {
@@ -75,5 +80,20 @@ describe("isStaleCheckoutStatus", () => {
   it("treats 409 as refresh-the-balance", () => {
     expect(isStaleCheckoutStatus(409)).toBe(true);
     expect(isStaleCheckoutStatus(500)).toBe(false);
+  });
+});
+
+describe("guardianCheckoutRecovery", () => {
+  it("extracts the existing attempt from a GUARDIAN_CHECKOUT_RECOVER 409", () => {
+    expect(guardianCheckoutRecovery({
+      error: { code: "GUARDIAN_CHECKOUT_RECOVER", details: { reference: "PSK-1", paymentId: "pay_1" } },
+    })).toEqual({ reference: "PSK-1", paymentId: "pay_1" });
+  });
+
+  it("ignores other errors and malformed bodies", () => {
+    expect(guardianCheckoutRecovery({ error: { code: "INVOICE_ALREADY_PAID" } })).toBeUndefined();
+    expect(guardianCheckoutRecovery({ error: { code: "GUARDIAN_CHECKOUT_RECOVER", details: {} } })).toBeUndefined();
+    expect(guardianCheckoutRecovery(null)).toBeUndefined();
+    expect(guardianCheckoutRecovery("nope")).toBeUndefined();
   });
 });

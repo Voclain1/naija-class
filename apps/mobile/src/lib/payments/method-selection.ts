@@ -35,3 +35,25 @@ export function resolveMethodSelection(input: {
 export function isStaleCheckoutStatus(status: number | undefined): boolean {
   return status === 409;
 }
+
+/**
+ * Pending-attempt recovery (docs/checkout-v2-api.md, guardian review): a
+ * 409 GUARDIAN_CHECKOUT_RECOVER carries the existing attempt's reference.
+ * Verify that attempt before offering a new one — a second checkout could
+ * double-charge the guardian. Accepts the ApiError shape ({code, details})
+ * or a raw error body.
+ */
+export function guardianCheckoutRecovery(
+  error: unknown,
+): { reference: string; paymentId?: string } | undefined {
+  if (error === null || typeof error !== "object") return undefined;
+  const direct = error as { code?: unknown; details?: unknown };
+  const nested = (error as { error?: { code?: unknown; details?: unknown } }).error;
+  const code = direct.code ?? nested?.code;
+  const details = direct.details ?? nested?.details;
+  if (code !== "GUARDIAN_CHECKOUT_RECOVER") return undefined;
+  if (details === null || typeof details !== "object") return undefined;
+  const { reference, paymentId } = details as { reference?: unknown; paymentId?: unknown };
+  if (typeof reference !== "string" || reference.length === 0) return undefined;
+  return { reference, paymentId: typeof paymentId === "string" ? paymentId : undefined };
+}

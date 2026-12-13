@@ -37,6 +37,25 @@ export function isStaleCheckoutStatus(status: number): boolean {
 }
 
 /**
+ * Pending-attempt recovery (docs/checkout-v2-api.md, guardian review): a
+ * 409 GUARDIAN_CHECKOUT_RECOVER carries the existing attempt's reference.
+ * The client must verify that attempt before offering a new one — starting
+ * another checkout could double-charge the guardian.
+ */
+export function guardianCheckoutRecovery(
+  body: unknown,
+): { reference: string; paymentId?: string } | undefined {
+  if (body === null || typeof body !== "object" || !("error" in body)) return undefined;
+  const error = (body as { error?: { code?: unknown; details?: unknown } }).error;
+  if (error?.code !== "GUARDIAN_CHECKOUT_RECOVER") return undefined;
+  const details = error.details;
+  if (details === null || typeof details !== "object") return undefined;
+  const { reference, paymentId } = details as { reference?: unknown; paymentId?: unknown };
+  if (typeof reference !== "string" || reference.length === 0) return undefined;
+  return { reference, paymentId: typeof paymentId === "string" ? paymentId : undefined };
+}
+
+/**
  * Only ever redirect to the provider checkout the API returned, and only if
  * it really is an HTTPS Paystack URL. Anything else is a provider failure to
  * surface, not a navigation to follow.
@@ -74,7 +93,7 @@ export type PaymentOutcomeCopy = {
  * and never call PENDING a failure.
  */
 export function paymentOutcomeCopy(
-  payment: Pick<PortalPaymentDto, "status" | "allocatedKobo" | "unappliedKobo">,
+  payment: Pick<PortalPaymentDto, "status" | "allocatedKobo" | "unappliedKobo" | "receiptStatus">,
 ): PaymentOutcomeCopy {
   switch (payment.status) {
     case "SUCCESS": {
@@ -88,19 +107,26 @@ export function paymentOutcomeCopy(
           receiptEligible: false,
         };
       }
+      // Receipt download only once the server says ISSUED
+      // (docs/checkout-v2-api.md): PENDING/FAILED means generation is
+      // still queued or retrying, so offering the PDF would 409.
+      const receiptEligible = payment.receiptStatus === "ISSUED";
+      const receiptNote = receiptEligible
+        ? ""
+        : " Your receipt is still being prepared and will appear on the invoice shortly.";
       if (unapplied > 0) {
         return {
           heading: "Funds received",
-          body: "Part of your payment was applied to the invoice. Your school will review the remaining funds — please do not pay the difference again.",
+          body: `Part of your payment was applied to the invoice. Your school will review the remaining funds — please do not pay the difference again.${receiptNote}`,
           tone: "warning",
-          receiptEligible: true,
+          receiptEligible,
         };
       }
       return {
         heading: "Payment successful",
-        body: "Your payment has been confirmed and applied to the invoice.",
+        body: `Your payment has been confirmed and applied to the invoice.${receiptNote}`,
         tone: "success",
-        receiptEligible: true,
+        receiptEligible,
       };
     }
     case "PENDING":

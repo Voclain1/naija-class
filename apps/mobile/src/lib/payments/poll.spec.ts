@@ -138,6 +138,17 @@ describe("describeOutcome", () => {
     expect(zero.title).not.toContain("Payment confirmed");
   });
 
+  it("only promises a receipt once ISSUED", () => {
+    expect(describeOutcome({
+      kind: "succeeded",
+      payment: { ...payment("SUCCESS"), allocatedKobo: 5_000_00, receiptStatus: "ISSUED" },
+    }).title).toContain("receipt is available");
+    expect(describeOutcome({
+      kind: "succeeded",
+      payment: { ...payment("SUCCESS"), allocatedKobo: 5_000_00, receiptStatus: "PENDING" },
+    }).title).toContain("receipt is still being prepared");
+  });
+
   it("adds the known child, term and amount after a confirmed guardian payment", () => {
     expect(
       describeOutcome(

@@ -48,12 +48,13 @@ import { portalJson } from "@/lib/portal-api";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
 import { GuardianDirectBankTransfer, type GuardianPaymentSelection } from "@/components/finance/direct-bank-transfer";
 import {
+  guardianCheckoutRecovery,
   isStaleCheckoutStatus,
   paystackRedirectUrl,
   resolveMethodSelection,
 } from "@/lib/checkout-methods";
 import { SchoolBanner } from "@/components/school-banner";
-import { schoolCodeHere } from "@/lib/portal-path";
+import { portalPath, schoolCodeHere } from "@/lib/portal-path";
 import { usePortalRouter } from "@/lib/portal-router";
 
 type LoadState =
@@ -543,6 +544,11 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
 }) {
   const [payState, setPayState] = useState<PayState>({ kind: "idle" });
   const paying = useRef(false);
+  // Guardian idempotency (docs/checkout-v2-api.md): one requestId per click
+  // intent, retained across network/ambiguous retries so a replay resumes
+  // the same attempt instead of creating a second provider session. A new
+  // target is a new intent; a definitive server rejection clears it.
+  const payIntent = useRef<{ installmentId: string | null; requestId: string } | undefined>(undefined);
   const [selection, setSelection] = useState<GuardianPaymentSelection>();
   const [pendingTransfers, setPendingTransfers] = useState(invoice.pendingBankTransferClaims ?? 0);
   const balance = invoice.totalDue - invoice.totalPaid;
@@ -550,10 +556,17 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
 
   async function onPay(installmentId?: string) {
     // Duplicate clicks must not start two provider sessions. The ref (not
-    // state) closes the same-tick double-click window.
+    // state) closes the same-tick double-click window; the stable
+    // requestId below makes even a retry after a lost response resume the
+    // same server attempt.
     if (paying.current) return;
     paying.current = true;
     setPayState({ kind: "starting" });
+    const target = installmentId ?? null;
+    if (payIntent.current?.installmentId !== target) {
+      payIntent.current = { installmentId: target, requestId: crypto.randomUUID() };
+    }
+    const requestId = payIntent.current.requestId;
     try {
       const res = await fetch(
         `/api/portal/students/${invoice.studentId}/invoices/${invoice.id}/pay`,
@@ -562,20 +575,63 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ returnTo: schoolCodeHere() ? "school" : "portal", installmentId }),
+          body: JSON.stringify({
+            returnTo: schoolCodeHere() ? "school" : "portal",
+            installmentId,
+            requestId,
+          }),
         },
       );
       const body: unknown = await res.json().catch(() => null);
       if (!res.ok) {
+        // Pending-attempt recovery: an earlier attempt already exists.
+        // Verify it (server-side) before offering any new attempt; the
+        // callback page polls the same reference to a terminal answer.
+        const recovery = guardianCheckoutRecovery(body);
+        if (recovery) {
+          const verify = await fetch(
+            `/api/portal/payments/${encodeURIComponent(recovery.reference)}`,
+            { cache: "no-store" },
+          ).catch(() => null);
+          const payment = verify?.ok
+            ? ((await verify.json().catch(() => null)) as { status?: string } | null)
+            : null;
+          if (payment?.status === "SUCCESS" || payment?.status === "PENDING") {
+            // Stay locked while the browser leaves for verification.
+            window.location.href = portalPath(`/payments/callback?reference=${encodeURIComponent(recovery.reference)}`);
+            return;
+          }
+          if (payment?.status === "FAILED" || payment?.status === "REVERSED") {
+            // The existing attempt is dead: a fresh intent may start.
+            payIntent.current = undefined;
+            onStaleBalance();
+            paying.current = false;
+            setPayState({
+              kind: "error",
+              message: "Your earlier payment attempt did not go through. No charge was applied — you can try again.",
+            });
+            return;
+          }
+          // Could not verify: keep the intent and say so plainly. Offering
+          // a new attempt here is how a guardian gets charged twice.
+          paying.current = false;
+          setPayState({
+            kind: "error",
+            message: "A payment attempt is already in progress and we could not confirm it yet. Please do not pay again — check this invoice in a few minutes, or contact the school.",
+          });
+          return;
+        }
         const message =
           body !== null && typeof body === "object" && "error" in body
             ? ((body as { error?: { message?: string } }).error?.message ??
                 "Something went wrong. Try again.")
             : "Could not reach the server. Try again in a moment.";
-        // 409 = stale balance / method changed / attempt already pending.
-        // Re-read the invoice and methods so the next choice is made on
-        // current figures, instead of retrying against the stale ones.
+        // 409 = stale balance / method changed. Re-read the invoice and
+        // methods so the next choice is made on current figures. The
+        // server definitively rejected this intent, so clear it: the next
+        // click is a new intent against refreshed figures.
         if (isStaleCheckoutStatus(res.status)) onStaleBalance();
+        payIntent.current = undefined;
         paying.current = false;
         setPayState({ kind: "error", message });
         return;
@@ -584,12 +640,13 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
         (body as PaystackInitResponseDto | null)?.authorizationUrl,
       );
       if (!redirect) {
-        // Provider failure / ambiguous initiation: stay here, do not
-        // navigate anywhere, and do not claim a payment started.
+        // Ambiguous initiation: the attempt may exist server-side. Keep
+        // the requestId — retrying resumes that same attempt and cannot
+        // create a second one. Do not claim no payment was taken.
         paying.current = false;
         setPayState({
           kind: "error",
-          message: "We could not start the online payment. No payment was taken — please try again, or contact the school.",
+          message: "We could not open the payment page. If money left your account, please do not pay again. Tap Pay with Paystack again to resume the same payment, or contact the school.",
         });
         return;
       }
@@ -597,10 +654,12 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
       // the duplicate-session window during navigation.
       window.location.href = redirect;
     } catch {
+      // Lost response: the attempt may have been created. Retain the
+      // requestId so the retry is a replay, not a new attempt.
       paying.current = false;
       setPayState({
         kind: "error",
-        message: "Could not reach the server. Try again in a moment.",
+        message: "Could not reach the server. Tap Pay with Paystack again to resume the same payment — it will not create a second one.",
       });
     }
   }

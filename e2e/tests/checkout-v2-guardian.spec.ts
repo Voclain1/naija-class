@@ -116,6 +116,14 @@ async function guardian(page: Page, opts: GuardianOptions = {}) {
       if (next) return route.fulfill({ status: next.status, json: next.json as never });
       return route.fulfill({ json: { authorizationUrl: "https://checkout.paystack.com/fixture", reference: "PSK-FIXTURE" } });
     }
+    if (pathname.startsWith("/api/portal/payments/")) {
+      return route.fulfill({ json: {
+        id: paymentId, invoiceId: invoice, studentId: student, installmentId: null,
+        amount: 4500000, allocatedKobo: 4500000, unappliedKobo: 0, method: "PAYSTACK",
+        status: "SUCCESS", receiptStatus: "ISSUED",
+        paidAt: new Date().toISOString(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      } });
+    }
     if (pathname.endsWith("/receipt.pdf")) {
       return route.fulfill({
         contentType: "application/pdf", body: "%PDF-1.7 fictional receipt",
@@ -227,7 +235,9 @@ test("partially paid invoice pays the remaining balance / instalment", async ({ 
   await page.getByRole("region", { name: "Payment methods" })
     .getByRole("button", { name: "Pay with Paystack" }).click();
   await expect(page.getByRole("heading", { name: "Fixture Paystack checkout" })).toBeVisible();
-  expect(calls.pay).toEqual([{ returnTo: "portal" }]);
+  expect(calls.pay).toHaveLength(1);
+  expect(calls.pay[0]).toMatchObject({ returnTo: "portal" });
+  expect((calls.pay[0] as { requestId?: string }).requestId).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 test("stale balance (409) refreshes figures and keeps the choice open", async ({ page }, info) => {
@@ -245,16 +255,45 @@ test("stale balance (409) refreshes figures and keeps the choice open", async ({
   await shot(page, info, "checkout-stale-409-desktop");
 });
 
-test("provider failure / ambiguous initiation: no redirect, no payment claimed", async ({ page }, info) => {
-  await guardian(page, {
+test("provider failure / ambiguous initiation: no redirect, retry resumes same requestId", async ({ page }, info) => {
+  const calls = await guardian(page, {
     payResponses: [{ status: 200, json: { authorizationUrl: "https://evil.example/checkout", reference: "PSK-FIXTURE" } }],
+  });
+  await page.getByRole("button", { name: /Pay full balance/ }).click();
+  const paystack = page.getByRole("region", { name: "Payment methods" })
+    .getByRole("button", { name: "Pay with Paystack" });
+  await paystack.click();
+  await expect(page.getByRole("alert").filter({ hasText: "resume the same payment" })).toBeVisible();
+  expect(page.url()).toContain(`/students/${student}`);
+  await shot(page, info, "checkout-provider-failure-desktop");
+  // Retry is a replay of the same intent: identical requestId, so the
+  // server cannot create a second attempt.
+  await paystack.click();
+  await expect.poll(() => calls.pay.length).toBe(2);
+  const ids = calls.pay.map((body) => (body as { requestId?: string }).requestId);
+  expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(ids[1]).toBe(ids[0]);
+});
+
+test("pending-attempt recovery: 409 GUARDIAN_CHECKOUT_RECOVER verifies existing attempt", async ({ page }) => {
+  const calls = await guardian(page, {
+    payResponses: [{
+      status: 409,
+      json: { error: {
+        code: "GUARDIAN_CHECKOUT_RECOVER",
+        message: "A payment attempt is already in progress.",
+        details: { reference: "PSK-FIXTURE", paymentId },
+      } },
+    }],
   });
   await page.getByRole("button", { name: /Pay full balance/ }).click();
   await page.getByRole("region", { name: "Payment methods" })
     .getByRole("button", { name: "Pay with Paystack" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "could not start the online payment" })).toBeVisible();
-  expect(page.url()).toContain(`/students/${student}`);
-  await shot(page, info, "checkout-provider-failure-desktop");
+  // No second checkout: the client verifies the existing reference on the
+  // callback page, which reports the server-confirmed outcome.
+  await expect(page.getByRole("heading", { name: "Payment successful" })).toBeVisible();
+  expect(page.url()).toContain("/payments/callback?reference=PSK-FIXTURE");
+  expect(calls.pay).toHaveLength(1);
 });
 
 test("reload resets selection and starts nothing", async ({ page }) => {
@@ -312,8 +351,8 @@ async function callback(page: Page, responses: { status: number; json: unknown }
 }
 
 const payment = (over: Record<string, unknown>) => ({
-  id: paymentId, invoiceId: invoice, studentId: student, amount: 4500000,
-  allocatedKobo: 4500000, unappliedKobo: 0, method: "PAYSTACK", status: "SUCCESS",
+  id: paymentId, invoiceId: invoice, studentId: student, installmentId: null, amount: 4500000,
+  allocatedKobo: 4500000, unappliedKobo: 0, method: "PAYSTACK", status: "SUCCESS", receiptStatus: "ISSUED",
   paidAt: new Date().toISOString(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   ...over,
 });
@@ -329,6 +368,12 @@ test("return: verified success shows received/applied and receipt download", asy
   await page.getByRole("button", { name: "Download receipt PDF" }).click();
   expect((await download).suggestedFilename()).toBe("schoolkit-receipt.pdf");
   await expect(page.getByRole("link", { name: "Back to invoice" })).toHaveAttribute("href", new RegExp(student));
+
+  // Receipt still generating: no download offered until ISSUED.
+  await callback(page, [{ status: 200, json: payment({ receiptStatus: "PENDING" }) }]);
+  await expect(page.getByRole("heading", { name: "Payment successful" })).toBeVisible();
+  await expect(page.getByText(/receipt is still being prepared/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download receipt PDF" })).toHaveCount(0);
 });
 
 test("return: surplus and zero-allocation are funds-received, not applied", async ({ page }, info) => {

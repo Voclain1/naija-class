@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PortalPaymentOptionDto } from "@school-kit/types";
-import { isStaleCheckoutStatus, resolveMethodSelection } from "./method-selection";
+import { guardianCheckoutRecovery, isStaleCheckoutStatus, resolveMethodSelection } from "./method-selection";
 
 const option = (paystack: boolean, bankTransfer: boolean): PortalPaymentOptionDto =>
   ({
@@ -39,5 +39,22 @@ describe("isStaleCheckoutStatus", () => {
     expect(isStaleCheckoutStatus(409)).toBe(true);
     expect(isStaleCheckoutStatus(500)).toBe(false);
     expect(isStaleCheckoutStatus(undefined)).toBe(false);
+  });
+});
+
+describe("guardianCheckoutRecovery", () => {
+  it("extracts the existing attempt from ApiError and raw-body shapes", () => {
+    expect(guardianCheckoutRecovery({
+      code: "GUARDIAN_CHECKOUT_RECOVER", details: { reference: "PSK-1", paymentId: "pay_1" },
+    })).toEqual({ reference: "PSK-1", paymentId: "pay_1" });
+    expect(guardianCheckoutRecovery({
+      error: { code: "GUARDIAN_CHECKOUT_RECOVER", details: { reference: "PSK-2" } },
+    })).toEqual({ reference: "PSK-2", paymentId: undefined });
+  });
+
+  it("ignores other errors", () => {
+    expect(guardianCheckoutRecovery({ code: "INVOICE_ALREADY_PAID" })).toBeUndefined();
+    expect(guardianCheckoutRecovery(new Error("offline"))).toBeUndefined();
+    expect(guardianCheckoutRecovery(null)).toBeUndefined();
   });
 });
