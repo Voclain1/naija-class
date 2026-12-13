@@ -27,6 +27,12 @@ describe("isSchoolKitPayUrl", () => {
     expect(isSchoolKitPayUrl("https://demo.schoolkit.example/pay/abc")).toBe(true);
   });
 
+  it("accepts loopback http, which is where local dev and CI create links", () => {
+    expect(isSchoolKitPayUrl("http://localhost:3002/pay/abc")).toBe(true);
+    expect(isSchoolKitPayUrl("http://demo.localhost:3002/parents/pay/abc")).toBe(true);
+    expect(isSchoolKitPayUrl("http://127.0.0.1:3002/pay/abc")).toBe(true);
+  });
+
   it("rejects provider-hosted and non-checkout URLs", () => {
     expect(isSchoolKitPayUrl("https://paystack.com/pay/PRQ_fictional")).toBe(false);
     expect(isSchoolKitPayUrl("https://checkout.paystack.com/abc")).toBe(false);

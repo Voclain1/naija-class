@@ -22,6 +22,10 @@ const created = (url = SCHOOLKIT_URL): PublicPaymentLinkCreatedDto => ({
 describe("staff payment links — canonical SchoolKit sharing only", () => {
   it("accepts a SchoolKit /pay/... URL and rejects provider URLs", () => {
     expect(isSchoolKitPayUrl(SCHOOLKIT_URL)).toBe(true);
+    // Local dev and CI create links on loopback http (PORTAL_BASE_URL).
+    expect(isSchoolKitPayUrl("http://localhost:3002/pay/abc")).toBe(true);
+    expect(isSchoolKitPayUrl("http://demo.localhost:3002/parents/pay/abc")).toBe(true);
+    expect(isSchoolKitPayUrl("http://portal.schoolkit.example/pay/abc")).toBe(false);
     expect(isSchoolKitPayUrl("https://paystack.com/pay/PRQ_fictional")).toBe(false);
     expect(isSchoolKitPayUrl("https://checkout.paystack.com/abc")).toBe(false);
     expect(isSchoolKitPayUrl("https://portal.schoolkit.example/pay/")).toBe(false);
