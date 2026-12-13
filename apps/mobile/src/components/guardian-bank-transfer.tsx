@@ -22,7 +22,7 @@ export function GuardianBankTransfer({ checkout, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const key = useRef<{ payload: string; value: string }>(undefined);
+  const key = useRef<{ payload: string; value: string } | undefined>(undefined);
   const sending = useRef(false);
   useEffect(() => {
     const uri = proof?.uri;
@@ -60,11 +60,15 @@ export function GuardianBankTransfer({ checkout, onDone }: {
       setError("Check the amount, payer name, transfer date and reference.");
       return;
     }
-    const parameters = { amountKobo: String(parsed.data.amountKobo), payerName: parsed.data.payerName, transferredAt: parsed.data.transferredAt,
+    const parameters: Record<string, string> = { amountKobo: String(parsed.data.amountKobo), payerName: parsed.data.payerName, transferredAt: parsed.data.transferredAt,
       ...(parsed.data.bankReference ? { bankReference: parsed.data.bankReference } : {}) };
     const payload = JSON.stringify([parameters, proof?.uri]);
-    if (key.current?.payload !== payload) key.current = { payload, value: Crypto.randomUUID() };
-    const headers = { "Idempotency-Key": key.current.value };
+    let currentKey = key.current;
+    if (currentKey?.payload !== payload) {
+      currentKey = { payload, value: Crypto.randomUUID() };
+      key.current = currentKey;
+    }
+    const headers = { "Idempotency-Key": currentKey.value };
     const path = `/portal/bank-transfer/checkouts/${encodeURIComponent(checkout.id)}/claims`;
     sending.current = true;
     setBusy(true);
@@ -114,8 +118,8 @@ export function GuardianBankTransfer({ checkout, onDone }: {
       <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Transfer date and time in WAT" value={date} onChangeText={setDate} />
       <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Bank transaction reference" placeholder="Bank transaction reference (optional)" maxLength={64} value={reference} onChangeText={setReference} />
       <Button title={proof ? `Replace proof · ${proof.name}` : "Attach proof (optional)"} variant="secondary" disabled={busy} onPress={() => void attach()} />
-      {proof && <Button title="Remove proof" variant="secondary" disabled={busy} onPress={() => setProof(undefined)} />}
-      {error && <Notice tone="danger">{error}</Notice>}
+      {proof ? <Button title="Remove proof" variant="secondary" disabled={busy} onPress={() => setProof(undefined)} /> : null}
+      {error ? <Notice tone="danger">{error}</Notice> : null}
       <Button title="I’ve made the transfer" loading={busy} disabled={busy || expired} onPress={() => void submit()} />
     </View>
   </Card>;

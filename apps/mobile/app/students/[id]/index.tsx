@@ -357,7 +357,7 @@ export default function StudentDetailScreen() {
                       loading={transferCheckout.isPending} disabled={transferCheckout.isPending || pay.isPending} onPress={() => transferCheckout.mutate(selection)} />}
                     {!option?.methods.paystack.available && !option?.methods.bankTransfer.available
                       && <Caption>No payment method is available online. Contact the school to pay this invoice.</Caption>}
-                    {payError && <Notice tone="danger">{payError}</Notice>}
+                    {payError ? <Notice tone="danger">{payError}</Notice> : null}
                   </Card>}
                   <Button title="Back to invoice" variant="secondary" disabled={transferCheckout.isPending || pay.isPending} onPress={() => { setCheckout(undefined); setSelection(undefined); }} />
                 </View>}
