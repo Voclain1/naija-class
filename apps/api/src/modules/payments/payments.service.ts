@@ -1017,7 +1017,7 @@ export class PaymentsService {
     if (!existing || existing.schoolId !== schoolId) {
       throw new NotFoundError("Payment not found.");
     }
-    if (existing.status === "SUCCESS" || existing.status === "FAILED" || existing.status === "REVERSED") {
+    if (existing.status === "SUCCESS" || (existing.status === "FAILED" && !existing.publicCheckoutLinkId) || existing.status === "REVERSED") {
       return toDto(existing as PaymentRow);
     }
 
@@ -1051,7 +1051,7 @@ export class PaymentsService {
       // flight).
       if (
         payment.status === "SUCCESS" ||
-        payment.status === "FAILED" ||
+        (payment.status === "FAILED" && !payment.publicCheckoutLinkId) ||
         payment.status === "REVERSED"
       ) {
         const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });

@@ -99,6 +99,7 @@ export class PublicPaymentLinksService {
   async revoke(authCtx: AuthContext, linkId: string, reqCtx: RequestContext): Promise<PublicPaymentLinkDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
     return withTenant(authCtx.schoolId, async (db) => {
+      await db.$queryRaw`SELECT id FROM public_payment_links WHERE school_id = ${authCtx.schoolId} AND id = ${linkId} FOR UPDATE`;
       const row = await db.publicPaymentLink.findUnique({ where: { id: linkId } });
       if (!row || row.schoolId !== authCtx.schoolId) throw new NotFoundError("Link not found.");
       const updated = row.revokedAt
@@ -172,7 +173,7 @@ export class PublicPaymentLinksService {
     const page = await this.parent.pageFor(scope, link.studentId, link.invoiceId);
     const extra = await withTenant(link.schoolId, async (db) => {
       const [school, student, invoice] = await Promise.all([
-        db.school.findUniqueOrThrow({ where: { id: link.schoolId }, select: { name: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true } }),
+        db.school.findUniqueOrThrow({ where: { id: link.schoolId }, select: { name: true, status: true, suspendedAt: true, deletionStartedAt: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true } }),
         db.student.findUnique({ where: { id: link.studentId }, select: { firstName: true, lastName: true } }),
         db.invoice
           .findUnique({ where: { id: link.invoiceId }, select: { termId: true } })
@@ -197,7 +198,7 @@ export class PublicPaymentLinksService {
       expiresAt: link.expiresAt.toISOString(),
       targets: page.targets,
       methods: {
-        bankTransfer: { available: page.available && page.invoiceState === "PAYABLE", unavailableReason: page.unavailableReason },
+        bankTransfer: { available: page.available && payable, unavailableReason: page.unavailableReason },
         paystack: { available: payable && this.online.available(extra.school), url: null, startsOnDemand: true },
       },
       openCheckout: page.openCheckout ? publicCheckout(page.openCheckout) : null,

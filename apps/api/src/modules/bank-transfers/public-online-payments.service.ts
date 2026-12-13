@@ -59,8 +59,12 @@ export class PublicOnlinePaymentsService {
     private readonly receipts: ReceiptPdfService,
   ) {}
 
-  available(school: { paystackPaymentsEnabled: boolean; paystackSubaccountCode: string | null }): boolean {
-    return this.paystack.isConfigured() && school.paystackPaymentsEnabled && !!school.paystackSubaccountCode;
+  available(school: {
+    status: string; suspendedAt: Date | null; deletionStartedAt: Date | null;
+    paystackPaymentsEnabled: boolean; paystackSubaccountCode: string | null;
+  }): boolean {
+    return school.status === "ACTIVE" && !school.suspendedAt && !school.deletionStartedAt &&
+      this.paystack.isConfigured() && school.paystackPaymentsEnabled && !!school.paystackSubaccountCode;
   }
 
   async start(scope: PublicOnlineScope, input: StartPublicOnlinePaymentInput): Promise<PublicOnlinePaymentDto> {
@@ -79,7 +83,7 @@ export class PublicOnlinePaymentsService {
       const school = await db.school.findUniqueOrThrow({
         where: { id: schoolId }, select: { slug: true, status: true, suspendedAt: true, deletionStartedAt: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
       });
-      if (!this.available(school) || !school.paystackSubaccountCode || school.status !== "ACTIVE" || school.suspendedAt || school.deletionStartedAt) {
+      if (!this.available(school) || !school.paystackSubaccountCode) {
         throw new ConflictError("PAYSTACK_NOT_ENABLED", "Online payment is unavailable for this school.");
       }
       const canonicalReturn = `${portalBaseUrl().replace(/\/$/, "")}/pay/return`;
@@ -170,7 +174,7 @@ export class PublicOnlinePaymentsService {
 
   async verify(scope: PublicOnlineScope, id: string): Promise<PublicOnlinePaymentDto> {
     const payment = await this.find(scope, id);
-    if (payment.status === "PENDING" && payment.paystackReference) {
+    if ((payment.status === "PENDING" || payment.status === "FAILED") && payment.paystackReference) {
       await this.payments.verifyAndApply(scope.schoolId, payment.paystackReference);
     }
     return toDto({ ...await this.find(scope, id), publicCheckoutUrl: null });

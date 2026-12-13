@@ -1380,6 +1380,45 @@ describe("Direct Bank Transfer (integration)", () => {
       .toBe("PAYMENT_ALREADY_IN_PROGRESS");
   });
 
+  it("binds online instalments and reconciles a late capture after bank credit and revocation", async () => {
+    const fx = await setupSchool();
+    const amount = 40_000_00;
+    const { invoiceId, installmentIds } = await makeInvoice(fx, 100_000_00, { installments: [60_000_00, amount] });
+    await basePrisma.school.update({
+      where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_fictional" },
+    });
+    const link = (await makeLink(fx, invoiceId, { installmentId: installmentIds[1] })).body;
+    const post = (body: object) => request(app.getHttpServer()).post(PUB(link.token, "/online")).send(body);
+    expect((await post({ requestId: randomUUID(), installmentId: installmentIds[0] })).status).toBe(404);
+    expect((await post({ requestId: randomUUID(), amountKobo: amount + 1 })).status).toBe(409);
+    expect((await post({ requestId: randomUUID(), returnOrigin: "https://example.test" })).status).toBe(409);
+    let reference = "";
+    paystackStub.initializeTransaction.mockClear().mockImplementation(async (input) => {
+      reference = input.reference;
+      return { reference, authorization_url: "https://checkout.paystack.com/fixture" };
+    });
+    const started = await post({ requestId: randomUUID() });
+    expect(started.body).toMatchObject({ status: "PENDING", amountKobo: amount });
+    const transfer = await publicClaim(fx, invoiceId, amount, installmentIds[1]);
+    const approved = await approve(fx.owner, transfer.claimId, approveBody(amount));
+    expect(approved.status).toBe(200);
+    const verify = `/online/${started.body.attemptId}/verify`;
+    paystackStub.verifyTransaction.mockResolvedValue({ reference, status: "failed" });
+    expect((await request(app.getHttpServer()).post(PUB(link.token, verify))).body.status).toBe("FAILED");
+    await request(app.getHttpServer()).post(`/api/v1/finance/public-links/${link.id}/revoke`).set(auth(fx.bursar));
+    expect((await request(app.getHttpServer()).post(PUB(link.token, verify))).status).toBe(410);
+    const event = { event: "charge.success" as const,
+      data: { reference, status: "success", amount, currency: "NGN", paid_at: new Date().toISOString() } };
+    await Promise.all([payments.handleWebhook(event), payments.handleWebhook(event)]);
+    const captured = await withTenant(fx.schoolId, (db) => db.payment.findUniqueOrThrow({ where: { id: started.body.attemptId } }));
+    expect(captured).toMatchObject({ installmentId: installmentIds[1], status: "SUCCESS", allocatedKobo: 0, receiptNumber: null });
+    expect(await inv(fx, invoiceId)).toEqual({ status: "PARTIALLY_PAID", totalPaid: amount });
+    const exceptions = await withTenant(fx.schoolId, (db) => db.paystackPaymentException.findMany({
+      where: { schoolId: fx.schoolId, invoiceId, reference },
+    }));
+    expect(exceptions).toMatchObject([{ reason: "INSTALLMENT_OVERPAYMENT", unappliedKobo: amount }]);
+  });
+
   // ── P0: bank account security ───────────────────────────────────────────────
 
   it("PATCH /schools/me: changing the destination needs the password; identical values and other fields do not; the password is never stored", async () => {

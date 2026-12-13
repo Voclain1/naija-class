@@ -79,9 +79,9 @@ export const REMINDER_CHECKOUT_VALIDITY_MS = 72 * 60 * 60_000;
 export async function hasCheckoutMethod(db: PrismaClient, schoolId: string): Promise<boolean> {
   const school = await db.school.findUnique({
     where: { id: schoolId },
-    select: { ...SCHOOL_TRANSFER_SELECT, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
+    select: { ...SCHOOL_TRANSFER_SELECT, status: true, suspendedAt: true, deletionStartedAt: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
   });
-  if (!school) return false;
+  if (!school || school.status !== "ACTIVE" || school.suspendedAt || school.deletionStartedAt) return false;
   const disabled = parseDisabledFeatures(process.env.FEATURES_DISABLED);
   return (!!process.env.PAYSTACK_SECRET_KEY?.trim() && school.paystackPaymentsEnabled && !!school.paystackSubaccountCode) ||
     (school.directBankTransferEnabled && !!completeDestination(school) && resolveFeature({
