@@ -56,15 +56,27 @@ test("operator flagging removes a school from search without breaking it, and cl
   try {
     const page = await visitor.newPage();
     const frontPage = `${PORTAL_BASE_URL}/school/${school.slug}`;
-    const schoolSitemap = `http://${school.slug}.${DOMAIN}/sitemap.xml`;
+    // The sitemap INDEX names each school's sitemap at its canonical
+    // address (schoolSeoUrls). This harness never sets
+    // SCHOOL_ADDRESSES_LIVE, so school addresses are not live here and the
+    // canonical form is the portal's — asserting the school-host form
+    // would fail against correct behaviour ("never a URL that does not
+    // work yet"). The school-host routes themselves are still served, and
+    // are asserted below via the Host header rather than DNS for
+    // "<slug>.localhost", which only the browser resolves reliably
+    // (school-hosted-apps.spec.ts covers that in the browser).
+    const indexEntry = `${PORTAL_BASE_URL}/school/${school.slug}/sitemap.xml`;
+    const schoolHost = { headers: { host: `${school.slug}.${DOMAIN}` } };
+    const schoolSitemapStatus = async () =>
+      (await visitor.request.get(`${PORTAL_BASE_URL}/sitemap.xml`, schoolHost)).status();
 
     // 1. Indexable by default.
     await page.goto(frontPage);
     await expect(page.getByRole("heading", { level: 1, name: school.name })).toBeVisible({ timeout: 60_000 });
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /^index, follow$/);
     let index = await (await visitor.request.get(`${PORTAL_BASE_URL}/sitemap.xml`)).text();
-    expect(index).toContain(`${school.slug}.${DOMAIN}/sitemap.xml`);
-    expect((await visitor.request.get(schoolSitemap)).status()).toBe(200);
+    expect(index).toContain(indexEntry);
+    expect(await schoolSitemapStatus()).toBe(200);
 
     // Classification without a reason is refused, and nothing changes.
     const refused = await operator.api.patch(`platform-admin/schools/${target.schoolId}/internal-test`, {
@@ -78,10 +90,10 @@ test("operator flagging removes a school from search without breaking it, and cl
     await expect(page.getByRole("heading", { level: 1, name: school.name })).toBeVisible({ timeout: 60_000 });
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
     index = await (await visitor.request.get(`${PORTAL_BASE_URL}/sitemap.xml`)).text();
-    expect(index).not.toContain(`${school.slug}.${DOMAIN}/sitemap.xml`);
-    expect((await visitor.request.get(schoolSitemap)).status()).toBe(404);
+    expect(index).not.toContain(indexEntry);
+    expect(await schoolSitemapStatus()).toBe(404);
     // The school's own robots file still names its canonical sitemap.
-    const schoolRobots = await (await visitor.request.get(`http://${school.slug}.${DOMAIN}/robots.txt`)).text();
+    const schoolRobots = await (await visitor.request.get(`${PORTAL_BASE_URL}/robots.txt`, schoolHost)).text();
     expect(schoolRobots).toContain(`Sitemap: http://${school.slug}.${DOMAIN}/sitemap.xml`);
 
     // 3. Restored under the same slug.
@@ -90,8 +102,8 @@ test("operator flagging removes a school from search without breaking it, and cl
     await expect(page.getByRole("heading", { level: 1, name: school.name })).toBeVisible({ timeout: 60_000 });
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /^index, follow$/);
     index = await (await visitor.request.get(`${PORTAL_BASE_URL}/sitemap.xml`)).text();
-    expect(index).toContain(`${school.slug}.${DOMAIN}/sitemap.xml`);
-    expect((await visitor.request.get(schoolSitemap)).status()).toBe(200);
+    expect(index).toContain(indexEntry);
+    expect(await schoolSitemapStatus()).toBe(200);
     const after = await basePrisma.school.findUniqueOrThrow({
       where: { id: target.schoolId },
       select: { slug: true, isInternalTestSchool: true },
