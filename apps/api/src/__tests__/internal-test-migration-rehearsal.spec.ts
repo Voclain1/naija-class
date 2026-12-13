@@ -12,7 +12,7 @@ import { createPrismaClient, type PrismaClient } from "@school-kit/db";
 //
 // Shape: a scratch database on the same server CI already proved is the
 // production major (scripts/ci/db-init.sh; PostgreSQL 18 in CI), the full
-// deployed baseline applied in order (every migration except this PR's —
+// deployed baseline applied in order (every migration before this one —
 // 241 at main f23d7b0), fictional schools seeded into that populated
 // baseline, then the amended migration applied on top. Assertions:
 //   - every pre-existing school record is preserved byte-for-byte on the
@@ -86,8 +86,8 @@ describe("internal-test migration rehearsal on the populated deployed baseline",
         GRANT USAGE, SELECT ON SEQUENCES TO app_user;
     `);
 
-    // The deployed baseline: every migration except this PR's, in order.
-    const baselineMigrations = migrationDirs().filter((name) => name !== MIGRATION);
+    // Replay the historical baseline without including later migrations.
+    const baselineMigrations = migrationDirs().filter((name) => name < MIGRATION);
     expect(baselineMigrations.length).toBe(241);
     for (const name of baselineMigrations) {
       await db.$executeRawUnsafe(readMigration(name));

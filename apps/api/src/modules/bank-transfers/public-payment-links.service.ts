@@ -1,10 +1,7 @@
-import { createHash, randomBytes } from "node:crypto";
-
 import { Injectable } from "@nestjs/common";
 
 import { withTenant, type PrismaClient } from "@school-kit/db";
 import {
-  ConflictError,
   GoneError,
   NotFoundError,
   type CreatePublicPaymentLinkInput,
@@ -16,13 +13,16 @@ import {
   type PublicPaymentLinkDto,
   type PublicPaymentPageDto,
   type SubmitBankTransferClaimInput,
+  type StartPublicOnlinePaymentInput,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
-import { parentSiteUrl } from "../../common/school-site-url.js";
 import { ReceiptPdfService } from "../payments/receipt-pdf.service.js";
 import { BankTransferParentService, type PayerScope, type ProofUpload } from "./bank-transfer-parent.service.js";
+
+import { hashCheckoutToken, issueCheckoutLink } from "./checkout-link-issuance.js";
+import { PublicOnlinePaymentsService } from "./public-online-payments.service.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -39,10 +39,6 @@ interface LiveLink {
   installmentId: string | null;
   studentId: string;
   expiresAt: Date;
-}
-
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
 }
 
 /** "<schoolId>.<secret>" → its parts, or null for anything that is not that shape. */
@@ -66,6 +62,7 @@ export class PublicPaymentLinksService {
   constructor(
     private readonly parent: BankTransferParentService,
     private readonly receipts: ReceiptPdfService,
+    private readonly online: PublicOnlinePaymentsService,
   ) {}
 
   // ─── Staff: issue, list, revoke ───────────────────────────────────────────
@@ -77,62 +74,13 @@ export class PublicPaymentLinksService {
     reqCtx: RequestContext,
   ): Promise<PublicPaymentLinkCreatedDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
-    const secret = randomBytes(32).toString("base64url");
-    const token = `${authCtx.schoolId}.${secret}`;
-    const expiresAt = new Date(Date.now() + input.validityDays * 86_400_000);
-
-    const { id, slug } = await withTenant(authCtx.schoolId, async (db) => {
-      const invoice = await db.invoice.findFirst({
-        where: { id: invoiceId, schoolId: authCtx.schoolId },
-        select: { id: true, studentId: true, status: true, totalDue: true, totalPaid: true },
-      });
-      if (!invoice) throw new NotFoundError("Invoice not found.");
-      if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
-        throw new ConflictError("INVOICE_NOT_PAYABLE", `Invoice cannot accept payments in status ${invoice.status}.`);
-      }
-      if (invoice.status === "PAID" || invoice.totalPaid >= invoice.totalDue) {
-        throw new ConflictError("INVOICE_ALREADY_PAID", "This invoice is already fully paid.");
-      }
-      if (input.installmentId) {
-        const inst = await db.paymentPlanInstallment.findFirst({
-          where: { id: input.installmentId, schoolId: authCtx.schoolId, plan: { invoiceId } },
-          select: { id: true },
-        });
-        if (!inst) throw new NotFoundError("Instalment not found.");
-      }
-      const created = await db.publicPaymentLink.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          invoiceId,
-          installmentId: input.installmentId ?? null,
-          studentId: invoice.studentId,
-          tokenHash: hashToken(token),
-          createdBy: authCtx.userId,
-          expiresAt,
-        },
-        select: { id: true },
-      });
-      await db.auditLog.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          userId: authCtx.userId,
-          action: "public-payment-link.create",
-          entityType: "public_payment_link",
-          entityId: created.id,
-          ipAddress: reqCtx.ipAddress,
-          // The token itself is never logged.
-          metadata: { invoiceId, installmentId: input.installmentId ?? null, validityDays: input.validityDays },
-        },
-      });
-      const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { slug: true } });
-      return { id: created.id, slug: school.slug };
-    });
+    const created = await withTenant(authCtx.schoolId, (db) => issueCheckoutLink(db, {
+      schoolId: authCtx.schoolId, invoiceId, installmentId: input.installmentId ?? null,
+      userId: authCtx.userId, ipAddress: reqCtx.ipAddress, validityMs: input.validityDays * 86_400_000,
+    }));
     return {
-      id,
-      url: parentSiteUrl(slug, `/pay/${token}`),
-      token,
-      installmentId: input.installmentId ?? null,
-      expiresAt: expiresAt.toISOString(),
+      id: created.id, token: created.token, url: created.url,
+      installmentId: input.installmentId ?? null, expiresAt: created.expiresAt.toISOString(),
     };
   }
 
@@ -151,6 +99,7 @@ export class PublicPaymentLinksService {
   async revoke(authCtx: AuthContext, linkId: string, reqCtx: RequestContext): Promise<PublicPaymentLinkDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
     return withTenant(authCtx.schoolId, async (db) => {
+      await db.$queryRaw`SELECT id FROM public_payment_links WHERE school_id = ${authCtx.schoolId} AND id = ${linkId} FOR UPDATE`;
       const row = await db.publicPaymentLink.findUnique({ where: { id: linkId } });
       if (!row || row.schoolId !== authCtx.schoolId) throw new NotFoundError("Link not found.");
       const updated = row.revokedAt
@@ -180,7 +129,7 @@ export class PublicPaymentLinksService {
     const parts = parseToken(token);
     if (!parts) throw new NotFoundError("Not found.");
     const link = await withTenant(parts.schoolId, async (db) => {
-      const row = await db.publicPaymentLink.findUnique({ where: { tokenHash: hashToken(token) } });
+      const row = await db.publicPaymentLink.findUnique({ where: { tokenHash: hashCheckoutToken(token) } });
       if (!row || row.schoolId !== parts.schoolId) return null;
       // last_used_at is a courtesy for staff; at most one write per five minutes.
       if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > TOUCH_EVERY_MS) {
@@ -223,8 +172,8 @@ export class PublicPaymentLinksService {
     const scope = this.scope(link);
     const page = await this.parent.pageFor(scope, link.studentId, link.invoiceId);
     const extra = await withTenant(link.schoolId, async (db) => {
-      const [school, student, invoice, paystack] = await Promise.all([
-        db.school.findUniqueOrThrow({ where: { id: link.schoolId }, select: { name: true } }),
+      const [school, student, invoice] = await Promise.all([
+        db.school.findUniqueOrThrow({ where: { id: link.schoolId }, select: { name: true, status: true, suspendedAt: true, deletionStartedAt: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true } }),
         db.student.findUnique({ where: { id: link.studentId }, select: { firstName: true, lastName: true } }),
         db.invoice
           .findUnique({ where: { id: link.invoiceId }, select: { termId: true } })
@@ -233,26 +182,14 @@ export class PublicPaymentLinksService {
               ? db.term.findUnique({ where: { id: inv.termId }, select: { name: true, academicYear: { select: { label: true } } } })
               : null,
           ),
-        db.paymentLink.findFirst({
-          where: {
-            schoolId: link.schoolId,
-            invoiceId: link.invoiceId,
-            installmentId: link.installmentId,
-            status: "LIVE",
-            hostedUrl: { not: null },
-            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-          },
-          select: { hostedUrl: true },
-          orderBy: { createdAt: "desc" },
-        }),
       ]);
-      return { school, student, invoice, paystack };
+      return { school, student, invoice };
     });
     const name = extra.student
       ? `${extra.student.firstName} ${extra.student.lastName.slice(0, 1)}.`.trim()
       : "Student";
     const term = extra.invoice;
-    const paystackUrl = page.invoiceState === "PAYABLE" ? (extra.paystack?.hostedUrl ?? null) : null;
+    const payable = page.invoiceState === "PAYABLE" && page.targets.some((target) => target.payableKobo > 0);
     return {
       schoolName: extra.school.name,
       studentDisplayName: name,
@@ -261,13 +198,25 @@ export class PublicPaymentLinksService {
       expiresAt: link.expiresAt.toISOString(),
       targets: page.targets,
       methods: {
-        bankTransfer: { available: page.available && page.invoiceState === "PAYABLE", unavailableReason: page.unavailableReason },
-        paystack: { available: paystackUrl !== null, url: paystackUrl },
+        bankTransfer: { available: page.available && payable, unavailableReason: page.unavailableReason },
+        paystack: { available: payable && this.online.available(extra.school), url: null, startsOnDemand: true },
       },
       openCheckout: page.openCheckout ? publicCheckout(page.openCheckout) : null,
       supersededCheckout: page.supersededCheckout,
       claims: page.claims.map(publicClaim),
     };
+  }
+
+  async startOnline(token: string, input: StartPublicOnlinePaymentInput) {
+    return this.online.start(await this.resolve(token), input);
+  }
+
+  async verifyOnline(token: string, attemptId: string) {
+    return this.online.verify(await this.resolve(token), attemptId);
+  }
+
+  async onlineReceipt(token: string, attemptId: string) {
+    return this.online.receipt(await this.resolve(token), attemptId);
   }
 
   async checkout(token: string, installmentId: string | null, reqCtx: RequestContext): Promise<PublicBankTransferCheckoutDto> {

@@ -12,8 +12,7 @@ import {
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
-import { isPaystackPaymentRequestCode, PAYSTACK_PAYMENT_REQUEST_BASE } from "../../common/paystack/payment-request-code.js";
-import { installmentOutstanding } from "../payments/installment-progress.js";
+import { issueCheckoutLink } from "../bank-transfers/checkout-link-issuance.js";
 import { PaystackService } from "../../common/paystack/paystack.service.js";
 import {
   claimArchiveAttempt,
@@ -28,11 +27,6 @@ interface RequestContext {
 }
 
 const ACTIVE_STATUSES = ["CREATING", "LIVE"] as const;
-// Paystack's hosted Payment Request page greets the payer with customer.email
-// even when first_name/last_name are populated. Keep this synthetic and
-// deliberately human-readable: a per-link UUID here is parent-visible.
-const PAYMENT_LINK_CUSTOMER_EMAIL = "parent@schoolkit.ng";
-
 @Injectable()
 export class PaymentLinksService {
   constructor(private readonly paystack: PaystackService, @Optional() private readonly config?: ConfigService) {}
@@ -75,7 +69,7 @@ export class PaymentLinksService {
         !school.paystackSubaccountCode ||
         !school.paystackSplitCode
       ) {
-        return { state: "CONNECT_PAYSTACK" };
+        return { state: "NOT_CREATED" };
       }
 
       const active = await db.paymentLink.findFirst({
@@ -116,228 +110,27 @@ export class PaymentLinksService {
     invoiceId: string,
     reqCtx: RequestContext,
     installmentId: string | null = null,
-    // C7 bypass: exactly one ARCHIVE_PENDING link id that an audited manual
-    // bypass (createReplacementBypass) has cleared for replacement. Never
-    // set by a normal create call — see §3.4 of the phase-2 spec.
-    opts?: { bypassStuckLinkId?: string },
   ): Promise<PaymentLinkStateDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
-
-    const prepared = await withTenant(authCtx.schoolId, async (db) => {
-      await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${authCtx.schoolId} AND id = ${invoiceId} FOR UPDATE`;
-      const invoice = await db.invoice.findFirst({
-        where: { id: invoiceId, schoolId: authCtx.schoolId },
-        select: { id: true, studentId: true, totalDue: true, totalPaid: true, status: true },
+    return withTenant(authCtx.schoolId, async (db) => {
+      const link = await issueCheckoutLink(db, {
+        schoolId: authCtx.schoolId, invoiceId, installmentId, userId: authCtx.userId,
+        ipAddress: reqCtx.ipAddress, validityMs: this.expiresAt().getTime() - Date.now(),
+      }).catch((error: unknown) => {
+        if (error instanceof ConflictError && error.code === "INVOICE_NOT_PAYABLE") {
+          throw new ConflictError("PAYMENT_LINK_INVOICE_NOT_PAYABLE", error.message);
+        }
+        throw error;
       });
-      if (!invoice) throw new NotFoundError("Invoice not found.");
-      const studentLabel = await findStudentLabel(db, authCtx.schoolId, invoice.studentId);
-      if (["DRAFT", "PAID", "CANCELLED", "REFUNDED"].includes(invoice.status)) {
-        throw new ConflictError(
-          "PAYMENT_LINK_INVOICE_NOT_PAYABLE",
-          "A payment link cannot be created for this invoice status.",
-        );
-      }
-      const invoiceBalance = invoice.totalDue - invoice.totalPaid;
-      const target = installmentId
-        ? await installmentOutstanding(db, authCtx.schoolId, invoiceId, installmentId, invoice.totalPaid)
-        : invoiceBalance;
-      if (target == null) throw new NotFoundError("Instalment not found.");
-      const amount = Math.min(invoiceBalance, target);
-      if (amount <= 0) {
-        throw new ConflictError(
-          "PAYMENT_LINK_NO_BALANCE",
-          "This invoice has no outstanding balance.",
-        );
-      }
-      const school = await db.school.findUnique({
-        where: { id: authCtx.schoolId },
-        select: {
-          name: true,
-          paystackPaymentsEnabled: true,
-          paystackSubaccountCode: true,
-          paystackSplitCode: true,
-        },
-      });
-      if (
-        !school?.paystackPaymentsEnabled ||
-        !school.paystackSubaccountCode ||
-        !school.paystackSplitCode
-      ) {
-        throw new ConflictError(
-          "PAYSTACK_NOT_CONFIGURED",
-          "Connect Paystack before creating a payment link.",
-        );
-      }
-
-      const now = new Date();
-      const expired = await db.paymentLink.findFirst({
-        where: { schoolId: authCtx.schoolId, invoiceId, installmentId, status: "LIVE", expiresAt: { lte: now } },
-        select: { id: true },
-      });
-      if (expired) {
-        await db.$executeRaw`UPDATE payment_links SET invalidated_at = COALESCE(invalidated_at, expires_at)
-          WHERE id = ${expired.id} AND school_id = ${authCtx.schoolId}`;
-        await db.paymentLink.updateMany({
-          where: { id: expired.id, schoolId: authCtx.schoolId, status: "LIVE" },
-          data: { status: "ARCHIVE_PENDING", hostedUrl: null, failureCode: "PAYSTACK_PAYMENT_REQUEST_ARCHIVE_FAILED" },
-        });
-        await db.auditLog.create({
-          data: {
-            schoolId: authCtx.schoolId, userId: authCtx.userId, action: "payment-link.expired",
-            entityType: "payment_link", entityId: expired.id, metadata: { invoiceId },
-          },
-        });
-      }
-      const existing = await db.paymentLink.findFirst({
-        where: {
-          schoolId: authCtx.schoolId, invoiceId, installmentId,
-          ...(opts?.bypassStuckLinkId ? { id: { not: opts.bypassStuckLinkId } } : {}),
-          OR: [
-            { status: { in: ["CREATING", "LIVE"] } },
-            { status: "ARCHIVE_PENDING", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-          ],
-        },
-        orderBy: { createdAt: "desc" },
-      });
-      if (existing) return { existing, schoolName: school.name, studentLabel } as const;
-      const link = await db.paymentLink.create({
-        data: { schoolId: authCtx.schoolId, invoiceId, installmentId, amount, createdBy: authCtx.userId, expiresAt: this.expiresAt() },
-      });
-      return { link, splitCode: school.paystackSplitCode, schoolName: school.name, studentLabel };
-    });
-
-    const existing = "existing" in prepared ? prepared.existing : undefined;
-    if (existing) {
-      if (existing.status === "ARCHIVE_PENDING") {
-        return {
-          state: "CREATING",
-          lifecycle: "INVALIDATION_PENDING",
-          retryCount: existing.retryCount,
-          lastAttemptAt: existing.lastAttemptAt ? existing.lastAttemptAt.toISOString() : null,
-          nextRetryAt: nextArchiveRetryAt(existing.lastAttemptAt, existing.retryCount).toISOString(),
-        };
-      }
-      if (existing.status === "LIVE" && existing.expiresAt && existing.expiresAt <= new Date()) return { state: "RETRYABLE_FAILURE", lifecycle: "EXPIRED", failureCode: "PAYMENT_LINK_EXPIRED" };
-      return existing.status === "LIVE"
-        ? toLiveDto(existing, prepared.schoolName, prepared.studentLabel)
-        : { state: "CREATING" };
-    }
-    const link = prepared.link;
-    if (!link) throw new Error("Payment link reservation was not returned");
-
-    const syntheticEmail = PAYMENT_LINK_CUSTOMER_EMAIL;
-    let requestCode: string | undefined;
-    try {
-      const customer = await this.paystack.createCustomer({
-        email: syntheticEmail,
-        firstName: "Parent",
-        lastName: "School Fees",
-      });
-      await withTenant(authCtx.schoolId, (db) =>
-        db.paymentLink.update({
-          where: { id: link.id },
-          data: { paystackCustomerCode: customer.customer_code, lastAttemptAt: new Date() },
-        }),
-      );
-
-      const metadata = {
-        schoolKitPaymentLinkId: link.id,
-        schoolId: authCtx.schoolId,
-        invoiceId,
+      const studentLabel = await findStudentLabel(db, authCtx.schoolId, link.studentId);
+      return {
+        state: "LIVE", id: link.id, url: link.url, amount: link.amount, currency: "NGN",
+        schoolName: link.schoolName, studentLabel, createdAt: link.createdAt.toISOString(),
+        expiresAt: link.expiresAt.toISOString(),
       };
-      const created = await this.paystack.createPaymentRequest({
-        customerCode: customer.customer_code,
-        amount: link.amount,
-        description: `${prepared.schoolName} invoice payment`,
-        splitCode: prepared.splitCode,
-        ...(link.expiresAt && { dueDate: link.expiresAt.toISOString() }),
-        metadata,
-      });
-      if (!isPaystackPaymentRequestCode(created.request_code)) {
-        throw new ConflictError("PAYSTACK_PAYMENT_REQUEST_MISMATCH", "Paystack returned an invalid payment request code.");
-      }
-      requestCode = created.request_code;
-      const fetched = await this.paystack.getPaymentRequest(requestCode);
-      if (
-        fetched.request_code !== requestCode ||
-        fetched.archived ||
-        fetched.amount !== link.amount ||
-        fetched.currency !== "NGN" ||
-        fetched.split_code !== prepared.splitCode ||
-        fetched.customer.customer_code !== customer.customer_code ||
-        fetched.customer.email !== syntheticEmail ||
-        fetched.metadata?.schoolKitPaymentLinkId !== link.id ||
-        fetched.metadata?.schoolId !== authCtx.schoolId ||
-        fetched.metadata?.invoiceId !== invoiceId
-      ) {
-        throw new ConflictError(
-          "PAYSTACK_PAYMENT_REQUEST_MISMATCH",
-          "Paystack did not persist the required payment-link routing and correlation fields.",
-        );
-      }
-
-      return await withTenant(authCtx.schoolId, async (db) => {
-        // Serialize publication of the link with invoice updates and invalidation.
-        const [current] = await db.$queryRaw<{ outstanding: number; total_paid: number; status: string }[]>`
-          SELECT total_due - total_paid AS outstanding, total_paid, status::text
-          FROM invoices WHERE school_id = ${authCtx.schoolId} AND id = ${invoiceId} FOR UPDATE`;
-        const target = current && installmentId
-          ? await installmentOutstanding(db, authCtx.schoolId, invoiceId, installmentId, current.total_paid)
-          : current?.outstanding;
-        if (!current || target == null || (link.expiresAt && link.expiresAt <= new Date()) || Math.min(current.outstanding, target) !== link.amount || ["DRAFT", "PAID", "CANCELLED", "REFUNDED"].includes(current.status)) {
-          throw new ConflictError("PAYMENT_LINK_BALANCE_CHANGED", "The outstanding invoice changed during payment link creation.");
-        }
-        const hostedUrl = `${PAYSTACK_PAYMENT_REQUEST_BASE}${fetched.request_code}`;
-        const live = await db.paymentLink.update({
-          where: { id: link.id },
-          data: {
-            requestId: BigInt(fetched.id),
-            requestCode: fetched.request_code,
-            hostedUrl,
-            paystackCustomerCode: customer.customer_code,
-            status: "LIVE",
-            failureCode: null,
-          },
-        });
-        await db.auditLog.create({
-          data: {
-            schoolId: authCtx.schoolId,
-            userId: authCtx.userId,
-            action: "payment-link.create",
-            entityType: "payment_link",
-            entityId: live.id,
-            ipAddress: reqCtx.ipAddress,
-            metadata: { invoiceId, amount: live.amount, requestCode: live.requestCode },
-          },
-        });
-        return toLiveDto(live, prepared.schoolName, prepared.studentLabel);
-      });
-    } catch (error) {
-      let archivePending = false;
-      if (requestCode) {
-        try {
-          await this.paystack.archivePaymentRequest(requestCode);
-        } catch {
-          archivePending = true;
-        }
-      }
-      await withTenant(authCtx.schoolId, (db) =>
-        db.paymentLink.update({
-          where: { id: link.id },
-          data: {
-            status: archivePending ? "ARCHIVE_PENDING" : "CREATE_FAILED",
-            ...(archivePending ? { requestCode } : {}),
-            failureCode: domainFailureCode(error),
-            retryCount: { increment: 1 },
-            lastAttemptAt: new Date(),
-          },
-        }),
-      );
-      throw error;
-    }
+    });
   }
 
-  /** Staff stuck-link list (C7 §3.3): every ARCHIVE_PENDING link in the school, oldest attempt first. */
   async listStuck(authCtx: AuthContext): Promise<StuckPaymentLinkDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
     return withTenant(authCtx.schoolId, async (db) => {
@@ -480,7 +273,7 @@ export class PaymentLinksService {
         },
       }),
     );
-    return this.create(authCtx, invoiceId, reqCtx, stuck.installmentId, { bypassStuckLinkId: stuck.id });
+    return this.create(authCtx, invoiceId, reqCtx, stuck.installmentId);
   }
 
   async archive(
@@ -559,13 +352,6 @@ export class PaymentLinksService {
     );
     return this.get(authCtx, invoiceId, installmentId);
   }
-}
-
-function domainFailureCode(error: unknown): string {
-  if (typeof error === "object" && error && "code" in error && typeof error.code === "string") {
-    return error.code.slice(0, 100);
-  }
-  return "PAYSTACK_PAYMENT_LINK_CREATE_FAILED";
 }
 
 function toLiveDto(row: {

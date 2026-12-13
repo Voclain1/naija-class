@@ -251,6 +251,10 @@ export class PaystackService {
     this.secretKey = key ?? "";
   }
 
+  isConfigured(): boolean {
+    return this.secretKey.trim().length > 0;
+  }
+
   // ─── Initialize transaction ────────────────────────────────────────────────
 
   async initializeTransaction(params: PaystackInitParams): Promise<PaystackInitData> {

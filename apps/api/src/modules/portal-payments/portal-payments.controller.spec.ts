@@ -63,6 +63,7 @@ function makePaystackStub() {
     // specifically mock a completed payment.
     verifyTransaction: vi.fn(async (reference: string) => ({
       status: "abandoned",
+      currency: "NGN",
       reference,
       amount: 0,
       paid_at: null as string | null,
@@ -451,20 +452,46 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
     expect(rows).toHaveLength(0);
   });
 
-  it("marks the payment FAILED and returns an error if the Paystack API call itself fails", async () => {
+  it("keeps a lost initialization response recoverable and never initializes a replay twice", async () => {
     const { studentId, invoiceId, token } = await seedFreshInvoice("apifail");
+    const before = paystackStub.initializeTransaction.mock.calls.length;
     paystackStub.initializeTransaction.mockRejectedValueOnce(new Error("Paystack API down"));
-
-    const res = await request(app.getHttpServer())
+    const body = { requestId: "a3100000-0000-4000-8000-000000000001" };
+    const submit = () => request(app.getHttpServer())
       .post(`/api/v1/portal/students/${studentId}/invoices/${invoiceId}/pay`)
-      .set("Authorization", `Bearer ${token}`);
-    expect(res.status).toBe(500);
-
-    const payments = await withTenant(schoolA, (db) =>
-      db.payment.findMany({ where: { invoiceId }, select: { status: true } }),
+      .set("Authorization", `Bearer ${token}`).send(body);
+    const first = await submit();
+    expect(first.status).toBe(409);
+    expect(first.body.error.code).toBe("GUARDIAN_CHECKOUT_RECOVER");
+    const [payment] = await withTenant(schoolA, (db) =>
+      db.payment.findMany({ where: { invoiceId }, select: { id: true, status: true, paystackReference: true } }),
     );
-    expect(payments).toHaveLength(1);
-    expect(payments[0].status).toBe("FAILED");
+    expect(payment?.status).toBe("PENDING");
+    expect(first.body.error.details).toEqual({ paymentId: payment?.id, reference: payment?.paystackReference });
+    const replay = await submit();
+    expect(replay.body.error.details).toEqual(first.body.error.details);
+    expect(paystackStub.initializeTransaction.mock.calls).toHaveLength(before + 1);
+  });
+
+  it("replays an initialized guardian checkout with the same URL and reference", async () => {
+    const { studentId, invoiceId, token } = await seedFreshInvoice("idempotent");
+    const before = paystackStub.initializeTransaction.mock.calls.length;
+    const body = { requestId: "a3100000-0000-4000-8000-000000000002" };
+    const submit = () => request(app.getHttpServer())
+      .post(`/api/v1/portal/students/${studentId}/invoices/${invoiceId}/pay`)
+      .set("Authorization", `Bearer ${token}`).send(body);
+    const attempts = await Promise.all([submit(), submit()]);
+    const first = attempts.find((response) => response.status === 200);
+    expect(first).toBeDefined();
+    for (const response of attempts) {
+      if (response.status === 200) expect(response.body).toEqual(first?.body);
+      else {
+        expect(response.status).toBe(409);
+        expect(response.body.error.details.reference).toBe(first?.body.reference);
+      }
+    }
+    expect((await submit()).body).toEqual(first?.body);
+    expect(paystackStub.initializeTransaction.mock.calls).toHaveLength(before + 1);
   });
 
   // ---------------------------------------------------------------------
@@ -488,6 +515,7 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
 
     paystackStub.verifyTransaction.mockResolvedValueOnce({
       status: "success",
+      currency: "NGN",
       reference: init.body.reference,
       amount: invoiceA1Due,
       paid_at: new Date().toISOString(),
@@ -570,7 +598,7 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
       .set("Authorization", `Bearer ${token}`);
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(
-      ["id", "invoiceId", "studentId", "amount", "method", "status", "paidAt", "createdAt", "updatedAt"].sort(),
+      ["id", "invoiceId", "studentId", "installmentId", "receiptStatus", "amount", "method", "status", "paidAt", "createdAt", "updatedAt"].sort(),
     );
   });
 
@@ -591,6 +619,7 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
 
     paystackStub.verifyTransaction.mockResolvedValue({
       status: "success",
+      currency: "NGN",
       reference,
       amount: invoiceA1Due,
       paid_at: new Date().toISOString(),
@@ -629,6 +658,7 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
 
     paystackStub.verifyTransaction.mockResolvedValue({
       status: "success",
+      currency: "NGN",
       reference,
       amount: invoiceA1Due,
       paid_at: new Date().toISOString(),
@@ -651,7 +681,7 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
 
     const event = {
       event: "charge.success",
-      data: { reference, status: "success", amount: invoiceA1Due, paid_at: new Date().toISOString() },
+      data: { reference, status: "success", amount: invoiceA1Due, currency: "NGN", paid_at: new Date().toISOString() },
     };
 
     const [pollRes] = await Promise.all([
@@ -686,6 +716,11 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
       .set("Authorization", `Bearer ${token}`);
     expect(init.status).toBe(200);
     const { reference, paymentId } = init.body;
+    paystackStub.verifyTransaction.mockResolvedValueOnce({ status: "abandoned", currency: "NGN", reference, amount: 0, paid_at: null });
+    const firstPoll = await request(app.getHttpServer())
+      .get(`/api/v1/portal/payments/${reference}`)
+      .set("Authorization", `Bearer ${token}`);
+    expect(firstPoll.body.status).toBe("FAILED");
 
     const os = await import("node:os");
     const path = await import("node:path");
@@ -704,7 +739,7 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
 
     const event = {
       event: "charge.success",
-      data: { reference, status: "success", amount: invoiceA1Due, paid_at: new Date().toISOString() },
+      data: { reference, status: "success", amount: invoiceA1Due, currency: "NGN", paid_at: new Date().toISOString() },
     };
 
     await paymentsSvc.handleWebhook(event);

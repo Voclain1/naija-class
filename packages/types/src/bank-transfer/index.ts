@@ -477,11 +477,28 @@ export interface PublicPaymentPageDto {
   targets: ParentBankTransferTargetDto[];
   methods: {
     bankTransfer: { available: boolean; unavailableReason: BankTransferUnavailableReason | null };
-    /** A Paystack payment link a school ALREADY issued for this invoice/instalment and that is still live. Never created here. */
-    paystack: { available: boolean; url: string | null };
+    /** Checkout 2.0 starts an online attempt only after the payer selects this method. */
+    paystack: { available: boolean; url: string | null; startsOnDemand?: boolean };
   };
   openCheckout: PublicBankTransferCheckoutDto | null;
   supersededCheckout: SupersededBankTransferCheckoutDto | null;
   claims: PublicBankTransferClaimDto[];
 }
+export const startPublicOnlinePaymentSchema = z.object({
+  installmentId: idSchema.optional(),
+  amountKobo: z.number().int().min(1).max(2_147_483_647).optional(),
+  requestId: z.string().uuid(),
+  returnOrigin: z.string().url().max(255).optional(),
+}).strict();
+export type StartPublicOnlinePaymentInput = z.infer<typeof startPublicOnlinePaymentSchema>;
+
+export interface PublicOnlinePaymentDto {
+  attemptId: string;
+  status: "PENDING" | "SUCCESS" | "FAILED" | "REVERSED";
+  authorizationUrl: string | null;
+  amountKobo: number;
+  allocatedKobo: number | null;
+  receiptAvailable: boolean;
+}
+
 export * from "./v1-2.js";

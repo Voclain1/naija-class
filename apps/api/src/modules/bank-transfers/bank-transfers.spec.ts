@@ -45,6 +45,7 @@ const mockRedis = {
 class MockRedisAuthModule {}
 
 const paystackStub = {
+  isConfigured: () => true,
   verifyTransaction: vi.fn(),
   initializeTransaction: vi.fn(),
 };
@@ -1287,7 +1288,7 @@ describe("Direct Bank Transfer (integration)", () => {
     expect(fresh.body.destination).toMatchObject({ accountNumber: "5555555555" });
   });
 
-  it("method selection: a live Paystack link already issued is offered and preserved; the public API never creates one; the switch off hides bank transfer only", async () => {
+  it("method selection independently reflects current Paystack and bank-transfer availability", async () => {
     const fx = await setupSchool();
     const { invoiceId } = await makeInvoice(fx, 50_000_00);
     await withTenant(fx.schoolId, (db) =>
@@ -1299,8 +1300,12 @@ describe("Direct Bank Transfer (integration)", () => {
       }),
     );
     const { token } = (await makeLink(fx, invoiceId)).body;
+    expect((await request(app.getHttpServer()).get(PUB(token))).body.methods.paystack.available).toBe(false);
+    await basePrisma.school.update({
+      where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_fictional" },
+    });
     let page = await request(app.getHttpServer()).get(PUB(token));
-    expect(page.body.methods.paystack).toEqual({ available: true, url: "https://paystack.com/pay/existing-link" });
+    expect(page.body.methods.paystack).toEqual({ available: true, url: null, startsOnDemand: true });
     expect(page.body.methods.bankTransfer.available).toBe(true);
 
     await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({});
@@ -1312,8 +1317,106 @@ describe("Direct Bank Transfer (integration)", () => {
     await basePrisma.school.update({ where: { id: fx.schoolId }, data: { featureSwitches: {} } });
     page = await request(app.getHttpServer()).get(PUB(token));
     expect(page.body.methods.bankTransfer).toEqual({ available: false, unavailableReason: "FEATURE_OFF" });
-    expect(page.body.methods.paystack.available).toBe(true); // Paystack is unaffected
+    expect(page.body.methods.paystack.available).toBe(true);
+    expect(page.body.targets).toEqual([expect.objectContaining({ payableKobo: 50_000_00 })]);
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: false } });
+    expect((await request(app.getHttpServer()).get(PUB(token))).body.methods.paystack.available).toBe(false);
+    expect((await request(app.getHttpServer()).post(PUB(token, "/online")).send({ requestId: randomUUID() })).status).toBe(409);
     expect((await request(app.getHttpServer()).post(PUB(token, "/bank-transfer/checkout")).send({})).body.error.code).toBe("BANK_TRANSFER_UNAVAILABLE");
+  });
+
+  it("reserves one explicit online attempt, verifies the provider and scopes the receipt to its link", async () => {
+    const fx = await setupSchool({ enabled: false });
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    await basePrisma.school.update({
+      where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_fictional" },
+    });
+    const { token } = (await makeLink(fx, invoiceId)).body;
+    const other = (await makeLink(fx, invoiceId)).body.token;
+    let reference = "";
+    paystackStub.initializeTransaction.mockClear().mockImplementation(async (input) => {
+      reference = input.reference;
+      return { reference, authorization_url: "https://checkout.paystack.com/fictional" };
+    });
+    const body = { requestId: randomUUID(), amountKobo: 20_000_00 };
+    const attempts = await Promise.all([0, 1].map(() => request(app.getHttpServer()).post(PUB(token, "/online")).send(body)));
+    expect(attempts.map((r) => r.status)).toEqual([200, 200]);
+    const id = attempts[0]!.body.attemptId;
+    expect(attempts[1]!.body.attemptId).toBe(id);
+    expect(paystackStub.initializeTransaction).toHaveBeenCalledTimes(1);
+    expect(paystackStub.initializeTransaction).toHaveBeenCalledWith(expect.objectContaining({
+      subaccount: "ACCT_fictional", amount: body.amountKobo, callbackUrl: expect.stringMatching(/\/pay\/return$/),
+    }));
+    const verify = `/online/${id}/verify`;
+    const receipt = `/online/${id}/receipt.pdf`;
+    expect((await request(app.getHttpServer()).post(PUB(other, verify))).status).toBe(404);
+    expect((await request(app.getHttpServer()).get(PUB(token, receipt))).status).toBe(404);
+    paystackStub.verifyTransaction.mockResolvedValue({ reference, status: "pending" });
+    expect((await request(app.getHttpServer()).post(PUB(token, verify))).body.status).toBe("PENDING");
+    paystackStub.verifyTransaction.mockResolvedValue({
+      reference, status: "success", amount: body.amountKobo, currency: "NGN", paid_at: new Date().toISOString(),
+    });
+    const verified = await request(app.getHttpServer()).post(PUB(token, verify));
+    expect(verified.body).toMatchObject({ status: "SUCCESS", allocatedKobo: body.amountKobo });
+    expect(await inv(fx, invoiceId)).toEqual({ status: "PARTIALLY_PAID", totalPaid: body.amountKobo });
+    expect((await request(app.getHttpServer()).get(PUB(other, receipt))).status).toBe(404);
+    expect((await request(app.getHttpServer()).get(PUB(token, receipt))).headers["content-type"]).toContain("application/pdf");
+  });
+
+  it("does not repeat initialization after an ambiguous provider response", async () => {
+    const fx = await setupSchool();
+    const { invoiceId } = await makeInvoice(fx, 50_000_00);
+    await basePrisma.school.update({
+      where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_fictional" },
+    });
+    const { token } = (await makeLink(fx, invoiceId)).body;
+    paystackStub.initializeTransaction.mockClear().mockRejectedValueOnce(new Error("Timeout"));
+    const body = { requestId: randomUUID() };
+    const first = await request(app.getHttpServer()).post(PUB(token, "/online")).send(body);
+    expect(first.body).toMatchObject({ status: "PENDING", authorizationUrl: null });
+    expect((await request(app.getHttpServer()).post(PUB(token, "/online")).send(body)).body).toEqual(first.body);
+    expect(paystackStub.initializeTransaction).toHaveBeenCalledTimes(1);
+    expect((await request(app.getHttpServer()).post(PUB(token, "/online")).send({ requestId: randomUUID() })).body.error.code)
+      .toBe("PAYMENT_ALREADY_IN_PROGRESS");
+  });
+
+  it("binds online instalments and reconciles a late capture after bank credit and revocation", async () => {
+    const fx = await setupSchool();
+    const amount = 40_000_00;
+    const { invoiceId, installmentIds } = await makeInvoice(fx, 100_000_00, { installments: [60_000_00, amount] });
+    await basePrisma.school.update({
+      where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_fictional" },
+    });
+    const link = (await makeLink(fx, invoiceId, { installmentId: installmentIds[1] })).body;
+    const post = (body: object) => request(app.getHttpServer()).post(PUB(link.token, "/online")).send(body);
+    expect((await post({ requestId: randomUUID(), installmentId: installmentIds[0] })).status).toBe(404);
+    expect((await post({ requestId: randomUUID(), amountKobo: amount + 1 })).status).toBe(409);
+    expect((await post({ requestId: randomUUID(), returnOrigin: "https://example.test" })).status).toBe(409);
+    let reference = "";
+    paystackStub.initializeTransaction.mockClear().mockImplementation(async (input) => {
+      reference = input.reference;
+      return { reference, authorization_url: "https://checkout.paystack.com/fixture" };
+    });
+    const started = await post({ requestId: randomUUID() });
+    expect(started.body).toMatchObject({ status: "PENDING", amountKobo: amount });
+    const transfer = await publicClaim(fx, invoiceId, amount, installmentIds[1]);
+    const approved = await approve(fx.owner, transfer.claimId, approveBody(amount));
+    expect(approved.status).toBe(200);
+    const verify = `/online/${started.body.attemptId}/verify`;
+    paystackStub.verifyTransaction.mockResolvedValue({ reference, status: "failed" });
+    expect((await request(app.getHttpServer()).post(PUB(link.token, verify))).body.status).toBe("FAILED");
+    await request(app.getHttpServer()).post(`/api/v1/finance/public-links/${link.id}/revoke`).set(auth(fx.bursar));
+    expect((await request(app.getHttpServer()).post(PUB(link.token, verify))).status).toBe(410);
+    const event = { event: "charge.success" as const,
+      data: { reference, status: "success", amount, currency: "NGN", paid_at: new Date().toISOString() } };
+    await Promise.all([payments.handleWebhook(event), payments.handleWebhook(event)]);
+    const captured = await withTenant(fx.schoolId, (db) => db.payment.findUniqueOrThrow({ where: { id: started.body.attemptId } }));
+    expect(captured).toMatchObject({ installmentId: installmentIds[1], status: "SUCCESS", allocatedKobo: 0, receiptNumber: null });
+    expect(await inv(fx, invoiceId)).toEqual({ status: "PARTIALLY_PAID", totalPaid: amount });
+    const exceptions = await withTenant(fx.schoolId, (db) => db.paystackPaymentException.findMany({
+      where: { schoolId: fx.schoolId, invoiceId, reference },
+    }));
+    expect(exceptions).toMatchObject([{ reason: "INSTALLMENT_OVERPAYMENT", unappliedKobo: amount }]);
   });
 
   // ── P0: bank account security ───────────────────────────────────────────────

@@ -8,15 +8,17 @@
 // concept regardless), paystackReference (redundant — the caller already
 // has the reference, it's the lookup key), reference (bank-transfer/POS
 // reference, always null for a PAYSTACK-method row), and receiptNumber/
-// receiptUrl (a guardian-facing receipt view is explicitly deferred — see
-// docs/deferred.md).
+// receiptUrl (portal clients use the existing guardian receipt route and
+// the coarse receipt status).
 
-import type { PaymentMethod, PaymentStatus } from "../finance/payment.dto.js";
+import type { PaymentMethod, PaymentStatus, ReceiptStatus } from "../finance/payment.dto.js";
 
 export interface PortalPaymentDto {
   id: string;
   invoiceId: string;
   studentId: string;
+  installmentId?: string | null;
+  receiptStatus?: ReceiptStatus;
   amount: number; // kobo
   allocatedKobo?: number;
   unappliedKobo?: number;

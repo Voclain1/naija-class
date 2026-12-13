@@ -350,23 +350,19 @@ describe("fee reminder campaigns against PostgreSQL", () => {
       .toEqual([expect.objectContaining({ outcome: "ACCEPTED" }), expect.objectContaining({ outcome: "SKIPPED", reason: "NO_BALANCE" })]);
   });
 
-  it("attaches only the opted-in live link matching a single current invoice balance", async () => {
+  it("attaches a short-lived SchoolKit link only to a single current invoice balance", async () => {
     await basePrisma.school.update({
       where: { id: A.schoolId },
-      data: { paystackPaymentsEnabled: true, paystackSplitCode: "SPL_fictional", paystackSubaccountCode: "ACCT_fictional" },
+      data: { directBankTransferEnabled: true, bankName: "GTBank", bankAccountName: "Fictional School", bankAccountNumber: "0123456789" },
     });
-    const code = `PRQ_${randomUUID().replace(/-/g, "")}`;
-    const url = `https://paystack.com/pay/${code}`;
-    await withTenant(A.schoolId, (db) => db.paymentLink.create({
-      data: {
-        schoolId: A.schoolId, invoiceId: A.boInv.id, amount: 20_000_00,
-        createdBy: A.bursar.auth.userId, status: "LIVE", requestCode: code, hostedUrl: url,
-      },
-    }));
+    await withTenant(A.schoolId, (db) => db.$executeRaw`UPDATE schools SET feature_switches = COALESCE(feature_switches, '{}') || '{"direct-bank-transfer":true}'::jsonb WHERE id = ${A.schoolId}`);
     const withLink = await confirm(await prepare([A.ada.id, A.bo.id], { includeInvoiceLink: true }));
     await run(withLink.id);
-    expect(port.emails.filter((email) => email.html.includes(url))).toHaveLength(1);
-    expect(port.emails.find((email) => email.html.includes(url))?.html).toContain("Bo Debtor");
+    const withUrl = port.emails.filter((email) => email.html.includes("/pay/"));
+    expect(withUrl).toHaveLength(1);
+    expect(withUrl[0]?.html).toContain("Bo Debtor");
+    const url = withUrl[0]?.html.match(/href="([^"]*\/pay\/[^"]+)"/)?.[1] ?? "";
+    expect(url).toMatch(/\/pay\//);
     expect(port.texts.every((sms) => !sms.text.includes(url))).toBe(true);
     port.emails.length = 0;
     const stale = await confirm(await prepare([A.bo.id], { includeInvoiceLink: true }));
@@ -376,6 +372,7 @@ describe("fee reminder campaigns against PostgreSQL", () => {
     await run(stale.id, () => new Date(DAY().getTime() + 2 * 60_000));
     expect(port.emails).toHaveLength(1);
     expect(port.emails[0]?.html).not.toContain(url);
+    expect(port.emails[0]?.html).toContain("/pay/");
     expect(port.emails[0]?.html).toContain("15,000");
   });
 
@@ -383,7 +380,7 @@ describe("fee reminder campaigns against PostgreSQL", () => {
     vi.spyOn(port, "whatsappRate").mockResolvedValue(35n);
     const queued = vi.spyOn(port, "queueWhatsApp").mockResolvedValue(true);
     await basePrisma.school.update({
-      where: { id: A.schoolId }, data: { paystackPaymentsEnabled: true, paystackSplitCode: "SPL_fictional" },
+      where: { id: A.schoolId }, data: { directBankTransferEnabled: true, bankName: "GTBank", bankAccountName: "Fictional School", bankAccountNumber: "0123456789" },
     });
     await withTenant(A.schoolId, async (db) => {
       await db.notificationPreference.update({ where: { schoolId: A.schoolId }, data: { paidWhatsAppEnabled: true } });
@@ -394,10 +391,7 @@ describe("fee reminder campaigns against PostgreSQL", () => {
         data: { schoolId: A.schoolId, guardianId: A.mum.id, phone: "2348031234567",
           consentVersion: "whatsapp-transactional-v1", verifiedAt: DAY() },
       });
-      await db.paymentLink.create({
-        data: { schoolId: A.schoolId, invoiceId: A.boInv.id, amount: 20_000_00, createdBy: A.bursar.auth.userId,
-          status: "LIVE", currency: "NGN", requestCode: "PRQ_fictional", hostedUrl: "https://paystack.com/pay/PRQ_fictional" },
-      });
+      await db.$executeRaw`UPDATE schools SET feature_switches = COALESCE(feature_switches, '{}') || '{"direct-bank-transfer":true}'::jsonb WHERE id = ${A.schoolId}`;
     });
     const prepared = await prepare([A.ada.id, A.bo.id], { useWhatsApp: true });
     expect(prepared.whatsappEstimate).toEqual({ recipients: 1, maximumKobo: "35" });

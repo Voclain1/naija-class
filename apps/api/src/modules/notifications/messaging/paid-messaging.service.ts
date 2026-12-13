@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { hasCheckoutMethod, issueCheckoutLink, REMINDER_CHECKOUT_VALIDITY_MS } from "../../bank-transfers/checkout-link-issuance.js";
 import { ConfigService } from "@nestjs/config";
 import { Cron } from "@nestjs/schedule";
 import { withTenant, type NotificationDelivery, type PrismaClient } from "@school-kit/db";
@@ -302,11 +303,28 @@ export class PaidMessagingService {
     const currentRecipient = async () => {
       if (!(await this.paidEnabled(schoolId, channel)) || (await verified()) !== recipient) return false;
       const latest = await readPaidEventFacts(job, now);
-      return !!latest && latest !== "WAIT_LINK" && latest.paymentCode === preflight.paymentCode &&
+      return !!latest && latest !== "WAIT_LINK" && JSON.stringify(latest.checkout) === JSON.stringify(preflight.checkout) &&
         JSON.stringify(latest.fields) === JSON.stringify(preflight.fields);
     };
     if (account && template) {
-      const outcome = await sendMetaTemplate(account, template, recipient, preflight.fields, preflight.paymentCode, fetch, async () => {
+      const checkout = preflight.checkout;
+      const issueToken = checkout ? async () => {
+        try {
+          return await withTenant(schoolId, async (db) => {
+            if (!(await hasCheckoutMethod(db, schoolId))) return null;
+            const link = await issueCheckoutLink(db, {
+              schoolId, invoiceId: checkout.invoiceId, installmentId: null,
+              userId: checkout.userId, ipAddress: null, validityMs: REMINDER_CHECKOUT_VALIDITY_MS,
+            expectedAmount: checkout.outstanding,
+            });
+            return link.token;
+          });
+        } catch {
+          // No token or provider submission on a stale invoice or failed write.
+          return null;
+        }
+      } : undefined;
+      const outcome = await sendMetaTemplate(account, template, recipient, preflight.fields, issueToken, fetch, async () => {
         const currentAccount = await this.accounts.activeAccount(schoolId);
         const currentReview = await this.template(profile, templateName, new Date());
         if (preflight.campaign) {

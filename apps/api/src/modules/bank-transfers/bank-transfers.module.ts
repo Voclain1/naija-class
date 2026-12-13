@@ -1,3 +1,5 @@
+import { PaystackModule } from "../../common/paystack/paystack.module.js";
+import { PublicOnlinePaymentsService } from "./public-online-payments.service.js";
 import { Module } from "@nestjs/common";
 
 import { FeatureSwitchesModule } from "../../common/features/feature-switches.module.js";
@@ -16,8 +18,8 @@ import { PublicPaymentsController } from "./public-payments.controller.js";
 // StorageService is global. PaymentsModule supplies the one posting engine;
 // this module owns claims, checkouts and verification, never a second ledger.
 @Module({
-  imports: [FeatureSwitchesModule, PaymentsModule, NotificationDispatchModule],
+  imports: [PaystackModule, FeatureSwitchesModule, PaymentsModule, NotificationDispatchModule],
   controllers: [BankTransferSettingsController, BankTransfersController, PublicPaymentLinksStaffController, BankTransfersPortalController, PublicPaymentsController],
-  providers: [BankTransferParentService, BankTransferSettingsService, BankTransferStaffService, ProofScanService, PublicPaymentLinksService],
+  providers: [BankTransferParentService, BankTransferSettingsService, BankTransferStaffService, ProofScanService, PublicPaymentLinksService, PublicOnlinePaymentsService],
 })
 export class BankTransfersModule {}

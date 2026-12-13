@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { checkoutButtonBase } from "../../bank-transfers/checkout-link-issuance.js";
 import { ConfigService } from "@nestjs/config";
 import { basePrisma, createPrismaClient, withTenant } from "@school-kit/db";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -108,7 +109,7 @@ describe("school-owned Meta connections against PostgreSQL", () => {
     expect(JSON.parse(String(registrations?.[1]?.body))).toEqual({ messaging_product: "whatsapp", pin: "123456" });
     const submitted = fetcher.mock.calls.find(([url]) => String(url).endsWith(`/${wabaId}/message_templates`));
     expect(JSON.parse(String(submitted?.[1]?.body))).toMatchObject({
-      components: [{ type: "BODY" }, { type: "BUTTONS", buttons: [{ url: "https://paystack.com/pay/{{1}}" }] }],
+      components: [{ type: "BODY" }, { type: "BUTTONS", buttons: [{ url: `${checkoutButtonBase()}{{1}}` }] }],
     });
 
     const phone = "2348012345678";

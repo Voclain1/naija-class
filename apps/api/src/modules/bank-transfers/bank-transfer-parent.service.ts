@@ -120,7 +120,7 @@ export class BankTransferParentService {
       const claims = await this.claimsFor(db, scope, invoiceId);
       const invoiceState = invoiceStateOf(invoice);
       if (a.reason || !a.destination) {
-        return { available: false, unavailableReason: a.reason, invoiceState, targets: [], openCheckout: null, supersededCheckout: null, claims };
+        return { available: false, unavailableReason: a.reason, invoiceState, targets: scope.publicLinkId ? await this.targets(db, scope, invoice) : [], openCheckout: null, supersededCheckout: null, claims };
       }
       const fp = destinationFingerprint(a.destination);
       const targets = await this.targets(db, scope, invoice);

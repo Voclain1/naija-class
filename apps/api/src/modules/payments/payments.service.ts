@@ -82,6 +82,12 @@ function asUuid(value: unknown): string | null {
 // window can still be paid, and the bursar can record cash while a parent is
 // mid-checkout). applyPaystackSuccess is the backstop: see its step 5.
 // ---------------------------------------------------------------------------
+export const GUARDIAN_CHECKOUT_KEY_PREFIX = "guardian-checkout:";
+
+function recoverableCheckout(payment: { publicCheckoutLinkId?: string | null; idempotencyKey?: string | null }) {
+  return !!payment.publicCheckoutLinkId || !!payment.idempotencyKey?.startsWith(GUARDIAN_CHECKOUT_KEY_PREFIX);
+}
+
 export const PAYSTACK_IN_FLIGHT_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
 
 export async function assertNoPaystackInFlight(
@@ -730,6 +736,9 @@ export class PaymentsService {
           installmentId: true,
           amount: true,
           method: true,
+          paystackReference: true,
+          publicCheckoutLinkId: true,
+          idempotencyKey: true,
           status: true,
         },
       });
@@ -742,7 +751,7 @@ export class PaymentsService {
       // Idempotency: terminal rows are never re-processed.
       if (
         payment.status === "SUCCESS" ||
-        payment.status === "FAILED" ||
+        (payment.status === "FAILED" && !(recoverableCheckout(payment) && eventType === "charge.success")) ||
         payment.status === "REVERSED"
       ) {
         this.logger.log(
@@ -1015,7 +1024,7 @@ export class PaymentsService {
     if (!existing || existing.schoolId !== schoolId) {
       throw new NotFoundError("Payment not found.");
     }
-    if (existing.status === "SUCCESS" || existing.status === "FAILED" || existing.status === "REVERSED") {
+    if (existing.status === "SUCCESS" || (existing.status === "FAILED" && !recoverableCheckout(existing)) || existing.status === "REVERSED") {
       return toDto(existing as PaymentRow);
     }
 
@@ -1034,6 +1043,9 @@ export class PaymentsService {
           installmentId: true,
           amount: true,
           method: true,
+          paystackReference: true,
+          publicCheckoutLinkId: true,
+          idempotencyKey: true,
           status: true,
         },
       });
@@ -1047,7 +1059,7 @@ export class PaymentsService {
       // flight).
       if (
         payment.status === "SUCCESS" ||
-        payment.status === "FAILED" ||
+        (payment.status === "FAILED" && !recoverableCheckout(payment)) ||
         payment.status === "REVERSED"
       ) {
         const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
@@ -1360,7 +1372,7 @@ export class PaymentsService {
 
   private async applyPaystackSuccess(
     db: PrismaClient,
-    payment: PaymentCore,
+    payment: PaymentCore & { publicCheckoutLinkId?: string | null; paystackReference?: string | null; idempotencyKey?: string | null },
     paystackData: Record<string, unknown>,
     paidAt: Date,
   ): Promise<boolean> {
@@ -1369,7 +1381,8 @@ export class PaymentsService {
       where: { id: payment.invoiceId }, select: { totalDue: true, totalPaid: true, status: true },
     });
     if (payment.method !== "PAYSTACK" || !Number.isSafeInteger(paystackData.amount) || paystackData.amount !== payment.amount ||
-        (paystackData.currency !== undefined && paystackData.currency !== "NGN")) {
+        (paystackData.currency !== undefined && paystackData.currency !== "NGN") ||
+        (recoverableCheckout(payment) && (paystackData.currency !== "NGN" || paystackData.reference !== payment.paystackReference))) {
       await recordPaystackException(db, payment.schoolId, payment.invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
         "VERIFICATION_MISMATCH", payment.amount, paystackData.amount, paystackData.currency);
       return false;
@@ -1393,7 +1406,7 @@ export class PaymentsService {
     // introduced the first caller that can genuinely race the webhook —
     // the original single staff-triggered call site never needed this.
     const claim = await db.payment.updateMany({
-      where: { id: payment.id, status: "PENDING" },
+      where: { id: payment.id, status: recoverableCheckout(payment) ? { in: ["PENDING", "FAILED"] } : "PENDING" },
       data: {
         status: "SUCCESS",
         allocatedKobo: allocated,

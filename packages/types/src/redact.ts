@@ -55,6 +55,7 @@ const MAX_DEPTH = 8;
 
 export function redactString(input: string): string {
   return input
+    .replace(/(\/pay\/)[a-f0-9-]{36}(?:\.|%2e)[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/gi, "$1[REDACTED]")
     .replace(EMAIL_RE, "[REDACTED_EMAIL]")
     .replace(PHONE_RE, (match) => {
       // Heuristic to avoid masking innocent integers like UUIDs-with-dashes

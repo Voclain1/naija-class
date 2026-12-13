@@ -1,7 +1,7 @@
 import { type NotificationDelivery, withTenant } from "@school-kit/db";
 import { formatKobo } from "@school-kit/types";
 
-import { isPaystackPaymentRequestCode, PAYSTACK_PAYMENT_REQUEST_BASE } from "../../../common/paystack/payment-request-code";
+import { hasCheckoutMethod } from "../../bank-transfers/checkout-link-issuance.js";
 import { parentSiteUrl } from "../../../common/school-site-url";
 import { smsSenderFor } from "../../../common/termii/sms-sender";
 
@@ -26,7 +26,7 @@ export type DispatchFacts = {
   fields: Record<string, string>;
   sms: string;
   senderId?: string;
-  paymentCode?: string;
+  checkout?: { invoiceId: string; userId: string; outstanding: number };
   campaign?: { id: string; approvedUnitKobo: number | null };
 };
 
@@ -35,7 +35,7 @@ export async function readPaidEventFacts(job: NotificationDelivery, now: Date): 
   return withTenant(schoolId, async (db): Promise<DispatchFacts | "WAIT_LINK" | null> => {
     const school = await db.school.findFirst({
       where: { id: schoolId, status: "ACTIVE", suspendedAt: null, deletionStartedAt: null },
-      select: { name: true, slug: true, smsSenderId: true, smsSenderStatus: true, paystackPaymentsEnabled: true, paystackSplitCode: true },
+      select: { name: true, slug: true, smsSenderId: true, smsSenderStatus: true },
     });
     if (!school) return null;
     if (job.eventType === "messaging.guardian-invitation") {
@@ -97,37 +97,36 @@ export async function readPaidEventFacts(job: NotificationDelivery, now: Date): 
       const [invoiceId, sendId] = eventId.split(":");
       if (!invoiceId) return null;
       let campaign: DispatchFacts["campaign"];
+      let confirmedBy: string | undefined;
       if (reminder) {
         if (!sendId) return null;
         const send = await db.reminderCampaignSend.findFirst({
           where: { id: sendId, schoolId, invoiceId, guardianId: principalId, status: { in: ["SENDING", "ACCEPTED"] },
             campaign: { schoolId, useWhatsApp: true, status: { in: ["RUNNING", "COMPLETED"] } },
           },
-          select: { studentId: true, campaign: { select: { id: true, approvedWhatsAppUnitKobo: true } } },
+          select: { studentId: true, campaign: { select: { id: true, approvedWhatsAppUnitKobo: true, confirmedBy: true } } },
         });
         if (!send || !studentIds.includes(send.studentId)) return null;
         const invoiceMatch = await db.invoice.count({ where: { id: invoiceId, schoolId, studentId: send.studentId } });
         if (invoiceMatch !== 1) return null;
+        confirmedBy = send.campaign.confirmedBy;
         campaign = { id: send.campaign.id, approvedUnitKobo: send.campaign.approvedWhatsAppUnitKobo };
       }
       const invoice = await db.invoice.findFirst({
         where: { schoolId, id: invoiceId, studentId: { in: studentIds },
           status: { in: job.eventType === "messaging.fee-overdue" ? ["OVERDUE"] : [...openStatuses] }, issuedAt: { not: null } },
-        select: { studentId: true, totalDue: true, totalPaid: true, dueDate: true },
+        select: { studentId: true, totalDue: true, totalPaid: true, dueDate: true, issuedBy: true },
       });
-      if (!invoice || invoice.totalDue <= invoice.totalPaid || !school.paystackPaymentsEnabled || !school.paystackSplitCode) return null;
+      if (!invoice || invoice.totalDue <= invoice.totalPaid || !(await hasCheckoutMethod(db, schoolId))) return null;
       if (await db.paymentPlan.count({ where: { schoolId, invoiceId } })) return null;
       const outstanding = invoice.totalDue - invoice.totalPaid;
-      const link = await db.paymentLink.findFirst({
-        where: { schoolId, invoiceId, status: "LIVE", archivedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }], currency: "NGN", amount: outstanding },
-        select: { requestCode: true, hostedUrl: true },
-      });
-      if (!isPaystackPaymentRequestCode(link?.requestCode) || link.hostedUrl !== `${PAYSTACK_PAYMENT_REQUEST_BASE}${link.requestCode}`) return reminder ? null : "WAIT_LINK";
+      const userId = confirmedBy ?? invoice.issuedBy;
+      if (!userId) return null;
       const student = links.find(({ studentId }) => studentId === invoice.studentId)?.student;
       fields.balanceLeft = formatKobo(outstanding);
       if (student) fields.studentName = `${student.firstName} ${student.lastName}`;
       if (invoice.dueDate) fields.dueDate = invoice.dueDate.toISOString().slice(0, 10);
-      return { fields, sms: "", paymentCode: link.requestCode, campaign };
+      return { fields, sms: "", checkout: { invoiceId, userId, outstanding }, campaign };
     }
 
     if (job.eventType !== PAID_PAYMENT_EVENT) return null;
