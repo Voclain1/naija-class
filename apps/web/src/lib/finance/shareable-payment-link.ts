@@ -26,7 +26,9 @@ export const PAYMENT_LINK_CREATE_TIMEOUT_MS = 4000;
  * True only for an https SchoolKit checkout URL (a /pay/<token> path on a
  * non-Paystack host). This is the guard that stops a legacy provider URL —
  * or any other URL a stale response might carry — from being quoted to a
- * family as the way to pay.
+ * family as the way to pay. The one exception is loopback http: local dev
+ * and CI create links on http://localhost:3002 (PORTAL_BASE_URL), and
+ * rejecting those would make every locally created link unshareable.
  */
 export function isSchoolKitPayUrl(url: string | null | undefined): url is string {
   if (!url) return false;
@@ -36,8 +38,9 @@ export function isSchoolKitPayUrl(url: string | null | undefined): url is string
   } catch {
     return false;
   }
-  if (parsed.protocol !== "https:") return false;
   const host = parsed.hostname.toLowerCase();
+  const loopback = host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1";
+  if (parsed.protocol !== "https:" && !(loopback && parsed.protocol === "http:")) return false;
   if (host === "paystack.com" || host.endsWith(".paystack.com")) return false;
   // …/pay/<token> — the token segment must be present and non-empty. A
   // school-domain parent path may prefix it, so only the tail is pinned.

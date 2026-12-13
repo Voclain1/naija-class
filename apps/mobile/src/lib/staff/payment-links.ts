@@ -8,7 +8,11 @@ import type { PublicPaymentLinkCreatedDto, PublicPaymentLinkDto } from "@school-
 // by explicitly creating a new link. Legacy provider requests are managed
 // (status/archive) but never shared from here.
 
-/** True only for an https SchoolKit checkout URL (never a provider URL). */
+/**
+ * True only for an https SchoolKit checkout URL (never a provider URL).
+ * Loopback http is the one exception: local dev and CI create links on
+ * http://localhost:3002 (PORTAL_BASE_URL).
+ */
 export function isSchoolKitPayUrl(url: string | null | undefined): url is string {
   if (!url) return false;
   let parsed: URL;
@@ -17,8 +21,9 @@ export function isSchoolKitPayUrl(url: string | null | undefined): url is string
   } catch {
     return false;
   }
-  if (parsed.protocol !== "https:") return false;
   const host = parsed.hostname.toLowerCase();
+  const loopback = host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1";
+  if (parsed.protocol !== "https:" && !(loopback && parsed.protocol === "http:")) return false;
   if (host === "paystack.com" || host.endsWith(".paystack.com")) return false;
   // …/pay/<token>; a school-domain parent path may prefix it.
   return /(?:^|\/)pay\/[^/]+\/?$/.test(parsed.pathname);
