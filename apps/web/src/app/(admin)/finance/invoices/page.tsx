@@ -814,7 +814,7 @@ export default function InvoicesPage() {
           )}
           {cleanupError && !cleanup && <p role="alert" className="text-sm text-destructive">{cleanupError}</p>}
           <Dialog open={cleanup !== null} onOpenChange={(open) => { if (!open && !cleanupBusy) setCleanup(null); }}>
-            <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogContent className="max-h-[90dvh] w-[calc(100%_-_2rem)] overflow-y-auto rounded-xl">
               <DialogHeader>
                 <DialogTitle>{cleanup?.done ? "Invoice cleanup results" : cleanup?.action === "delete-draft" ? "Confirm permanent draft deletion" : "Confirm invoice cleanup"}</DialogTitle>
                 <DialogDescription>Archival keeps the invoice and audit history. Restoring an invoice keeps it cancelled. Deletion is permanent and applies only to unused drafts.</DialogDescription>
@@ -849,7 +849,7 @@ export default function InvoicesPage() {
             </p>
           )}
 
-          <div className="overflow-x-auto rounded-lg border">
+          <div role="region" aria-label="Invoice register table" tabIndex={0} className="finance-table-scroll rounded-lg border">
             <Table stackOnMobile>
               <TableHeader>
                 <TableRow>

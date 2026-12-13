@@ -50,7 +50,7 @@ import {
   recordManualPayment,
   reissuePaymentReceipt,
 } from "@/lib/finance/payments-api";
-import { studentDisplayName, studentIdentityNote, studentSecondaryLabel } from "@/lib/finance/invoice-identity";
+import { invoiceReference, studentDisplayName, studentIdentityNote, studentSecondaryLabel } from "@/lib/finance/invoice-identity";
 import { getStudent } from "@/lib/students/students-api";
 
 // Same mapping as /finance/invoices and /finance/debtors.
@@ -567,9 +567,8 @@ export default function InvoiceDetailPage() {
   // Never the raw student or term id (F-04): the invoice carries the
   // student's name and admission number itself, resolved by the API.
   const secondary = studentSecondaryLabel(invoice);
-  const studentLabel = student
-    ? `${student.firstName} ${student.lastName} (${student.admissionNumber})`
-    : `${studentDisplayName(invoice)}${secondary ? ` (${secondary})` : ""}`;
+  const studentName = student ? `${student.firstName} ${student.lastName}` : studentDisplayName(invoice);
+  const studentIdentifier = student?.admissionNumber || secondary;
   const identityNote = studentIdentityNote(invoice);
 
   const termLabel = term ? term.name : termsSettled ? "Term not found" : "Loading…";
@@ -580,41 +579,32 @@ export default function InvoiceDetailPage() {
   const hasSuccessPayment = payments.some((p) => p.status === "SUCCESS");
 
   return (
-    <div className="finance-invoice-page mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
-      {relatedDataError && (
-        <InlineAlert title="Some invoice details could not be loaded">
-          {relatedDataError} Information already shown has not been changed.
-        </InlineAlert>
-      )}
-      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
-        <InvoicePendingTransfers invoiceId={invoice.id} />}
-
-      {invoice.status === "CANCELLED" && (
-        <InlineAlert title="Cancelled / Void — Do not pay">
-          The original invoice figures are kept for reference. No payment is due on this invoice.
-        </InlineAlert>
-      )}
-
+    <div className="finance-invoice-page mx-auto max-w-6xl min-w-0 space-y-5 px-0 py-2 sm:space-y-6 sm:px-2">
       {/* Header */}
-      <div className="finance-page-heading flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">
-            {studentLabel}
-          </h1>
-          <h2 className="mt-1 text-sm font-semibold">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : invoice.kind === "HISTORY" ? "Cancelled history invoice" : "Term invoice"}</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">{termLabel}</p>
-          {invoice.kind === "SUPPLEMENTARY" && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              For charges raised after this term&apos;s invoice was issued.
-            </p>
-          )}
+      <div className="finance-page-heading space-y-3">
+        <Link href="/finance/invoices" className="inline-flex min-h-10 items-center text-sm font-medium text-primary hover:underline print:hidden">
+          ← Back to invoices
+        </Link>
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">
+              {studentName}
+            </h1>
+            <h2 className="mt-1 text-sm font-semibold">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : invoice.kind === "HISTORY" ? "Cancelled history invoice" : "Term invoice"}</h2>
+            <p className="mt-0.5 text-sm text-muted-foreground">{termLabel} · {invoiceReference(invoice.id)}</p>
+            {invoice.kind === "SUPPLEMENTARY" && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                For charges raised after this term&apos;s invoice was issued.
+              </p>
+            )}
+          </div>
+          <Badge variant={STATUS_VARIANTS[invoice.status]} className="px-3 py-1 text-sm">
+            {invoice.archivedAt ? "Archived" : invoiceStatusLabel[invoice.status]}
+          </Badge>
         </div>
-        <Badge variant={STATUS_VARIANTS[invoice.status]} className="px-3 py-1 text-sm">
-          {invoice.archivedAt ? "Archived" : invoiceStatusLabel[invoice.status]}
-        </Badge>
       </div>
 
-      <dl className="finance-summary-grid grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-3">
+      <dl className="finance-summary-grid grid grid-cols-2 gap-2 text-sm min-[480px]:grid-cols-3 sm:gap-3">
         <div>
           <dt className="text-muted-foreground">{invoice.status === "CANCELLED" ? "Original total due" : "Total due"}</dt>
           <dd className="font-mono text-lg font-semibold tabular-nums">{formatKobo(invoice.totalDue)}</dd>
@@ -626,14 +616,14 @@ export default function InvoiceDetailPage() {
           </dd>
         </div>
         {invoice.status !== "CANCELLED" && invoice.totalPaid > invoice.totalDue ? (
-          <div>
+          <div className="finance-balance-card col-span-2 min-[480px]:col-span-1">
             <dt className="text-muted-foreground">Overpaid</dt>
             <dd className="font-mono text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
               {formatKobo(invoice.totalPaid - invoice.totalDue)}
             </dd>
           </div>
         ) : (
-          <div>
+          <div className="finance-balance-card col-span-2 min-[480px]:col-span-1">
             <dt className="text-muted-foreground">{PAYABLE.has(invoice.status) || invoice.status === "PAID" ? "Outstanding balance" : "Payable balance"}</dt>
             <dd className="font-mono text-lg font-semibold tabular-nums">
               <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : PAYABLE.has(invoice.status) && invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(invoicePayableBalance(invoice))}</strong>
@@ -642,13 +632,7 @@ export default function InvoiceDetailPage() {
         )}
       </dl>
 
-      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
-        <PublicPaymentLinks key={invoice.id} invoiceId={invoice.id} installments={plan?.installments ?? []}
-          payable={["ISSUED", "PARTIALLY_PAID"].includes(invoice.status) && invoice.totalDue > invoice.totalPaid}
-          canWrite={hasPermission(permissions, "payment.record")} />}
-
-
-      <nav aria-label="Invoice actions" className="flex flex-wrap gap-2 print:hidden">
+      <nav aria-label="Invoice actions" className="invoice-actions flex flex-wrap gap-2 print:hidden">
         {hasPermission(permissions, "invoice.read") && <Button variant="outline" size="sm" disabled={pdfBusy}
           onClick={() => {
             setPdfBusy(true);
@@ -669,6 +653,29 @@ export default function InvoiceDetailPage() {
 
       {pdfError && <p role="alert" className="text-sm text-destructive print:hidden">{pdfError}</p>}
 
+      {relatedDataError && (
+        <InlineAlert title="Some invoice details could not be loaded">
+          {relatedDataError} Information already shown has not been changed.
+        </InlineAlert>
+      )}
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
+        <InvoicePendingTransfers invoiceId={invoice.id} />}
+
+      {invoice.status === "CANCELLED" && (
+        <InlineAlert title="Cancelled / Void — Do not pay">
+          The original invoice figures are kept for reference. No payment is due on this invoice.
+        </InlineAlert>
+      )}
+
+      <nav aria-label="Invoice sections" className="invoice-section-nav flex flex-wrap gap-x-5 gap-y-1 border-b print:hidden">
+        <a href="#invoice-statement">Statement</a>
+        <a href="#payment-history">Payments</a>
+        <a href="#invoice-installments">Installment plan</a>
+        <a href="#invoice-administration">Administration</a>
+      </nav>
+
+      <section id="invoice-statement" tabIndex={-1} aria-labelledby="invoice-statement-heading" className="invoice-section space-y-4">
+        <h2 id="invoice-statement-heading" className="text-lg font-semibold">Statement</h2>
       {/* Snapshot banner */}
       {invoice.issuedAt && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
@@ -681,7 +688,7 @@ export default function InvoiceDetailPage() {
       <dl className="finance-meta-grid grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 sm:gap-x-8">
         <div>
           <dt className="text-muted-foreground">Student</dt>
-          <dd>{studentLabel}</dd>
+          <dd>{studentName}{studentIdentifier && ` (${studentIdentifier})`}</dd>
           {identityNote && <dd className="text-xs text-muted-foreground">{identityNote}</dd>}
         </div>
         <div>
@@ -786,7 +793,14 @@ export default function InvoiceDetailPage() {
         </details>
       )}
 
+      </section>
+
       {/* Durable shareable payment link — never reads or pre-fills guardian contact data. */}
+      {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
+        <PublicPaymentLinks key={invoice.id} invoiceId={invoice.id} installments={plan?.installments ?? []}
+          payable={["ISSUED", "PARTIALLY_PAID"].includes(invoice.status) && invoice.totalDue > invoice.totalPaid}
+          canWrite={hasPermission(permissions, "payment.record")} />}
+
       {PAYABLE.has(invoice.status) && (
         <section className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900 dark:bg-emerald-950/20">
           <div className="flex items-start justify-between gap-4">
@@ -877,8 +891,8 @@ export default function InvoiceDetailPage() {
       )}
 
       {/* Payment history */}
-      <div id="payment-history" tabIndex={-1} className="scroll-mt-24">
-        <h2 className="mb-3 text-base font-semibold text-foreground">Payments</h2>
+      <div id="payment-history" tabIndex={-1} className="invoice-section">
+        <h2 className="mb-3 text-lg font-semibold text-foreground">Payments</h2>
         {lastRecorded && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
             <p className="text-sm">
@@ -889,7 +903,7 @@ export default function InvoiceDetailPage() {
                 "Its receipt is ready."
               )}
             </p>
-            <div className="flex gap-2">
+            <div className="invoice-actions flex flex-wrap gap-2">
               <Button size="sm" onClick={() => handleOpenReceipt(lastRecorded.id)}>
                 View / print receipt
               </Button>
@@ -994,7 +1008,7 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Installment plan */}
-      <div>
+      <div id="invoice-installments" tabIndex={-1} className="invoice-section">
         <h2 className="mb-3 text-base font-semibold text-foreground">Installment plan</h2>
 
         {/* Plan exists — show table */}
@@ -1216,7 +1230,8 @@ export default function InvoiceDetailPage() {
         )}
       </div>
 
-      {/* Record payment form */}
+      <section id="invoice-administration" tabIndex={-1} aria-labelledby="invoice-administration-heading" className="invoice-section invoice-actions space-y-4 print:hidden">
+        <h2 id="invoice-administration-heading" className="text-lg font-semibold">Administration</h2>
       {invoice.canRegenerate && hasPermission(permissions, "invoice.issue") && (
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" disabled={replacementBusy} onClick={async () => {
@@ -1367,7 +1382,7 @@ export default function InvoiceDetailPage() {
       {canCancelInvoice(invoice.status, permissions) && (
         <CancelInvoiceDialog onCancelled={handleCancelled}>
           {(open, busy) => (
-            <div className="flex items-center gap-4">
+            <div className="invoice-actions flex flex-wrap items-center gap-3">
               <Button variant="destructive" disabled={busy} onClick={() => open(invoice)}>
                 {busy ? "Cancelling…" : "Cancel invoice…"}
               </Button>
@@ -1379,15 +1394,11 @@ export default function InvoiceDetailPage() {
         </CancelInvoiceDialog>
       )}
 
-      <div className="pt-2">
-        <Link href="/finance/invoices" className="text-sm text-primary hover:underline">
-          ← Back to invoices
-        </Link>
-      </div>
+      </section>
 
       {/* Refund confirmation dialog */}
       <Dialog open={refundPaymentId !== null} onOpenChange={(next) => { if (!next) setRefundPaymentId(null); }}>
-        <DialogContent>
+        <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>Reverse payment</DialogTitle>
           </DialogHeader>

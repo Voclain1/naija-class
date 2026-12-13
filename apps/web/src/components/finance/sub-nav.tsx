@@ -34,7 +34,7 @@ const groups = [
   { label: "Configuration", items: [{ href: "/settings/finance/payments", label: "Payment settings", permissions: ["school.read"] }] },
 ] as const;
 
-const pill = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-center text-xs font-semibold transition-colors motion-reduce:transition-none sm:text-sm";
+const pill = "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-normal rounded-full border px-3 py-1.5 text-center text-xs font-semibold transition-colors motion-reduce:transition-none sm:text-sm";
 
 export function FinanceSubNav() {
   const pathname = usePathname() ?? "";
@@ -77,7 +77,7 @@ export function FinanceSubNav() {
           </DropdownMenuContent>
         </DropdownMenu>}
       </nav>
-      {hasPermission(permissions, "payment.record") && <Button asChild size="sm" className="min-h-10">
+      {hasPermission(permissions, "payment.record") && <Button asChild size="sm" className="h-auto min-h-10 max-w-full whitespace-normal text-center">
         <Link href="/finance/payments/record"><Receipt className="mr-1.5 size-4" aria-hidden />Record payment</Link>
       </Button>}
     </div>
