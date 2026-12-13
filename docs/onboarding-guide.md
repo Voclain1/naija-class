@@ -475,7 +475,7 @@ never attempted. Unknown sends may already have gone out and are never
 retried automatically. On a lost confirmation response, SchoolKit checks the
 original saved preview instead of preparing another campaign.
 
-**Payment link on WhatsApp:** on any invoice, under **Share payment link**, you can create a link for the balance and press **Share on WhatsApp**. The parent can pay by card or transfer through it. This needs online payment to be switched on — see the next section.
+**Payment link on WhatsApp:** on any invoice, under **SchoolKit payment links**, create a link for the invoice or one instalment and press **Share on WhatsApp**. The link address is shown only when it is created; if it is lost, create a new link. The parent can pay by card or transfer through it where those methods are set up.
 
 **Showing your bank account to parents:** in **Settings → Payments**, fill in **Bank transfer details** and switch on **Show these details to parents**. Parents will then see your account number in the parent portal and in reminders.
 

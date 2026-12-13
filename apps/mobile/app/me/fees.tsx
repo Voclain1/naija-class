@@ -11,6 +11,7 @@ import { useSession } from "../../src/lib/auth/session";
 import { spacing } from "../../src/theme/tokens";
 import {
   Body,
+  Caption,
   Card,
   CenteredMessage,
   Heading,
@@ -124,7 +125,33 @@ export default function MyFeesScreen() {
                       </View>
                     ) : null}
 
-                    {owed > 0 ? (
+                    {(invoice.installments?.length ?? 0) > 0 ? (
+                      <View style={styles.items}>
+                        <Label>Payment schedule</Label>
+                        {invoice.installments?.map((item, index) => (
+                          <View key={item.id} style={styles.itemRow}>
+                            <Body>{`Instalment ${index + 1} · ${item.dueDate}`}</Body>
+                            <Body>{item.outstanding === 0 ? "Paid" : formatKobo(item.outstanding)}</Body>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+
+                    {(invoice.pendingBankTransferClaims ?? 0) > 0 ? (
+                      <Body muted>
+                        A bank transfer is awaiting school confirmation. The balance updates after verification.
+                      </Body>
+                    ) : null}
+
+                    {invoice.receipts?.map((receipt) => (
+                      <Caption key={receipt.paymentId}>
+                        {receipt.method.replaceAll("_", " ")} · Received {formatKobo(receipt.amountKobo)} · Applied {formatKobo(receipt.appliedKobo)}
+                        {receipt.unappliedKobo > 0 ? ` · Held for school review ${formatKobo(receipt.unappliedKobo)}` : ""}
+                        {receipt.receiptAvailable && receipt.receiptNumber ? ` · Receipt ${receipt.receiptNumber}` : ""}
+                      </Caption>
+                    ))}
+
+                    {owed > 0 && ["ISSUED", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status) ? (
                       // Said plainly rather than as a call to action: the
                       // child cannot pay from here, and a button they cannot
                       // use would be worse than none.

@@ -120,12 +120,16 @@ export function initiatePayment(
   studentId: string,
   invoiceId: string,
   installmentId?: string,
+  requestId?: string,
 ): Promise<PaystackInitResponseDto> {
   return apiFetch<PaystackInitResponseDto>(
     `/portal/students/${encodeURIComponent(studentId)}/invoices/${encodeURIComponent(invoiceId)}/pay`,
     // "app": Paystack returns the browser to a portal page that hands straight
     // back to schoolkit://payments/callback (see lib/payments/checkout.ts).
-    { method: "POST", body: { returnTo: "app", installmentId } },
+    // requestId is the guardian idempotency key (docs/checkout-v2-api.md):
+    // one UUID per click intent, retained on retry so a replay resumes the
+    // same attempt instead of creating a second provider session.
+    { method: "POST", body: { returnTo: "app", installmentId, requestId } },
   );
 }
 

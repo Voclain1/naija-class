@@ -6,7 +6,7 @@ import { StaffInstallmentRequests } from "./installment-requests";
 import { useEffect, useState, type MouseEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Archive, Copy, ExternalLink, Link2, MessageCircle, Receipt, RefreshCw } from "lucide-react";
+import { Archive, Copy, Link2, MessageCircle, Receipt, RefreshCw } from "lucide-react";
 
 import {
   invoiceStatusLabel,
@@ -19,11 +19,12 @@ import {
   type PaymentDto,
   type PaymentPlanDto,
   type PaymentLinkStateDto,
+  type PublicPaymentLinkCreatedDto,
   type PaymentStatus,
   type StudentDetailDto,
   type TermDto,
 } from "@school-kit/types";
-import { buildNoRecipientWhatsAppUrl, buildPaymentLinkMessage } from "@school-kit/types";
+import { buildNoRecipientWhatsAppUrl } from "@school-kit/types";
 
 import { CancelInvoiceDialog } from "@/components/finance/cancel-invoice-dialog";
 import { InlineAlert } from "@/components/shared/inline-alert";
@@ -36,7 +37,8 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { formatKobo } from "@/lib/finance/format";
 import { canCancelInvoice, hasPermission } from "@/lib/finance/invoice-cancel";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
-import { archivePaymentLink, createPaymentLink, downloadInvoicePdf, getInvoice, getPaymentLink, previewRegenerateCancelledInvoice, regenerateCancelledInvoice } from "@/lib/finance/invoices-api";
+import { archiveLegacyPaymentRequest, createPublicPaymentLink, downloadInvoicePdf, getInvoice, getLegacyPaymentRequest, previewRegenerateCancelledInvoice, regenerateCancelledInvoice, revokePublicPaymentLink } from "@/lib/finance/invoices-api";
+import { createdSchoolKitPayUrl, legacyPaymentRequestStatusLabel } from "@/lib/finance/shareable-payment-link";
 import {
   createPaymentPlan,
   deletePaymentPlan,
@@ -149,14 +151,18 @@ export default function InvoiceDetailPage() {
   const [term, setTerm] = useState<TermDto | null>(null);
   const [payments, setPayments] = useState<PaymentDto[]>([]);
   const [plan, setPlan] = useState<PaymentPlanDto | null | undefined>(undefined); // undefined = loading
-  const [installmentLinks, setInstallmentLinks] = useState<Record<string, PaymentLinkStateDto>>({});
+  // Canonical instalment links created in THIS session only. Their URLs are
+  // returned once at creation and cannot be recovered later, so they live
+  // in component state — never in storage — and hiding one means creating
+  // a new link to share again.
+  const [createdInstallmentLinks, setCreatedInstallmentLinks] = useState<Record<string, PublicPaymentLinkCreatedDto>>({});
   const [installmentLinkPending, setInstallmentLinkPending] = useState<string | null>(null);
   const [installmentLinkError, setInstallmentLinkError] = useState<string | null>(null);
-  const [paymentLink, setPaymentLink] = useState<PaymentLinkStateDto | undefined>(undefined);
-  const [paymentLinkBusy, setPaymentLinkBusy] = useState(false);
-  const [linkClock, setLinkClock] = useState(Date.now());
-  useEffect(() => { const timer = window.setInterval(() => setLinkClock(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
-  const [paymentLinkError, setPaymentLinkError] = useState<string | null>(null);
+  // Legacy provider payment request for the whole invoice: status and
+  // archival only. Its URL is never shown or shared from here.
+  const [legacyRequest, setLegacyRequest] = useState<PaymentLinkStateDto | undefined>(undefined);
+  const [legacyRequestBusy, setLegacyRequestBusy] = useState(false);
+  const [legacyRequestError, setLegacyRequestError] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -248,9 +254,9 @@ export default function InvoiceDetailPage() {
               logFinanceError("getInvoicePaymentPlan", e);
               setRelatedDataError(financeErrorMessage(e));
             }),
-          getPaymentLink(inv.id)
-            .then(setPaymentLink)
-            .catch((e) => setPaymentLinkError(financeErrorMessage(e))),
+          getLegacyPaymentRequest(inv.id)
+            .then(setLegacyRequest)
+            .catch((e) => setLegacyRequestError(financeErrorMessage(e))),
         ]).catch((e) => {
           logFinanceError("loadInvoiceRelatedData", e);
           setRelatedDataError(financeErrorMessage(e));
@@ -279,7 +285,7 @@ export default function InvoiceDetailPage() {
 
   async function handleCancelled(updated: InvoiceDto) {
     setInvoice(updated);
-    await refreshPaymentLink();
+    await refreshLegacyRequest();
   }
 
   async function handleRecordPayment(e: React.FormEvent) {
@@ -304,11 +310,13 @@ export default function InvoiceDetailPage() {
         getPaymentPlan(invoice.id).catch(() => null),
       ]);
       setRecordInstallmentId("");
-      setInstallmentLinks({});
+      // Balances changed: drop session-created instalment URLs rather than
+      // keep sharing links beside figures they no longer match.
+      setCreatedInstallmentLinks({});
       setInvoice(updatedInvoice);
       setPayments(updatedPayments.data);
       setPlan(updatedPlan);
-      await refreshPaymentLink();
+      await refreshLegacyRequest();
       setForm({ amount: "", method: "CASH", paidAt: nowLocalDatetimeValue(), reference: "" });
       setLastRecorded({ id: recorded.id, receiptNumber: recorded.receiptNumber });
     } catch (e) {
@@ -358,7 +366,7 @@ export default function InvoiceDetailPage() {
       setInvoice(updatedInvoice);
       setPayments(updatedPayments.data);
       setPlan(updatedPlan);
-      await refreshPaymentLink();
+      await refreshLegacyRequest();
       setRefundPaymentId(null);
     } catch (e) {
       setRefundError(financeErrorMessage(e));
@@ -461,58 +469,89 @@ export default function InvoiceDetailPage() {
     }
   }
 
-  async function refreshPaymentLink() {
+  // Legacy provider request: refresh/archive only. There is deliberately
+  // no create, copy or share action for it — new sharing creates a
+  // canonical SchoolKit link (the section above, or per instalment below).
+  async function refreshLegacyRequest() {
     if (!invoice) return;
-    setPaymentLinkBusy(true);
-    setPaymentLinkError(null);
+    setLegacyRequestBusy(true);
+    setLegacyRequestError(null);
     try {
-      setPaymentLink(await getPaymentLink(invoice.id));
+      setLegacyRequest(await getLegacyPaymentRequest(invoice.id));
     } catch (e) {
-      setPaymentLinkError(financeErrorMessage(e));
+      setLegacyRequestError(financeErrorMessage(e));
     } finally {
-      setPaymentLinkBusy(false);
+      setLegacyRequestBusy(false);
     }
   }
 
-  async function handleCreatePaymentLink() {
+  async function handleArchiveLegacyRequest(installmentId?: string) {
+    if (!invoice || !window.confirm("Archive this legacy payment request? It will stop accepting payments and cannot be restored.")) return;
+    setLegacyRequestBusy(true);
+    setLegacyRequestError(null);
+    try {
+      const state = await archiveLegacyPaymentRequest(invoice.id, installmentId);
+      if (!installmentId) setLegacyRequest(state);
+    } catch (e) {
+      setLegacyRequestError(financeErrorMessage(e));
+    } finally {
+      setLegacyRequestBusy(false);
+    }
+  }
+
+  async function createInstallmentLink(installmentId: string) {
     if (!invoice) return;
-    setPaymentLinkBusy(true);
-    setPaymentLinkError(null);
+    setInstallmentLinkError(null);
+    setInstallmentLinkPending(installmentId);
     try {
-      setPaymentLink(await createPaymentLink(invoice.id));
-    } catch (e) {
-      setPaymentLinkError(financeErrorMessage(e));
+      const created = await createPublicPaymentLink(invoice.id, { installmentId });
+      if (!createdSchoolKitPayUrl(created)) {
+        throw new Error("The new link was not a SchoolKit payment link, so it has not been shown for sharing.");
+      }
+      setCreatedInstallmentLinks((previous) => ({ ...previous, [installmentId]: created }));
+    } catch (error) {
+      setInstallmentLinkError(financeErrorMessage(error));
     } finally {
-      setPaymentLinkBusy(false);
+      setInstallmentLinkPending(null);
     }
   }
 
-  async function handleArchivePaymentLink() {
-    if (!invoice || !window.confirm("Archive this payment link? It will stop accepting payments and cannot be restored.")) return;
-    setPaymentLinkBusy(true);
-    setPaymentLinkError(null);
+  async function revokeCreatedInstallmentLink(installmentId: string) {
+    const created = createdInstallmentLinks[installmentId];
+    if (!created) return;
+    setInstallmentLinkError(null);
+    setInstallmentLinkPending(installmentId);
     try {
-      setPaymentLink(await archivePaymentLink(invoice.id));
-    } catch (e) {
-      setPaymentLinkError(financeErrorMessage(e));
+      await revokePublicPaymentLink(created.id);
+      setCreatedInstallmentLinks((previous) => {
+        const next = { ...previous };
+        delete next[installmentId];
+        return next;
+      });
+    } catch (error) {
+      setInstallmentLinkError(financeErrorMessage(error));
     } finally {
-      setPaymentLinkBusy(false);
+      setInstallmentLinkPending(null);
     }
   }
 
+  // Explicit bulk creation: one NEW canonical link per unpaid instalment.
+  // Each URL exists only in this session's state, so the plan share below
+  // can quote them now and never reconstruct them later.
   async function preparePlanLinks() {
     if (!invoice || !plan) return;
     setInstallmentLinkPending("all");
     setInstallmentLinkError(null);
     try {
-      const links: Record<string, PaymentLinkStateDto> = {};
+      const links: Record<string, PublicPaymentLinkCreatedDto> = {};
       for (const item of plan.installments.filter((entry) => !entry.paid)) {
-        links[item.id] = await createPaymentLink(invoice.id, item.id);
+        const created = await createPublicPaymentLink(invoice.id, { installmentId: item.id });
+        if (!createdSchoolKitPayUrl(created)) {
+          throw new Error("A new link was not a SchoolKit payment link, so the plan has not been prepared for sharing.");
+        }
+        links[item.id] = created;
       }
-      setInstallmentLinks(links);
-      if (Object.values(links).some((link) => link.state !== "LIVE")) {
-        setInstallmentLinkError("Some links are still unavailable. Refresh before sharing the full plan.");
-      }
+      setCreatedInstallmentLinks(links);
     } catch (error) {
       setInstallmentLinkError(financeErrorMessage(error));
     } finally {
@@ -525,38 +564,19 @@ export default function InvoiceDetailPage() {
     return [
       plan.name,
       ...plan.installments.map((entry, index) => {
-        const link = installmentLinks[entry.id];
+        const created = createdInstallmentLinks[entry.id];
         return [
           "Instalment " + (index + 1), entry.dueDate, formatKobo(entry.amount),
           entry.paid ? "Paid" : formatKobo(entry.outstanding ?? entry.amount) + " outstanding",
-          link?.state === "LIVE" && !entry.paid && (!link.expiresAt || Date.parse(link.expiresAt) > Date.now()) ? link.url : null,
+          !entry.paid && created ? createdSchoolKitPayUrl(created) : null,
         ].filter(Boolean).join(" · ");
       }),
-      "Sign into your SchoolKit parent portal to view the invoice and make a payment.",
+      "Each SchoolKit link opens that instalment's payment page. Sign into your SchoolKit parent portal to view the invoice.",
     ].join("\n");
   }
 
-  async function updateInstallmentLink(installmentId: string, archive = false) {
-    if (!invoice) return;
-    setInstallmentLinkError(null);
-    setInstallmentLinkPending(installmentId);
-    try {
-      const action = archive ? archivePaymentLink : createPaymentLink;
-      const link = await action(invoice.id, installmentId);
-      setInstallmentLinks((previous) => ({ ...previous, [installmentId]: link }));
-    } catch (error) {
-      setInstallmentLinkError(financeErrorMessage(error));
-    } finally {
-      setInstallmentLinkPending(null);
-    }
-  }
-
-  async function handleCopyPaymentLink(url: string, expiresAt?: string | null) {
-    if (expiresAt && !(Date.parse(expiresAt) > Date.now())) {
-      setPaymentLinkError("This link has expired. Refresh before sharing.");
-      return;
-    }
-    await navigator.clipboard.writeText(url);
+  async function handleCopyText(text: string) {
+    await navigator.clipboard.writeText(text);
     setLinkCopied(true);
     window.setTimeout(() => setLinkCopied(false), 2000);
   }
@@ -810,99 +830,48 @@ export default function InvoiceDetailPage() {
 
       </section>
 
-      {/* Durable shareable payment link — never reads or pre-fills guardian contact data. */}
+      {/* Canonical SchoolKit payment links — the default (and only) new
+          sharing path. Never reads or pre-fills guardian contact data. */}
       {roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") &&
         <PublicPaymentLinks key={invoice.id} invoiceId={invoice.id} installments={plan?.installments ?? []}
-          payable={["ISSUED", "PARTIALLY_PAID"].includes(invoice.status) && invoice.totalDue > invoice.totalPaid}
+          payable={["ISSUED", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status) && invoice.totalDue > invoice.totalPaid}
           canWrite={hasPermission(permissions, "payment.record")} />}
 
-      {PAYABLE.has(invoice.status) && (
-        <section className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900 dark:bg-emerald-950/20">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-                <Link2 className="h-4 w-4" /> Share payment link
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Create a link for the current balance. SchoolKit invalidates stale links; a provider-hosted page may remain reachable until Paystack completes archival.
-              </p>
-            </div>
-            <Button variant="ghost" size="sm" onClick={refreshPaymentLink} disabled={paymentLinkBusy}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${paymentLinkBusy ? "animate-spin" : ""}`} />
-              Refresh
-            </Button>
-          </div>
-
-          {paymentLink === undefined ? (
-            <p className="text-sm text-muted-foreground">Loading payment-link status…</p>
-          ) : paymentLink.state === "CONNECT_PAYSTACK" ? (
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
-                Connect Paystack first to create a shareable payment link.
-              </p>
-              <Button asChild variant="outline" size="sm">
-                <Link href="/settings/finance/payments">Open Paystack settings</Link>
-              </Button>
-            </div>
-          ) : paymentLink.state === "LIVE" && paymentLink.expiresAt && (!Number.isFinite(Date.parse(paymentLink.expiresAt)) || Date.parse(paymentLink.expiresAt) <= linkClock) ? (
-            <div className="space-y-2"><p className="text-sm text-amber-700 dark:text-amber-300">This link has expired. Do not share it. Refresh the status before replacing it.</p><Button variant="outline" size="sm" disabled={paymentLinkBusy} onClick={refreshPaymentLink}>Check expired link</Button></div>
-          ) : paymentLink.state === "LIVE" ? (
-            <div className="space-y-3">
-              <p className="text-xs text-muted-foreground">{paymentLink.expiresAt ? "Valid until " + new Date(paymentLink.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" }) + " (Lagos time)" : "Existing link — no recorded expiry. Refresh before sharing."}</p>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  aria-label="Shareable payment link"
-                  readOnly
-                  value={paymentLink.url}
-                  className={`${INPUT_CLASSES} font-mono text-xs`}
-                />
-                <Button variant="outline" onClick={() => handleCopyPaymentLink(paymentLink.url, paymentLink.expiresAt)}>
-                  <Copy className="mr-2 h-4 w-4" /> {linkCopied ? "Copied" : "Copy"}
-                </Button>
-                <Button asChild>
-                  <a
-                    href={buildNoRecipientWhatsAppUrl(buildPaymentLinkMessage({
-                      schoolName: paymentLink.schoolName,
-                      studentLabel: paymentLink.studentLabel,
-                      amount: paymentLink.amount,
-                      url: paymentLink.url,
-                    }))}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(event) => { if (paymentLink.expiresAt && (!Number.isFinite(Date.parse(paymentLink.expiresAt)) || Date.parse(paymentLink.expiresAt) <= Date.now())) { event.preventDefault(); setPaymentLinkError("This link has expired. Refresh before sharing."); } }}
-                  >
-                    <MessageCircle className="mr-2 h-4 w-4" /> Share on WhatsApp
-                  </a>
-                </Button>
-                <Button variant="outline" onClick={handleArchivePaymentLink} disabled={paymentLinkBusy}>
-                  <Archive className="mr-2 h-4 w-4" /> {paymentLinkBusy ? "Archiving…" : "Archive link"}
-                </Button>
-              </div>
+      {/* Legacy provider payment request: retained for managing requests
+          issued before Checkout 2.0, clearly labelled and never the
+          default share. No URL is shown, copied or shared from here. */}
+      {PAYABLE.has(invoice.status) && roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read") && (
+        <details className="space-y-3 rounded-lg border p-4">
+          <summary className="cursor-pointer text-sm font-semibold text-foreground">
+            <Link2 className="mr-2 inline h-4 w-4" /> Legacy payment request (provider-hosted)
+          </summary>
+          <div className="space-y-3 pt-3">
+            <p className="text-sm text-muted-foreground">
+              {legacyRequest === undefined && !legacyRequestError
+                ? "Loading legacy payment-request status…"
+                : legacyPaymentRequestStatusLabel(legacyRequest)}
+            </p>
+            {legacyRequest?.state === "LIVE" && (
               <p className="text-xs text-muted-foreground">
-                WhatsApp opens without a recipient. Choose the correct conversation before sending.
+                {legacyRequest.expiresAt
+                  ? "Legacy request expiry: " + new Date(legacyRequest.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" }) + " (Lagos time)."
+                  : "No expiry is recorded for the legacy request."}
               </p>
-            </div>
-          ) : paymentLink.state === "CREATING" ? (
-            <p className="text-sm text-muted-foreground">{paymentLink.lifecycle === "INVALIDATION_PENDING" ? "The previous link is being invalidated. Refresh before creating a replacement." : "Payment link creation is in progress. Refresh shortly."}</p>
-          ) : paymentLink.state === "RETRYABLE_FAILURE" ? (
-            <div className="space-y-2">
-              <p className="text-sm text-destructive">
-                {paymentLink.lifecycle === "EXPIRED" ? "The previous link expired. Create a replacement for the current balance." : "The previous link could not be completed. No payment URL was exposed."}
-              </p>
-              <Button size="sm" onClick={handleCreatePaymentLink} disabled={paymentLinkBusy}>
-                {paymentLink.lifecycle === "EXPIRED" ? "Create replacement link" : "Retry creating link"}
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" size="sm" onClick={() => void refreshLegacyRequest()} disabled={legacyRequestBusy}>
+                <RefreshCw className={`mr-2 h-4 w-4 ${legacyRequestBusy ? "animate-spin" : ""}`} />
+                Refresh legacy status
               </Button>
+              {legacyRequest?.state === "LIVE" && hasPermission(permissions, "payment.record") && (
+                <Button variant="outline" size="sm" onClick={() => void handleArchiveLegacyRequest()} disabled={legacyRequestBusy}>
+                  <Archive className="mr-2 h-4 w-4" /> {legacyRequestBusy ? "Archiving…" : "Archive legacy request"}
+                </Button>
+              )}
             </div>
-          ) : paymentLink.lifecycle === "ALREADY_PAID" ? (
-            <p className="text-sm font-medium">This invoice is already paid. Refresh the invoice to see its latest status.</p>
-          ) : (
-            <Button size="sm" onClick={handleCreatePaymentLink} disabled={paymentLinkBusy}>
-              <ExternalLink className="mr-2 h-4 w-4" />
-              {paymentLinkBusy ? "Creating…" : `Create link for ${formatKobo(invoice.totalDue - invoice.totalPaid)}`}
-            </Button>
-          )}
-          {paymentLinkError && <p className="text-sm text-destructive">{paymentLinkError}</p>}
-        </section>
+            {legacyRequestError && <p role="alert" className="text-sm text-destructive">{legacyRequestError}</p>}
+          </div>
+        </details>
       )}
 
       {/* Payment history */}
@@ -1033,10 +1002,12 @@ export default function InvoiceDetailPage() {
             {PAYABLE.has(invoice.status) && <div className="mb-3 flex flex-wrap gap-2">
               {hasPermission(permissions, "payment.record") && plan.installments.some((entry) => !entry.paid) && (
                 <Button size="sm" variant="outline" disabled={installmentLinkPending !== null} onClick={() => void preparePlanLinks()}>
-                  Prepare payable links
+                  {installmentLinkPending === "all" ? "Creating links…" : "Create SchoolKit links for unpaid instalments"}
                 </Button>
               )}
-              <Button size="sm" variant="outline" onClick={() => void handleCopyPaymentLink(planShareText())}>Copy plan</Button>
+              <Button size="sm" variant="outline" onClick={() => void handleCopyText(planShareText())}>
+                <Copy className="mr-2 h-4 w-4" /> {linkCopied ? "Copied" : "Copy plan"}
+              </Button>
               <Button asChild size="sm" variant="outline">
                 <a href={"mailto:?subject=" + encodeURIComponent(plan.name) + "&body=" + encodeURIComponent(planShareText())}>Email plan</a>
               </Button>
@@ -1059,7 +1030,8 @@ export default function InvoiceDetailPage() {
                 </TableHeader>
                 <TableBody>
                   {plan.installments.map((inst, index) => {
-                    const link = installmentLinks[inst.id];
+                    const created = createdInstallmentLinks[inst.id];
+                    const createdUrl = created ? createdSchoolKitPayUrl(created) : null;
                     return (
                     <TableRow key={inst.id}>
                       <TableCell>{index + 1}</TableCell>
@@ -1080,23 +1052,47 @@ export default function InvoiceDetailPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        {!inst.paid && PAYABLE.has(invoice.status) && (
-                          <div className="flex flex-wrap gap-2">
-                            {link?.state === "LIVE" && (!link.expiresAt || Date.parse(link.expiresAt) > linkClock) ? (
+                        {!inst.paid && PAYABLE.has(invoice.status) && hasPermission(permissions, "payment.record") && (
+                          <div className="grid gap-2">
+                            {created && createdUrl ? (
                               <>
-                                <Button size="sm" variant="outline" onClick={() => void handleCopyPaymentLink(link.url, link.expiresAt)}>Copy</Button>
-                                <Button asChild size="sm" variant="outline">
-                                  <a href={"mailto:?subject=School%20fee%20instalment&body=" + encodeURIComponent(link.url)}>Email</a>
-                                </Button>
-                                <Button asChild size="sm" variant="outline">
-                                  <a href={buildNoRecipientWhatsAppUrl(link.url)} target="_blank" rel="noreferrer">WhatsApp</a>
-                                </Button>
-                                <Button size="sm" variant="ghost" disabled={installmentLinkPending !== null}
-                                  onClick={() => void updateInstallmentLink(inst.id, true)}>Archive</Button>
+                                <input
+                                  aria-label={`New SchoolKit payment link for instalment ${index + 1}`}
+                                  readOnly
+                                  value={createdUrl}
+                                  onFocus={(event) => event.currentTarget.select()}
+                                  className={`${INPUT_CLASSES} font-mono text-xs`}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                  Shown only now · expires {new Date(created.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })} (Lagos time)
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                  <Button size="sm" variant="outline" onClick={() => void handleCopyText(createdUrl)}>Copy</Button>
+                                  <Button asChild size="sm" variant="outline">
+                                    <a href={"mailto:?subject=School%20fee%20instalment&body=" + encodeURIComponent(createdUrl)}>Email</a>
+                                  </Button>
+                                  <Button asChild size="sm" variant="outline">
+                                    <a href={buildNoRecipientWhatsAppUrl(createdUrl)} target="_blank" rel="noreferrer">
+                                      <MessageCircle className="mr-2 h-4 w-4" /> WhatsApp
+                                    </a>
+                                  </Button>
+                                  <Button size="sm" variant="outline" disabled={installmentLinkPending !== null}
+                                    onClick={() => void createInstallmentLink(inst.id)}>Create a new link</Button>
+                                  <Button size="sm" variant="ghost" disabled={installmentLinkPending !== null}
+                                    onClick={() => void revokeCreatedInstallmentLink(inst.id)}>Revoke</Button>
+                                  <Button size="sm" variant="ghost" disabled={legacyRequestBusy}
+                                    onClick={() => void handleArchiveLegacyRequest(inst.id)}>Archive legacy request</Button>
+                                </div>
                               </>
                             ) : (
-                              <Button size="sm" variant="outline" disabled={installmentLinkPending !== null}
-                                onClick={() => void updateInstallmentLink(inst.id)}>Get link</Button>
+                              <div className="flex flex-wrap gap-2">
+                                <Button size="sm" variant="outline" disabled={installmentLinkPending !== null}
+                                  onClick={() => void createInstallmentLink(inst.id)}>
+                                  {installmentLinkPending === inst.id ? "Creating…" : "Create SchoolKit link"}
+                                </Button>
+                                <Button size="sm" variant="ghost" disabled={legacyRequestBusy}
+                                  onClick={() => void handleArchiveLegacyRequest(inst.id)}>Archive legacy request</Button>
+                              </div>
                             )}
                           </div>
                         )}

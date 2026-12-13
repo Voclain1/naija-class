@@ -43,11 +43,11 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
     } });
     if (pathname === "/api/portal/school") return route.fulfill({ json: { name: school, logoUrl: null, phone: null } });
     if (pathname === "/api/portal/me/consent") return route.fulfill({ json: { current: true } });
-    if (options.unified && pathname === `/api/portal/students/${student}/payment-options`) return route.fulfill({ json: {
+    if (pathname === `/api/portal/students/${student}/payment-options`) return route.fulfill({ json: {
       studentId: student,
       invoices: [{ invoiceId: invoice, termName: "First term", isCurrentTerm: false, status: "ISSUED", balanceKobo: 4500000,
         targets: [{ installmentId: null, label: "Whole invoice", payableKobo: 4500000 }, { installmentId: instalment, label: "Instalment 1", payableKobo: 2250000 }],
-        methods: { paystack: { available: true }, bankTransfer: { available: true } } }],
+        methods: { paystack: { available: true }, bankTransfer: { available: options.available ?? true } } }],
     } });
     if (pathname === path) return route.fulfill({ json: { data: [{
       id: invoice, studentId: student, term: { name: "First term" }, totalAmount: 4500000,
@@ -84,10 +84,12 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
     }
     if (pathname.endsWith("/pay")) {
       requests.push({ path: pathname, body: request.postData() ?? "" });
-      return route.fulfill({ json: { authorizationUrl: `${portal}/login?fixturePaystack=1` } });
+      return route.fulfill({ json: { authorizationUrl: "https://checkout.paystack.com/fixture" } });
     }
     return route.fulfill({ status: 404, json: { error: { message: "Unavailable in this fixture" } } });
   });
+  await page.route("https://checkout.paystack.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Fixture Paystack checkout</h1>" }));
   await page.goto(`${portal}/students/${student}`);
   return requests;
 }
@@ -95,10 +97,18 @@ async function guardian(page: Page, options: { available?: boolean; changed?: bo
 test("disabled guardian method leaves the existing Paystack request and redirect intact", async ({ page }) => {
   const requests = await guardian(page, { available: false });
   await expect(page.getByRole("heading", { name: "Invoices" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Direct bank transfer/ })).toHaveCount(0);
+  // Checkout 2.0: explicit selection even when Paystack is the only method;
+  // tapping Pay alone must not redirect.
   await page.getByRole("button", { name: /Pay full balance/ }).click();
-  await expect(page).toHaveURL(/fixturePaystack=1/);
-  expect(requests.map((row) => JSON.parse(row.body))).toEqual([{ returnTo: "portal" }]);
+  await expect(page.getByRole("button", { name: "Direct bank transfer" })).toHaveCount(0);
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", { name: "Pay with Paystack" }).click();
+  await expect(page.getByRole("heading", { name: "Fixture Paystack checkout" })).toBeVisible();
+  const payBodies = requests.map((row) => JSON.parse(row.body) as { returnTo?: string; requestId?: string });
+  expect(payBodies).toHaveLength(1);
+  expect(payBodies[0]).toMatchObject({ returnTo: "portal" });
+  // Guardian idempotency key (docs/checkout-v2-api.md).
+  expect(payBodies[0]?.requestId).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 for (const viewport of [{ width: 320, height: 844 }, { width: 390, height: 844 }, { width: 1280, height: 960 }]) {
@@ -106,7 +116,8 @@ for (const viewport of [{ width: 320, height: 844 }, { width: 390, height: 844 }
     await page.setViewportSize(viewport);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: portal });
     const requests = await guardian(page);
-    await page.getByRole("button", { name: "Direct bank transfer · Instalment 1" }).click();
+    await page.getByRole("button", { name: "Pay ₦22,500.00", exact: true }).click();
+    await page.getByRole("button", { name: "Direct bank transfer", exact: true }).click();
     const surface = page.getByRole("region", { name: "Direct bank transfer checkout" });
     await expect(surface.getByText(school, { exact: true })).toBeVisible();
     await expect(surface.getByText("0001234567")).toBeVisible();
@@ -162,7 +173,8 @@ test("changed destination is blocked and confirmed receipts use authoritative st
   await expect(page.getByLabel("Payer account name")).toBeVisible();
   await expect(page.getByText("0001234567")).toHaveCount(0);
   await page.getByRole("button", { name: "Back to invoice" }).click();
-  await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
+  await page.getByRole("button", { name: /Pay full balance/ }).click();
+  await page.getByRole("button", { name: "Direct bank transfer", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "bank details changed" })).toBeVisible();
   await expect(page.getByRole("button", { name: "I’ve made the transfer" })).toHaveCount(0);
   await page.getByRole("button", { name: "Report a transfer already sent to the previous account" }).click();
@@ -181,7 +193,8 @@ test("changed destination is blocked and confirmed receipts use authoritative st
 
 test("whole-invoice retry reuses the submission key and supports a proof upload", async ({ page }) => {
   const requests = await guardian(page, { failFirstClaim: true });
-  await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
+  await page.getByRole("button", { name: /Pay full balance/ }).click();
+  await page.getByRole("button", { name: "Direct bank transfer", exact: true }).click();
   const surface = page.getByRole("region", { name: "Direct bank transfer checkout" });
   await surface.getByLabel("Amount transferred (₦)").fill("45000");
   await surface.getByLabel("Payer account name").fill("Fixture Parent");
@@ -346,7 +359,7 @@ test("owner can configure bank transfer separately with password reauthenticatio
   ]);
 });
 
-test("public checkout works without a session and exposes only an existing Paystack link", async ({ page }, info) => {
+test("public checkout works without a session and requires explicit method selection", async ({ page }, info) => {
   const token = `${invoice}.${"a".repeat(43)}`;
   const publicApi = `/api/public-pay/${token}`;
   await page.setViewportSize({ width: 390, height: 844 });
@@ -362,10 +375,14 @@ test("public checkout works without a session and exposes only an existing Payst
     return route.fulfill({ status: 404 });
   });
   await page.goto(`${portal}/pay/${token}`);
-  await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveAttribute("href", "https://paystack.com/pay/fictional");
+  // Checkout 2.0: the legacy provider URL is never exposed as a link; online
+  // payment is a selectable method that starts only on explicit continue.
+  await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Pay online with Paystack/ })).toBeVisible();
   await expect(page.getByText("Ada F.")).toBeVisible();
   await info.attach("public-methods", { body: await page.screenshot({ path: info.outputPath("public-methods-preview.png") }), contentType: "image/png" });
-  await page.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
+  await page.getByRole("button", { name: /Direct bank transfer/ }).click();
+  await page.getByRole("button", { name: "Continue with bank transfer" }).click();
   await expect(page.getByText("0001234567")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await info.attach("public-checkout", { body: await page.screenshot({ fullPage: true, path: info.outputPath("public-transfer-preview.png") }), contentType: "image/png" });
@@ -421,7 +438,7 @@ for (const width of [390, 1280]) {
     await page.getByRole("button", { name: "Pay ₦22,500.00" }).click();
     await expect(methods.getByText("₦22,500.00")).toBeVisible();
     await methods.getByRole("button", { name: "Pay with Paystack" }).click();
-    await expect(page).toHaveURL(/fixturePaystack=1/);
+    await expect(page.getByRole("heading", { name: "Fixture Paystack checkout" })).toBeVisible();
     expect(JSON.parse(requests.at(-1)?.body ?? "{}").installmentId).toBe(instalment);
   });
 }

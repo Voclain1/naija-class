@@ -1,5 +1,6 @@
 import type {
   CreateExpenseInput,
+  CreatePublicPaymentLinkInput,
   ListReceiptsInput,
   PaymentReceiptUrlDto,
   ReceiptListResponse,
@@ -9,6 +10,8 @@ import type {
   ExpenseCategoryDto,
   ExpenseDto,
   PaymentLinkStateDto,
+  PublicPaymentLinkCreatedDto,
+  PublicPaymentLinkDto,
   SendRemindersInput,
   SendRemindersResult,
 } from "@school-kit/types";
@@ -72,14 +75,50 @@ export function staffRecordPayment(
   return apiFetch<ManualPaymentResultDto>("/payments/manual", { method: "POST", body: input });
 }
 
-export function staffPaymentLink(invoiceId: string): Promise<PaymentLinkStateDto> {
+/**
+ * Canonical Checkout 2.0 staff payment links (docs/checkout-v2-api.md).
+ * Creation returns the token-bearing SchoolKit /pay/... URL exactly once —
+ * callers keep it in screen state only, never in the query cache. Listing
+ * returns metadata only; a lost URL is replaced by creating a new link.
+ * Revoke is by the listed link's explicit id.
+ */
+export function staffCreatePublicPaymentLink(
+  invoiceId: string,
+  input: Partial<CreatePublicPaymentLinkInput> = {},
+): Promise<PublicPaymentLinkCreatedDto> {
+  return apiFetch<PublicPaymentLinkCreatedDto>(
+    `/finance/invoices/${encodeURIComponent(invoiceId)}/public-links`,
+    { method: "POST", body: input },
+  );
+}
+
+export function staffListPublicPaymentLinks(invoiceId: string): Promise<PublicPaymentLinkDto[]> {
+  return apiFetch<PublicPaymentLinkDto[]>(
+    `/finance/invoices/${encodeURIComponent(invoiceId)}/public-links`,
+  );
+}
+
+export function staffRevokePublicPaymentLink(linkId: string): Promise<PublicPaymentLinkDto> {
+  return apiFetch<PublicPaymentLinkDto>(
+    `/finance/public-links/${encodeURIComponent(linkId)}/revoke`,
+    { method: "POST" },
+  );
+}
+
+/**
+ * LEGACY provider payment requests: status/archive for requests issued
+ * before Checkout 2.0 only. Never a sharing path, and there is no legacy
+ * create on the phone.
+ */
+export function staffLegacyPaymentRequest(invoiceId: string): Promise<PaymentLinkStateDto> {
   return apiFetch<PaymentLinkStateDto>(`/invoices/${encodeURIComponent(invoiceId)}/payment-link`);
 }
 
-export function staffCreatePaymentLink(invoiceId: string): Promise<PaymentLinkStateDto> {
-  return apiFetch<PaymentLinkStateDto>(`/invoices/${encodeURIComponent(invoiceId)}/payment-link`, {
-    method: "POST",
-  });
+export function staffArchiveLegacyPaymentRequest(invoiceId: string): Promise<PaymentLinkStateDto> {
+  return apiFetch<PaymentLinkStateDto>(
+    `/invoices/${encodeURIComponent(invoiceId)}/payment-link/archive`,
+    { method: "POST" },
+  );
 }
 
 export function staffExpenseCategories(): Promise<ExpenseCategoryDto[]> {

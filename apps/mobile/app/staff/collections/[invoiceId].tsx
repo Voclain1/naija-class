@@ -4,18 +4,29 @@ import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   buildNoRecipientWhatsAppUrl,
-  buildPaymentLinkMessage,
   formatKobo,
-  type PaymentLinkStateDto,
+  type PublicPaymentLinkCreatedDto,
 } from "@school-kit/types";
 
 import { describeLoadError } from "../../../src/lib/api/load-error";
 import { staffDebtors } from "../../../src/lib/api/staff-finance";
-import { staffCreatePaymentLink, staffPaymentLink, staffSendReminders } from "../../../src/lib/api/staff-money";
+import {
+  staffArchiveLegacyPaymentRequest,
+  staffCreatePublicPaymentLink,
+  staffLegacyPaymentRequest,
+  staffListPublicPaymentLinks,
+  staffRevokePublicPaymentLink,
+  staffSendReminders,
+} from "../../../src/lib/api/staff-money";
 import { ApiError, ApiNetworkError } from "../../../src/lib/api/client";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { useSession } from "../../../src/lib/auth/session";
 import { moneyAbilities } from "../../../src/lib/staff/money";
+import {
+  createdSchoolKitPayUrl,
+  publicPaymentLinkListRow,
+  publicPaymentLinkShareMessage,
+} from "../../../src/lib/staff/payment-links";
 import { spacing } from "../../../src/theme/tokens";
 import {
   Body,
@@ -28,16 +39,19 @@ import {
 } from "../../../src/components/ui";
 import { ScreenHeader, SectionHeader, Skeleton, StatRow } from "../../../src/components/layout";
 
-// CP9b — one family's unpaid invoice, and the three things a bursar does
-// about it from the phone: record money received, remind the family, and
-// send them a link to pay online.
+// One family's unpaid invoice, and the things a bursar does about it from
+// the phone: record money received, remind the family, and share a
+// SchoolKit payment link.
 //
-// Every figure on this screen is the server's (DebtorDto.balance is computed
-// server-side). The phone adds nothing up.
+// Checkout 2.0: the shared link is a canonical public link created on
+// demand. Its token URL is returned once and kept in screen state only —
+// never in the query cache — so it can be shared now and never recovered
+// later. The list below is metadata (status/expiry/target) with revoke by
+// explicit id. A lost URL means creating a new link. The legacy provider
+// request is shown only as legacy status with archival; its URL is never
+// shared from here.
 //
-// The payment link is shared only when it is LIVE and made for EXACTLY the
-// current balance — the same rule as the website's shareablePaymentLinkUrl.
-// A link for an older balance would ask the parent for the wrong amount.
+// Every figure on this screen is the server's. The phone adds nothing up.
 
 function describeFailure(error: unknown, what: string): string {
   if (error instanceof ApiNetworkError) {
@@ -47,22 +61,11 @@ function describeFailure(error: unknown, what: string): string {
   return `The ${what} could not be sent.`;
 }
 
-function linkNote(state: PaymentLinkStateDto | undefined, balance: number): string | null {
-  if (!state) return null;
-  switch (state.state) {
-    case "CONNECT_PAYSTACK":
-      return "Online payment isn't set up for your school yet. The owner can connect Paystack on the website.";
-    case "CREATING":
-      return "The payment link is being prepared. Check again in a minute.";
-    case "RETRYABLE_FAILURE":
-      return "The last attempt to make a payment link failed. You can try again.";
-    case "LIVE":
-      return state.amount === balance
-        ? null
-        : `The current link asks for ${formatKobo(state.amount)}, not the balance of ${formatKobo(balance)}. It is replaced automatically after a payment — check again shortly.`;
-    case "NOT_CREATED":
-      return null;
-  }
+function expiryLabel(value: string): string {
+  return new Date(value).toLocaleDateString("en-NG", {
+    dateStyle: "medium",
+    timeZone: "Africa/Lagos",
+  });
 }
 
 export default function DebtorScreen() {
@@ -84,10 +87,17 @@ export default function DebtorScreen() {
   });
   const row = debtors.data?.find((d) => d.invoiceId === invoiceId) ?? null;
 
-  const linkKey = queryKeys.staffPaymentLink(schoolId, userId, invoiceId ?? "");
-  const link = useQuery({
-    queryKey: linkKey,
-    queryFn: () => staffPaymentLink(invoiceId as string),
+  const linksKey = queryKeys.staffPublicPaymentLinks(schoolId, userId, invoiceId ?? "");
+  const links = useQuery({
+    queryKey: linksKey,
+    queryFn: () => staffListPublicPaymentLinks(invoiceId as string),
+    enabled: ready && abilities.paymentLink,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const legacy = useQuery({
+    queryKey: [...linksKey, "legacy"] as const,
+    queryFn: () => staffLegacyPaymentRequest(invoiceId as string),
     enabled: ready && abilities.paymentLink,
     staleTime: 15_000,
     retry: false,
@@ -95,6 +105,9 @@ export default function DebtorScreen() {
 
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // The one moment a token URL exists on the phone: right after creation,
+  // in screen state only.
+  const [created, setCreated] = useState<PublicPaymentLinkCreatedDto | null>(null);
 
   const remind = useMutation({
     mutationFn: () => staffSendReminders(termId as string, [row!.studentId]),
@@ -112,13 +125,47 @@ export default function DebtorScreen() {
   });
 
   const createLink = useMutation({
-    mutationFn: () => staffCreatePaymentLink(invoiceId as string),
+    mutationFn: () => staffCreatePublicPaymentLink(invoiceId as string),
     onMutate: () => {
       setNotice(null);
       setFailure(null);
     },
-    onSuccess: (state) => queryClient.setQueryData(linkKey, state),
+    onSuccess: (issued) => {
+      if (!createdSchoolKitPayUrl(issued)) {
+        setFailure("The new link was not a SchoolKit payment link, so it has not been shown for sharing.");
+        return;
+      }
+      setCreated(issued);
+      void queryClient.invalidateQueries({ queryKey: linksKey });
+    },
     onError: (error) => setFailure(describeFailure(error, "payment link")),
+  });
+
+  const revokeLink = useMutation({
+    mutationFn: (linkId: string) => staffRevokePublicPaymentLink(linkId),
+    onMutate: () => {
+      setNotice(null);
+      setFailure(null);
+    },
+    onSuccess: (link) => {
+      if (created?.id === link.id) setCreated(null);
+      setNotice("SchoolKit payment link revoked. Create a new link if the family still needs one.");
+      void queryClient.invalidateQueries({ queryKey: linksKey });
+    },
+    onError: (error) => setFailure(describeFailure(error, "revoke")),
+  });
+
+  const archiveLegacy = useMutation({
+    mutationFn: () => staffArchiveLegacyPaymentRequest(invoiceId as string),
+    onMutate: () => {
+      setNotice(null);
+      setFailure(null);
+    },
+    onSuccess: () => {
+      setNotice("Legacy payment request archived.");
+      void queryClient.invalidateQueries({ queryKey: [...linksKey, "legacy"] });
+    },
+    onError: (error) => setFailure(describeFailure(error, "archive")),
   });
 
   if (status === "locked") return <Redirect href="/unlock" />;
@@ -151,11 +198,15 @@ export default function DebtorScreen() {
     );
   }
 
-  const state = link.data;
-  const shareable: Extract<PaymentLinkStateDto, { state: "LIVE" }> | null =
-    state?.state === "LIVE" && state.amount === row.balance ? state : null;
-  const note = linkNote(state, row.balance);
-  const busy = remind.isPending || createLink.isPending;
+  const busy =
+    remind.isPending || createLink.isPending || revokeLink.isPending || archiveLegacy.isPending;
+  const shareMessage = created
+    ? publicPaymentLinkShareMessage({
+        schoolName: staff?.school.name ?? "Your school",
+        studentName: row.studentName,
+        created,
+      })
+    : null;
 
   function confirmRemind(): void {
     Alert.alert(
@@ -168,19 +219,35 @@ export default function DebtorScreen() {
     );
   }
 
-  function shareLink(): void {
-    if (!shareable) return;
-    const message = buildPaymentLinkMessage({
-      schoolName: shareable.schoolName,
-      studentLabel: shareable.studentLabel,
-      amount: shareable.amount,
-      url: shareable.url,
-    });
-    const whatsapp = buildNoRecipientWhatsAppUrl(message);
+  function shareCreatedLink(): void {
+    if (!shareMessage) return;
+    const whatsapp = buildNoRecipientWhatsAppUrl(shareMessage);
     // wa.me opens WhatsApp when it is installed (the admin picks the chat —
     // there is no recipient in the URL) and a browser page otherwise; if even
     // that fails, the phone's own share sheet.
-    Linking.openURL(whatsapp).catch(() => void Share.share({ message }));
+    Linking.openURL(whatsapp).catch(() => void Share.share({ message: shareMessage }));
+  }
+
+  function confirmRevoke(linkId: string): void {
+    Alert.alert(
+      "Revoke this payment link?",
+      "Anyone holding that link will no longer be able to pay through it. You can create a new link afterwards.",
+      [
+        { text: "Keep link", style: "cancel" },
+        { text: "Revoke", style: "destructive", onPress: () => revokeLink.mutate(linkId) },
+      ],
+    );
+  }
+
+  function confirmArchiveLegacy(): void {
+    Alert.alert(
+      "Archive the legacy payment request?",
+      "The provider-hosted request will stop accepting payments and cannot be restored. New sharing uses SchoolKit payment links.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Archive", style: "destructive", onPress: () => archiveLegacy.mutate() },
+      ],
+    );
   }
 
   return (
@@ -215,28 +282,88 @@ export default function DebtorScreen() {
 
         {abilities.paymentLink ? (
           <>
-            <SectionHeader title="Pay online" />
+            <SectionHeader title="SchoolKit payment link" />
             <Card style={styles.card}>
-              {link.isPending ? <Skeleton lines={2} /> : null}
-              {link.isError ? <Body muted>We couldn&apos;t check the payment link just now.</Body> : null}
-              {note ? <Body muted>{note}</Body> : null}
-              {shareable ? (
+              <Body muted>
+                Create a SchoolKit link for this invoice and share it now. The link address is shown
+                only when it is created — if it is lost, create a new link.
+              </Body>
+              {created && shareMessage ? (
                 <>
-                  <Body>A link to pay {formatKobo(shareable.amount)} online is ready.</Body>
-                  <Button title="Share on WhatsApp" onPress={shareLink} />
+                  <Body>
+                    New link ready. It expires {expiryLabel(created.expiresAt)} and cannot be shown
+                    again after you leave this screen.
+                  </Body>
+                  <Button title="Share on WhatsApp" onPress={shareCreatedLink} />
+                  <Button
+                    title="Share another way"
+                    variant="secondary"
+                    onPress={() => void Share.share({ message: shareMessage })}
+                  />
+                  <Button
+                    title="Hide link"
+                    variant="secondary"
+                    onPress={() => {
+                      setCreated(null);
+                      setNotice("Link hidden. Create a new link if you need another address to share.");
+                    }}
+                  />
                 </>
               ) : null}
-              {state?.state === "NOT_CREATED" || state?.state === "RETRYABLE_FAILURE" ? (
-                <Button
-                  title="Make a payment link"
-                  variant="secondary"
-                  loading={createLink.isPending}
-                  disabled={busy}
-                  onPress={() => createLink.mutate()}
-                />
+              <Button
+                title={created ? "Create a new link" : "Create SchoolKit payment link"}
+                variant={created ? "secondary" : "primary"}
+                loading={createLink.isPending}
+                disabled={busy}
+                onPress={() => createLink.mutate()}
+              />
+              {links.isPending ? <Skeleton lines={2} /> : null}
+              {links.isError ? <Body muted>We couldn&apos;t load payment links just now.</Body> : null}
+              {links.data?.length === 0 ? (
+                <Body muted>No SchoolKit payment links have been issued for this invoice.</Body>
               ) : null}
-              {state?.state === "CREATING" || (state?.state === "LIVE" && !shareable) ? (
-                <Button title="Check again" variant="secondary" onPress={() => void link.refetch()} />
+              {links.data?.map((link) => {
+                const item = publicPaymentLinkListRow(link);
+                return (
+                  <Card key={item.id} style={styles.card}>
+                    <Body>
+                      {item.targetLabel} · {item.statusLabel}
+                    </Body>
+                    <Caption>Expires {expiryLabel(item.expiresAt)}</Caption>
+                    {item.revocable ? (
+                      <Button
+                        title="Revoke link"
+                        variant="secondary"
+                        disabled={busy}
+                        onPress={() => confirmRevoke(item.id)}
+                      />
+                    ) : null}
+                  </Card>
+                );
+              })}
+            </Card>
+
+            <SectionHeader title="Legacy payment request" />
+            <Card style={styles.card}>
+              {legacy.isPending ? <Skeleton lines={2} /> : null}
+              {legacy.isError ? <Body muted>We couldn&apos;t check the legacy payment request just now.</Body> : null}
+              {legacy.data?.state === "LIVE" ? (
+                <>
+                  <Body muted>
+                    A legacy provider-hosted request is still live for this invoice. Create a
+                    SchoolKit link above for any new sharing; archive the legacy request when it
+                    should stop accepting payments.
+                  </Body>
+                  <Button
+                    title="Archive legacy request"
+                    variant="secondary"
+                    loading={archiveLegacy.isPending}
+                    disabled={busy}
+                    onPress={confirmArchiveLegacy}
+                  />
+                </>
+              ) : legacy.data ? (
+                <Body muted>No live legacy payment request for this invoice.</Body>
               ) : null}
             </Card>
           </>

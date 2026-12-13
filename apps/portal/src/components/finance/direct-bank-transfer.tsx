@@ -38,7 +38,10 @@ export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" 
   };
   if (claim.status === "APPROVED") {
     return { ...shared, kind: "approved", receipt: <div className="grid gap-3 text-sm text-slate-600">
+      {claim.confirmedKobo !== null && <p>Funds received by the school: {money(claim.confirmedKobo)}.</p>}
       {claim.appliedKobo !== null && <p>Applied to invoice: {money(claim.appliedKobo)}.</p>}
+      {claim.confirmedKobo !== null && claim.appliedKobo !== null && claim.confirmedKobo > claim.appliedKobo
+        && <p>The remaining funds are held by the school for review. Please do not send them again.</p>}
       {claim.receiptAvailable ? receipt ?? <p>The school issued a receipt. Download it from invoice payment history.</p>
         : <p>The payment is recorded. The receipt is not available yet.</p>}
     </div> };
@@ -52,13 +55,15 @@ export function claimStatus(claim: Omit<ParentBankTransferClaimDto, "invoiceId" 
 
 export type GuardianPaymentSelection = { installmentId: string | null; amount: number; label: string };
 
-export function GuardianDirectBankTransfer({ invoice, option, selection, onCloseSelection, onPaystack, onPending }: {
+export function GuardianDirectBankTransfer({ invoice, option, selection, onCloseSelection, onPaystack, onPending, payStarting = false }: {
   invoice: PortalInvoiceDto;
   option?: PortalPaymentOptionDto;
   selection?: GuardianPaymentSelection;
   onCloseSelection: () => void;
   onPaystack: (installmentId?: string) => void;
   onPending: (count: number) => void;
+  /** A Paystack initiation is in flight: lock every method control. */
+  payStarting?: boolean;
 }) {
   const path = `/students/${encodeURIComponent(invoice.studentId)}/invoices/${encodeURIComponent(invoice.id)}/bank-transfer`;
   const [data, setData] = useState<ParentBankTransferAvailabilityDto>();
@@ -126,11 +131,9 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
     }
   }, [path, refresh]);
 
-  useEffect(() => {
-    if (selection && option?.methods.bankTransfer.available && !option.methods.paystack.available) {
-      void start(selection.installmentId);
-    }
-  }, [selection, option, start]);
+  // Checkout 2.0: no auto-start. Even when bank transfer is the only
+  // method, the checkout is created only when the guardian explicitly
+  // selects it below — opening method selection must not mint a checkout.
 
   async function correct(claim: ParentBankTransferClaimDto) {
     const school = await portalJson<SchoolContactResponse>("/school");
@@ -195,18 +198,23 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
   }, [selection, checkout]);
 
   function choosePaystack() {
-    onCloseSelection();
+    // Keep the selection open while initiation runs: closing it would
+    // re-enable the invoice buttons mid-flight (duplicate sessions), and an
+    // initiation failure must land back on this choice, not a bare invoice.
     onPaystack(selection?.installmentId ?? undefined);
   }
 
   if (selection && !checkout && !previous && !resubmitting) return <div ref={gateway} tabIndex={-1} className="grid gap-3" data-payment-checkout>
     <PaymentMethods school={schoolName} amount={money(selection.amount)} reference={`${invoice.term.name} · ${selection.label}`}>
-      {option?.methods.paystack.available && <PaymentMethodCard method="paystack" onClick={choosePaystack} />}
+      {option?.methods.paystack.available && <PaymentMethodCard method="paystack" disabled={busy || payStarting} onClick={choosePaystack} />}
       {option?.methods.bankTransfer.available
-        && <PaymentMethodCard method="transfer" disabled={busy} onClick={() => void start(selection.installmentId)} />}
+        && <PaymentMethodCard method="transfer" disabled={busy || payStarting} onClick={() => void start(selection.installmentId)} />}
+      {!option?.methods.paystack.available && !option?.methods.bankTransfer.available
+        && <p className="text-sm text-slate-600">No payment method is available online. Contact the school to pay this invoice.</p>}
+      {(busy || payStarting) && <p role="status" className="text-sm text-slate-600">Starting your payment…</p>}
       {error && <p role="alert" className="text-sm">{error}</p>}
     </PaymentMethods>
-    <button type="button" className={button} onClick={onCloseSelection}>Back to invoice</button>
+    <button type="button" className={button} disabled={busy || payStarting} onClick={onCloseSelection}>Back to invoice</button>
   </div>;
 
   if (!data || (!data.available && !data.claims.length && !data.supersededCheckout)) return null;
@@ -245,10 +253,9 @@ export function GuardianDirectBankTransfer({ invoice, option, selection, onClose
   const superseded = new Set(data.claims.map((claim) => claim.resubmissionOf));
   return <section id={`bank-transfer-${invoice.id}`} className="grid scroll-mt-4 gap-3 border-t pt-3" aria-label="Direct bank transfers">
     <div className="flex flex-wrap gap-2">
-      {!option && data.available && data.targets.filter((target) => target.payableKobo > 0).map((target) => (
-        <button type="button" className={button} disabled={busy} key={target.installmentId ?? "whole"}
-          onClick={() => void start(target.installmentId)}>Direct bank transfer · {target.label}</button>
-      ))}
+      {/* No standalone transfer buttons here: entry is always the explicit
+          method selection above, driven by payment-options. This section
+          only reports existing claims / superseded checkouts. */}
       {data.available && data.supersededCheckout && <button type="button" className={button}
         onClick={() => void reportPrevious(data.supersededCheckout!)}>Report a transfer already sent to the previous account</button>}
       {data.claims.length > 0 && <button type="button" className={button} onClick={() => window.location.reload()}>Refresh invoice and transfer status</button>}

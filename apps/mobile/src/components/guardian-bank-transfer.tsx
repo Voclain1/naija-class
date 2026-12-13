@@ -22,7 +22,7 @@ export function GuardianBankTransfer({ checkout, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const key = useRef<{ payload: string; value: string }>(undefined);
+  const key = useRef<{ payload: string; value: string } | undefined>(undefined);
   const sending = useRef(false);
   useEffect(() => {
     const uri = proof?.uri;
@@ -60,11 +60,15 @@ export function GuardianBankTransfer({ checkout, onDone }: {
       setError("Check the amount, payer name, transfer date and reference.");
       return;
     }
-    const parameters = { amountKobo: String(parsed.data.amountKobo), payerName: parsed.data.payerName, transferredAt: parsed.data.transferredAt,
+    const parameters: Record<string, string> = { amountKobo: String(parsed.data.amountKobo), payerName: parsed.data.payerName, transferredAt: parsed.data.transferredAt,
       ...(parsed.data.bankReference ? { bankReference: parsed.data.bankReference } : {}) };
     const payload = JSON.stringify([parameters, proof?.uri]);
-    if (key.current?.payload !== payload) key.current = { payload, value: Crypto.randomUUID() };
-    const headers = { "Idempotency-Key": key.current.value };
+    let currentKey = key.current;
+    if (currentKey?.payload !== payload) {
+      currentKey = { payload, value: Crypto.randomUUID() };
+      key.current = currentKey;
+    }
+    const headers = { "Idempotency-Key": currentKey.value };
     const path = `/portal/bank-transfer/checkouts/${encodeURIComponent(checkout.id)}/claims`;
     sending.current = true;
     setBusy(true);
@@ -87,19 +91,24 @@ export function GuardianBankTransfer({ checkout, onDone }: {
     }
   }
 
-  if (!destination || checkout.superseded) return <Notice tone="danger">Bank details changed. Start a new checkout or contact your school if you already sent money.</Notice>;
+  if (!destination || checkout.superseded) return <Notice tone="danger">Bank details changed. Do not send a transfer to the previous account. Start a new checkout, or contact your school if you already sent money.</Notice>;
+  const expired = Date.parse(checkout.expiresAt) <= Date.now();
   return <Card style={{ gap: 16, borderRadius: 18 }}>
     <Caption>SchoolKit · Secure checkout</Caption>
     <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 16, gap: 6 }}>
       <Caption>Amount payable</Caption><Heading>{formatKobo(checkout.currentPayableKobo)}</Heading>
     </View>
+    {checkout.amountChangedSinceIssued && <Notice tone="warning">The amount due has changed since this checkout was issued. Check the updated amount above and report only what you transferred.</Notice>}
+    {expired
+      ? <Notice tone="danger">This checkout expired. Go back and start a new checkout before sending money.</Notice>
+      : <Caption>{`Use these details before ${new Date(checkout.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" })} WAT.`}</Caption>}
     <Heading>Bank details</Heading>
     <Body>{destination.bankName}</Body><Caption>{destination.accountName}</Caption>
     <Heading>{destination.accountNumber}</Heading>
     <Button title={copied ? "Copied" : "Copy account number"} variant="secondary"
       onPress={() => void Clipboard.setStringAsync(destination.accountNumber).then(() => setCopied(true)).catch(() => setError("Could not copy the account number."))} />
-    <View style={{ gap: 4 }}><Caption>Transfer reference</Caption><Body>{checkout.referenceCode}</Body><Button title="Copy reference" variant="secondary" onPress={() => void Clipboard.setStringAsync(checkout.referenceCode).catch(() => setError("Could not copy the reference."))} /></View>
-    <Caption>After sending the transfer, report it below. Your school checks the credit before recording payment.</Caption>
+    <View style={{ gap: 4 }}><Caption>Transfer reference — put this in the narration</Caption><Body>{checkout.referenceCode}</Body><Button title="Copy reference" variant="secondary" onPress={() => void Clipboard.setStringAsync(checkout.referenceCode).catch(() => setError("Could not copy the reference."))} /></View>
+    <Caption>After sending the transfer, report it below. A pending report does not change your balance — your school checks the credit before recording payment.</Caption>
     <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16 }}>
       <Heading>Confirm your transfer</Heading>
       <Caption>Enter the details of the payment you sent.</Caption>
@@ -109,9 +118,9 @@ export function GuardianBankTransfer({ checkout, onDone }: {
       <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Transfer date and time in WAT" value={date} onChangeText={setDate} />
       <TextInput placeholderTextColor={colors.mutedForeground} style={style} accessibilityLabel="Bank transaction reference" placeholder="Bank transaction reference (optional)" maxLength={64} value={reference} onChangeText={setReference} />
       <Button title={proof ? `Replace proof · ${proof.name}` : "Attach proof (optional)"} variant="secondary" disabled={busy} onPress={() => void attach()} />
-      {proof && <Button title="Remove proof" variant="secondary" disabled={busy} onPress={() => setProof(undefined)} />}
-      {error && <Notice tone="danger">{error}</Notice>}
-      <Button title="I’ve made the transfer" loading={busy} disabled={busy} onPress={() => void submit()} />
+      {proof ? <Button title="Remove proof" variant="secondary" disabled={busy} onPress={() => setProof(undefined)} /> : null}
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      <Button title="I’ve made the transfer" loading={busy} disabled={busy || expired} onPress={() => void submit()} />
     </View>
   </Card>;
 }

@@ -9,6 +9,7 @@ async function expectPdf(page: Page) {
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download receipt PDF" }).click();
   const file = await (await download).path();
+  if (!file) throw new Error("Receipt download did not produce a file.");
   expect((await readFile(file)).subarray(0, 5).toString()).toBe("%PDF-");
 }
 
@@ -87,6 +88,8 @@ test("guardian and public payers submit, receive verified allocations and downlo
     await signInGuardian(parent, guardian);
     await parent.goto(PORTAL_BASE_URL + "/students/" + guardian.studentId);
     await parent.getByRole("button", { name: "Pay ₦15,000.00" }).first().click({ timeout: 15000 });
+    await parent.getByRole("region", { name: "Payment methods" })
+      .getByRole("button", { name: "Direct bank transfer", exact: true }).click();
     const checkout = parent.getByRole("region", { name: "Direct bank transfer checkout" });
     await expect(checkout.getByText("0001234567")).toBeVisible();
     const yesterday = new Date(Date.now() - 86_400_000);
@@ -125,9 +128,9 @@ test("guardian and public payers submit, receive verified allocations and downlo
     await expectPdf(parent);
 
     await admin.page.goto("/staff/finance/invoices/" + invoice.id);
-    const links = admin.page.getByRole("region", { name: "Public payment links" });
-    await links.getByRole("button", { name: "Generate public payment link" }).click();
-    const urlField = links.getByLabel("New public payment link");
+    const links = admin.page.getByRole("region", { name: "SchoolKit payment links" });
+    await links.getByRole("button", { name: "Create SchoolKit payment link" }).click();
+    const urlField = links.getByLabel("New SchoolKit payment link");
     await expect(urlField).toHaveValue(/\/pay\//);
     const wholeUrl = await urlField.inputValue();
     await expect(links.getByRole("link", { name: "Share by email" })).toHaveAttribute("href", /^mailto:/);
@@ -135,9 +138,10 @@ test("guardian and public payers submit, receive verified allocations and downlo
 
     const anonymous = await publicContext.newPage();
     await anonymous.goto(wholeUrl);
-    await expect(anonymous.getByRole("heading", { name: "School payment" })).toBeVisible();
+    await expect(anonymous.getByText("School payment", { exact: true })).toBeVisible();
     await expect(anonymous.getByText("Chidinma A.")).toBeVisible();
-    await anonymous.getByRole("button", { name: "Direct bank transfer · Whole invoice" }).click();
+    await anonymous.getByRole("button", { name: /Direct bank transfer/ }).click();
+    await anonymous.getByRole("button", { name: "Continue with bank transfer" }).click();
     await expect(anonymous.getByText("0001234567")).toBeVisible();
     expect(await anonymous.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await info.attach("public-checkout", { body: await anonymous.screenshot(), contentType: "image/png" });
@@ -169,12 +173,12 @@ test("guardian and public payers submit, receive verified allocations and downlo
 
     await admin.page.goto("/staff/finance/invoices/" + invoice.id);
     await links.getByLabel("Payment target").selectOption({ label: "Instalment 2" });
-    await links.getByRole("button", { name: "Generate public payment link" }).click();
+    await links.getByRole("button", { name: "Create a new link" }).click();
     await expect(urlField).toHaveValue(/\/pay\//);
     const partUrl = await urlField.inputValue();
     await anonymous.goto(partUrl);
-    await expect(anonymous.getByRole("button", { name: /Direct bank transfer · Instalment 2/ })).toBeVisible();
-    await expect(anonymous.getByRole("button", { name: "Direct bank transfer · Whole invoice" })).toHaveCount(0);
+    await expect(anonymous.getByRole("button", { name: /Direct bank transfer/ })).toBeVisible();
+    await expect(anonymous.getByRole("radio", { name: /Whole invoice/ })).toHaveCount(0);
 
     const partRow = links.getByRole("listitem").filter({ hasText: "Instalment 2" });
     await partRow.getByRole("button", { name: "Revoke link" }).click();
@@ -219,6 +223,8 @@ test("approved whole-invoice guardian claim downloads a PDF only for the linked 
       await expect(parent.getByRole("button", { name: "Download receipt PDF" })).toHaveCount(0);
     }
     await parent.getByRole("button", { name: /Pay full balance/ }).click({ timeout: 15000 });
+    await parent.getByRole("region", { name: "Payment methods" })
+      .getByRole("button", { name: "Direct bank transfer", exact: true }).click();
     await fillClaim();
     const pending = await withTenant(admin.schoolId, (db) => db.bankTransferClaim.findFirstOrThrow({
       where: { invoiceId: invoice.id },
@@ -323,9 +329,9 @@ test("guardian sees only the latest issued replacement and an old public checkou
     await expect(parent.getByText(/Original tuition/)).toBeVisible();
 
     await admin.page.goto(`/staff/finance/invoices/${original!.id}`);
-    const links = admin.page.getByRole("region", { name: "Public payment links" });
-    await links.getByRole("button", { name: "Generate public payment link" }).click();
-    const field = links.getByLabel("New public payment link");
+    const links = admin.page.getByRole("region", { name: "SchoolKit payment links" });
+    await links.getByRole("button", { name: "Create SchoolKit payment link" }).click();
+    const field = links.getByLabel("New SchoolKit payment link");
     await expect(field).toHaveValue(/\/pay\//);
     const oldLink = await field.inputValue();
 
@@ -371,8 +377,8 @@ test("guardian sees only the latest issued replacement and an old public checkou
 
     const anonymous = await publicContext.newPage();
     await anonymous.goto(oldLink);
-    await expect(anonymous.getByText("This invoice is closed.")).toBeVisible();
-    await expect(anonymous.getByRole("button", { name: /Direct bank transfer|Pay with Paystack/ })).toHaveCount(0);
+    await expect(anonymous.getByText(/This invoice is closed and cannot be paid through this link/)).toBeVisible();
+    await expect(anonymous.getByRole("button", { name: /Direct bank transfer|Pay online with Paystack/ })).toHaveCount(0);
   } finally {
     await Promise.all([parentContext.close(), publicContext.close(), admin.context.close(), admin.api.dispose()]);
   }

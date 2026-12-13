@@ -121,6 +121,34 @@ describe("describeOutcome", () => {
     );
   });
 
+  it("distinguishes received from applied for surplus and zero-allocation", () => {
+    const surplus = describeOutcome({
+      kind: "succeeded",
+      payment: { ...payment("SUCCESS"), amount: 600_00, allocatedKobo: 500_00, unappliedKobo: 100_00 },
+    });
+    expect(surplus.tone).toBe("warning");
+    expect(surplus.title).toContain("held for school review");
+    expect(surplus.title).toContain("do not pay it again");
+
+    const zero = describeOutcome({
+      kind: "succeeded",
+      payment: { ...payment("SUCCESS"), allocatedKobo: 0, unappliedKobo: 5_000_00 },
+    });
+    expect(zero.title).toContain("balance has not changed");
+    expect(zero.title).not.toContain("Payment confirmed");
+  });
+
+  it("only promises a receipt once ISSUED", () => {
+    expect(describeOutcome({
+      kind: "succeeded",
+      payment: { ...payment("SUCCESS"), allocatedKobo: 5_000_00, receiptStatus: "ISSUED" },
+    }).title).toContain("receipt is available");
+    expect(describeOutcome({
+      kind: "succeeded",
+      payment: { ...payment("SUCCESS"), allocatedKobo: 5_000_00, receiptStatus: "PENDING" },
+    }).title).toContain("receipt is still being prepared");
+  });
+
   it("adds the known child, term and amount after a confirmed guardian payment", () => {
     expect(
       describeOutcome(

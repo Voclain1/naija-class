@@ -33,8 +33,8 @@ import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
 import { formatKobo } from "@/lib/finance/format";
 import { useAuth } from "@/lib/auth/use-auth";
 import { listDebtors } from "@/lib/finance/finance-api";
-import { getPaymentLink } from "@/lib/finance/invoices-api";
-import { resolveShareablePaymentLink } from "@/lib/finance/shareable-payment-link";
+import { createPublicPaymentLink } from "@/lib/finance/invoices-api";
+import { resolveCreatedSchoolKitPaymentLink } from "@/lib/finance/shareable-payment-link";
 
 const DEBTOR_EXPORT_COLUMNS: CsvColumn<DebtorDto>[] = [
   { header: "Student", accessor: (d) => d.studentName },
@@ -78,7 +78,7 @@ function DebtorsWorkspace() {
   const [yearId, setYearId] = useState("");
   // School name is quoted in the WhatsApp message so a parent knows who is
   // asking before they read the amount.
-  const { school, user, permissions } = useAuth();
+  const { school, user, permissions, roles } = useAuth();
   // Same rule the finance dashboard and the settings preview apply.
   const shareBankDetails = resolveSchoolBankDetails(school);
   const [terms, setTerms] = useState<TermDto[]>([]);
@@ -189,11 +189,15 @@ function DebtorsWorkspace() {
   // Named in the shared message, so a parent knows WHICH term is owed.
   const selectedTermName = terms.find((t) => t.id === termId)?.name ?? "this term";
 
-  // Per-row WhatsApp share, with the invoice's Paystack link when it has a
-  // usable one. Plan-first D5b: fetched HERE, on click, not per row — a debtor
-  // list of 200 would otherwise be 200 requests for links most rows lack.
+  // Per-row WhatsApp share. Checkout 2.0: the link quoted is a canonical
+  // SchoolKit /pay/... link CREATED here, on click — a previously created
+  // link's URL cannot be recovered, and a legacy provider URL is never the
+  // default share. Creation needs the owner/admin/bursar role plus
+  // payment.record (the staff endpoint's gate); without them, or if
+  // creation fails or times out, the reminder still goes out without the
+  // link line rather than quoting a stale or provider-hosted address.
   //
-  // THE WINDOW IS OPENED BEFORE THE FETCH, synchronously inside the click.
+  // THE WINDOW IS OPENED BEFORE THE CREATE, synchronously inside the click.
   // Browsers only allow window.open during a user gesture; after an `await`
   // that gesture has expired (Safari is strictest), so opening afterwards gets
   // silently popup-blocked and the button appears to do nothing. The blank
@@ -202,11 +206,17 @@ function DebtorsWorkspace() {
   // It is opened WITHOUT "noopener" because a noopener window.open returns
   // null and could not be navigated afterwards; opener is severed by hand
   // before navigating, which gives the same protection.
+  const canCreatePaymentLink =
+    roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) &&
+    hasPermission(permissions, "payment.record");
+
   function shareOnWhatsApp(d: DebtorDto) {
     const win = window.open("", "_blank");
     setSharingInvoiceId(d.invoiceId);
 
-    void resolveShareablePaymentLink(() => getPaymentLink(d.invoiceId), d.balance)
+    void (canCreatePaymentLink
+      ? resolveCreatedSchoolKitPaymentLink(() => createPublicPaymentLink(d.invoiceId))
+      : Promise.resolve<string | null>(null))
       .then((paymentLinkUrl) => {
         const href = buildNoRecipientWhatsAppUrl(
           buildDebtorReminderMessage({
@@ -216,8 +226,9 @@ function DebtorsWorkspace() {
             termName: selectedTermName,
             dueDate: d.dueDate,
             // Each option appears only if the school supports it. The link
-            // is included only when LIVE and for exactly this balance — see
-            // shareablePaymentLinkUrl.
+            // is the SchoolKit /pay/... URL created for this invoice just
+            // now; the checkout page itself shows the current payable
+            // balance, so no provider amount is quoted beside it.
             paymentLinkUrl,
             portalUrl: school?.siteUrls?.parents ?? school?.portalUrl ?? null,
             bankDetails: shareBankDetails,

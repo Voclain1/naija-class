@@ -451,6 +451,47 @@ describe("F-42 — the collection-rate card derives its figures, never invents t
 // visible label). Nothing caught the second: a keyboard user tabbing into the
 // pill saw no focus indicator at all.
 
+// ── Checkout 2.0 staff payment links ────────────────────────────────────────
+//
+// New sharing is canonical SchoolKit public links only. The legacy provider
+// request stays manageable (status/archive) but its URL is never shown,
+// copied or shared, and no staff surface creates a legacy request.
+
+describe("Checkout 2.0 — staff sharing uses canonical SchoolKit links only", () => {
+  const PUBLIC_LINKS = "apps/web/src/components/finance/public-payment-links.tsx";
+  const INVOICES_API = "apps/web/src/lib/finance/invoices-api.ts";
+
+  it("invoice and debtor surfaces create canonical links, never legacy ones", () => {
+    for (const path of [INVOICE_DETAIL, DEBTORS, PUBLIC_LINKS]) {
+      expect(code(path)).toContain("createPublicPaymentLink");
+      expect(code(path)).not.toContain("createPaymentLink");
+      expect(code(path)).not.toContain("getPaymentLink");
+      expect(code(path)).not.toContain("buildPaymentLinkMessage");
+    }
+    expect(code(INVOICES_API)).toContain("/public-links");
+    expect(code(INVOICES_API)).toContain("/revoke");
+  });
+
+  it("the legacy request is labelled legacy and offers no share action", () => {
+    const detail = code(INVOICE_DETAIL);
+    expect(detail).toContain("Legacy payment request (provider-hosted)");
+    expect(detail).toContain("archiveLegacyPaymentRequest");
+    expect(detail).not.toContain("Share payment link");
+    expect(detail).not.toContain("legacyRequest.url");
+    expect(detail).not.toContain("paymentLink.url");
+  });
+
+  it("the link list is metadata-only and creation is the only URL moment", () => {
+    const component = code(PUBLIC_LINKS);
+    expect(component).toContain("publicPaymentLinkListRow");
+    expect(component).toContain("Create a new link");
+    expect(component).toContain("revokePublicPaymentLink");
+    // The listed row type carries no url; the component must not invent one.
+    expect(component).not.toContain("link.url");
+    expect(component).not.toContain("row.url");
+  });
+});
+
 describe("F-44 — the term pills keep the app's terminology and a visible focus state", () => {
   it("says 'Academic year', matching Debtors and Fees", () => {
     // The mockup said "Session". Nigerian schools do use that word, but the

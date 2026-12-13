@@ -1,4 +1,5 @@
 import type {
+  CreatePublicPaymentLinkInput,
   GenerateInvoicesInput,
   GenerateInvoicesResponseDto,
   InvoiceDto,
@@ -6,6 +7,8 @@ import type {
   PaymentLinkStateDto,
   PaginatedInvoicesDto,
   PreviewLineDto,
+  PublicPaymentLinkCreatedDto,
+  PublicPaymentLinkDto,
   RegenerateInvoiceResponseDto,
   RegenerateInvoiceInput,
   RegenerateInvoicePreviewDto,
@@ -66,19 +69,51 @@ export function cancelInvoice(id: string): Promise<InvoiceDto> {
   return apiFetch<InvoiceDto>(`/invoices/${id}/cancel`, { method: "POST" });
 }
 
-export function getPaymentLink(id: string, installmentId?: string): Promise<PaymentLinkStateDto> {
+/**
+ * Canonical Checkout 2.0 staff payment links (docs/checkout-v2-api.md).
+ * Creation returns the token-bearing SchoolKit /pay/... URL exactly once;
+ * listing returns metadata only and can never recover that URL. Reissue is
+ * an explicit new creation. Revoke is by the listed link's explicit id.
+ */
+export function createPublicPaymentLink(
+  invoiceId: string,
+  // The schema supplies the validityDays default server-side, so both
+  // fields are optional on the wire even though the parsed type is not.
+  input: Partial<CreatePublicPaymentLinkInput> = {},
+): Promise<PublicPaymentLinkCreatedDto> {
+  return apiFetch<PublicPaymentLinkCreatedDto>(
+    `/finance/invoices/${encodeURIComponent(invoiceId)}/public-links`,
+    { method: "POST", body: input },
+  );
+}
+
+export function listPublicPaymentLinks(invoiceId: string): Promise<PublicPaymentLinkDto[]> {
+  return apiFetch<PublicPaymentLinkDto[]>(
+    `/finance/invoices/${encodeURIComponent(invoiceId)}/public-links`,
+    { method: "GET" },
+  );
+}
+
+export function revokePublicPaymentLink(linkId: string): Promise<PublicPaymentLinkDto> {
+  return apiFetch<PublicPaymentLinkDto>(
+    `/finance/public-links/${encodeURIComponent(linkId)}/revoke`,
+    { method: "POST" },
+  );
+}
+
+/**
+ * LEGACY provider payment requests. These endpoints only manage requests
+ * issued before Checkout 2.0; they are not a sharing path. New links are
+ * created with createPublicPaymentLink above, and a legacy URL must never
+ * be presented as the default way to pay.
+ */
+export function getLegacyPaymentRequest(id: string, installmentId?: string): Promise<PaymentLinkStateDto> {
   return apiFetch<PaymentLinkStateDto>(`/invoices/${encodeURIComponent(id)}${installmentId ? `/installments/${encodeURIComponent(installmentId)}` : ""}/payment-link`, {
     method: "GET",
   });
 }
 
-export function createPaymentLink(id: string, installmentId?: string): Promise<PaymentLinkStateDto> {
-  return apiFetch<PaymentLinkStateDto>(`/invoices/${encodeURIComponent(id)}${installmentId ? `/installments/${encodeURIComponent(installmentId)}` : ""}/payment-link`, {
-    method: "POST",
-  });
-}
-
-export function archivePaymentLink(id: string, installmentId?: string): Promise<PaymentLinkStateDto> {
+export function archiveLegacyPaymentRequest(id: string, installmentId?: string): Promise<PaymentLinkStateDto> {
   return apiFetch<PaymentLinkStateDto>(`/invoices/${encodeURIComponent(id)}${installmentId ? `/installments/${encodeURIComponent(installmentId)}` : ""}/payment-link/archive`, {
     method: "POST",
   });
