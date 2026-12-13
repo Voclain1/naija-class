@@ -104,7 +104,11 @@ test("disabled guardian method leaves the existing Paystack request and redirect
   expect(requests).toHaveLength(0);
   await page.getByRole("button", { name: "Pay with Paystack" }).click();
   await expect(page.getByRole("heading", { name: "Fixture Paystack checkout" })).toBeVisible();
-  expect(requests.map((row) => JSON.parse(row.body))).toEqual([{ returnTo: "portal" }]);
+  const payBodies = requests.map((row) => JSON.parse(row.body) as { returnTo?: string; requestId?: string });
+  expect(payBodies).toHaveLength(1);
+  expect(payBodies[0]).toMatchObject({ returnTo: "portal" });
+  // Guardian idempotency key (docs/checkout-v2-api.md).
+  expect(payBodies[0]?.requestId).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 for (const viewport of [{ width: 320, height: 844 }, { width: 390, height: 844 }, { width: 1280, height: 960 }]) {
