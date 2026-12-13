@@ -374,7 +374,9 @@ export function onlineOutcome(dto: PublicOnlinePaymentDto): OnlineOutcome {
 export const VERIFY_BACKOFF_MS = [0, 2_000, 4_000, 8_000, 15_000, 30_000] as const;
 
 export function verifyDelayMs(pollIndex: number): number | null {
-  return pollIndex >= 0 && pollIndex < VERIFY_BACKOFF_MS.length ? VERIFY_BACKOFF_MS[pollIndex] : null;
+  return pollIndex >= 0 && pollIndex < VERIFY_BACKOFF_MS.length
+    ? (VERIFY_BACKOFF_MS[pollIndex] ?? null)
+    : null;
 }
 
 // ---------------------------------------------------------------------------

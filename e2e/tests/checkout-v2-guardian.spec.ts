@@ -403,11 +403,13 @@ test("public link: expired/revoked, neither, and DBT-only states", async ({ page
   await shot(page, info, "checkout-public-expired-mobile");
 
   await publicPage(page, publicBody(false, false));
-  await expect(page.getByText(/No payment method is available\. Contact the school/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No payment method is available" })).toBeVisible();
+  await expect(page.getByText(/Please contact the school for how to pay/)).toBeVisible();
   await shot(page, info, "checkout-public-neither-mobile");
 
   await publicPage(page, publicBody(false, true));
   await expect(page.getByRole("button", { name: /Direct bank transfer/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Pay online with Paystack/ })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Pay with Paystack" })).toHaveCount(0);
   await shot(page, info, "checkout-public-dbt-only-mobile");
 });

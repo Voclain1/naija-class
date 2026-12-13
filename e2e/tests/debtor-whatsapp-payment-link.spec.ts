@@ -4,13 +4,13 @@ import { withTenant } from "@school-kit/db";
 
 import { loginAsAdmin, setupAcademicStructure, uniqueSuffix } from "../fixtures/index.js";
 
-// Debtors page → per-row WhatsApp share, with the invoice's Paystack link.
+// Debtors page → per-row WhatsApp share, with a SchoolKit payment link
+// created on click (Checkout 2.0). A legacy LIVE provider request is seeded
+// directly to prove its URL is never quoted as the way to pay.
 // Plan-first: docs/modules/school-bank-details.md, D5b.
 //
-// Real API, real Postgres. The only things NOT real are Paystack (a LIVE
-// payment_links row is seeded directly — creating one live would call
-// Paystack) and wa.me (stubbed, so the popup's URL can be read without
-// leaving the test network).
+// Real API, real Postgres. The only thing NOT real is wa.me (stubbed, so
+// the popup's URL can be read without leaving the test network).
 
 const BALANCE = 150_000_00; // kobo
 const LINK_A = "https://paystack.com/pay/PRQ_e2e_match";
@@ -41,7 +41,7 @@ async function shareAndReadMessage(context: BrowserContext, page: Page, studentN
   return text;
 }
 
-test("WhatsApp reminder includes the Paystack link only when it is LIVE for exactly this balance", async ({
+test("WhatsApp reminder includes a newly created SchoolKit link, never the legacy provider URL", async ({
   browser,
 }) => {
   const admin = await loginAsAdmin(browser);
@@ -106,10 +106,10 @@ test("WhatsApp reminder includes the Paystack link only when it is LIVE for exac
   await admin.context.route("https://wa.me/**", (route) =>
     route.fulfill({ status: 200, contentType: "text/html", body: "<p>whatsapp stub</p>" }),
   );
-  // Delay ONLY invoice A's link fetch. The popup must still open and still
+  // Delay ONLY invoice A's link creation. The popup must still open and still
   // receive the link: that is the proof the window is opened inside the click,
   // before the await, rather than after it (where browsers popup-block it).
-  await admin.context.route(`**/invoices/${invoiceA}/payment-link`, async (route) => {
+  await admin.context.route(`**/finance/invoices/${invoiceA}/public-links`, async (route) => {
     await new Promise((r) => setTimeout(r, 2500));
     await route.continue();
   });
@@ -120,7 +120,7 @@ test("WhatsApp reminder includes the Paystack link only when it is LIVE for exac
     await expect(page.getByText("Amara Okafor")).toBeVisible();
     await expect(page.getByText("Chika Okafor")).toBeVisible();
 
-    // A — LIVE, matching amount, slow response.
+    // A — legacy LIVE request exists, slow canonical-link creation.
     //
     // WHY THE TIMING ASSERTION, not "the popup opened". Real browsers block
     // window.open once the click's user activation has expired — Safari after
@@ -144,19 +144,24 @@ test("WhatsApp reminder includes the Paystack link only when it is LIVE for exac
     await popup.waitForURL(/^https:\/\/wa\.me\//, { timeout: 15_000 });
     const messageA = new URL(popup.url()).searchParams.get("text") ?? "";
     await popup.close();
-    expect(messageA).toContain(`Pay online: ${LINK_A}`);
+    expect(messageA).toMatch(/Pay online: https?:\/\/[^\s]+\/pay\/[^\s]+/);
+    expect(messageA).not.toContain(LINK_A);
+    expect(messageA).not.toContain("paystack.com");
     expect(messageA).toContain("₦150,000.00");
     await expect(buttonA).toHaveText("WhatsApp");
 
-    // B — LIVE, but for a different amount than the row shows.
+    // B — legacy LIVE request for a different amount: still never quoted;
+    // sharing creates a fresh canonical link instead.
     const messageB = await shareAndReadMessage(admin.context, page, "Bisi Okafor");
-    expect(messageB).not.toContain("Pay online");
+    expect(messageB).toMatch(/Pay online: https?:\/\/[^\s]+\/pay\/[^\s]+/);
     expect(messageB).not.toContain(LINK_B);
+    expect(messageB).not.toContain("paystack.com");
     expect(messageB).toContain("₦150,000.00");
 
-    // C — no link exists. The rest of the message still goes out.
+    // C — no legacy link exists: sharing still creates a canonical link.
     const messageC = await shareAndReadMessage(admin.context, page, "Chika Okafor");
-    expect(messageC).not.toContain("Pay online");
+    expect(messageC).toMatch(/Pay online: https?:\/\/[^\s]+\/pay\/[^\s]+/);
+    expect(messageC).not.toContain("paystack.com");
     expect(messageC).toContain("Chika Okafor");
     expect(messageC).toContain("₦150,000.00");
 
