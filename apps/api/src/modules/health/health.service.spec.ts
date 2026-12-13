@@ -312,10 +312,18 @@ describe("HealthService (integration)", () => {
         "health.portal.document.read",
       ]),
     );
-    const update = rows.find((r) => r.action === "health.update")!;
-    expect((update.metadata as { changed: string[] }).changed).toEqual(
-      expect.arrayContaining(["allergies", "bloodGroup", "teacherNote"]),
-    );
+    const updates = rows.filter((r) => r.action === "health.update");
+    const initial = updates.filter((r) => r.entityId === A.child && r.userId === A.officerId);
+    expect(initial).toHaveLength(1);
+    expect(initial[0]?.metadata).toEqual({
+      studentId: A.child,
+      changed: expect.arrayContaining(["allergies", "bloodGroup", "teacherNote"]),
+    });
+    const medicationUpdates = updates.filter((r) => r.entityId === A.child && r.userId === A.adminId);
+    expect(medicationUpdates).toHaveLength(2);
+    for (const row of medicationUpdates) {
+      expect(row.metadata).toEqual({ studentId: A.child, changed: ["medication"] });
+    }
     expect(JSON.stringify(rows.map((r) => r.metadata))).not.toMatch(/peanut|EpiPen|O\+|Inhaler|Dust|Yellow fever/i);
   });
 });
