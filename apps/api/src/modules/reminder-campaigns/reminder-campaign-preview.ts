@@ -134,11 +134,11 @@ export async function computeReminderPreview(
   const termLabel = term ? `${term.academicYear.label} · ${term.name}` : null;
   if (!term) batchErrors.push({ code: "TERM_NOT_FOUND", message: "The chosen term was not found." });
 
-  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { name: true, smsSenderId: true, smsSenderStatus: true, paystackPaymentsEnabled: true, paystackSplitCode: true } });
+  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { name: true, smsSenderId: true, smsSenderStatus: true } });
   const { state, can } = await attemptableChannels(port, schoolId);
   const wantsWhatsApp = input.options.useWhatsApp === true;
   const whatsappRate = wantsWhatsApp ? await port.whatsappRate(schoolId, input.options.overdueOnly, now) : null;
-  const whatsappReady = wantsWhatsApp && whatsappRate !== null && school.paystackPaymentsEnabled && !!school.paystackSplitCode &&
+  const whatsappReady = wantsWhatsApp && whatsappRate !== null && (await hasCheckoutMethod(db, schoolId)) &&
     (await db.notificationPreference.count({ where: { schoolId, paidWhatsAppEnabled: true } })) === 1 &&
     (await db.messagingSchoolMetaConnection.count({
       where: { schoolId, disconnectedAt: null, activationPending: false, encryptedToken: { not: null } },
@@ -191,7 +191,6 @@ export async function computeReminderPreview(
     select: { guardianId: true, phone: true },
   }) : [];
   const phoneOf = new Map(consents.map(({ guardianId, phone }) => [guardianId, phone]));
-  const checkoutAvailable = whatsappReady && await hasCheckoutMethod(db, schoolId);
   let whatsappRecipients = 0;
 
   const rows: ReminderCampaignStudentPreview[] = [];
@@ -214,7 +213,7 @@ export async function computeReminderPreview(
       ? guardians.find((g) => !!g.phone && phoneOf.get(g.id)?.startsWith("234") && normalizeGuardianWhatsAppPhone(g.phone) === phoneOf.get(g.id))
       : guardians.find((g) => g.phone) ?? guardians[0];
     const invoiceId = facts?.onlyInvoiceId;
-    const whatsapp = whatsappReady && lead && facts && invoiceId && !facts.onPaymentPlan && checkoutAvailable;
+    const whatsapp = whatsappReady && lead && facts && invoiceId && !facts.onPaymentPlan;
     const smsOk = !wantsWhatsApp && can.sms && !!lead?.phone;
     const mobile: ReminderCampaignStudentPreview["planned"]["mobile"] = wantsWhatsApp ? (whatsapp ? "WHATSAPP" : "NONE") : !lead
       ? "NONE"
