@@ -14,6 +14,7 @@ import { portalBaseUrl } from "../../common/portal-url.js";
 import { resolveSchoolCode } from "../../common/slug/school-code.js";
 import { readIdCardToken } from "../id-cards/id-card-token.js";
 import { lagosToday } from "../id-cards/id-cards.service.js";
+import { attendanceIdentities, eventActors } from "./presence-read-identity.js";
 import { foldVisits, lateMinutes } from "./presence-engine.js";
 import { scheduledDay } from "./presence-schedule.js";
 
@@ -31,7 +32,7 @@ class InvalidPresenceCardError extends BaseError {
     super("This card is not valid for gate attendance.");
   }
 }
-const eventDto = ({ id, holderKind, holderId, actorId, stationId, referenceId, action, outcome, reason, schoolDay, capturedAt, receivedAt, policyVersion }: PresenceEvent): PresenceEventDto => ({
+export const eventDto = ({ id, holderKind, holderId, actorId, stationId, referenceId, action, outcome, reason, schoolDay, capturedAt, receivedAt, policyVersion }: PresenceEvent): PresenceEventDto => ({
   id, holderKind: holderKind as PresenceEventDto["holderKind"], holderId, actorId, stationId, referenceId,
   action: action as PresenceEventDto["action"], outcome: outcome as PresenceEventDto["outcome"],
   reason: reason as PresenceEventDto["reason"], schoolDay: schoolDay.toISOString().slice(0, 10),
@@ -346,24 +347,20 @@ export class SmartAttendanceService {
     });
   }
 
-  async days(ctx: AuthContext, query: PresenceDayQuery): Promise<{ data: PresenceDayDto[]; hasMore: boolean }> {
+  async days(ctx: AuthContext, query: PresenceDayQuery, named = false) {
     return withTenant(ctx.schoolId, async (db) => {
       await authorize(db, ctx, "presence.read");
       const rows = await db.presenceDay.findMany({
         where: { schoolId: ctx.schoolId, schoolDay: new Date(query.day), holderId: query.holderId, holderKind: query.kind },
         orderBy: [{ holderKind: "asc" }, { holderId: "asc" }], skip: query.offset, take: query.limit + 1,
       });
-      return { hasMore: rows.length > query.limit, data: rows.slice(0, query.limit).map((row) => ({
-        holderId: row.holderId, holderKind: row.holderKind as PresenceDayDto["holderKind"], schoolDay: query.day,
-        firstIn: row.firstIn?.toISOString() ?? null, lastOut: row.lastOut?.toISOString() ?? null,
-        openSince: row.openSince?.toISOString() ?? null, completedMinutes: row.completedMinutes,
-        lateMinutes: lateMinutes(row), missingCheckout: !!row.openSince && (row.shiftCloseUntil ? row.shiftCloseUntil < new Date() : query.day < lagosToday()),
-        reviewRequired: row.reviewRequired, policyVersion: row.policyVersion,
-      })) };
+      const data = rows.slice(0, query.limit).map(dayDto);
+      const identify = named ? await attendanceIdentities(db, ctx.schoolId, data) : null;
+      return { hasMore: rows.length > query.limit, data: identify ? data.map((row) => ({ ...row, person: identify(row) })) : data };
     });
   }
 
-  async events(ctx: AuthContext, query: PresenceEventQuery, exportPage = false): Promise<{ data: PresenceEventDto[]; hasMore: boolean }> {
+  async events(ctx: AuthContext, query: PresenceEventQuery, exportPage = false, named = false) {
     return withTenant(ctx.schoolId, async (db) => {
       await authorize(db, ctx, exportPage ? "presence.export" : "presence.read");
       const rows = await db.presenceEvent.findMany({
@@ -372,7 +369,13 @@ export class SmartAttendanceService {
         orderBy: { ordinal: "asc" }, skip: query.offset, take: query.limit + 1,
       });
       if (exportPage) await audit(db, ctx, "presence.events.exported", ctx.schoolId, "presence_event");
-      return { hasMore: rows.length > query.limit, data: rows.slice(0, query.limit).map(eventDto) };
+      const data = rows.slice(0, query.limit).map(eventDto);
+      if (!named) return { hasMore: rows.length > query.limit, data };
+      const identify = await attendanceIdentities(db, ctx.schoolId, data);
+      const actors = await eventActors(db, ctx.schoolId, data.map((row) => row.actorId));
+      return { hasMore: rows.length > query.limit,
+        data: data.map((row) => ({ ...row, person: identify(row), actorDisplayName: actors.get(row.actorId) ?? null })) };
+
     });
   }
 }
@@ -412,4 +415,16 @@ export async function loadMobileCredential(db: PrismaClient, ctx: AuthContext, c
     if (!session) throw new InvalidPresenceCardError();
   }
   return row;
+}
+
+export function dayDto(row: PresenceDay): PresenceDayDto {
+  const schoolDay = row.schoolDay.toISOString().slice(0, 10);
+  return {
+    holderId: row.holderId, holderKind: row.holderKind as PresenceDayDto["holderKind"], schoolDay,
+    firstIn: row.firstIn?.toISOString() ?? null, lastOut: row.lastOut?.toISOString() ?? null,
+    openSince: row.openSince?.toISOString() ?? null, completedMinutes: row.completedMinutes,
+    lateMinutes: lateMinutes(row), missingCheckout: !!row.openSince &&
+      (row.shiftCloseUntil ? row.shiftCloseUntil < new Date() : schoolDay < lagosToday()),
+    reviewRequired: row.reviewRequired, policyVersion: row.policyVersion,
+  };
 }

@@ -18,6 +18,7 @@ import { lagosToday } from "../id-cards/id-cards.service.js";
 import { SmartAttendanceModule } from "./smart-attendance.module.js";
 import { PresenceExtensionsService } from "./presence-extensions.service.js";
 import { gateNoticeCurrent } from "./presence-notice.js";
+import { PresenceReadService } from "./presence-read.service.js";
 import { PresenceReportService } from "./presence-report.service.js";
 import { SmartAttendanceService } from "./smart-attendance.service.js";
 
@@ -300,6 +301,69 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
     } finally { vi.useRealTimers(); vi.stubEnv("SMART_ATTENDANCE_NOTIFICATIONS", "false"); }
   });
 
+  it("scopes read identities, dashboard, operator selection and receipt of a CSV to authorized staff", async () => {
+    const reads = new PresenceReadService();
+    const day = schoolDay();
+    const { arm, level } = await withTenant(a.schoolId, async (db) => {
+      const level = await db.classLevel.findFirstOrThrow({ where: { schoolId: a.schoolId } });
+      const arm = await db.classArm.create({ data: { schoolId: a.schoolId, classLevelId: level.id, name: "Fixture class", code: "presence-fixture" } });
+      const term = await db.term.create({ data: { schoolId: a.schoolId, academicYearId: a.year.id, sequence: 1,
+        name: "Fixture term", startDate: new Date(day), endDate: new Date(day) } });
+      await db.enrollment.create({ data: { schoolId: a.schoolId, studentId: a.student.id, academicYearId: a.year.id,
+        classArmId: arm.id, termId: term.id } });
+      return { arm, level };
+    });
+    const params = { day, limit: 50, offset: 0 };
+    const dayRows = await service.days(a.owner, params, true);
+    expect(dayRows.data).toEqual(expect.arrayContaining([expect.objectContaining({
+      holderId: a.student.id, person: { displayName: "Fictional Student",
+        classArm: { id: arm.id, name: arm.name }, classLevel: { id: level.id, name: level.name }, staffRoles: [] },
+    })]));
+    expect(dayRows.data).toEqual(expect.arrayContaining([expect.objectContaining({
+      holderId: a.owner.userId, person: expect.objectContaining({ staffRoles: expect.arrayContaining([
+        expect.objectContaining({ name: "Owner" }),
+      ]) }),
+    })]));
+    expect((await service.days(a.owner, params)).data[0]).not.toHaveProperty("person");
+    expect((await service.events(a.owner, params, false, true)).data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ actorDisplayName: "Fictional Operator" }),
+    ]));
+    expect((await service.days(b.owner, params, true)).data).toEqual([]);
+    expect((await reads.dashboard(b.owner, day)).groups.every((group) => group.checkedIn === 0)).toBe(true);
+    expect((await reads.dashboard(a.owner, day)).groups.find((group) => group.kind === "STUDENT")?.checkedIn).toBe(1);
+    expect((await reads.operators(a.owner, { search: "Fictional Operator", offset: 0 })).data)
+      .toEqual([{ id: a.operator.userId, displayName: "Fictional Operator" }]);
+    const ext = new PresenceExtensionsService(service);
+    expect(await ext.reviews(a.owner, 0, true)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ operatorDisplayName: "Fictional Operator" }),
+    ]));
+    for (const blocked of [
+      () => service.days(a.operator, params, true),
+      () => reads.dashboard(a.operator, day),
+      () => reads.operators(a.operator, { search: "", offset: 0 }),
+      () => reads.eventsCsv(a.operator, { from: day, to: day }),
+      () => ext.reviews(a.operator, 0, true),
+    ]) await expect(blocked()).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const token = randomUUID() + randomUUID();
+    await withTenant(a.schoolId, (db) => db.session.update({
+      where: { id: a.owner.sessionId }, data: { tokenHash: createHash("sha256").update(token).digest("hex") },
+    }));
+    const response = await request(app.getHttpServer()).post("/api/v1/smart-attendance/read/exports/days.csv")
+      .set("Authorization", `Bearer ${token}`).send({ from: day, to: day, classArmId: arm.id }).expect(200);
+    expect(response.headers["content-type"]).toMatch(/text\/csv/);
+    expect(response.headers["content-disposition"]).toContain("attachment");
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.text).toContain('"Fictional Student"');
+    expect(response.text).toContain('"Fixture class"');
+    expect(response.text).not.toContain('"Fictional Owner"');
+    expect(response.text).not.toContain(card.credential);
+    const exported = await withTenant(a.schoolId, (db) => db.auditLog.count({
+      where: { schoolId: a.schoolId, action: "presence.days.csv_exported", userId: a.owner.userId },
+    }));
+    expect(exported).toBe(1);
+  });
+
   it("samples 100 accepted scans at ten per second across two concurrent stations", async () => {
     const perf = await fixture();
     const stations = [
@@ -331,8 +395,14 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
     }));
     const times = results.map(({ ms }) => ms).sort((a, b) => a - b);
     expect(results.every(({ outcome }) => outcome === "RECORDED")).toBe(true);
+    const elapsed = performance.now() - started;
+    const reads = new PresenceReadService();
+    const date = schoolDay();
+    const files = await Promise.all([reads.eventsCsv(perf.owner, { from: date, to: date }),
+      reads.daysCsv(perf.owner, { from: date, to: date })]);
+    for (const file of files) expect(file.toString("utf8").trimEnd().split("\r\n")).toHaveLength(101);
     console.info(JSON.stringify({ presenceBenchmark: { samples: times.length, offeredPerSecond: 10, stations: 2,
-      fictionalRoster: 400, durationMs: Math.round(performance.now() - started),
+      fictionalRoster: 400, durationMs: Math.round(elapsed),
       p50Ms: Math.round(times[49]!), p95Ms: Math.round(times[94]!), maxMs: Math.round(times[99]!) } }));
   }, 30_000);
 

@@ -117,3 +117,60 @@ and `SMART_ATTENDANCE_NOTIFICATIONS` default off. The online master switch still
   are preserved. Turn off the added capabilities to recover, preserving
   pending reviews and accepted attendance. Device, queue and notice retention
   require pilot approval. No frontend offline queue or production activation is included.
+
+## Attendance reads and downloads 1.2
+
+Muse can adopt these routes independently. Existing v1.0 and v1.1 handlers
+and response shapes are unchanged. The prefix is `/api/v1/smart-attendance/read`;
+query schemas and named identity DTOs are exported by @school-kit/types.
+All responses use no-store.
+
+| Route | Authorization and shape |
+| --- | --- |
+| GET /dashboard?day=YYYY-MM-DD | Owner/admin or presence.read. Returns day, a STUDENT and STAFF group (checkedIn, inside, late, completedMinutes, missingCheckout, reviewRequired), and sequenceExceptions. Server aggregates the selected school day, including its shifts where applicable. Empty groups are zero. It never infers academic attendance or absences from gate silence. |
+| GET /days, GET /events | Existing day or event query schema and permission. Adds person with displayName, nullable classLevel/classArm, staffRoles as id/name pairs; event rows also carry actorDisplayName. |
+| POST /reports | Existing bounded report query and read permission, with person on each row. Trends and pagination retain v1.1 semantics. |
+| GET /offline-reviews?offset=0&id=optional-uuid | Owner/admin or presence.review. Same queue or a single filtered item, with person, operatorDisplayName and reviewerDisplayName. |
+| GET /operators?search=...&offset=0 | Owner/admin only. Returns up to 50 active school staff with id and displayName and hasMore. The general staff directory requires user.read and exposes more profile fields than the station assignment needs. |
+| POST /exports/days.csv, POST /exports/events.csv | Owner/admin or presence.export. Both accept inclusive from/to of at most 31 days, kind and holderId. Days also accepts the report scope filters. Events accepts stationId and outcome. No limit or offset parameters. CSV attachment in UTF-8, with deterministic order and no ambiguous partial result. |
+
+For CSV, the database snapshot is read once per request. The server reads
+at most 10,001 rows to detect an oversized result. If it exceeds 10,000, it
+returns HTTP 413 PRESENCE_EXPORT_TOO_LARGE before starting a download.
+Narrow the scope and retry. A successful download contains all matching
+rows and writes an audit record with filters and row count. CSV names and
+labels are escaped and spreadsheet formulas neutralized.
+
+Identity data is limited to names and attendance context. Class labels come
+from school-scoped enrollment for the recorded day and use the most recent
+term start if terms overlap. They are not immutable histories of class
+transfers or renames. Staff roles are current. Missing records produce null
+names and empty roles. Birth dates, addresses, contact information, account
+permissions, QR secrets and other academic or HR records are excluded.
+Scanner assignment alone grants none of these routes.
+
+## Recovery and delivery assessment
+
+- **Offline queues.** A stored server item can already be reviewed after the
+  original scanner signs out. Replaying an acknowledged UUID is safe while
+  the device and original session can still submit. Items that exist only on
+  the device remain unavailable to the server after the original session
+  terminates. Keep them encrypted and quarantined, and never substitute a
+  different session or silently discard them. The next pilot increment needs
+  an explicit recovery intake bound to the original grant and device proof,
+  approved by a second supervisor, recording custody and original event IDs.
+  It must import to REVIEW, recheck tenant, holder, revocation frontier and
+  capture bounds, and deduplicate against any previously synced server item.
+  Distinguish a recoverable local queue from a wiped device with no copy.
+  This sprint adds named review reads and leaves recovery authorization intact.
+- **Guardian delivery.** The current commit-to-dispatch gap can lose notices
+  before the existing delivery claim is created. A failure after claiming
+  delivery can leave outcome uncertain. Implementing a durable outbox is a
+  separate change: enqueue one tenant-bound intent per eligible online event
+  inside its database transaction, claim with bounded leases, and retain
+  attempts and operator-visible terminal states. Before enqueue and send,
+  recheck opt-in, freshness, latest event, guardian link and channel preference.
+  Retry established pre-send failures only. An ambiguous provider result
+  needs evidence-based resolution or expiry without another send. Existing
+  provider dedupe cannot prove delivery across that boundary. No new dispatch
+  or queue is enabled by this read-only extension.

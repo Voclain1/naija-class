@@ -1,9 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma, withTenant, type PresenceDay } from "@school-kit/db";
-import { NotFoundError, type PresenceCalendarInput, type PresenceReportInput, type PresenceScheduleInput } from "@school-kit/types";
+import { NotFoundError, type PresenceCalendarInput, type PresenceReportInput, type PresenceDayCsvQuery, type PresenceScheduleInput } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { lagosToday } from "../id-cards/id-cards.service.js";
+import { attendanceIdentities } from "./presence-read-identity.js";
 import { lateMinutes } from "./presence-engine.js";
 import { audit, authorize, lock } from "./smart-attendance.service.js";
 
@@ -49,40 +50,11 @@ export class PresenceReportService {
     });
   }
 
-  async report(ctx: AuthContext, input: PresenceReportInput, exportPage = false) {
+  async report(ctx: AuthContext, input: PresenceReportInput, exportPage = false, named = false) {
     return withTenant(ctx.schoolId, async (db) => {
       await authorize(db, ctx, exportPage ? "presence.export" : "presence.read");
-      const from = new Date(input.from);
-      const to = new Date(input.to);
-      const classScope = input.classArmId || input.classLevelId ? Prisma.sql`
-        AND d.holder_kind = 'STUDENT' AND EXISTS (
-          SELECT 1 FROM enrollments e
-          JOIN terms t ON t.school_id = e.school_id AND t.id = e.term_id
-          JOIN class_arms a ON a.school_id = e.school_id AND a.id = e.class_arm_id
-          WHERE e.school_id = d.school_id AND e.student_id = d.holder_id
-            AND d.school_day BETWEEN t.start_date AND t.end_date
-            ${input.classArmId ? Prisma.sql`AND a.id = ${input.classArmId}` : Prisma.empty}
-            ${input.classLevelId ? Prisma.sql`AND a.class_level_id = ${input.classLevelId}` : Prisma.empty}
-        )` : Prisma.empty;
-      const staffScope = input.roleId || input.department ? Prisma.sql`
-        AND d.holder_kind = 'STAFF' AND EXISTS (
-          SELECT 1 FROM users u WHERE u.school_id = d.school_id AND u.id = d.holder_id
-            ${input.department ? Prisma.sql`AND u.department = ${input.department}` : Prisma.empty}
-            ${input.roleId ? Prisma.sql`AND EXISTS (
-              SELECT 1 FROM user_roles r JOIN roles rr ON rr.id = r.role_id
-              WHERE r.user_id = u.id AND rr.id = ${input.roleId} AND (rr.school_id IS NULL OR rr.school_id = u.school_id)
-            )` : Prisma.empty}
-        )` : Prisma.empty;
       const now = new Date();
-      const filteredDays = Prisma.sql`
-        FROM presence_days d
-        WHERE d.school_id = ${ctx.schoolId} AND d.school_day BETWEEN ${from}::date AND ${to}::date
-          ${input.kind ? Prisma.sql`AND d.holder_kind = ${input.kind}` : Prisma.empty}
-          ${input.holderId ? Prisma.sql`AND d.holder_id = ${input.holderId}` : Prisma.empty}
-          ${classScope} ${staffScope}
-          ${input.exceptionsOnly ? Prisma.sql`AND (d.review_required OR (d.open_since IS NOT NULL AND
-            (d.shift_close_until < ${now} OR (d.shift_close_until IS NULL AND d.school_day < ${lagosToday(now)}::date))))` : Prisma.empty}
-      `;
+      const filteredDays = presenceDayScope(ctx.schoolId, input, now);
       const rows = await db.$queryRaw<PresenceDay[]>`
         SELECT d.holder_kind AS "holderKind", d.holder_id AS "holderId", d.school_day AS "schoolDay",
           d.policy_version AS "policyVersion", d.arrival_cutoff AS "arrivalCutoff", d.first_in AS "firstIn",
@@ -103,11 +75,17 @@ export class PresenceReportService {
         GROUP BY d.school_day ORDER BY d.school_day
       `;
       if (exportPage) await audit(db, ctx, "presence.report.exported", ctx.schoolId, "presence_day", input);
-      const data = rows.slice(0, input.limit).map((row) => {
+      const selected = rows.slice(0, input.limit);
+      const identify = named ? await attendanceIdentities(db, ctx.schoolId, selected.map((row) => ({
+        holderId: row.holderId, holderKind: row.holderKind, schoolDay: lagosToday(row.schoolDay),
+      }))) : null;
+      const data = selected.map((row) => {
         const early = row.shiftEnd && row.lastOut && !row.openSince
           ? Math.max(0, Math.floor((+row.shiftEnd - +row.lastOut) / 60_000) - (row.departureGraceMinutes ?? 0)) : null;
         const { arrivalCutoff: _cutoff, shiftCloseUntil, ...visible } = row;
-        return { ...visible, schoolDay: lagosToday(row.schoolDay), lateMinutes: lateMinutes(row), earlyDepartureMinutes: early,
+        const schoolDay = lagosToday(row.schoolDay);
+        return { ...visible, schoolDay, lateMinutes: lateMinutes(row), earlyDepartureMinutes: early,
+          ...(identify ? { person: identify({ ...row, schoolDay }) } : {}),
           missingCheckout: !!row.openSince && (shiftCloseUntil ? shiftCloseUntil < now : lagosToday(row.schoolDay) < lagosToday(now)) };
       });
       return {
@@ -118,4 +96,37 @@ export class PresenceReportService {
       };
     });
   }
+}
+
+export function presenceDayScope(schoolId: string, input: PresenceDayCsvQuery, now: Date) {
+  const from = new Date(input.from);
+  const to = new Date(input.to);
+  const classScope = input.classArmId || input.classLevelId ? Prisma.sql`
+    AND d.holder_kind = 'STUDENT' AND EXISTS (
+      SELECT 1 FROM enrollments e
+      JOIN terms t ON t.school_id = e.school_id AND t.id = e.term_id
+      JOIN class_arms a ON a.school_id = e.school_id AND a.id = e.class_arm_id
+      WHERE e.school_id = d.school_id AND e.student_id = d.holder_id
+        AND d.school_day BETWEEN t.start_date AND t.end_date
+        ${input.classArmId ? Prisma.sql`AND a.id = ${input.classArmId}` : Prisma.empty}
+        ${input.classLevelId ? Prisma.sql`AND a.class_level_id = ${input.classLevelId}` : Prisma.empty}
+    )` : Prisma.empty;
+  const staffScope = input.roleId || input.department ? Prisma.sql`
+    AND d.holder_kind = 'STAFF' AND EXISTS (
+      SELECT 1 FROM users u WHERE u.school_id = d.school_id AND u.id = d.holder_id
+        ${input.department ? Prisma.sql`AND u.department = ${input.department}` : Prisma.empty}
+        ${input.roleId ? Prisma.sql`AND EXISTS (
+          SELECT 1 FROM user_roles r JOIN roles rr ON rr.id = r.role_id
+          WHERE r.user_id = u.id AND rr.id = ${input.roleId} AND (rr.school_id IS NULL OR rr.school_id = u.school_id)
+        )` : Prisma.empty}
+    )` : Prisma.empty;
+  return Prisma.sql`
+    FROM presence_days d
+    WHERE d.school_id = ${schoolId} AND d.school_day BETWEEN ${from}::date AND ${to}::date
+      ${input.kind ? Prisma.sql`AND d.holder_kind = ${input.kind}` : Prisma.empty}
+      ${input.holderId ? Prisma.sql`AND d.holder_id = ${input.holderId}` : Prisma.empty}
+      ${classScope} ${staffScope}
+      ${input.exceptionsOnly ? Prisma.sql`AND (d.review_required OR (d.open_since IS NOT NULL AND
+        (d.shift_close_until < ${now} OR (d.shift_close_until IS NULL AND d.school_day < ${lagosToday(now)}::date))))` : Prisma.empty}
+  `;
 }

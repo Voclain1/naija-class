@@ -34,16 +34,20 @@ export const presenceScheduleInput = z.object({
   enabled: z.boolean(),
 }).strict().refine((rule) => !rule.staffId || !rule.roleId).refine((rule) => rule.graceMinutes < rule.durationMinutes);
 export const presenceCalendarInput = z.object({ day: z.string().date(), working: z.boolean(), reason }).strict();
-export const presenceReportInput = presenceEventsQuery.pick({ limit: true, offset: true, kind: true, holderId: true }).extend({
+export const presenceReportFields = presenceEventsQuery.pick({ limit: true, offset: true, kind: true, holderId: true }).extend({
   from: z.string().date(), to: z.string().date(),
   classArmId: id.optional(), classLevelId: id.optional(), roleId: id.optional(),
   department: z.string().trim().min(1).max(100).optional(), exceptionsOnly: z.boolean().optional(),
-}).strict().refine((q) => {
+}).strict();
+
+export function validPresenceReportScope(q: Omit<z.infer<typeof presenceReportFields>, "limit" | "offset">) {
   const range = +new Date(q.to) - +new Date(q.from);
   return range >= 0 && range <= 30 * 86_400_000 &&
     (!(q.classArmId || q.classLevelId) || (!(q.roleId || q.department) && q.kind !== "STAFF")) &&
     (!(q.roleId || q.department) || q.kind !== "STUDENT");
-});
+}
+
+export const presenceReportInput = presenceReportFields.refine(validPresenceReportScope);
 
 export type PresenceFeaturesInput = z.infer<typeof presenceFeaturesInput>;
 export type PresenceEnrollDevice = z.infer<typeof presenceEnrollDevice>;

@@ -10,6 +10,7 @@ import {
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { lagosToday } from "../id-cards/id-cards.service.js";
+import { attendanceIdentities, eventActors, noIdentity } from "./presence-read-identity.js";
 import { foldVisits } from "./presence-engine.js";
 import {
   SmartAttendanceService, actor, audit, authorize, credentialHash, ensureCapacity, identify,
@@ -195,14 +196,35 @@ export class PresenceExtensionsService {
     });
   }
 
-  async reviews(ctx: AuthContext, offset: number) {
+  async reviews(ctx: AuthContext, offset: number, named = false, id?: string) {
     return withTenant(ctx.schoolId, async (db) => {
       await authorize(db, ctx, "presence.review");
-      return db.presenceOfflineItem.findMany({
-        where: { schoolId: ctx.schoolId }, take: 50, skip: offset, orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+      const rows = await db.presenceOfflineItem.findMany({
+        where: { schoolId: ctx.schoolId, id }, take: 50, skip: offset, orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
         select: { id: true, grantId: true, cardId: true, direction: true, status: true, reason: true, decisionReason: true,
           capturedAt: true, receivedAt: true, reviewedAt: true, reviewerId: true,
           grant: { select: { device: { select: { label: true, stationId: true, operatorId: true } } } } },
+      });
+      if (!named) return rows;
+      const cardIds = rows.flatMap((row) => row.cardId ? [row.cardId] : []);
+      const cards = await db.idCard.findMany({
+        where: { schoolId: ctx.schoolId, id: { in: cardIds } },
+        select: { id: true, holderKind: true, studentId: true, userId: true },
+      });
+      const byId = new Map(cards.map((card) => [card.id, card]));
+      const queries = rows.map((row) => {
+        const card = row.cardId ? byId.get(row.cardId) : null;
+        const holderId = card?.studentId ?? card?.userId;
+        return card && holderId ? { holderId, holderKind: card.holderKind, schoolDay: lagosToday(row.capturedAt) } : null;
+      });
+      const identify = await attendanceIdentities(db, ctx.schoolId, queries.filter((holder) => holder !== null));
+      const actors = await eventActors(db, ctx.schoolId, rows.flatMap((row) =>
+        [row.grant.device.operatorId, ...(row.reviewerId ? [row.reviewerId] : [])]));
+      return rows.map((row, i) => {
+        const holder = queries[i];
+        return { ...row, person: holder ? identify(holder) : noIdentity(),
+          operatorDisplayName: actors.get(row.grant.device.operatorId) ?? null,
+          reviewerDisplayName: row.reviewerId ? actors.get(row.reviewerId) ?? null : null };
       });
     });
   }
