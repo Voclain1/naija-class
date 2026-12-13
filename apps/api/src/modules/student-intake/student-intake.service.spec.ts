@@ -92,7 +92,8 @@ describe("student intake proposals against PostgreSQL", () => {
 
   // ---------------------------------------------------------------------
   it("prepares an authoritative preview without writing, then confirms students and enrolments once", async () => {
-    const p = await prepare(A, { placement: enrol(A), students: rows(3, "Ada", (i) => `T-${i}`) });
+    // Use a non-hex name marker: random UUIDs in audit/proposal data can contain "Ada0".
+    const p = await prepare(A, { placement: enrol(A), students: rows(3, "IntakeAda", (i) => `T-${i}`) });
     expect(p).toMatchObject({
       status: "PENDING", canConfirm: true, dataCleared: false, outcome: null,
       placement: { mode: "ENROL", termId: A.termId, classArmId: A.armId, termLabel: "2026/2027 · First Term", classLabel: "JSS 1 · JSS 1A" },
@@ -122,13 +123,15 @@ describe("student intake proposals against PostgreSQL", () => {
     for (const a of [...byAction("student.create"), ...byAction("enrollment.create")]) {
       expect(a.metadata).toMatchObject({ via: "student-intake", proposalId: p.id });
     }
-    expect(JSON.stringify(audits)).not.toMatch(/assistant|"ai"|Ada0|Okafor|2014-01-10/i);
+    const privateFixtureData = /IntakeAda|Okafor|2014-(?:01-10|02-11|03-12)/i;
+    expect(JSON.stringify(audits)).not.toMatch(/assistant|"ai"/i);
+    expect(JSON.stringify(audits)).not.toMatch(privateFixtureData);
 
     // The proposal row keeps no names or dates once completed.
     const [stored] = await withTenant(A.schoolId, (db) => db.$queryRaw<{ payload: unknown; summary: unknown; result: unknown }[]>`
       SELECT payload, summary, result FROM workflow_proposals WHERE id = ${p.id}`);
     expect(stored!.payload).toBeNull();
-    expect(JSON.stringify(stored)).not.toMatch(/Ada|Okafor|2014-/);
+    expect(JSON.stringify(stored)).not.toMatch(privateFixtureData);
   });
 
   it("DEFER creates students with no enrolment, and never sends invitations or calls a model", async () => {
