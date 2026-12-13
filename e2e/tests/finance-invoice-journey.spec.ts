@@ -465,9 +465,11 @@ for (const viewport of [
         "invoice-statement", "payment-history", "invoice-installments", "invoice-administration",
       ];
       let invoiceReads = 0;
+      let invoiceRouteFetches = 0;
       page.on("request", (request) => {
         if (request.method() === "GET" && new URL(request.url()).pathname.endsWith(`/invoices/${data[0]!.id}`)) {
-          if (request.resourceType() === "fetch" && !request.headers().rsc) invoiceReads++;
+          if (request.headers().rsc) invoiceRouteFetches++;
+          else if (request.resourceType() === "fetch") invoiceReads++;
         }
       });
       await page.clock.install();
@@ -494,6 +496,7 @@ for (const viewport of [
         }
       }
       expect(invoiceReads).toBe(0);
+      expect(invoiceRouteFetches).toBe(0);
 
       // A page may cancel a click after the global capture listener sees it.
       // Feedback must stay non-blocking and expire even without a route commit.
