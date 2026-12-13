@@ -12,7 +12,7 @@ import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { parentSiteUrl } from "../../common/school-site-url.js";
 import { portalBaseUrl } from "../../common/portal-url.js";
 import { installmentOutstanding } from "../payments/installment-progress.js";
-import { assertNoPaystackInFlight, PaymentsService } from "../payments/payments.service.js";
+import { assertNoPaystackInFlight, PAYSTACK_IN_FLIGHT_WINDOW_MS, PaymentsService } from "../payments/payments.service.js";
 import { ReceiptPdfService } from "../payments/receipt-pdf.service.js";
 
 export interface PublicOnlineScope {
@@ -25,7 +25,7 @@ export interface PublicOnlineScope {
 
 const paymentSelect = {
   id: true, status: true, amount: true, allocatedKobo: true, installmentId: true,
-  paystackReference: true, publicCheckoutUrl: true, publicCheckoutSubaccount: true, receiptNumber: true, receiptUrl: true,
+  createdAt: true, paystackReference: true, publicCheckoutUrl: true, publicCheckoutSubaccount: true, receiptNumber: true, receiptUrl: true,
 } as const;
 
 function toDto(payment: {
@@ -116,7 +116,8 @@ export class PublicOnlinePaymentsService {
         if (existing.publicCheckoutSubaccount !== school.paystackSubaccountCode) {
           throw new ConflictError("PAYMENT_ROUTING_CHANGED", "The school's payment account changed. Ask the school before continuing.");
         }
-        return { payment: existing, subaccount: null };
+        const fresh = Date.now() - existing.createdAt.getTime() < PAYSTACK_IN_FLIGHT_WINDOW_MS;
+        return { payment: { ...existing, publicCheckoutUrl: fresh ? existing.publicCheckoutUrl : null }, subaccount: null };
       }
       await assertNoPaystackInFlight(db, invoiceId);
 

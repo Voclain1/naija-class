@@ -8,6 +8,13 @@ import { redactString, redactValue } from "@school-kit/types";
 // passthrough.
 
 describe("redactString", () => {
+  it("redacts public checkout credentials in paths", () => {
+    const school = "00000000-0000-4000-8000-000000000000";
+    const secret = "a".repeat(43);
+    expect(redactString(`/api/v1/public/pay/${school}.${secret}/online`)).toBe("/api/v1/public/pay/[REDACTED]/online");
+    expect(redactString(`https://portal.schoolkit.ng/pay/${school}%2E${secret}`)).toBe("https://portal.schoolkit.ng/pay/[REDACTED]");
+  });
+
   it("masks email addresses", () => {
     expect(redactString("user mayowa@example.com not found")).toBe(
       "user [REDACTED_EMAIL] not found",

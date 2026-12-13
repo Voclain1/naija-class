@@ -1343,7 +1343,8 @@ describe("Direct Bank Transfer (integration)", () => {
     expect(attempts.map((r) => r.status)).toEqual([200, 200]);
     const id = attempts[0]!.body.attemptId;
     expect(attempts[1]!.body.attemptId).toBe(id);
-    expect(paystackStub.initializeTransaction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    expect(paystackStub.initializeTransaction).toHaveBeenCalledTimes(1);
+    expect(paystackStub.initializeTransaction).toHaveBeenCalledWith(expect.objectContaining({
       subaccount: "ACCT_fictional", amount: body.amountKobo, callbackUrl: expect.stringMatching(/\/pay\/return$/),
     }));
     const verify = `/online/${id}/verify`;
