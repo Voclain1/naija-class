@@ -35,15 +35,16 @@ export function PaymentReturn() {
   const verification = useOnlineVerification(pairing?.token ?? "", pairing?.attemptId ?? null);
   const dto = verification.dto;
   const outcome = dto ? onlineOutcome(dto) : null;
+  const outcomeTerminal = outcome?.terminal ?? false;
 
   // Terminal outcome reached: the initiation record is spent. The return
   // pairing itself is cleared when the payer taps Done (or the tab closes),
   // so a reload while reading the result can still show the receipt.
   useEffect(() => {
-    if (!dto || !outcome?.terminal || finishedAttempt.current === dto.attemptId) return;
+    if (!dto || !outcomeTerminal || finishedAttempt.current === dto.attemptId) return;
     finishedAttempt.current = dto.attemptId;
     clearInitiation(sessionStorageOrNull());
-  }, [dto, outcome?.terminal]);
+  }, [dto, outcomeTerminal]);
 
   const prefix =
     typeof window !== "undefined" && window.location.pathname.startsWith("/parents/") ? "/parents" : "";

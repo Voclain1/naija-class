@@ -71,6 +71,9 @@ export function useOnlineVerification(token: string, attemptId: string | null) {
 
   useEffect(() => {
     if (!attemptId || stopped.current) return;
+    // A new `error` re-arms the next bounded poll after a transient failure;
+    // expired/not-found errors are terminal and never poll again.
+    if (error && (error.kind === "expired" || error.kind === "not-found")) return;
     if (dto && !onlineOutcome(dto).shouldKeepVerifying) return;
     const delay = verifyDelayMs(pollIndex.current);
     if (delay === null) {
@@ -82,7 +85,6 @@ export function useOnlineVerification(token: string, attemptId: string | null) {
       void check();
     }, delay);
     return () => window.clearTimeout(timer);
-    // `error` re-arms the next bounded poll after a transient failure.
   }, [attemptId, dto, error, check]);
 
   return { dto, error, checking, pollsExhausted, checkAgain };
