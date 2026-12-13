@@ -6763,3 +6763,76 @@ model PublicPaymentLink {
   @@index([schoolId, invoiceId])
   @@map("public_payment_links")
 }
+
+// Gate presence is independent of academic attendance and payroll.
+model PresencePolicy {
+  schoolId       String @id @map("school_id")
+  enabled        Boolean @default(false)
+  version        Int @default(1)
+  weekdays       Int[]
+  studentArrival Int @map("student_arrival")
+  staffArrival   Int @map("staff_arrival")
+  graceMinutes   Int @map("grace_minutes")
+
+  @@map("presence_policies")
+}
+
+model PresenceStation {
+  id         String @default(uuid())
+  schoolId   String @map("school_id")
+  name       String
+  operatorId String @map("operator_id")
+  direction  String
+  enabled    Boolean @default(false)
+  events     PresenceEvent[]
+
+  @@id([schoolId, id])
+  @@index([schoolId, operatorId])
+  @@map("presence_stations")
+}
+
+model PresenceEvent {
+  id            String
+  schoolId      String @map("school_id")
+  ordinal       BigInt @unique @default(autoincrement())
+  actorId       String @map("actor_id")
+  holderId      String @map("holder_id")
+  holderKind    String @map("holder_kind")
+  stationId     String? @map("station_id")
+  cardId        String? @map("card_id")
+  referenceId   String? @map("reference_id")
+  action        String
+  outcome       String
+  reason        String?
+  schoolDay     DateTime @db.Date @map("school_day")
+  capturedAt    DateTime @map("captured_at")
+  receivedAt    DateTime @default(now()) @map("received_at")
+  policyVersion Int @map("policy_version")
+
+  station    PresenceStation? @relation(fields: [schoolId, stationId], references: [schoolId, id], onDelete: Restrict)
+  reference  PresenceEvent? @relation("PresenceCorrections", fields: [schoolId, referenceId], references: [schoolId, id], onDelete: Restrict)
+  corrections PresenceEvent[] @relation("PresenceCorrections")
+
+  @@id([schoolId, id])
+  @@index([schoolId, holderKind, holderId, schoolDay, ordinal], map: "presence_events_holder_day_idx")
+  @@index([schoolId, schoolDay, ordinal])
+  @@map("presence_events")
+}
+
+model PresenceDay {
+  schoolId       String @map("school_id")
+  holderId       String @map("holder_id")
+  holderKind     String @map("holder_kind")
+  schoolDay      DateTime @db.Date @map("school_day")
+  policyVersion  Int @map("policy_version")
+  arrivalCutoff  Int? @map("arrival_cutoff")
+  firstIn        DateTime? @map("first_in")
+  lastOut        DateTime? @map("last_out")
+  openSince      DateTime? @map("open_since")
+  completedMinutes Int @default(0) @map("completed_minutes")
+  reviewRequired Boolean @default(false) @map("review_required")
+
+  @@id([schoolId, holderKind, holderId, schoolDay])
+  @@index([schoolId, schoolDay, holderKind, holderId])
+  @@map("presence_days")
+}

@@ -882,6 +882,8 @@ export const ASSET_PERMISSIONS = ["asset.read", "asset.manage"] as const;
 // it. Owner and admin.
 export const WEBSITE_MANAGE_PERMISSIONS = ["website.manage"] as const;
 
+export const PRESENCE_PERMISSIONS = ["presence.read", "presence.review", "presence.export"] as const;
+
 export const ALL_PERMISSIONS = [
   "messaging-wallet.top-up",
   "messaging-whatsapp.manage",
@@ -928,6 +930,7 @@ export const ALL_PERMISSIONS = [
   ...EXAM_PAPER_PERMISSIONS,
   ...CBT_PERMISSIONS,
   ...ID_CARD_PERMISSIONS,
+  ...PRESENCE_PERMISSIONS,
   ...STORE_PERMISSIONS,
   ...ASSET_PERMISSIONS,
   ...WEBSITE_MANAGE_PERMISSIONS,

@@ -1,0 +1,54 @@
+# Smart Attendance 1.0 backend
+
+Issue #618, Phase A. Staff web and mobile are downstream consumers.
+
+## Existing system audit
+
+- Daily class attendance resolves academic terms by calendar date, restricts teacher access to assigned registers and supports mark and summary operations. Subject attendance has separate teacher and period scope. Report-card attendance and absence notifications depend on the academic register. Gate activity has no write path to either register and silence has no attendance meaning.
+- ID cards use the existing server HMAC, a card row scoped to the school and an academic-year validity window. Reissuance/revocation closes the old record. Historical school slugs remain resolvable. Public verification continues to be read-only. Gate eligibility requires an active student or an active staff user and the applicable card session. The credential identifies the holder. Operator confirmation is a supervised control with residual proxy risk.
+- Gate hours are separate from payroll and school dates follow Africa/Lagos. School HOLIDAY and BREAK events suppress lateness. Posted term calendars continue governing academic attendance.
+- Runtime staff auth, active-user enforcement, tenant transactions and audit logs provide the perimeter. Station grants and attendance-specific permissions limit access further.
+- Existing notifications include a class absence pipeline. Gate events do not enter that pipeline. Arrival/departure messages require a later school opt-in, consent and an outbox deduplicated by accepted event ID.
+- Ordinary mobile staff writes cannot queue offline. CBT's protected recovery flow is exam-specific. A gate offline queue requires separate enrollment, scoping, revocation and acceptance tests before activation.
+
+## Release gate and dates
+
+The API requires SMART_ATTENDANCE_ENABLED=true plus a school policy with enabled=true before accepting scans. Missing configuration is disabled. School days use Africa/Lagos midnight. Open visits at midnight surface as missing checkout and never carry into the next day or earn assumed hours. Explicit review can correct the previous day. Default weekdays Mon–Fri and separate student/staff arrival thresholds are configurable. School holidays and breaks suppress lateness; access remains recordable. Shift-specific and overnight schedules require a later review.
+
+## API contract 1.0
+
+The common prefix is `/api/v1/smart-attendance`. Every route uses the existing staff sign-in. JSON is UTF-8, UUIDs are normalized to lowercase, instants are ISO 8601 UTC, days are `YYYY-MM-DD`, and no route accepts a supplied school identifier. Use the schemas and DTOs in `packages/types/src/smart-attendance/index.ts`.
+
+| Method and path | Authorization | Input and output |
+| --- | --- | --- |
+| GET /policy | Owner/admin or presence.read | Policy and platform readiness. A school without a stored policy returns version 0 and disabled. |
+| PUT /policy | Owner/admin | Whole policy and expectedVersion. Version 0 creates the first row. Updates increment it. weekdays are ISO 1–7; cutoffs are minutes after midnight in Lagos. Every revision is audited. |
+| GET /stations | Staff for mine=true (default), owner/admin for mine=false | Lists enabled assignments for the caller or the bounded administrative list. limit/offset apply. |
+| PUT /stations | Owner/admin | Client UUID id, name, operatorId, direction (IN/OUT/BOTH), enabled. Reassignment and disabling update the same station. One named operator per station. |
+| POST /lookup | Active station operator | stationId and credential. Returns displayName and holderKind only for visual comparison against the physical card. No photo or directory. |
+| POST /scans | Active station operator | stationId, id, direction, credential and identityConfirmed=true. Returns { event, replayed }. identityConfirmed is an operator attestation; scanned credentials are validated again. |
+| GET /days | Owner/admin or presence.read | day plus optional holderId/kind. Returns { data, hasMore }. The response includes first arrival, last departure, completed minutes, late minutes and unresolved flags. |
+| GET /events | Owner/admin or presence.read | day plus optional holderId/kind/stationId/outcome. Returns { data, hasMore }. Filter ALREADY_IN or NO_OPEN_VISIT for sequence exceptions. |
+| POST /events/:id/corrections | Owner/admin or presence.review | New request id, action VOID/IN/OUT and reason code. IN/OUT requires capturedAt within the referenced event's school day and no later than server time. Returns { event, replayed }. |
+| POST /exports/events | Owner/admin or presence.export | Same filter fields as GET /events in JSON. Returns an audited, bounded page without credentials or contact data. |
+
+All list pages default to 50, cap at 100, and cap offset at 10,000. The event history is ordered by append ordinal. Scan and correction key scope is the school. Retry exactly the same event UUID and parameters. Every new operator action needs a new UUID. The scanner assignment earns access only to the scanner routes. Holding a read, review or export permission alone does not confer scanner access. Export authorization is independent of read authorization. Configuration can be staged with the platform gate off. Read access to history remains available when scanning is disabled.
+
+### State, corrections and error handling
+
+- Inside a tenant transaction the server rechecks the active school, user, session, policy, station and credential. School, actor, card, holder and calendar-session rows are shared-locked where applicable. Events use tenant-scoped advisory locks for request and holder. Direction never auto-toggles. Concurrent INs record one arrival and an ALREADY_IN event. OUT without an open IN records NO_OPEN_VISIT. A later fresh IN is valid after a recorded OUT.
+- Projection replays recorded visits and corrections in effective timestamp order, using append ordinal as the tie-breaker. Repeated visits sum only their completed pairs. The first projected day fixes the policy revision and cutoff. Days with an ongoing visit expose openSince; after midnight they expose missingCheckout. Null lateMinutes means no applicable cutoff or no check-in. No synthetic attendance, absent statuses or estimated hours.
+- Correcting an existing trail appends another event. VOID is allowed once per recorded/correction event and never deletes it. The reviewer can add an IN/OUT at a verified historical time against an existing event. Orphaned transitions caused by edits set reviewRequired. Use the event list to inspect every decision. An entirely missing day with no evidence anchor needs a separately approved manual-entry workflow.
+- Error responses use `{ error: { code, message, details? } }`. 401 INVALID_SESSION / USER_INACTIVE; 403 PRESENCE_DISABLED / PRESENCE_SCHOOL_UNAVAILABLE / PRESENCE_STATION_UNAVAILABLE or FORBIDDEN; 404 PRESENCE_CARD_INVALID for forged, wrong-school, unknown or inactive identities, or NOT_FOUND for inaccessible correction targets; 409 PRESENCE_IDEMPOTENCY_CONFLICT, PRESENCE_DIRECTION, PRESENCE_POLICY_CHANGED, PRESENCE_VOID_UNAVAILABLE, PRESENCE_DAY_CHANGED, PRESENCE_CLOCK_REGRESSION or PRESENCE_DAY_LIMIT. Invalid fields and PRESENCE_CORRECTION_TIME use 400. Respect 429 backoff.
+- Cards may be submitted as a raw signed code or their exact configured portal /id URL. The server parses the credential locally. It never visits a scanned URL or stores the signed credential in event/audit records. A wrong-school token is rejected even when the HMAC validates. Only the server reads the existing signing key.
+- Online timestamps are server times. There is no client timestamp accepted on scan or route that accepts an offline event. Location and device possession are unverified. Station assignment is an authenticated user grant, not hardware attestation.
+
+## Offline and activation gates
+
+A later offline protocol must bind each enrollment to one tenant, user, station and device, with expiring authority and revocation. A local item needs a stable event UUID, direction, captured time and provisional status. Keep only necessary encrypted credential material in a segregated queue, never in general query cache. Remove it after item-level acknowledgment, expire it with approved retention, and quarantine pending items on sign-out or tenant changes. On sync, the server must revalidate the live grant, signed card, card lifecycle, policy and timing window. Drift, revocation, ambiguous chronology and delayed duplicates require explicit review, with bounded batches and per-item outcomes. App restart, stolen-device, partial retry and out-of-order cases must pass before a queue can be enabled. No signing secret may be distributed. Dynamic staff credentials require their own expiring, single-use challenge protocol and supervised validation.
+
+Current limitations include fixed Lagos calendar days, one shared staff arrival schedule, school holiday/break suppression, and day/holder filters without class/role rollups. Calendar and policy changes govern future first visits; existing projections preserve their original cutoff. Pilot sign-off must settle retention, denied/invalid scan monitoring, notification consent, reports and staff shift rules. Automatic parent notifications, payroll, class register reconciliation, device enrollment and mobile alternate credentials are outside this online foundation.
+
+## Migration and recovery
+
+`20270304120000_smart_attendance` adds four independent tenant tables, indexes, tenant-bound station and correction references, FORCE RLS, and runtime privileges. Runtime events can be inserted and read. Normal update/delete is barred. The existing authorized tenant purge can erase a school's gate records when it has marked deletion started. Historical holder IDs are opaque snapshots; new scans validate the live rows under the tenant lock. Roll back by disabling capture and retaining this schema and event history. Never reverse the migration to undo a rollout with recorded events.
