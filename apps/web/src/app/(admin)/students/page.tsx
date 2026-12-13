@@ -1,5 +1,7 @@
 "use client";
 
+import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
+
 import { Images, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -18,7 +20,7 @@ import { AddStudentChooser } from "@/components/students/add-student-chooser";
 import { StudentsListControls } from "@/components/students/students-list-controls";
 import { StudentsRosterTable } from "@/components/students/students-roster-table";
 import { Button } from "@/components/ui/button";
-import { Appear, EmptyState, PageHeader, PageSkeleton } from "@/components/layout/page-primitives";
+import { Appear, EmptyState, PageSkeleton } from "@/components/layout/page-primitives";
 import { useAuth } from "@/lib/auth/use-auth";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { ApiError } from "@/lib/api-client";
@@ -157,8 +159,8 @@ export default function StudentsRosterPage() {
   // while the names and classes were squeezed. Data pages get the width they
   // need; prose pages keep the narrower measure.
   return (
-    <div className="schoolkit-workspace mx-auto flex w-full max-w-7xl flex-col gap-6">
-      <PageHeader
+    <div className="schoolkit-workspace mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-6">
+      <CoreWorkspaceHeading
         title="Students"
         subtitle={
           <span className="print:hidden">
@@ -173,7 +175,7 @@ export default function StudentsRosterPage() {
              collapses into one primary button that opens a chooser of every
              method (2026-10-30). One primary action, one row, at any width. */
           <div className="flex flex-wrap items-center gap-2 print:hidden">
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <ListExportMenu
                 title="Students"
                 csvFilename="students.csv"

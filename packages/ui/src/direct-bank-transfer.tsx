@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-const field = "min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-[#13262E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E5C43]";
+const field = "min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-[#13262E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E5C43]";
 const primary = "min-h-12 rounded-lg bg-[#0E5C43] px-4 py-2 text-sm font-semibold text-white hover:bg-[#094A35] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E5C43] disabled:opacity-50";
 const secondary = "min-h-11 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-[#0E5C43] hover:bg-[#F7FAF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E5C43] disabled:opacity-50";
 
@@ -35,7 +35,7 @@ export function transferProofError(file: File, maxBytes: number, types: readonly
 }
 
 export function TransferField({ title, children }: { title: string; children: ReactNode }) {
-  return <label className="grid gap-1.5 text-sm font-medium">{title}{children}</label>;
+  return <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 text-sm font-medium">{title}{children}</label>;
 }
 
 export function TransferStatusCard({ status }: { status: TransferStatus }) {
@@ -43,7 +43,7 @@ export function TransferStatusCard({ status }: { status: TransferStatus }) {
     : status.kind === "rejected" ? "Transfer submission rejected" : "Payment confirmed";
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(status.reference);
   return (
-    <section aria-label={heading} className="mx-auto grid w-full max-w-[960px] overflow-hidden rounded-2xl border border-slate-200 bg-white text-[#13262E] shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[1.12fr_0.88fr]">
+    <section aria-label={heading} className="mx-auto grid w-full max-w-[960px] overflow-hidden rounded-2xl border border-slate-200 bg-white text-[#13262E] shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)]">
       <div className="grid content-center justify-items-center gap-4 px-6 py-9 text-center sm:p-10">
         <div className={status.kind === "approved" ? "grid size-16 place-items-center rounded-full bg-[#E3F5EB] text-[#0E5C43]" : status.kind === "pending" ? "grid size-16 place-items-center rounded-full bg-[#FFF4DC] text-[#986817]" : "grid size-16 place-items-center rounded-full bg-red-50 text-red-700"} aria-hidden="true">
           <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -166,7 +166,7 @@ export function TransferCheckout(props: TransferCheckoutProps) {
       </header>
       {props.stale ? <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><h2 className="mb-2 text-lg font-semibold">Checkout unavailable</h2><p className="text-sm leading-relaxed text-slate-600">{props.stale}</p></div>
         : status ? <TransferStatusCard status={status} />
-        : <div className={props.destination ? "grid min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[1.12fr_0.88fr]" : "grid min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white"}>
+        : <div className={props.destination ? "grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_16px_48px_-24px_rgba(15,23,42,0.35)] md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)]" : "grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden rounded-2xl border border-slate-200 bg-white"}>
           {props.destination && <section className="order-1 grid min-w-0 content-start gap-5 border-b border-slate-200 bg-[#F7F8F7] p-5 sm:p-8 md:order-2 md:border-b-0 md:border-l" aria-label="Transfer instructions">
             <div className="grid gap-1 border-b border-slate-200 pb-5">
               <span className="text-sm text-muted-foreground">Amount payable</span>
@@ -199,7 +199,7 @@ export function TransferCheckout(props: TransferCheckoutProps) {
             {props.expires && <p className="text-sm text-muted-foreground">Checkout expires {props.expires}.</p>}
             {props.notice && <p role="status" className="rounded-lg border bg-accent p-3 text-sm">{props.notice}</p>}
           </section>}
-          <form className="order-2 grid min-w-0 content-start gap-4 p-5 sm:p-8 md:order-1" onSubmit={submit} aria-busy={busy}>
+          <form className="order-2 grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 px-3 py-5 min-[360px]:px-5 sm:p-8 md:order-1" onSubmit={submit} aria-busy={busy}>
             <div>
               <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#0E5C43]">Transfer confirmation</p><h2 className="text-xl font-semibold tracking-tight">Tell the school about your transfer</h2>
               <p className="mt-1 text-sm text-muted-foreground">Enter what you actually sent, even if it only covers part of the invoice.</p>
@@ -210,9 +210,9 @@ export function TransferCheckout(props: TransferCheckoutProps) {
             </label>}
             <TransferField title="Amount transferred (₦)"><input className={field} name="amount" inputMode="decimal" required /></TransferField>
             <TransferField title="Payer account name"><input className={field} name="payer" required /></TransferField>
-            <TransferField title="Transfer date and time (your local time)"><input className={field} name="date" type="datetime-local" required /></TransferField>
+            <TransferField title="Transfer date and time (your local time)"><input className={field + " max-[359px]:px-1"} name="date" type="datetime-local" required /></TransferField>
             <TransferField title="Bank transaction reference (optional)"><input className={field} name="reference" /></TransferField>
-            {props.proof && <div className="grid gap-2">
+            {props.proof && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
               <TransferField title="Proof of payment (optional)">
                 <input className={field} name="proof" type="file" accept={props.proof.types.join(",")} aria-describedby={fileMessage}
                   aria-invalid={Boolean(fileError)} onChange={(event) => {
