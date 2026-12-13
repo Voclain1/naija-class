@@ -668,10 +668,10 @@ export default function InvoiceDetailPage() {
       )}
 
       <nav aria-label="Invoice sections" className="invoice-section-nav flex flex-wrap gap-x-5 gap-y-1 border-b print:hidden">
-        <a href="#invoice-statement">Statement</a>
-        <a href="#payment-history">Payments</a>
-        <a href="#invoice-installments">Installment plan</a>
-        <a href="#invoice-administration">Administration</a>
+        <Link href="#invoice-statement" prefetch={false}>Statement</Link>
+        <Link href="#payment-history" prefetch={false}>Payments</Link>
+        <Link href="#invoice-installments" prefetch={false}>Installment plan</Link>
+        <Link href="#invoice-administration" prefetch={false}>Administration</Link>
       </nav>
 
       <section id="invoice-statement" tabIndex={-1} aria-labelledby="invoice-statement-heading" className="invoice-section space-y-4">

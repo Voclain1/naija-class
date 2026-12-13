@@ -479,7 +479,7 @@ for (const viewport of [
       };
 
       for (const id of anchorIds) {
-        await sections.locator(`a[href="#${id}"]`).click();
+        await sections.locator(`a[href$="#${id}"]`).click();
         await assertSection(id);
         await expect(page.locator(`#${id}`)).toBeInViewport();
       }
@@ -517,6 +517,18 @@ for (const viewport of [
       await page.clock.runFor(200);
       await expect(feedback).toBeVisible();
       await page.clock.fastForward(15_000);
+      await expect(feedback).toHaveCount(0);
+
+      // Browser-native hash entries can lack the Next route state needed
+      // to restore the detail screen after navigating to another route.
+      await page.getByRole("link", { name: /back to invoices/i }).click();
+      await expect(page.locator("#invoice-year")).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(/#invoice-installments$/);
+      await expect(sections).toBeVisible();
+      await expect(feedback).toHaveCount(0);
+      await page.goForward();
+      await expect(page.locator("#invoice-year")).toBeVisible();
       await expect(feedback).toHaveCount(0);
     } finally {
       await admin.context.close();
