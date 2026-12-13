@@ -196,7 +196,7 @@ export default function SmartAttendanceSettingsPage() {
               <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
                 <li>Push is default-off: nobody receives attendance pushes until they personally opt in.</li>
                 <li>Quiet hours are enforced on the server, so late syncs do not wake parents or staff.</li>
-                <li>Turning notifications off here stops new alerts; it does not delete anyone's opt-in choice.</li>
+                <li>Turning notifications off here stops new alerts; it does not delete anyone&rsquo;s opt-in choice.</li>
               </ul>
             </Panel>
           </div>
