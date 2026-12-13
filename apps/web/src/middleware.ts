@@ -132,6 +132,11 @@ export const config = {
     "/admissions/:path*",
     // Messages (Phase 9 / CP8.1), added in the same PR as the pages.
     "/messages/:path*",
+    // Smart Attendance (issue #618): the admin workspace and the dedicated
+    // gate operator surface are both authenticated; station assignment, not
+    // a teacher/admin role, decides scanner access inside /gate.
+    "/smart-attendance/:path*",
+    "/gate/:path*",
     "/teacher/:path*",
     "/super-admin/dashboard/:path*",
   ],
