@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { withTenant, type PresenceDay, type PresenceEvent, type Prisma, type PrismaClient } from "@school-kit/db";
 import {
-  ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError,
+  BaseError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError,
   type PresenceCorrectionInput, type PresenceDayDto, type PresenceDayQuery,
   type PresenceEventDto, type PresenceEventQuery, type PresenceIdentityDto, type PresenceLookupInput,
   type PresencePolicyDto, type PresencePolicyInput, type PresenceScanInput, type PresenceStationDto,
@@ -20,7 +20,14 @@ const defaults = {
 };
 
 const platformEnabled = () => process.env.SMART_ATTENDANCE_ENABLED === "true";
-const invalidCard = () => new NotFoundError("PRESENCE_CARD_INVALID", "This card is not valid for gate attendance.");
+class InvalidPresenceCardError extends BaseError {
+  readonly code = "PRESENCE_CARD_INVALID";
+  readonly httpStatus = 404;
+
+  constructor() {
+    super("This card is not valid for gate attendance.");
+  }
+}
 const eventDto = ({ id, holderKind, holderId, actorId, stationId, referenceId, action, outcome, reason, schoolDay, capturedAt, receivedAt, policyVersion }: PresenceEvent): PresenceEventDto => ({
   id, holderKind: holderKind as PresenceEventDto["holderKind"], holderId, actorId, stationId, referenceId,
   action: action as PresenceEventDto["action"], outcome: outcome as PresenceEventDto["outcome"],
@@ -31,9 +38,9 @@ const eventDto = ({ id, holderKind, holderId, actorId, stationId, referenceId, a
 function taggedCard(credential: string) {
   const prefix = `${portalBaseUrl().replace(/\/$/, "")}/id/`;
   const raw = credential.startsWith(prefix) ? credential.slice(prefix.length) : credential;
-  if (!/^[a-z0-9-]{1,80}\.[0-9a-f-]{36}\.[A-Za-z0-9_-]{22}$/.test(raw)) throw invalidCard();
+  if (!/^[a-z0-9-]{1,80}\.[0-9a-f-]{36}\.[A-Za-z0-9_-]{22}$/.test(raw)) throw new InvalidPresenceCardError();
   const card = readIdCardToken(raw);
-  if (!card) throw invalidCard();
+  if (!card) throw new InvalidPresenceCardError();
   return card;
 }
 
@@ -96,18 +103,18 @@ async function identify(db: PrismaClient, schoolId: string, cardId: string, day:
     WHERE c.school_id = ${schoolId} AND c.id = ${cardId} AND c.status = 'ACTIVE'
       AND CAST(${day} AS date) BETWEEN y.start_date AND y.end_date
     FOR SHARE OF c, y`;
-  if (!card) throw invalidCard();
+  if (!card) throw new InvalidPresenceCardError();
   if (card.student_id) {
     const [holder] = await db.$queryRaw<{ first_name: string; last_name: string }[]>`
       SELECT first_name, last_name FROM students WHERE school_id = ${schoolId} AND id = ${card.student_id}
       AND status = 'ACTIVE' FOR SHARE`;
-    if (!holder) throw invalidCard();
+    if (!holder) throw new InvalidPresenceCardError();
     return { holderKind: card.holder_kind, holderId: card.student_id, displayName: `${holder.first_name} ${holder.last_name}` };
   }
   const [holder] = await db.$queryRaw<{ first_name: string; last_name: string }[]>`
     SELECT first_name, last_name FROM users WHERE school_id = ${schoolId} AND id = ${card.user_id}
     AND is_active FOR SHARE`;
-  if (!card.user_id || !holder) throw invalidCard();
+  if (!card.user_id || !holder) throw new InvalidPresenceCardError();
   return { holderKind: card.holder_kind, holderId: card.user_id, displayName: `${holder.first_name} ${holder.last_name}` };
 }
 
@@ -188,7 +195,7 @@ export class SmartAttendanceService {
 
   private async schoolCard(ctx: AuthContext, credential: string) {
     const card = taggedCard(credential);
-    if ((await resolveSchoolCode(card.slug))?.schoolId !== ctx.schoolId) throw invalidCard();
+    if ((await resolveSchoolCode(card.slug))?.schoolId !== ctx.schoolId) throw new InvalidPresenceCardError();
     return card.cardId;
   }
 
