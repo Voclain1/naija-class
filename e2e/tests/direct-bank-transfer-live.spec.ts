@@ -9,6 +9,7 @@ async function expectPdf(page: Page) {
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download receipt PDF" }).click();
   const file = await (await download).path();
+  if (!file) throw new Error("Receipt download did not produce a file.");
   expect((await readFile(file)).subarray(0, 5).toString()).toBe("%PDF-");
 }
 
