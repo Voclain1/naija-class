@@ -83,12 +83,27 @@ const call = (name: string, input: unknown = {}) => ({ id: `toolu_${name}`, name
 let a: TestSchool;
 let b: TestSchool;
 
+// Saved boundary sets are immutable (the database refuses edits), so a fixture
+// that wants different bands saves a new set and makes it the school's default.
+async function useBoundarySet(
+  db: Parameters<Parameters<typeof withTenant>[1]>[0],
+  schoolId: string,
+  rows: Array<{ letter: string; minScore: number; maxScore: number; remark: string | null; orderIndex: number }>,
+): Promise<void> {
+  const latest = await db.gradeBoundarySet.aggregate({ _max: { version: true } });
+  const set = await db.gradeBoundarySet.create({ data: { schoolId, version: (latest._max.version ?? 0) + 1, summary: "fixture" }, select: { id: true } });
+  await db.gradeBoundary.createMany({ data: rows.map((r) => ({ ...r, schoolId, setId: set.id })) });
+  await db.gradingScheme.updateMany({ data: { currentBoundarySetId: set.id } });
+}
+
 beforeAll(async () => {
   a = await makeSchool("Settings School A", { plan: "GROWTH", schemeName: `Scheme-A-${runId}` });
   b = await makeSchool("Settings School B", { schemeName: `Scheme-B-${runId}` });
   // School B's own, distinctive settings: none may appear in A's answers.
   await withTenant(b.id, async (db) => {
-    await db.gradeBoundary.updateMany({ where: { letter: "A1" }, data: { remark: `B-only remark ${runId}` } });
+    const cur = await db.gradingScheme.findFirstOrThrow({ select: { currentBoundarySetId: true } });
+    const bands = await db.gradeBoundary.findMany({ where: { setId: cur.currentBoundarySetId }, select: { letter: true, minScore: true, maxScore: true, remark: true, orderIndex: true } });
+    await useBoundarySet(db, b.id, bands.map((r) => (r.letter === "A1" ? { ...r, remark: `B-only remark ${runId}` } : r)));
     await db.gradingComponent.updateMany({ where: { key: "exam" }, data: { label: `B-only exam ${runId}` } });
     await db.notificationPreference.create({
       data: { schoolId: b.id, emailEnabled: false, smsEnabled: true, pushEnabled: false, updatedBy: b.people.owner!.userId },
@@ -228,23 +243,24 @@ describe("settings tools (FD-5b): output size", () => {
     const big = await makeSchool(`Settings School With A Very Long Name For Size ${"x".repeat(80)}`);
     await withTenant(big.id, async (db) => {
       // 20 boundaries and 20 components, each label and remark at the API's 80-character limit.
-      await db.gradeBoundary.deleteMany({});
-      await db.gradeBoundary.createMany({
-        data: Array.from({ length: 20 }, (_, i) => ({
-          schoolId: big.id,
+      await useBoundarySet(
+        db,
+        big.id,
+        Array.from({ length: 20 }, (_, i) => ({
           letter: `G${String(i).padStart(2, "0")}xyz`.slice(0, 8),
           minScore: i * 5,
           maxScore: i === 19 ? 100 : i * 5 + 4,
           remark: `R${i}`.padEnd(80, "r"),
           orderIndex: i,
         })),
-      });
-      const scheme = await db.gradingScheme.findFirstOrThrow({ select: { id: true } });
+      );
+      const scheme = await db.gradingScheme.findFirstOrThrow({ select: { id: true, currentRevisionId: true } });
       await db.gradingComponent.deleteMany({});
       await db.gradingComponent.createMany({
         data: Array.from({ length: 20 }, (_, i) => ({
           schoolId: big.id,
           schemeId: scheme.id,
+          revisionId: scheme.currentRevisionId,
           key: `k${i}`,
           label: `L${i}`.padEnd(80, "l"),
           weight: 5,
@@ -303,7 +319,11 @@ describe("grading_explain_score (FD-5b)", () => {
 
   it("says so when a school's bands leave a score uncovered", async () => {
     const gap = await makeSchool("Settings School Gap");
-    await withTenant(gap.id, (db) => db.gradeBoundary.deleteMany({ where: { letter: "E8" } }));
+    await withTenant(gap.id, async (db) => {
+      const cur = await db.gradingScheme.findFirstOrThrow({ select: { currentBoundarySetId: true } });
+      const bands = await db.gradeBoundary.findMany({ where: { setId: cur.currentBoundarySetId, letter: { not: "E8" } }, select: { letter: true, minScore: true, maxScore: true, remark: true, orderIndex: true } });
+      await useBoundarySet(db, gap.id, bands);
+    });
     const res = JSON.parse((await registry.execute(gap.people.owner!, call("grading_explain_score", { score: 42 }))).content);
     expect(res).toMatchObject({ score: 42, grade: null, band: null, nextUp: { grade: "D7", from: 45, marksNeeded: 3 }, nextDown: { grade: "F9", upTo: 39 } });
   }, 60_000);

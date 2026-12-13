@@ -1,9 +1,10 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 
-import { withTenant } from "@school-kit/db";
+import { withTenant, type PrismaClient } from "@school-kit/db";
 
 import { CalendarService } from "../calendar/calendar.service";
 import { computeSchoolDays } from "../reports/school-days";
+import { PaidMessagingService } from "./messaging/paid-messaging.service";
 import { NotificationDispatchService } from "./notification-dispatch.service";
 
 // Who hears about what (docs/modules/notifications-v1.md N1).
@@ -50,6 +51,7 @@ export class EventNotifierService {
   constructor(
     private readonly dispatch: NotificationDispatchService,
     private readonly calendar: CalendarService,
+    @Optional() private readonly paid?: PaidMessagingService,
   ) {}
 
   /**
@@ -158,6 +160,88 @@ export class EventNotifierService {
           data: { screen: "fees" },
         });
       }
+    });
+  }
+
+  async installmentRequestSubmitted(args: { schoolId: string; requestId: string }): Promise<void> {
+    await this.safely("installmentRequestSubmitted", async () => {
+      const { school, staff } = await withTenant(args.schoolId, async (db) => ({
+        school: await db.school.findUniqueOrThrow({ where: { id: args.schoolId }, select: { name: true } }),
+        staff: await db.user.findMany({
+          where: { schoolId: args.schoolId, isActive: true, roles: { some: { role: { key: { in: ["owner", "admin", "bursar"] } } } } },
+          select: { id: true },
+        }),
+      }));
+      for (const user of staff) {
+        await this.dispatch.notifyOfEvent({
+          schoolId: args.schoolId, principal: { type: "STAFF", userId: user.id },
+          eventType: "installment.request-submitted", eventId: args.requestId,
+          title: school.name, body: "An instalment plan request is awaiting review.",
+          data: { screen: "fees" },
+        });
+      }
+    });
+  }
+
+  /** Direct Bank Transfer: a parent submitted a claim — tell the people who can verify it. */
+  async bankTransferSubmitted(args: { schoolId: string; claimId: string }): Promise<void> {
+    await this.safely("bankTransferSubmitted", async () => {
+      const { school, staff } = await withTenant(args.schoolId, async (db) => ({
+        school: await db.school.findUniqueOrThrow({ where: { id: args.schoolId }, select: { name: true } }),
+        staff: await db.user.findMany({
+          where: { schoolId: args.schoolId, isActive: true, roles: { some: { role: { key: { in: ["owner", "admin", "bursar"] } } } } },
+          select: { id: true },
+        }),
+      }));
+      for (const user of staff) {
+        await this.dispatch.notifyOfEvent({
+          schoolId: args.schoolId, principal: { type: "STAFF", userId: user.id },
+          eventType: "bank-transfer.submitted", eventId: args.claimId,
+          title: school.name, body: "A bank transfer is waiting for you to check it.",
+          data: { screen: "fees" },
+        });
+      }
+    });
+  }
+
+  /** Direct Bank Transfer: the school could not confirm a transfer. No amount on the lock screen. */
+  async bankTransferRejected(args: { schoolId: string; guardianId: string; claimId: string }): Promise<void> {
+    await this.safely("bankTransferRejected", async () => {
+      const school = await withTenant(args.schoolId, (db) =>
+        db.school.findUniqueOrThrow({ where: { id: args.schoolId }, select: { name: true } }),
+      );
+      await this.dispatch.notifyOfEvent({
+        schoolId: args.schoolId,
+        principal: { type: "GUARDIAN", guardianId: args.guardianId },
+        eventType: "bank-transfer.rejected",
+        eventId: args.claimId,
+        title: school.name,
+        body: "The school could not confirm your bank transfer yet. Open the app to see why.",
+        data: { screen: "fees" },
+      });
+    });
+  }
+
+  async installmentRequestUpdated(args: {
+    schoolId: string;
+    guardianId: string;
+    requestId: string;
+    revision: number;
+  }): Promise<void> {
+    await this.safely("installmentRequestUpdated", async () => {
+      const school = await withTenant(args.schoolId, (db) => db.school.findUniqueOrThrow({
+        where: { id: args.schoolId },
+        select: { name: true },
+      }));
+      await this.dispatch.notifyOfEvent({
+        schoolId: args.schoolId,
+        principal: { type: "GUARDIAN", guardianId: args.guardianId },
+        eventType: "installment.request-updated",
+        eventId: args.requestId + ":" + args.revision,
+        title: school.name,
+        body: "Your school has updated an instalment request. Open the app to review it.",
+        data: { screen: "fees" },
+      });
     });
   }
 
@@ -332,6 +416,22 @@ export class EventNotifierService {
         });
       }
     });
+  }
+
+  async queuePaidAbsence(
+    db: PrismaClient, schoolId: string, date: string, today: string, students: readonly string[],
+  ): Promise<void> {
+    if (date === today) await this.paid?.queueStudentsInTransaction(
+      db, schoolId, "messaging.absence", date, students, new Date(Date.now() + ABSENCE_GRACE_MS),
+    );
+  }
+
+  async queuePaidResults(
+    db: PrismaClient, schoolId: string, termId: string, classArmId: string, students: readonly string[],
+  ): Promise<void> {
+    await this.paid?.queueStudentsInTransaction(
+      db, schoolId, "messaging.results-released", `${termId}:${classArmId}`, students,
+    );
   }
 
   private async schoolDay(

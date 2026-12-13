@@ -97,6 +97,9 @@ const DASHBOARD_KEYS = [
   "debtorCount",
   "totalExpenses",
   "netPosition",
+  // v1.2 (docs/direct-bank-transfer-api.md §16): bank-transfer claims waiting for finance; null for
+  // viewers without a finance role. Additive and ignorable by an older client; not part of any total.
+  "pendingBankTransfers",
 ].sort();
 
 // Contact details a debtor row must never carry. A debtor list is every family

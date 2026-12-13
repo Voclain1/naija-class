@@ -1,3 +1,5 @@
+import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
+import { listPaymentExceptions, paymentExceptionReviewSchema, reviewPaymentException, type PaymentExceptionReview } from "./payment-exceptions.js";
 import {
   Body,
   Controller,
@@ -72,6 +74,25 @@ export class PaymentsController {
     return this.service.listReceipts(authCtx, query);
   }
 
+  @Get("invoice/:invoiceId/reconciliation")
+  @Permissions("payment.read")
+  async listReconciliation(@CurrentUser() authCtx: AuthContext, @Param("invoiceId") invoiceId: string) {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    return listPaymentExceptions(authCtx.schoolId, invoiceId);
+  }
+
+  @Post("invoice/:invoiceId/reconciliation/review")
+  @Permissions("payment.record")
+  @HttpCode(200)
+  async reviewReconciliation(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("invoiceId") invoiceId: string,
+    @Body(new ZodValidationPipe(paymentExceptionReviewSchema)) review: PaymentExceptionReview,
+  ) {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    return reviewPaymentException(authCtx.schoolId, authCtx.userId, invoiceId, review);
+  }
+
   // ─── Dynamic routes ────────────────────────────────────────────────────────
 
   @Get(":id")
@@ -90,6 +111,14 @@ export class PaymentsController {
     @Param("id") id: string,
   ): Promise<PaymentReceiptUrlDto> {
     return this.service.getReceiptUrl(authCtx, id);
+  }
+
+  // v1.2: idempotent retry of a missing receipt (never a second number). Declared before ":id" routes.
+  @Post(":id/receipt/retry")
+  @HttpCode(200)
+  @Permissions("payment.record")
+  async retryReceipt(@CurrentUser() authCtx: AuthContext, @Param("id") id: string) {
+    return this.service.retryReceipt(authCtx, id);
   }
 
   // Re-issue in the current design; keeps the number and date (D4). Audited.

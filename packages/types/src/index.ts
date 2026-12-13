@@ -46,6 +46,7 @@ export * from './teacher-profiles/index.js';
 export * from './teacher-assignments/index.js';
 export * from './teacher-scope/index.js';
 export * from './grading/index.js';
+export * from './academic-change/index.js';
 export * from './assessment/index.js';
 export * from './report-cards/index.js';
 export * from './attendance/index.js';
@@ -60,6 +61,7 @@ export * from './insights/index.js';
 export * from './portal-students/index.js';
 export * from './portal-finance/index.js';
 export * from './portal-payments/index.js';
+export * from './bank-transfer/index.js';
 export * from './student-portal/index.js';
 export * from './devices/index.js';
 export * from './dashboard/index.js';
@@ -76,3 +78,8 @@ export * from './feature-switches/index.js';
 export * from "./assistant/index.js";
 export * from "./assistant/orchestration.js";
 export * from "./assistant/voice.js";
+export * from "./assistant/governance.js";
+
+export * from "./messaging/contract.js";
+
+export * from "./staff/index.js";

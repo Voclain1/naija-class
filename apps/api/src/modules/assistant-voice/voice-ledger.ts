@@ -38,6 +38,7 @@ export interface VoiceSessionRow {
   speechCharacters: number;
   billedSeconds: number;
   estimatedCostMicroUsd: number;
+  providerCallId?: string | null;
 }
 
 export interface VoiceMonthUsage {
@@ -57,6 +58,12 @@ const secondsBetween = (a: Date, b: Date) => Math.max(0, Math.floor((b.getTime()
 export class VoiceLedger {
   /** Injectable clock for tests. */
   now: () => number = Date.now;
+
+  /**
+   * Told when a hang-up has been queued for a school, so the worker can try soon instead of waiting for its sweep.
+   * Set by VoiceHangupService. Never required for correctness: the queue is in the database.
+   */
+  onHangupQueued: ((schoolId: string) => void) | null = null;
 
   constructor(@Inject(VOICE_CONFIG) readonly config: VoiceConfig) {}
 
@@ -116,7 +123,27 @@ export class VoiceLedger {
         estimatedCostMicroUsd: this.cost(billed, row.speechCharacters),
       },
     });
+    // EVERY way a session ends comes through here (user, idle, expiry, revocation, platform kill), so the provider's call
+    // is queued to end on every one of them. The queue is the database row, not memory.
+    if (res.count === 1) await this.queueHangup(db, row.schoolId, row.id);
     return res.count === 1;
+  }
+
+  /**
+   * Queues the provider hang-up for an ENDED session that has a provider call id the SERVER recorded. Idempotent: only a
+   * row still at NONE moves to PENDING. Does nothing unless VOICE_PROVIDER_HANGUP is on, so with it off no row is ever
+   * queued and no hang-up is claimed.
+   */
+  async queueHangup(db: Db, schoolId: string, sessionId: string): Promise<boolean> {
+    if (!this.config.providerHangup) return false;
+    const queued = await db.assistantVoiceSession.updateMany({
+      where: { id: sessionId, schoolId, status: { not: "ACTIVE" }, hangupState: "NONE", providerCallId: { not: null } },
+      data: { hangupState: "PENDING", hangupNextAt: new Date(this.now()) },
+    });
+    if (queued.count !== 1) return false;
+    await db.school.update({ where: { id: schoolId }, data: { voiceHangupPending: true } });
+    this.onHangupQueued?.(schoolId);
+    return true;
   }
 
   /** Ends every stale live session at the school. Call inside the school's transaction. */

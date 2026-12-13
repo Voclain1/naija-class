@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-import { Prisma, withTenant, type PrismaClient } from "@school-kit/db";
+import { Prisma, withTenant } from "@school-kit/db";
 import {
   ConflictError,
   NotFoundError,
@@ -13,6 +13,7 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
+import { lockAndAssertTeacher } from "../../common/academic/teacher-duty";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 
 interface RequestContext {
@@ -124,7 +125,7 @@ export class TeacherAssignmentsService {
     const termId = input.termId ?? null;
 
     return withTenant(authCtx.schoolId, async (db) => {
-      await assertUserIsTeacher(db, input.teacherId);
+      await lockAndAssertTeacher(db, input.teacherId, "teacherId");
 
       const arm = await db.classArm.findUnique({
         where: { id: input.classArmId },
@@ -246,9 +247,15 @@ export class TeacherAssignmentsService {
     return withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.teacherAssignment.findUnique({
         where: { id },
-        select: { id: true, isActive: true },
+        select: { id: true, isActive: true, teacherId: true },
       });
       if (!existing) throw new NotFoundError("Teacher assignment not found.");
+      // Reactivation is a fresh grant of a teaching duty: the same
+      // lock-and-check as create, so RELEASE cannot be undone by switching
+      // an old assignment back on. Deactivation stays unchecked.
+      if (input.isActive === true) {
+        await lockAndAssertTeacher(db, existing.teacherId, "teacherId");
+      }
 
       const data: Prisma.TeacherAssignmentUpdateInput = {};
       if (input.isActive !== undefined) data.isActive = input.isActive;
@@ -378,51 +385,3 @@ function mapTeacherAssignmentUniqueViolation(e: unknown): unknown {
   return e;
 }
 
-// Teacher validation — the user must (a) exist in this tenant, (b) be active,
-// and (c) hold the `teacher` role. Mirrors the slice-3 assertUserIsTeacher on
-// ClassArm.classTeacherId: (a) is enforced by RLS (a foreign user returns
-// null), (b)+(c) are application-level authorization. We match
-// `role.key === "teacher"` regardless of role scope (system or school-scoped)
-// — the system `teacher` role is seeded (slice 10) and pilots may add their
-// own school-scoped one before the slice-13 rollup.
-async function assertUserIsTeacher(
-  db: PrismaClient,
-  userId: string,
-): Promise<void> {
-  const user = await db.user.findUnique({
-    where: { id: userId },
-    select: { id: true, isActive: true },
-  });
-  if (!user) {
-    throw new ValidationError(
-      "teacherId references a user that does not exist in this school.",
-      {
-        issues: [
-          { path: "teacherId", code: "not_found", message: "user not found" },
-        ],
-      },
-    );
-  }
-  if (!user.isActive) {
-    throw new ValidationError("teacherId references an inactive user.", {
-      issues: [
-        { path: "teacherId", code: "inactive", message: "user is inactive" },
-      ],
-    });
-  }
-  const grant = await db.userRole.findFirst({
-    where: { userId, role: { key: "teacher" } },
-    select: { userId: true },
-  });
-  if (!grant) {
-    throw new ValidationError("teacherId user does not have the teacher role.", {
-      issues: [
-        {
-          path: "teacherId",
-          code: "not_a_teacher",
-          message: "user is not a teacher",
-        },
-      ],
-    });
-  }
-}

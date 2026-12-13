@@ -15,7 +15,7 @@ import { armId, loginAsAdmin, setupAcademicStructure, uniqueSuffix } from "../fi
 
 const SUBJECT = "Basic Science";
 
-test("a final paper is scheduled as an online exam, published, and its invigilator sheet shows the codes", async ({ browser }) => {
+test("a final paper is scheduled as an online exam, published, and its invigilator sheet shows the codes", async ({ browser }, info) => {
   const admin = await loginAsAdmin(browser);
   const suffix = uniqueSuffix();
   const structure = await setupAcademicStructure(admin.api, {
@@ -98,7 +98,23 @@ test("a final paper is scheduled as an online exam, published, and its invigilat
     await expect(page.getByLabel("Access code")).toHaveText(/^[A-Z2-9]{6}$/);
     await expect(page.getByLabel("Unlock code")).toHaveText(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     await expect(page.getByText("Register (2)")).toBeVisible();
-    await expect(page.getByText(`CBT/${suffix}/0`)).toBeVisible();
+    const register = page.getByRole("region", { name: "Register (2)" });
+    const admission = `CBT/${suffix}/0`;
+    await expect(register.getByRole("cell", { name: admission, exact: true })).toBeVisible();
+    const printMedia = async () => {
+      await page.emulateMedia({ media: "print" });
+      await expect(register.getByRole("columnheader", { name: "Computer / signature" })).toBeVisible();
+      await expect(register.getByRole("cell", { name: admission, exact: true })).toBeVisible();
+      await page.pdf({ path: info.outputPath("cbt-invigilator-print.pdf"), format: "A4" });
+      await page.emulateMedia({ media: "screen" });
+    };
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect(register.getByRole("list").getByText(admission, { exact: false })).toBeVisible();
+    await expect(register.getByRole("table")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("cbt-invigilator-390-preview.png"), fullPage: true });
+    await printMedia();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(register.getByRole("cell", { name: admission, exact: true })).toBeVisible();
     await page.screenshot({ path: "test-results/cbt/2-invigilator-sheet.png", fullPage: true });
 
     const sittingId = page.url().split("/").at(-2)!;

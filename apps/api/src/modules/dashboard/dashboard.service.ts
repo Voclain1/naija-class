@@ -21,6 +21,7 @@ import { computeTermHealth } from "../reports/term-health.js";
 import { lowStockItemCount } from "../store/store.service.js";
 import { openAccountDeletionRequestCount } from "../account-deletion/account-deletion.service";
 import { dataProtectionUnconfirmed } from "../data-protection/data-protection.service";
+import { isFinanceViewer, pendingClaimsHeadline } from "../bank-transfers/pending-claims.js";
 
 const TREND_WEEKS = 8;
 
@@ -283,6 +284,16 @@ export class DashboardService {
         },
       ];
 
+      // v1.2 (docs/direct-bank-transfer-api.md §16): bank-transfer claims waiting for finance. Visible only to
+      // owner/admin/bursar, decided from the viewer's roles in THIS transaction (no extra connection).
+      const viewerRoles = await db.userRole.findMany({
+        where: { userId: authCtx.userId },
+        select: { role: { select: { key: true } } },
+      });
+      const bankTransfers = isFinanceViewer(viewerRoles.map((r) => r.role.key))
+        ? await pendingClaimsHeadline(db, authCtx.schoolId)
+        : null;
+
       const attendanceTrend = buildAttendanceTrend(attendanceForTrend, today);
 
       const schoolProfile = buildSchoolProfile({
@@ -321,6 +332,7 @@ export class DashboardService {
         },
         collectionByGroup,
         needsYouToday,
+        bankTransfers,
         attendanceTrend,
         schoolProfile,
       };

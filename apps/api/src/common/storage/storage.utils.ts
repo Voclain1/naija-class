@@ -38,6 +38,18 @@ export function pathFor(schoolId: string, key: StorageObjectKey): string {
       }
       return `schools/${schoolId}/report-cards/${key.termId}/${key.studentId}.pdf`;
     }
+    case "report-card-revision": {
+      if (!UUID_RE.test(key.termId)) {
+        throw new Error(`storage: termId is not a UUID: ${redact(key.termId)}`);
+      }
+      if (!UUID_RE.test(key.studentId)) {
+        throw new Error(`storage: studentId is not a UUID: ${redact(key.studentId)}`);
+      }
+      if (!Number.isInteger(key.revision) || key.revision < 1 || key.revision > 10_000) {
+        throw new Error("storage: revision is not a positive integer");
+      }
+      return `schools/${schoolId}/report-cards/${key.termId}/${key.studentId}/r${key.revision}.pdf`;
+    }
     case "payment-receipt": {
       if (!UUID_RE.test(key.paymentId)) {
         throw new Error(`storage: paymentId is not a UUID: ${redact(key.paymentId)}`);
@@ -107,6 +119,15 @@ export function pathFor(schoolId: string, key: StorageObjectKey): string {
         throw new Error(`storage: unsupported admission-document extension: ${redact(key.ext)}`);
       }
       return `schools/${schoolId}/admissions/${key.documentId}.${key.ext}`;
+    }
+    case "bank-transfer-proof": {
+      if (!UUID_RE.test(key.claimId)) {
+        throw new Error(`storage: claimId is not a UUID: ${redact(key.claimId)}`);
+      }
+      if (!["jpg", "png", "pdf"].includes(key.ext)) {
+        throw new Error(`storage: unsupported bank-transfer-proof extension: ${redact(key.ext)}`);
+      }
+      return `schools/${schoolId}/bank-transfer-proofs/${key.claimId}.${key.ext}`;
     }
     case "message-image": {
       if (!UUID_RE.test(key.imageId)) {

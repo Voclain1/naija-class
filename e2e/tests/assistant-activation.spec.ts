@@ -25,7 +25,7 @@ import { loginAsAdmin } from "../fixtures/index.js";
 const SHOTS = fileURLToPath(new URL("../../docs/reviews/assistant-activation/", import.meta.url));
 mkdirSync(SHOTS, { recursive: true });
 
-test("the platform admin, and only the platform admin, switches the Assistant on and off for a school, and sees what is actually working", async ({ browser }) => {
+test("the platform admin, and only the platform admin, switches the Assistant on and off for a school, and sees what is actually working", async ({ browser }, info) => {
   const operator = await loginAsAdmin(browser);
   await withTenant(operator.schoolId, (db) => db.user.update({ where: { id: operator.ownerUserId }, data: { isPlatformAdmin: true } }));
   const school = await loginAsAdmin(browser); // the synthetic school being activated
@@ -48,6 +48,31 @@ test("the platform admin, and only the platform admin, switches the Assistant on
     expect((await school.api.get(`platform-admin/schools/${school.schoolId}/assistant`)).status()).toBe(403);
     expect((await basePrisma.school.findUniqueOrThrow({ where: { id: school.schoolId }, select: { featureSwitches: true } })).featureSwitches).toEqual({});
 
+    await staff.goto("/settings/data-protection");
+    const terms = staff.getByRole("region", { name: "SchoolKit Assistant: AI terms" });
+    const consent = terms.getByRole("checkbox");
+    const accept = terms.getByRole("button", { name: "Accept", exact: true });
+    await expect(accept).toBeDisabled();
+    const staffViewport = staff.viewportSize();
+    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+      await staff.setViewportSize({ width, height: 950 });
+      await terms.scrollIntoViewIfNeeded();
+      const box = await accept.boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+      await staff.screenshot({ path: info.outputPath(`assistant-owner-consent-${width}-preview.png`) });
+    }
+    await consent.focus();
+    await consent.press("Space");
+    await expect(consent).toBeChecked();
+    await expect(accept).toBeEnabled();
+    await accept.press("Enter");
+    const withdraw = terms.getByRole("button", { name: "Withdraw acceptance" });
+    await expect(withdraw).toBeVisible();
+    await expect(assistantButton).toHaveCount(0);
+    await withdraw.press("Enter");
+    await expect(accept).toBeDisabled();
+    if (staffViewport) await staff.setViewportSize(staffViewport);
+
     // ---- 2. The platform admin's view -----------------------------------------
     await page.goto("/super-admin/login");
     await page.getByLabel("Email").fill(operator.email);
@@ -69,11 +94,28 @@ test("the platform admin, and only the platform admin, switches the Assistant on
       await expect(item(key).getByText("Not working", { exact: true })).toBeVisible();
     }
     await expect(item("student-intake").getByText("The Assistant panel is not working for this school, so staff cannot reach it.")).toBeVisible();
-    // The Assistant's switches are not repeated in the generic pilot list.
-    // Two rows: the help assistant, and voice (2026-11-21), which is listed
-    // there until the SchoolKit Assistant section shows it with its own status
-    // (GET /platform-admin/schools/:id/voice; docs/modules/assistant-voice.md).
-    await expect(dialog.getByRole("region", { name: "Pilot features" }).getByRole("listitem")).toHaveCount(2);
+    // The Assistant’s switches are not repeated in the generic pilot list.
+    // Help, voice and the new opt-in bank-transfer feature remain in that list.
+    const pilot = dialog.getByRole("region", { name: "Pilot features" });
+    await expect(pilot.getByRole("listitem")).toHaveCount(3);
+    await expect(pilot.getByText("Direct bank transfer", { exact: true })).toBeVisible();
+
+    const release = section.getByRole("region", { name: "AI release governance" });
+    const evidence = release.getByRole("textbox", { name: "Release authorisation evidence reference" });
+    await evidence.focus();
+    await expect(evidence).toBeFocused();
+    await page.keyboard.type("Fictional keyboard review");
+    await expect(release.getByRole("button", { name: /Authorise .* release/ })).toBeDisabled();
+    await expect(release.getByText(/Incomplete — authorisation is blocked/)).toBeVisible();
+    const operatorViewport = page.viewportSize();
+    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 950 });
+      await evidence.scrollIntoViewIfNeeded();
+      const box = await evidence.boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+      await page.screenshot({ path: info.outputPath(`assistant-governance-${width}-preview.png`) });
+    }
+    if (operatorViewport) await page.setViewportSize(operatorViewport);
 
     // ---- 3. Panel and one task on ---------------------------------------------
     await item("assistant-workspace").getByRole("button", { name: `Turn on Assistant panel for ${school.schoolName}` }).click();

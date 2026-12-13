@@ -235,9 +235,10 @@ test.describe("forced session end offers no false choice", () => {
   test("a deactivated account is never told that signing in again will help", async ({
     browser,
   }) => {
-    // USER_INACTIVE for real, not simulated: deleting a teacher profile flips
-    // users.isActive and clears that user's cached session, so the teacher's
-    // very next request is a genuine 401 USER_INACTIVE from AuthGuard.
+    // USER_INACTIVE for real, not simulated: deleting a teacher profile is
+    // the secure suspension (contract rev 2: reason + actor password),
+    // which tombstones the teacher's sessions, so the very next request is
+    // a genuine 401 USER_INACTIVE from AuthGuard.
     const admin = await loginAsAdmin(browser);
     const teacher = await inviteAndAcceptTeacher(browser, {
       schoolId: admin.schoolId,
@@ -256,7 +257,9 @@ test.describe("forced session end offers no false choice", () => {
     await page.goto(`${WEB}/teacher/dashboard`);
     await page.waitForURL(/\/teacher\/dashboard/, { timeout: 60_000 });
 
-    const removed = await admin.api.delete(`teacher-profiles/${profileId}`);
+    const removed = await admin.api.delete(`teacher-profiles/${profileId}`, {
+      data: { reason: "Left the school", currentPassword: admin.password },
+    });
     expect(removed.ok(), `delete teacher profile: ${await removed.text()}`).toBe(true);
 
     // Any authenticated call now returns USER_INACTIVE.

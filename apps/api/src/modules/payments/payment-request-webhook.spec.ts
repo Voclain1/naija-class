@@ -72,7 +72,15 @@ describe("paymentrequest.success — real database application", () => {
     await basePrisma.$disconnect();
   });
 
-  it("credits once, updates the invoice, consumes the link, and archives remotely", async () => {
+  it("credits once when the link was invalidating, preserves PAID, and archives remotely", async () => {
+    const cutoff = new Date("2026-08-23T17:00:00.000Z");
+    await withTenant(schoolId, async (db) => {
+      await db.paymentLink.update({
+        where: { id: linkId }, data: { status: "ARCHIVE_PENDING", hostedUrl: null, expiresAt: cutoff },
+      });
+      await db.$executeRaw`UPDATE payment_links SET invalidated_at = ${cutoff} WHERE id = ${linkId}`;
+    });
+    const lateReference = `${reference}-late`;
     const metadata = { schoolKitPaymentLinkId: linkId, schoolId, invoiceId };
     const paystack = {
       getPaymentRequest: vi.fn(async () => ({
@@ -85,13 +93,13 @@ describe("paymentrequest.success — real database application", () => {
         split_code: "SPL_cp3",
         metadata,
         customer: { customer_code: "CUS_cp3", email: `noreply-payment-${linkId}@schoolkit.ng` },
-        transactions: [{ reference, status: "success", amount: 180_000, currency: "NGN" }],
+        transactions: [reference, lateReference].map((reference) => ({ reference, status: "success", amount: 180_000, currency: "NGN" })),
       })),
-      verifyTransaction: vi.fn(async () => ({
+      verifyTransaction: vi.fn(async (reference: string) => ({
         status: "success",
         reference,
         amount: 180_000,
-        paid_at: "2026-08-22T17:00:00.000Z",
+        paid_at: reference === lateReference ? cutoff.toISOString() : "2026-08-22T17:00:00.000Z",
         metadata: { referrer: `https://paystack.shop/pay/PRQ_${runId}` },
         channel: "card",
         currency: "NGN",
@@ -149,11 +157,83 @@ describe("paymentrequest.success — real database application", () => {
     expect(state.linkAudits).toBe(1);
     expect(archivePaymentRequest).toHaveBeenCalledTimes(1);
     expect(archivePaymentRequest).toHaveBeenCalledWith(`PRQ_${runId}`);
+
+    // The signed envelope can still carry a time before expiry. Only the
+    // independently verified provider transaction time governs allocation.
+    const late = {
+      ...event, data: {
+        ...event.data, id: 999001, request_code: `PRQ_${runId}`, reference: lateReference, transaction: { reference: lateReference },
+      },
+    };
+    paystack.getPaymentRequest.mockRejectedValue(new Error("Archived request is unavailable"));
+    await Promise.all([service.handlePaymentRequestWebhook(late), service.handlePaymentRequestWebhook(late)]);
+    const unapplied = await withTenant(schoolId, async (db) => ({
+      payment: await db.payment.findFirstOrThrow({ where: { schoolId, paystackReference: lateReference } }),
+      exceptions: await db.paystackPaymentException.findMany({ where: { schoolId, reference: lateReference } }),
+      invoice: await db.invoice.findUniqueOrThrow({ where: { id: invoiceId } }),
+    }));
+    expect(unapplied.payment).toMatchObject({ amount: 180_000, allocatedKobo: 0, receiptNumber: null });
+    expect(unapplied.exceptions).toMatchObject([{ reason: "PAYMENT_LINK_EXPIRED", unappliedKobo: 180_000 }]);
+    expect(unapplied.invoice).toMatchObject({ totalPaid: 180_000, status: "PAID" });
+  });
+
+  it("never applies a verified cancelled link to the original or its replacement", async () => {
+    const { cancelled, replacement, link } = await withTenant(schoolId, async (db) => {
+      const data = {
+        schoolId, studentId: `replacement-${runId}`, termId: `term-${runId}`,
+        academicYearId: `year-${runId}`, items: [], totalAmount: 100_000, totalDiscount: 0, totalDue: 100_000,
+      };
+      const cancelled = await db.invoice.create({ data: { ...data, status: "CANCELLED", sequence: -1 } });
+      const replacement = await db.invoice.create({ data });
+      const link = await db.paymentLink.create({ data: {
+        schoolId, invoiceId: cancelled.id, createdBy: userId, requestId: 999002n,
+        requestCode: `PRQ_cancelled_${runId}`, paystackCustomerCode: "CUS_cancelled",
+        amount: 100_000, status: "LIVE",
+      } });
+      return { cancelled, replacement, link };
+    });
+    const lateReference = `${reference}-cancelled`;
+    const metadata = { schoolId, schoolKitPaymentLinkId: link.id, invoiceId: cancelled.id };
+    const getPaymentRequest = vi.fn(async () => ({
+      id: 999002, request_code: link.requestCode, amount: 100_000, currency: "NGN",
+      status: "success", split_code: "SPL_cp3", metadata, customer: { customer_code: "CUS_cancelled" },
+      transactions: [{ reference: lateReference, status: "success" }],
+    }));
+    const verifyTransaction = vi.fn(async () => ({
+      status: "success", reference: lateReference, amount: 100_000, currency: "NGN",
+      paid_at: new Date().toISOString(), split: { split_code: "SPL_cp3" },
+    }));
+    const service = new PaymentsService({ put: vi.fn() } as never, { getPaymentRequest, verifyTransaction } as never, new PaymentPlanService());
+    const event = {
+      event: "paymentrequest.success",
+      data: { reference: lateReference, status: "success", amount: 100_000, paid_at: null, metadata, transaction: { reference: lateReference } },
+    };
+    await service.handlePaymentRequestWebhook({ ...event, data: { ...event.data, metadata: { ...metadata, invoiceId: replacement.id } } });
+    expect(getPaymentRequest).not.toHaveBeenCalled();
+    await service.handlePaymentRequestWebhook(event);
+    expect(verifyTransaction).toHaveBeenCalledOnce();
+
+    await withTenant(schoolId, async (db) => {
+      expect(await db.payment.findMany({
+        where: { schoolId, invoiceId: { in: [cancelled.id, replacement.id] } },
+        select: { invoiceId: true, amount: true, allocatedKobo: true, receiptNumber: true },
+      })).toEqual([{ invoiceId: cancelled.id, amount: 100_000, allocatedKobo: 0, receiptNumber: null }]);
+      expect(await db.paystackPaymentException.findFirst({ where: { schoolId, reference: lateReference } }))
+        .toMatchObject({ invoiceId: cancelled.id, reason: "CLOSED_INVOICE", unappliedKobo: 100_000 });
+      expect(await db.invoice.findUniqueOrThrow({ where: { id: cancelled.id } })).toMatchObject({ status: "CANCELLED", totalPaid: 0 });
+      expect(await db.invoice.findUniqueOrThrow({ where: { id: replacement.id } })).toMatchObject({ status: "ISSUED", totalPaid: 0 });
+    });
   });
 
   it("invalidates links after manual payment, refund, and invoice cancellation commits", async () => {
     archivePaymentRequest.mockClear();
-    const paystack = { archivePaymentRequest };
+    // C7 GET-verify-before-POST: the invalidation service GETs the request
+    // before archiving it, so the stub must answer the GET (archived: false
+    // → POST the archive, as the first test's stub already does).
+    const paystack = {
+      archivePaymentRequest,
+      getPaymentRequest: vi.fn(async () => ({ archived: false })),
+    };
     const invalidation = new PaymentLinkInvalidationService(paystack as never);
     const plan = new PaymentPlanService();
     const payments = new PaymentsService(

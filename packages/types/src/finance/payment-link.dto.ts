@@ -1,8 +1,15 @@
 export type PaymentLinkStateDto =
   | { state: "CONNECT_PAYSTACK" }
-  | { state: "NOT_CREATED" }
-  | { state: "CREATING" }
-  | { state: "RETRYABLE_FAILURE"; failureCode: string | null }
+  | { state: "NOT_CREATED"; lifecycle?: "ALREADY_PAID" }
+  | {
+      state: "CREATING";
+      lifecycle?: "INVALIDATION_PENDING";
+      /** Stuck archival (PR #605 phase 2, C7): present while an ARCHIVE_PENDING link blocks a replacement. Server-computed; the UI displays it, never computes it. */
+      retryCount?: number;
+      lastAttemptAt?: string | null;
+      nextRetryAt?: string | null;
+    }
+  | { state: "RETRYABLE_FAILURE"; failureCode: string | null; lifecycle?: "EXPIRED" }
   | {
       state: "LIVE";
       id: string;
@@ -13,7 +20,21 @@ export type PaymentLinkStateDto =
       studentLabel: string;
       requestCode: string;
       createdAt: string;
+      expiresAt?: string | null;
     };
+
+/** One stuck ARCHIVE_PENDING link, school-scoped (PR #605 phase 2, C7). */
+export interface StuckPaymentLinkDto {
+  linkId: string;
+  invoiceId: string;
+  studentName: string | null;
+  admissionNumber: string | null;
+  requestCode: string;
+  retryCount: number;
+  lastAttemptAt: string | null;
+  nextRetryAt: string | null;
+  expiresAt: string | null;
+}
 
 export function buildPaymentLinkMessage(input: {
   schoolName: string;

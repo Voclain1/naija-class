@@ -80,12 +80,53 @@ describe("billing runs against PostgreSQL", () => {
     expect(audits.every((a) => (a.metadata as { proposalId?: string }).proposalId === run.id)).toBe(true);
   });
 
-  it("re-running normal generation skips existing term invoices, including cancelled ones", async () => {
+  it("billing-run preview and normal generation agree on cancelled replacements", async () => {
     const run = await prepare(); const done = await approve(run);
-    await invoices.cancel(fx.auth, done.result!.invoiceIds[0]!, { ipAddress: null });
-    const repeated = await invoices.generateForArm(fx.auth, { termId: fx.input.termId, classArmId: fx.arms[0]!.id }, { ipAddress: null });
-    expect(repeated).toMatchObject({ created: 0, skipped: 1 });
+    const invoiceId = done.result!.invoiceIds[0]!;
+    const cancelledArm = await withTenant(fx.auth.schoolId, (db) => db.invoice.findUniqueOrThrow({
+      where: { id: invoiceId }, select: { classArmId: true },
+    }));
+    expect(cancelledArm.classArmId).toBeTruthy();
+    await invoices.cancel(fx.auth, invoiceId, { ipAddress: null });
+    expect((await prepare()).createCount).toBe(1);
+    const repeated = await invoices.generateForArm(fx.auth, { termId: fx.input.termId, classArmId: cancelledArm.classArmId! }, { ipAddress: null });
+    expect(repeated).toMatchObject({ created: 1, skipped: 0 });
+    expect(await count(fx.auth.schoolId)).toBe(3);
     expect((await prepare()).createCount).toBe(0);
+  });
+
+  it("archived cancelled invoice is excluded from billing preview and execution until restored (PR #605 finding 2)", async () => {
+    const done = await approve(await prepare());
+    const invoiceId = done.result!.invoiceIds[0]!;
+    await invoices.cancel(fx.auth, invoiceId, { ipAddress: null });
+    expect(await invoices.manageLifecycle(fx.auth, [invoiceId], "archive", "Historical record", "127.0.0.1"))
+      .toEqual([{ id: invoiceId, outcome: "updated" }]);
+    // Preview excludes it and execution creates nothing for that student.
+    const archivedRun = await prepare();
+    expect(archivedRun.createCount).toBe(0);
+    expect(archivedRun.blockers.join(" ")).toContain("no new term invoices");
+    await expect(approve(archivedRun)).rejects.toMatchObject({ code: "BILLING_BLOCKED" });
+    expect(await count(fx.auth.schoolId)).toBe(2);
+    const archivedRow = await withTenant(fx.auth.schoolId, (db) => db.invoice.findUniqueOrThrow({ where: { id: invoiceId } }));
+    expect(archivedRow).toMatchObject({ sequence: 0, status: "CANCELLED" });
+    expect(archivedRow.archivedAt).not.toBeNull();
+    // Archiving after preview invalidates the preview hash: execution
+    // refuses rather than replacing an invoice archived in the meantime.
+    expect(await invoices.manageLifecycle(fx.auth, [invoiceId], "restore", "Restore", "127.0.0.1"))
+      .toEqual([{ id: invoiceId, outcome: "updated" }]);
+    const staleRun = await prepare();
+    expect(staleRun.createCount).toBe(1);
+    expect(await invoices.manageLifecycle(fx.auth, [invoiceId], "archive", "Archive again", "127.0.0.1"))
+      .toEqual([{ id: invoiceId, outcome: "updated" }]);
+    await expect(approve(staleRun)).rejects.toMatchObject({ code: "BILLING_PREVIEW_CHANGED" });
+    expect(await count(fx.auth.schoolId)).toBe(2);
+    // Restore, then a fresh preview + execution replaces it exactly once.
+    expect(await invoices.manageLifecycle(fx.auth, [invoiceId], "restore", "Restore to bill", "127.0.0.1"))
+      .toEqual([{ id: invoiceId, outcome: "updated" }]);
+    const finalRun = await prepare();
+    expect(finalRun.createCount).toBe(1);
+    expect((await approve(finalRun)).result).toMatchObject({ created: 1 });
+    expect(await count(fx.auth.schoolId)).toBe(3);
   });
 
   it("concurrent approvals create one set of invoices", async () => {

@@ -1,6 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Ip, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 
 import {
+  cbtRecoveryFileSchema,
+  type CbtRecoveryFile,
+  type CbtRecoveryResultDto,
   createCbtSittingSchema,
   saveCbtTheoryMarksSchema,
   listCbtSittingsQuerySchema,
@@ -121,6 +124,19 @@ export class CbtSittingsController {
   @Permissions("cbt.manage")
   close(@CurrentUser() authCtx: AuthContext, @Param("id") id: string, @Ip() ip: string): Promise<CbtSittingDto> {
     return this.service.close(authCtx, id, { ipAddress: ip });
+  }
+
+  /** The signed file a lab computer saved for answers the server refused (runbook section 12). */
+  @Post("sittings/:id/recover-answers")
+  @HttpCode(200)
+  @Permissions("cbt.manage")
+  recoverAnswers(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(cbtRecoveryFileSchema)) file: CbtRecoveryFile,
+    @Ip() ip: string,
+  ): Promise<CbtRecoveryResultDto> {
+    return this.service.recoverRejectedAnswers(authCtx, id, file, { ipAddress: ip });
   }
 
   // ---- Results (CBT3) -------------------------------------------------------

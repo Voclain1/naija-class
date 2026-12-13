@@ -2,15 +2,20 @@
 
 This file tells Claude Code how School Kit is built. Read it before doing anything in this repo.
 
+## Mandatory parallel development protocol
+
+Before making changes, read [docs/development/parallel-development-protocol.md](docs/development/parallel-development-protocol.md) and complete its preflight. This applies to every agent and human contributor, including existing sessions before their next merge. Use isolated branches, worktrees and test resources; coordinate shared files and migrations; record dependencies, handoffs and exact test evidence; obtain explicit maintainer approval for merges and releases. The protocol supplements all existing hard rules. Its scoped handoff rule controls global documentation ownership during parallel work.
+
 ## Project
 
 School Kit — multi-tenant school management platform for Nigerian private schools. Solo build with Claude Code. AI-assisted learning is a first-class feature, not an add-on.
 
 ## Read first (in this order)
 
-1. `docs/ARCHITECTURE.md` — system overview
-2. This file (`CLAUDE.md`)
-3. The relevant `docs/modules/<module>.md` for the work at hand
+1. `docs/development/parallel-development-protocol.md` — mandatory preflight and coordination
+2. `docs/ARCHITECTURE.md` — system overview
+3. This file (`CLAUDE.md`)
+4. The relevant `docs/modules/<module>.md` for the work at hand
 
 If the work touches multi-tenancy, money, or AI, also read the "Hard rules" section below carefully — those are the failure modes that will cause real damage.
 
@@ -30,7 +35,7 @@ If the work touches multi-tenancy, money, or AI, also read the "Hard rules" sect
   10 s acquire timeout — `connection_limit` in a URL is ignored). The CLI's
   config, including the migration URL (`DIRECT_URL`) and the seed command, is
   `packages/db/prisma.config.ts`.
-- PostgreSQL: 16.x (with `pgvector` extension)
+- PostgreSQL: 18.x (with `pgvector` extension)
 - Redis: 7.x
 - Expo SDK: 57.x (React Native 0.86.x, React 19.2.x — upgraded from SDK 52 in
   Phase 6 / Slice 1, 2026-08-15. SDK 52 was the last SDK on React 18, so this
@@ -252,8 +257,10 @@ off by default.
 is **NOT on the PII allowlist above**. Staff-typed operational text can carry
 personal data the detectors miss, so it needs its own row and sign-off; the
 proposed wording is in the module doc, for the owner. Until then:
-- `ASSISTANT_ORCHESTRATOR_APPROVAL` stays `"pending"`, and the API refuses the
-  prompt in production;
+- `ASSISTANT_ORCHESTRATOR_APPROVAL` stays `"pending"`. Since 2026-11-22 it is
+  the LIVE release's `live.allowlist-row` check rather than the whole runtime
+  gate (see "AI governance" below), so no school holding real records can use
+  the prompt in production;
 - the `assistant-model-routing` switch is off for every school;
 - the evals pin both.
 
@@ -278,9 +285,39 @@ school cannot switch it on. This approves who holds the switch, not any
 data-processing term. `GET /platform-admin/schools/:schoolId/assistant`
 reports each switch and whether it is actually working, with every blocker;
 never show a switch as "AI enabled" while a blocker remains. In production,
-switching `assistant-model-routing` on is refused while the approval is
-pending. Do not add a school-side control, a default-on, or a bypass of the
-approval for a "test" school. Steps: `docs/runbooks/assistant-activation.md`.
+switching `assistant-model-routing` on is refused unless the release for that
+school's data scope is authorised. Do not add a school-side control, a
+default-on, or a bypass of the release for a "test" school: a test school is a
+FICTIONAL school under the FICTIONAL release (below). Steps:
+`docs/runbooks/assistant-activation.md`.
+
+**AI governance (2026-11-22), `docs/modules/assistant-ai-governance.md`.**
+Model calls for a school need all three, read on every turn with no cache:
+1. **The release for the school's data scope** (`FICTIONAL` or `LIVE`,
+   `schools.ai_data_classification`, set by the platform admin only and only
+   while the school holds no student or guardian records). The requirements
+   are code (`packages/ai/src/release/ai-release-requirements.ts`). An
+   engineering check is `verified` only with a spec that names it in a test
+   title (`[release-check:<id>]`), and `ai-release-requirements.spec.ts`
+   enforces that. Attestations are facts only a person can confirm, recorded
+   by the platform admin through the audited API, never in code. Authorising
+   needs every requirement met; revoking is the immediate kill switch. The
+   LIVE release includes `live.allowlist-row` (AO-1 above), so it stays
+   blocked until the owner's row is added. Never mark a check verified
+   without its test, and never record an attestation in code or a migration.
+2. **The school's switch**, set only by the platform admin.
+3. **The school owner's acceptance of the current AI terms**
+   (`SCHOOL_AI_TERMS_VERSION` in `packages/types/src/assistant/governance.ts`;
+   versioned and hashed like the consent rule). Accepting never activates
+   anything; withdrawing stops the next turn and ends voice sessions.
+
+Enforced in production always, elsewhere only with `AI_RELEASE_ENFORCEMENT=on`.
+Before any provider: roster names become markers; the school's actual
+names, admission numbers, emails and phone numbers are matched by value
+(`provider-egress-guard.ts`) in messages, tool results, the outgoing history
+and speech text; and Sentry drops every `/assistant/` request body. Do not
+weaken any of these to make a pilot work. The evidence-based report is
+`docs/security/assistant-ai-security-report.md`.
 
 ### SchoolKit Assistant voice (2026-11-21), BUILT BUT NOT APPROVED
 
@@ -354,9 +391,10 @@ Discipline for every function in this category:
 
 | Function | Migration | Purpose | Deliberately omits |
 |---|---|---|---|
+| `messaging_resolve_termii_school(account, reference)` | `20270106120000_shared_termii_routing` | Finds a single tenant by exact authenticated provider account and SMS reference before applying that tenant’s RLS. Ambiguous references return no match. | Contacts, content, credentials, financial data, and delivery IDs. |
 | `auth_check_signup_uniqueness(email, phone)` | `20260515000000_add_signup_uniqueness_function` | Distinguishes `EMAIL_TAKEN` vs `PHONE_TAKEN` at signup (FORCE RLS strips P2002 target). | Row ids, names, school_id — returns only two booleans. |
-| `auth_resolve_session(token_hash)` | `20260516000000_add_auth_lookup_functions`; return shape extended `20261007120000_platform_admin_school_lifecycle` | AuthGuard session lookup pre-tenant; resolves bearer token to `{ session_id, user_id, school_id, expires_at, user_is_active, school_suspended }`. `school_suspended` (2026-10-07) is the platform-admin suspension of the whole school, returned beside the person's own signal so the guard can answer `SCHOOL_SUSPENDED`. | `password_hash`, email/phone/names, roles/permissions. |
-| `auth_lookup_user_for_login(email)` | `20260516000000_add_auth_lookup_functions` | Login service user lookup pre-tenant; returns `{ user_id, school_id, password_hash, is_active }`. | phone, names, role grants, session rows. |
+| `auth_resolve_session(token_hash)` | `20260516000000_add_auth_lookup_functions`; return shape extended `20261007120000_platform_admin_school_lifecycle` | AuthGuard session lookup pre-tenant; resolves bearer token to `{ session_id, user_id, school_id, expires_at, user_is_active, school_suspended, session_revoked_at }`. `school_suspended` (2026-10-07) is the platform-admin suspension of the whole school, returned beside the person's own signal so the guard can answer `SCHOOL_SUSPENDED`. | `password_hash`, email/phone/names, roles/permissions. |
+| `auth_lookup_user_for_login(email)` | `20260516000000_add_auth_lookup_functions` | Login service user lookup pre-tenant; returns `{ user_id, school_id, password_hash, is_active, access_version }`. | phone, names, role grants, session rows. |
 | `auth_resolve_invitation_by_token_hash(token_hash)` | `20260517000000_invitation_names_and_lookup` | Public invitation endpoints (GET /invitations/:token, POST /invitations/:token/accept) resolve a token hash to `{ invitation_id, school_id, email, role_key, first_name, last_name, invited_by, expires_at, accepted_at }` before withTenant() can apply. | `token_hash`, `phone`, `created_at` — caller already has the token; phone is Phase-4 territory; created_at is read tenant-scoped from the pending-invitations list. |
 | `create_audit_log_partition(p_year, p_month)` | `20260628000000_phase_3_slice_3_audit_partitioning` | Called by `PartitionService` at startup and on the monthly cron; creates the named monthly child partition of `audit_logs`. `app_user` cannot `CREATE TABLE` directly; this runs as `school_kit`. | Returns VOID. Table name derived from integer arithmetic only; quoted via `%I` in the function body — no caller input reaches the DDL string. |
 | `encrypt_bvn(p_bvn_plaintext)` | `20260708010000_phase_3_slice_12_bvn_encryption_functions` | Wraps `pgp_sym_encrypt` for staff BVN capture (`BvnService.captureBvn`). `pgp_sym_encrypt`/`pgp_sym_decrypt` have EXECUTE revoked from PUBLIC in the same migration, so this is the only path to producing BVN ciphertext. Pure crypto primitive — no table access, no school_id/user_id params; the row UPDATE stays ordinary `app_user` SQL under `withTenant`/RLS. | Nothing beyond the ciphertext — there is no row here. |
@@ -882,6 +920,18 @@ and fix verification in `docs/deferred.md`. If `e2e (Playwright)` starts
 failing again, it is NOT automatically this same issue — investigate fresh
 rather than assuming a recurrence.
 
+**CI structure (2026-11-27, `docs/reviews/ci-performance-2026-11-27.md`).** `ci.yml` is parallel
+jobs, not one serial one: `changes` (which jobs a pull request needs; `scripts/ci/changes.py`
+skips only what it positively recognises, an unknown file runs everything, and pushes to main,
+the nightly schedule and manual runs always run everything) → `static` (lint, typecheck,
+web/portal/cbt unit tests) · `api-test` in 6 shards, each with its own PostgreSQL 18 (proved by
+`scripts/ci/db-init.sh`, which fails on any other major) · `build` (web, portal, cbt, once) →
+`e2e-test` in 5 Playwright shards. Two aggregate jobs keep the names `lint + typecheck + test + build`
+and `e2e (Playwright)`: branch protection and `release.yml`'s "CI is green" gate read those names, so
+never rename them. A new spec file needs nothing (shards split by file); a new workspace that needs
+tests needs a line in `scripts/ci/changes.py` and a test in `test_changes.py`. Coverage is a nightly
+job. The real-stack release qualification is its own workflow (`release-qualification.yml`).
+
 ### Next.js route groups vs URL segments
 
 - Route groups: folders wrapped in parens like `(auth)`, `(admin)`. 
@@ -1118,6 +1168,8 @@ SCHOOL_ADDRESS_DOMAIN
 SCHOOL_ADDRESSES_LIVE
 VOICE_PROVIDER
 VOICE_OPENAI_API_KEY
+AI_RELEASE_ENFORCEMENT
+CLAMAV_HOST
 ```
 
 Never commit. Never log. Test keys and live keys are different env files.
@@ -1274,6 +1326,19 @@ the API only. Empty `VOICE_PROVIDER` means no provider: voice reports
 browser. Every limit is clamped in `voice.config.ts`. Setting a key does not
 switch anything on: the approval and the per-school switch still apply.
 
+`CLAMAV_HOST` / `CLAMAV_PORT` — optional ClamAV daemon for Direct Bank Transfer proof
+uploads (2026-12-01, `docs/runbooks/direct-bank-transfer.md`). Empty means the
+built-in structural scan only; set but unreachable means proofs are held, never waved
+through. Direct Bank Transfer's only writers of the school's bank destination are
+`SchoolsService.patchMe` and `BankTransferSettingsService`, both via
+`bank-transfers/bank-destination-change.ts` (password re-check, checkout supersession);
+`bank-destination-writers.spec.ts` fails if a third appears.
+
+`AI_RELEASE_ENFORCEMENT` — `on` forces the SchoolKit Assistant's release and
+school-terms gates outside production (`docs/modules/assistant-ai-governance.md`).
+Production always enforces them, whatever this says. Leave it unset in
+development; the governance tests set it themselves.
+
 `TERMII_BASE_URL` — unlike Paystack's fixed `api.paystack.co`, Termii's API
 base URL is **per-account** (dashboard-assigned), not a global constant.
 `.env.example` defaults to `https://api.ng.termii.com` (the commonly-
@@ -1310,6 +1375,33 @@ the notes above put "on `school-kit-api` (Fly)" or "on Vercel" now live in the
 GitHub secrets `API_ENV_FILE`, `WEB_ENV_FILE` and `PORTAL_ENV_FILE`
 (`docs/runbooks/vps-migration.md`); read the Fly, Vercel and Neon notes above
 as history.
+
+**Routine releases (2026-11-27, `docs/runbooks/automated-release.md`).** A release is a
+manifest (`infra/vps/release/release_tool.py`): every image by `@sha256` digest, every migration
+with its checksum and a class (additive / data / breaking). `release.yml` (manual only; automatic
+deployment is NOT switched on) builds only the units whose inputs changed, and
+`infra/vps/release/release.sh` runs the release on the server, detached, as a resumable phase
+machine under one lock: preflight, drain, restore point (a verified dump when maintenance is
+needed), migrate, switch only the changed services, acceptance, local rollback or fix-forward.
+Hard rules for anyone editing it: it only ever creates, stops or recreates `api`, `render-worker`,
+`web`, `portal` and `cbt` (`--no-deps --no-build --pull never`, never `down`, `--remove-orphans`,
+a prune, or a volume operation); PostgreSQL, Redis, the pinned scheduler (`ops-pinned`), the
+stopped original `ops`, `backup.env` and every Caddy site that is not School Kit's are re-checked
+unchanged after every phase; rollback uses only images already on the server and is refused after a
+breaking migration; a schema release needs an owner approval bound to the manifest's hash; acceptance
+is read-only and never starts a payment or a message. Release scripts are run FROM FILES, never fed through a pipe or heredoc, and every
+subprocess has its standard input closed (`exec </dev/null`; the incident of 2026-11-27: a `docker compose exec -T` swallowed the
+rest of a heredoc-fed deployment script, bash hit end-of-file and exited 0 with production still in maintenance); an apply that
+ends without a recorded outcome is a FAILURE (exit 9) even if it exited 0, and COMPLETE exists only with its durable acceptance
+record; Caddy files are changed only after a durable recovery record exists, and route-group numbering is normalised (never ignored)
+when comparing routing. Review findings of 2026-11-28 are rules too: `maintenance off` runs the readiness gates and is refused over an
+unfinished release; rollback closes ingress and drains writers before it stops anything, and a failed stop is never ignored; Caddy
+recovery repairs only a pending-intent, same-inode, strict-prefix write and never overwrites an unrelated edit; COMPLETE needs
+`acceptance/<id>.json` matching the release id and manifest checksum everywhere (adopt, NOOP, resume, status, poller); an unreadable
+Caddy admin endpoint fails release acceptance; every route is accounted for before maintenance, with upstreams resolved against Docker (unknown and dynamic ones fail closed, and no decision covers a writer); Caddy's bind mounts are verified (source, device, inode, content) before any change in every state, an unverifiable mount blocks mutation; adopt and NOOP run full internal and edge acceptance and the record lists the checks that ran. It coexists with, and refuses to run during,
+`ops-tools/cutover.sh`; its data is in `deployments/`, never `release/`. Changing any of it means
+running `scripts/release-qualification/run.sh` (real PostgreSQL 18, Redis, Caddy and a local
+registry; the `release-qualification` workflow does it) and updating the runbook.
 
 **Recreating a Vercel project does NOT carry over its environment
 variables (confirmed 2026-07-17).** `school-kit-portal` was deleted and

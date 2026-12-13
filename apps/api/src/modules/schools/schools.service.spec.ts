@@ -253,12 +253,18 @@ describe("SchoolsService (Slice 6)", () => {
       // a theft. This asserts the from/to that makes it answerable.
       const { authCtx, schoolId } = await createOwnedSchool("patch-bank");
 
+      // Since 2026-12-01 a CHANGE of the destination re-asks for the password
+      // (403 REAUTHENTICATION_REQUIRED without it); createOwnedSchool's owner
+      // signs up with "Correct-Horse-9".
+      await expect(
+        schoolsService.patchMe(authCtx, { bankAccountNumber: "1234567890" }, ctx),
+      ).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED", httpStatus: 403 });
       await schoolsService.patchMe(
         authCtx,
-        { bankName: "Zenith Bank", bankAccountName: "Demo Academy", bankAccountNumber: "1234567890" },
+        { bankName: "Zenith Bank", bankAccountName: "Demo Academy", bankAccountNumber: "1234567890", currentPassword: "Correct-Horse-9" },
         ctx,
       );
-      await schoolsService.patchMe(authCtx, { bankAccountNumber: "0987654321" }, ctx);
+      await schoolsService.patchMe(authCtx, { bankAccountNumber: "0987654321", currentPassword: "Correct-Horse-9" }, ctx);
 
       // withTenant, NOT basePrisma: audit_logs is under FORCE RLS and
       // basePrisma connects as app_user with no school GUC, so a direct read

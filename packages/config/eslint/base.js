@@ -145,6 +145,30 @@ export const baseConfig = [
       "**/prisma/seed.ts",
       "**/prisma/seed.mts",
 
+      // The signed Meta webhook routes using only opaque account IDs and
+      // owning school IDs from its provisioned account directory.
+      "**/notifications/messaging/meta-webhook.service.ts",
+      // Termii's account-level inbox holds opaque references and signed
+      // billing data. Exact pre-tenant lookup returns only the school ID.
+      // Delivery and wallet updates run under withTenant.
+      "**/notifications/messaging/termii-reports.service.ts",
+      // Authenticated Paystack pre-tenant inbox. Tenant mutations run in the
+      // normal payment, wallet and payroll services.
+      "**/payments/paystack-webhook-inbox.service.ts",
+      // Top-up recovery enumerates school IDs only, then verifies tenant-scoped intents.
+      "**/notifications/messaging/messaging-top-up.service.ts",
+      // Voice hang-up recovery: basePrisma lists the IDs of schools whose flag says work is queued (schools has no
+      // RLS); every session row is then read and written under withTenant.
+      "**/assistant-voice/voice-hangup.service.ts",
+      // Cross-tenant retention sweep: basePrisma lists school IDs only.
+      "**/notifications/messaging/meta-inbound-history.service.ts",
+      // Operator revisions and the shared daily cap are platform metadata.
+      // No contacts or messages are read through these global tables.
+      "**/notifications/messaging/messaging-review-controls.ts",
+      "**/common/messaging-emergency-control.ts",
+      "**/common/messaging-spend-limits.ts",
+      "**/common/termii/termii.service.ts",
+
       // Test files: setup/teardown legitimately uses basePrisma to manage
       // test schools (the schools table itself has no RLS). The RLS spec
       // intentionally tests cross-tenant behaviour via basePrisma.
@@ -196,6 +220,10 @@ export const baseConfig = [
       // all schools. It uses basePrisma to fetch the school list, then calls withTenant
       // per school for the actual invoice updates. No tenant data is accessed via basePrisma.
       "**/modules/finance/finance.service.ts",
+      // receipt-retry.service.ts — the receipt safety net (issue #581). Same category: a
+      // system cron that iterates every school. basePrisma reads ONLY the `schools` id list;
+      // every payment read and every receipt write runs through withTenant per school.
+      "**/modules/payments/receipt-retry.service.ts",
       // activation.service.ts — setup reminders (docs/modules/activation.md).
       // Same category: a daily system cron that iterates every school.
       // basePrisma reads ONLY `schools` (the list, and the "stop these
@@ -216,6 +244,12 @@ export const baseConfig = [
       // the school id list (schools has no RLS); every read and delete of
       // report_exports goes through withTenant per school.
       "**/modules/reports/report-export-sweeper.service.ts",
+      // payment-link-archive-sweeper.service.ts — PR #605 phase 2 / C7. Same
+      // category: a 15-minute system cron that iterates every school.
+      // basePrisma fetches ONLY the school id list (schools has no RLS);
+      // every payment-link read and archive runs through withTenant per
+      // school (via PaymentLinkInvalidationService).
+      "**/modules/invoices/payment-link-archive-sweeper.service.ts",
       // staged-files-sweeper.service.ts — pre-launch sweep (2026-10-19). Same
       // category: a daily cron that iterates every school. basePrisma fetches
       // ONLY the school id list; every read and delete of
@@ -233,6 +267,10 @@ export const baseConfig = [
       // system cron listing schools (no RLS) by stored switch; each school's
       // campaigns are read and processed under withTenant.
       "**/modules/reminder-campaigns/reminder-campaign-runner.service.ts",
+      // academic-execution.service.ts (2026-12-09). Same category: a minute
+      // system sweep listing the schools (no RLS) flagged as having background
+      // academic work; every operation is read and run under withTenant.
+      "**/modules/academic-changes/academic-execution.service.ts",
       // parent-summaries.service.ts — Phase 5 / Slice 5. Same category again:
       // sweepWeeklySummaries is a weekly system cron that iterates every
       // ACTIVE school which has opted into parent summaries. basePrisma
@@ -292,6 +330,10 @@ export const baseConfig = [
       // address, phone and logo printed on the card. Every card, student and
       // staff read goes through withTenant.
       "**/modules/id-cards/id-cards.service.ts",
+      // mark-stale-payment-links.ts — PR #605 D-M06 operator script. Its only
+      // basePrisma use is $disconnect() on exit; every read and write goes
+      // through withTenant for the one reviewed school.
+      "**/scripts/mark-stale-payment-links.ts",
       // admissions-purge.service.ts — the nightly NDPR purge (CP7.1). Same
       // category as the sweeps above: basePrisma fetches ONLY the school id
       // list; every read and delete goes through withTenant per school.

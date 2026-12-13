@@ -5789,3 +5789,33 @@ page", "a reminder says not sent").
 **Standing rule from the owner (2026-10-19):** after every build, before the
 next one, update the onboarding guide and the docs, unless the change does not
 touch anything they describe. Recorded in CLAUDE.md.
+
+## 22. CP7 follow-up — assessment result, offer letter print, applications export (2026-11-30)
+
+Three gaps found against a prospective school's brief, closed with the
+repository's existing patterns rather than new ones:
+
+- **Assessment result.** `admission_applications.assessment_result` (nullable
+  text, additive migration `20270126120000_admission_assessment_result`), set by
+  `PUT /admissions/applications/:id/result` (`admission.manage`, owner, admin and
+  admissions officers). A free-text outcome of up to 200 characters, school-only:
+  never emailed, never on the tracking page, and never in the audit row (which
+  records the action and statuses only, like every other CP7 step). Allowed while
+  the application is open; a closed one answers `ADMISSION_CHANGED`. No new
+  permission and no SECURITY DEFINER function; count stays 23. Exam scores as
+  marks remain out of scope (§16.6): this is a note, not a gradebook.
+- **Offer letter on paper.** The application page prints the letter through the
+  browser's print dialog (`PrintButton`, as the store order page does), with the
+  school's name, the reference, the child's name and the date. Everything else on
+  the page is `print:hidden`. No backend PDF is generated, as for other pages.
+- **Applications export.** The Admissions list uses `ListExportMenu`: CSV in the
+  browser, Excel and PDF through `TableExportsService`, which audits each copy
+  (`export.table`). It exports the status tab on screen, up to the list's 500-row
+  page. Known limit: the shared CSV builder does not neutralise cells that start
+  with `=`, `+`, `-` or `@`, and applicants type some of these values. Excel and
+  PDF are unaffected; the CSV builder is shared by every list and is left to its
+  own change.
+
+Tests: `admission-decisions.service.spec.ts` (result recorded and shown to staff
+only, absent from email, the tracking page and audit rows; refused for a plain
+teacher, another school's application and a closed one).

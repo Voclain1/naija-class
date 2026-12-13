@@ -341,7 +341,7 @@ describe("StudentChargeService and supplementary invoices (integration)", () => 
       expect(preview.waitingForTermInvoice).toBe(1);
 
       const result = await invoices.billWaitingCharges(ctx(f.schoolId, f.bursarId), { termId: f.termId, dueDate: "2026-11-30" }, reqCtx);
-      expect(result).toEqual({ created: 1, chargesBilled: 2, total: 42_000 });
+      expect(result).toEqual({ created: 1, chargesBilled: 2, total: 42_000, skipped: [{ studentId: lateKid, reason: "NO_TERM_INVOICE" }] });
 
       const all = await invoicesOf(f, invoiced);
       expect(all.map((i) => i.sequence)).toEqual([0, 1]);
@@ -356,8 +356,8 @@ describe("StudentChargeService and supplementary invoices (integration)", () => 
       expect(dto).toMatchObject({ sequence: 1, kind: "SUPPLEMENTARY" });
       expect((await auditActions(f, supp.id)).map((a) => a.action)).toEqual(["invoice.issue"]);
 
-      // Nothing left: a second press issues nothing.
-      expect(await invoices.billWaitingCharges(ctx(f.schoolId, f.bursarId), { termId: f.termId }, reqCtx)).toEqual({ created: 0, chargesBilled: 0, total: 0 });
+      // Nothing left: a second press issues nothing (the waiting student still waits).
+      expect(await invoices.billWaitingCharges(ctx(f.schoolId, f.bursarId), { termId: f.termId }, reqCtx)).toEqual({ created: 0, chargesBilled: 0, total: 0, skipped: [{ studentId: lateKid, reason: "NO_TERM_INVOICE" }] });
 
       // A later charge gets the next number.
       await charges.raiseByHand(ctx(f.schoolId, f.bursarId), { studentId: invoiced, termId: f.termId, description: "Bus again", amount: 1 }, reqCtx);
@@ -370,14 +370,20 @@ describe("StudentChargeService and supplementary invoices (integration)", () => 
       expect(termInv!.totalAmount).toBe(TUITION + 40_000);
     });
 
-    it("bills a student whose term invoice was cancelled", async () => {
+    it("does NOT bill a student whose term invoice was cancelled — the charge waits for the replacement", async () => {
       const f = await setUp(`c${studentCounter}`);
       const kid = await student(f);
       await invoices.generateForArm(ctx(f.schoolId, f.bursarId), { termId: f.termId, classArmId: f.armId }, reqCtx);
       const [termInv] = await invoicesOf(f, kid);
       await invoices.cancel(ctx(f.schoolId, f.bursarId), termInv!.id, reqCtx);
       await charges.raiseByHand(ctx(f.schoolId, f.bursarId), { studentId: kid, termId: f.termId, description: "Bus", amount: 5 }, reqCtx);
-      expect((await invoices.billWaitingCharges(ctx(f.schoolId, f.bursarId), { termId: f.termId }, reqCtx)).created).toBe(1);
+      const result = await invoices.billWaitingCharges(ctx(f.schoolId, f.bursarId), { termId: f.termId }, reqCtx);
+      expect(result.created).toBe(0);
+      expect(result.skipped).toEqual([{ studentId: kid, reason: "ANCHOR_CANCELLED" }]);
+      // …and the replacement term invoice carries the released charge instead.
+      const replacement = await invoices.regenerateCancelled(ctx(f.schoolId, f.bursarId), termInv!.id, reqCtx);
+      expect(replacement.totalAmount).toBe(TUITION + 5);
+      expect(replacement.chargesCarried).toEqual({ count: 1, totalKobo: 5 });
     });
 
     it("two presses at once bill each charge exactly once", async () => {
@@ -434,9 +440,18 @@ describe("StudentChargeService and supplementary invoices (integration)", () => 
       await invoices.cancel(ctx(A.schoolId, A.bursarId), inv!.id, reqCtx);
       expect(await chargeRow(A, charge.id)).toMatchObject({ status: "OPEN", invoiceId: null });
       expect((await auditActions(A, charge.id)).map((a) => a.action)).toEqual(["charge.raise", "charge.bill", "charge.release"]);
-      // …where it can be voided, or billed again on a supplementary invoice.
+      // …where it can be voided — but NOT billed on a supplementary: the
+      // cancelled anchor waits for the replacement term invoice (C5).
+      // created is 1, not 0: this shared fixture still holds the OPEN charge
+      // "a second run bills nothing twice" left behind for its own student
+      // (live term invoice, so it bills). THIS student's charge is the one
+      // that waits — asserted by skipped + the OPEN status below.
       const result = await invoices.billWaitingCharges(ctx(A.schoolId, A.bursarId), { termId: A.termId }, reqCtx);
-      expect(result.chargesBilled).toBeGreaterThanOrEqual(1);
+      expect(result.created).toBe(1);
+      expect(result.skipped).toEqual([{ studentId: kid, reason: "ANCHOR_CANCELLED" }]);
+      expect((await chargeRow(A, charge.id)).status).toBe("OPEN");
+      const replacement = await invoices.regenerateCancelled(ctx(A.schoolId, A.bursarId), inv!.id, reqCtx);
+      expect(replacement.chargesCarried).toEqual({ count: 1, totalKobo: 10 });
       expect((await chargeRow(A, charge.id)).status).toBe("BILLED");
     });
 

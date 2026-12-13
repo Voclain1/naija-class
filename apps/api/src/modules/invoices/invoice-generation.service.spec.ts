@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
 
+import { PortalInvoicesService } from "../portal-finance/portal-invoices.service.js";
 import { AuthService } from "../auth/auth.service.js";
 import {
   applyInvoiceArmBackfill,
@@ -457,6 +458,42 @@ describe("InvoiceGenerationService (integration)", () => {
   // ── generateForArm ─────────────────────────────────────────────────────────
 
   describe("generateForArm", () => {
+    it("commits a composed invoice and its notification together, with one job after retry", async () => {
+      const { schoolId, ownerId } = await makeSchool("atomic-message");
+      const { academicYearId, termId, classLevelId, classArmId } = await makeAcademicStructure(schoolId);
+      await makeFeeSetup(schoolId, ownerId, classLevelId, termId);
+      const studentId = await makeStudent(schoolId, "atomic-message");
+      await enrollStudent(schoolId, studentId, classArmId, termId, academicYearId);
+      const guardian = await withTenant(schoolId, (db) => db.guardian.create({
+        data: { schoolId, firstName: "Fictional", lastName: "Guardian", phone: randomPhone(), relationship: "MOTHER" },
+      }));
+      const service = new InvoiceGenerationService(undefined, undefined, {
+        queueStudentsInTransaction: (db: typeof basePrisma, tenantId: string, eventType: string, eventId: string) =>
+          db.notificationDelivery.create({
+            data: {
+              schoolId: tenantId, eventType, eventId, principalId: guardian.id, principalType: "GUARDIAN",
+              channel: "WHATSAPP", dispatchState: "QUEUED",
+            },
+          }),
+      } as never);
+      const generate = (db: typeof basePrisma) => service.generateForArmInTransaction(
+        ctx(schoolId, ownerId), { termId, classArmId }, reqCtx, db,
+      );
+      const counts = () => withTenant(schoolId, async (db) => [
+        await db.invoice.count({ where: { schoolId } }),
+        await db.notificationDelivery.count({ where: { schoolId, eventType: "messaging.invoice-issued" } }),
+      ]);
+
+      await expect(withTenant(schoolId, async (db) => {
+        expect((await generate(db)).created).toBe(1);
+        throw new Error("rollback composed invoice");
+      })).rejects.toThrow("rollback composed invoice");
+      expect(await counts()).toEqual([0, 0]);
+      expect((await withTenant(schoolId, generate)).created).toBe(1);
+      expect((await withTenant(schoolId, generate)).created).toBe(0);
+      expect(await counts()).toEqual([1, 1]);
+    });
+
     it("creates one ISSUED invoice per enrolled student with correct snapshot", async () => {
       const { schoolId, ownerId } = await makeSchool("gen-happy");
       const { academicYearId, termId, classLevelId, classArmId } =
@@ -903,28 +940,228 @@ describe("InvoiceGenerationService (integration)", () => {
       expect(byId.get(unbilled)).toBe(false);
     });
 
-    // The sharp edge. @@unique([schoolId, studentId, termId]) is status-
-    // agnostic, so cancelling does NOT free a student to be re-billed by a
-    // bulk run. Preview must say so, or the dialog promises invoices that
-    // generation then silently skips.
-    it("still flags a student whose only invoice for the term was CANCELLED", async () => {
-      const { schoolId, ownerId } = await makeSchool("preview-flag-cancelled");
-      const { academicYearId, termId, classLevelId, classArmId } =
-        await makeAcademicStructure(schoolId);
-      await makeFeeSetup(schoolId, ownerId, classLevelId, termId);
-      const studentId = await makeStudent(schoolId, "preview-flag-cancelled-s1");
+    it("reissues a cancelled term invoice at current fees, once under concurrency, preserving its history", async () => {
+      const { schoolId, ownerId } = await makeSchool("replace-cancelled");
+      const { academicYearId, termId, classLevelId, classArmId } = await makeAcademicStructure(schoolId);
+      const { catId, feeItemId } = await makeFeeSetup(schoolId, ownerId, classLevelId, termId);
+      const studentId = await makeStudent(schoolId, "replace-cancelled-s1");
       await enrollStudent(schoolId, studentId, classArmId, termId, academicYearId);
+      const auth = ctx(schoolId, ownerId);
+      const input = { termId, classArmId };
+      const original = (await svc.generateForArm(auth, input, reqCtx)).invoices[0]!;
+      const portal = new PortalInvoicesService();
+      const familyInvoices = () => withTenant(schoolId, (db) => portal.listForStudentInTenant(db, studentId));
+      expect((await familyInvoices()).data).toMatchObject([{ id: original.id, status: "ISSUED" }]);
+      await svc.cancel(auth, original.id, reqCtx);
+      expect((await familyInvoices()).data).toEqual([]);
+      await withTenant(schoolId, async (db) => {
+        await db.feeItem.update({ where: { id: feeItemId }, data: { amount: 10_000_000 } });
+        await db.discountRule.create({ data: {
+          schoolId, studentId, name: "Updated scholarship", feeItemId, duration: "TERM", termId,
+          discountType: "PERCENTAGE", value: 1000, createdBy: ownerId,
+        } });
+        await db.feeItem.createMany({ data: [
+          { schoolId, categoryId: catId, name: "Books", amount: 50_000, classLevelId, termId, createdBy: ownerId },
+          { schoolId, categoryId: catId, name: "Materials", amount: 75_000, classLevelId, termId, createdBy: ownerId },
+        ] });
+      });
+      const [preview] = await svc.previewForArm(auth, input);
+      expect(preview).toMatchObject({ alreadyInvoiced: false, feeItemCount: 3, totalDue: 9_125_000 });
+      const results = await Promise.all([
+        svc.generateForArm(auth, input, reqCtx),
+        svc.generateForArm(auth, input, reqCtx),
+      ]);
+      expect(results.map((result) => result.created).sort()).toEqual([0, 1]);
+      const replacement = results.flatMap((result) => result.invoices)[0]!;
+      expect(replacement).toMatchObject({ kind: "TERM", sequence: 0, totalDue: preview!.totalDue, totalPaid: 0 });
+      expect(replacement.id).not.toBe(original.id);
+      expect((await familyInvoices()).data).toMatchObject([{ id: replacement.id, status: "ISSUED" }]);
+      expect(await svc.generateForArm(auth, input, reqCtx)).toMatchObject({ created: 0, skipped: 1 });
+      expect(await svc.findById(auth, original.id)).toMatchObject({ replacementInvoiceId: replacement.id });
+      expect(await svc.findById(auth, replacement.id)).toMatchObject({ replacesInvoiceId: original.id });
+      const selection = [original.id, replacement.id];
+      expect(await svc.manageLifecycle(auth, selection, "archive", undefined, "127.0.0.1")).toEqual([
+        { id: original.id, outcome: "eligible" },
+        { id: replacement.id, outcome: "requires_cancelled" },
+      ]);
+      expect(await svc.manageLifecycle(auth, selection, "archive", "Historic cancelled bill", "127.0.0.1")).toEqual([
+        { id: original.id, outcome: "updated" },
+        { id: replacement.id, outcome: "requires_cancelled" },
+      ]);
+      expect(await svc.findById(auth, original.id)).toMatchObject({ status: "CANCELLED", archivedAt: expect.any(Date) });
+      expect(await svc.manageLifecycle(auth, [original.id], "restore", "Restore staff access", "127.0.0.1")).toEqual([
+        { id: original.id, outcome: "updated" },
+      ]);
+      expect(await svc.findById(auth, original.id)).toMatchObject({ status: "CANCELLED", archivedAt: null });
+      await svc.cancel(auth, replacement.id, reqCtx);
+      const latest = await svc.regenerateCancelled(auth, replacement.id, reqCtx);
+      expect(latest).toMatchObject({ status: "ISSUED", studentId, totalDue: 9_125_000 });
+      expect((await familyInvoices()).data).toMatchObject([{ id: latest.id, status: "ISSUED" }]);
+      expect(await svc.findById(auth, replacement.id)).toMatchObject({ replacementInvoiceId: latest.id });
+      await expect(svc.regenerateCancelled(auth, replacement.id, reqCtx)).rejects.toThrow();
 
-      const { invoices } = await svc.generateForArm(ctx(schoolId, ownerId), { termId, classArmId }, reqCtx);
-      await svc.cancel(ctx(schoolId, ownerId), invoices[0].id, reqCtx);
+      const draft = await withTenant(schoolId, (db) => db.invoice.create({
+        data: { schoolId, studentId, termId, academicYearId, status: "DRAFT", sequence: 3,
+          totalAmount: 0, totalDue: 0, totalDiscount: 0, items: [] },
+      }));
+      expect(await svc.manageLifecycle(auth, [replacement.id, draft.id], "delete-draft", "Remove unused draft", "127.0.0.1")).toEqual([
+        { id: replacement.id, outcome: "requires_unused_draft" },
+        { id: draft.id, outcome: "updated" },
+      ]);
+      await expect(svc.findById(auth, draft.id)).rejects.toThrow();
 
-      const preview = await svc.previewForArm(ctx(schoolId, ownerId), { termId, classArmId });
-      expect(preview[0].alreadyInvoiced).toBe(true);
+      await withTenant(schoolId, async (db) => {
+        const rows = await db.invoice.findMany({ where: { schoolId, studentId, termId }, orderBy: { sequence: "asc" } });
+        expect(rows.map(({ id, sequence, status, totalDue }) => ({ id, sequence, status, totalDue }))).toEqual([
+          { id: replacement.id, sequence: -2, status: "CANCELLED", totalDue: 9_125_000 },
+          { id: original.id, sequence: -1, status: "CANCELLED", totalDue: 15_000_000 },
+          { id: expect.any(String), sequence: 0, status: "ISSUED", totalDue: 9_125_000 },
+        ]);
+        expect(await db.auditLog.count({ where: { schoolId, entityId: original.id, action: "invoice.cancel" } })).toBe(1);
+        expect(await db.auditLog.count({ where: { schoolId, entityId: replacement.id, action: "invoice.issue" } })).toBe(1);
+      });
+    });
 
-      // And generation agrees — preview and generation must not disagree.
-      const rerun = await svc.generateForArm(ctx(schoolId, ownerId), { termId, classArmId }, reqCtx);
-      expect(rerun.created).toBe(0);
-      expect(rerun.skipped).toBe(1);
+    it("previews and regenerates only cancelled and never-invoiced students in a mixed arm", async () => {
+      const { schoolId, ownerId } = await makeSchool("replace-mixed");
+      const { academicYearId, termId, classLevelId, classArmId } = await makeAcademicStructure(schoolId);
+      await makeFeeSetup(schoolId, ownerId, classLevelId, termId);
+      const auth = ctx(schoolId, ownerId);
+      const input = { termId, classArmId };
+      const [unpaid, partial, paid, refunded, cancelled, fresh] = await Promise.all([
+        makeStudent(schoolId, "replace-mixed-unpaid"),
+        makeStudent(schoolId, "replace-mixed-partial"),
+        makeStudent(schoolId, "replace-mixed-paid"),
+        makeStudent(schoolId, "replace-mixed-refunded"),
+        makeStudent(schoolId, "replace-mixed-cancelled"),
+        makeStudent(schoolId, "replace-mixed-new"),
+      ]);
+      for (const studentId of [unpaid, partial, paid, refunded, cancelled]) {
+        await enrollStudent(schoolId, studentId, classArmId, termId, academicYearId);
+      }
+      const initial = await svc.generateForArm(auth, input, reqCtx);
+      const invoices = new Map(initial.invoices.map((invoice) => [invoice.studentId, invoice]));
+      await svc.cancel(auth, invoices.get(cancelled)!.id, reqCtx);
+      await enrollStudent(schoolId, fresh, classArmId, termId, academicYearId);
+      await withTenant(schoolId, async (db) => {
+        await db.invoice.update({ where: { id: invoices.get(partial)!.id }, data: { status: "PARTIALLY_PAID", totalPaid: 5_000 } });
+        await db.invoice.update({ where: { id: invoices.get(paid)!.id }, data: { status: "PAID", totalPaid: 15_000_000 } });
+        await db.invoice.update({ where: { id: invoices.get(refunded)!.id }, data: { status: "REFUNDED" } });
+      });
+
+      const preview = await svc.previewForArm(auth, input);
+      expect(new Set(preview.filter((row) => row.alreadyInvoiced).map((row) => row.studentId)))
+        .toEqual(new Set([unpaid, partial, paid, refunded]));
+      const run = await svc.generateForArm(auth, input, reqCtx);
+      expect(run).toMatchObject({ created: 2, skipped: 4 });
+      expect(new Set(run.invoices.map((invoice) => invoice.studentId))).toEqual(new Set([cancelled, fresh]));
+      const foreign = await makeSchool("replace-mixed-foreign");
+      const visible = await withTenant(foreign.schoolId, (db) => db.invoice.count({ where: { id: { in: run.invoices.map((invoice) => invoice.id) } } }));
+      expect(visible).toBe(0);
+    });
+
+    it("archived cancelled invoice is restore-first across preview, arm generation and individual regeneration (PR #605 finding 2)", async () => {
+      const { schoolId, ownerId } = await makeSchool("archived-restore-first");
+      const { academicYearId, termId, classLevelId, classArmId } = await makeAcademicStructure(schoolId);
+      await makeFeeSetup(schoolId, ownerId, classLevelId, termId);
+      const auth = ctx(schoolId, ownerId);
+      const input = { termId, classArmId };
+      const studentId = await makeStudent(schoolId, "archived-restore-first-s1");
+      await enrollStudent(schoolId, studentId, classArmId, termId, academicYearId);
+      const original = (await svc.generateForArm(auth, input, reqCtx)).invoices[0]!;
+      await svc.cancel(auth, original.id, reqCtx);
+      expect(await svc.manageLifecycle(auth, [original.id], "archive", "Historical record", "127.0.0.1"))
+        .toEqual([{ id: original.id, outcome: "updated" }]);
+
+      // Arm preview + generation exclude the archived slot; the archived
+      // record itself is preserved untouched at sequence 0.
+      const [preview] = await svc.previewForArm(auth, input);
+      expect(preview).toMatchObject({ studentId, alreadyInvoiced: true });
+      expect(await svc.generateForArm(auth, input, reqCtx)).toMatchObject({ created: 0, skipped: 1 });
+      // Individual regeneration is refused until restoration.
+      const regenPreview = await svc.previewRegenerateCancelled(auth, original.id);
+      expect(regenPreview.blockers).toContain("INVOICE_ARCHIVED_RESTORE_FIRST");
+      await expect(svc.regenerateCancelled(auth, original.id, reqCtx))
+        .rejects.toMatchObject({ code: "INVOICE_REPLACEMENT_INELIGIBLE" });
+      let rows = await withTenant(schoolId, (db) => db.invoice.findMany({ where: { schoolId, studentId, termId } }));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ id: original.id, sequence: 0, status: "CANCELLED", totalDue: 15_000_000, totalPaid: 0 });
+      expect(rows[0]!.archivedAt).not.toBeNull();
+
+      // Archive wins a deterministic race: a holder transaction archives
+      // (uncommitted) while regeneration runs; the final re-key UPDATE
+      // (archived_at IS NULL) blocks on the row lock, then matches nothing.
+      expect(await svc.manageLifecycle(auth, [original.id], "restore", "Restore for race", "127.0.0.1"))
+        .toEqual([{ id: original.id, outcome: "updated" }]);
+      let releaseHolder!: () => void;
+      let holderEntered!: () => void;
+      const gate = new Promise<void>((r) => { releaseHolder = r; });
+      const entered = new Promise<void>((r) => { holderEntered = r; });
+      const holder = withTenant(schoolId, async (db) => {
+        await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${schoolId} AND id = ${original.id} FOR UPDATE`;
+        await db.invoice.update({ where: { id: original.id }, data: { archivedAt: new Date() } });
+        holderEntered();
+        await gate;
+      });
+      await entered;
+      const regenAttempt = svc.regenerateCancelled(auth, original.id, reqCtx);
+      // Wait until regeneration is genuinely blocked on the row lock.
+      for (let i = 0; i < 100; i += 1) {
+        const [{ c }] = await basePrisma.$queryRaw<{ c: number }[]>`
+          SELECT count(*)::int AS c FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+        if (c > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      releaseHolder();
+      await holder;
+      await expect(regenAttempt).rejects.toMatchObject({ code: "INVOICE_REPLACEMENT_CHANGED" });
+      rows = await withTenant(schoolId, (db) => db.invoice.findMany({ where: { schoolId, studentId, termId } }));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ id: original.id, sequence: 0, status: "CANCELLED" });
+      expect(rows[0]!.archivedAt).not.toBeNull();
+
+      // Restoration followed by authorised regeneration succeeds exactly
+      // once; the original is preserved as history, no duplicate charge.
+      expect(await svc.manageLifecycle(auth, [original.id], "restore", "Restore to regenerate", "127.0.0.1"))
+        .toEqual([{ id: original.id, outcome: "updated" }]);
+      const replacement = await svc.regenerateCancelled(auth, original.id, reqCtx);
+      expect(replacement).toMatchObject({ status: "ISSUED", sequence: 0, totalDue: 15_000_000, totalPaid: 0 });
+      expect(await svc.generateForArm(auth, input, reqCtx)).toMatchObject({ created: 0, skipped: 1 });
+      rows = await withTenant(schoolId, (db) => db.invoice.findMany({
+        where: { schoolId, studentId, termId }, orderBy: { sequence: "asc" },
+      }));
+      expect(rows.map(({ id, sequence, status, totalDue }) => ({ id, sequence, status, totalDue }))).toEqual([
+        { id: original.id, sequence: -1, status: "CANCELLED", totalDue: 15_000_000 },
+        { id: replacement.id, sequence: 0, status: "ISSUED", totalDue: 15_000_000 },
+      ]);
+
+      // Regeneration vs archive concurrently: exactly one consistent final
+      // state — a live replacement with the original as history, or the
+      // archived original still holding sequence 0. Never both, never a
+      // duplicate sequence-0 invoice.
+      const student2 = await makeStudent(schoolId, "archived-restore-first-s2");
+      await enrollStudent(schoolId, student2, classArmId, termId, academicYearId);
+      const second = (await svc.generateForArm(auth, input, reqCtx)).invoices
+        .find((invoice) => invoice.studentId === student2)!;
+      await svc.cancel(auth, second.id, reqCtx);
+      await Promise.allSettled([
+        svc.regenerateCancelled(auth, second.id, reqCtx),
+        svc.manageLifecycle(auth, [second.id], "archive", "Concurrent archive", "127.0.0.1"),
+      ]);
+      const secondRows = await withTenant(schoolId, (db) => db.invoice.findMany({
+        where: { schoolId, studentId: student2, termId }, orderBy: { sequence: "asc" },
+      }));
+      const seq0 = secondRows.filter((row) => row.sequence === 0);
+      expect(seq0).toHaveLength(1);
+      if (seq0[0]!.status === "ISSUED") {
+        expect(secondRows).toHaveLength(2);
+        expect(secondRows[0]).toMatchObject({ id: second.id, sequence: -1, status: "CANCELLED" });
+      } else {
+        expect(secondRows).toHaveLength(1);
+        expect(seq0[0]).toMatchObject({ id: second.id, status: "CANCELLED" });
+        expect(seq0[0]!.archivedAt).not.toBeNull();
+      }
     });
   });
 

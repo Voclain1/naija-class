@@ -51,6 +51,7 @@ export function attemptFlags(a: AttemptTimes, s: SittingTimes): CbtAttemptFlag[]
   }
   if (s.closedAt && a.lastReceivedAt.getTime() > s.closedAt.getTime()) flags.push("AFTER_CLOSE");
   if (a.focusLosses > 0) flags.push("LEFT_WINDOW");
+  if (a.extraMinutes > 0) flags.push("EXTRA_TIME");
   return flags;
 }
 

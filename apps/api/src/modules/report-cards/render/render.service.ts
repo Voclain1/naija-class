@@ -74,7 +74,7 @@ export class RenderService {
     const prep = await withTenant(schoolId, async (db) => {
       const card = await db.reportCard.findUnique({
         where: { id: reportCardId },
-        select: { studentId: true, termId: true },
+        select: { studentId: true, termId: true, revisionNumber: true },
       });
       if (!card) return null;
       const data = await this.reportCards.getRenderData(db, reportCardId, parsePlanEnforcement(params.planEnforcement));
@@ -118,11 +118,12 @@ export class RenderService {
       return Buffer.from(buffer);
     });
 
-    // Deterministic path (schools/<schoolId>/report-cards/<termId>/<studentId>.pdf)
-    // → a re-render OVERWRITES in place: idempotent, no orphaned blobs on retry.
+    // One file per revision (.../<studentId>/r<revision>.pdf). A retry of the SAME
+    // revision overwrites its own file (idempotent); a corrected release is a new
+    // revision and so a new file: an issued document is never overwritten.
     const path = await this.storage.put(
       schoolId,
-      { kind: "report-card", termId: prep.card.termId, studentId: prep.card.studentId },
+      { kind: "report-card-revision", termId: prep.card.termId, studentId: prep.card.studentId, revision: prep.card.revisionNumber },
       pdf,
       "application/pdf",
     );
@@ -132,7 +133,7 @@ export class RenderService {
     await withTenant(schoolId, async (db) => {
       await db.reportCard.update({
         where: { id: reportCardId },
-        data: { pdfStatus: "GENERATED", artifactUrl: path, generatedAt: new Date() },
+        data: { pdfStatus: "GENERATED", artifactUrl: path, generatedAt: new Date(), pdfRevision: prep.card.revisionNumber },
       });
       await db.auditLog.create({
         data: {

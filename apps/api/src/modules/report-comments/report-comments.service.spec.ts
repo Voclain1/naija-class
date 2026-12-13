@@ -8,7 +8,7 @@ import {
   type AiCallResult,
   type AnthropicPort,
 } from "@school-kit/ai";
-import { basePrisma, withTenant } from "@school-kit/db";
+import { basePrisma, createSchemeFixture, withTenant } from "@school-kit/db";
 
 import { AiGenerationService } from "../../common/ai/ai-generation.service.js";
 import type { AuthContext } from "../../common/auth/auth-context.js";
@@ -168,16 +168,13 @@ describe("ReportCommentsService", () => {
       });
       termId = term.id;
 
-      const scheme = await db.gradingScheme.create({
-        data: { schoolId, name: `Scheme ${runId}` },
-        select: { id: true },
-      });
+      const scheme = await createSchemeFixture(db, schoolId, `Scheme ${runId}`);
       const ca = await db.gradingComponent.create({
-        data: { schoolId, schemeId: scheme.id, key: "ca1", label: "First CA", weight: 40, orderIndex: 1 },
+        data: { schoolId, schemeId: scheme.id, revisionId: scheme.revisionId, key: "ca1", label: "First CA", weight: 40, orderIndex: 1 },
         select: { id: true },
       });
       const exam = await db.gradingComponent.create({
-        data: { schoolId, schemeId: scheme.id, key: "exam", label: "Exam", weight: 60, orderIndex: 2 },
+        data: { schoolId, schemeId: scheme.id, revisionId: scheme.revisionId, key: "exam", label: "Exam", weight: 60, orderIndex: 2 },
         select: { id: true },
       });
       componentIds = [ca.id, exam.id];

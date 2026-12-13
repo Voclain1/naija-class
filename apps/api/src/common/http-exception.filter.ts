@@ -78,6 +78,22 @@ export class HttpExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    // Express's body parser rejects an oversize or unparsable body with a plain
+    // Error carrying `type: "entity.too.large"` / "entity.parse.failed" and a
+    // 4xx `status` — not an HttpException. It used to fall through to a 500
+    // (measured 2026-12-06: a 327 kB exam sync batch), which told a lab machine
+    // the SERVICE had failed, flooded Sentry, and made it retry the same body
+    // for ever. It is the caller's fault, so say so.
+    const parsed = exception as { type?: unknown; status?: unknown };
+    if (typeof parsed.type === "string" && parsed.type.startsWith("entity.") && parsed.status === 413) {
+      res.status(413).json({ error: { code: "PAYLOAD_TOO_LARGE", message: "That request is too large." } });
+      return;
+    }
+    if (typeof parsed.type === "string" && parsed.type.startsWith("entity.") && parsed.status === 400) {
+      res.status(400).json({ error: { code: "BAD_REQUEST", message: "That request could not be read." } });
+      return;
+    }
+
     // Unknown error — log everything, return nothing useful to the caller.
     // BaseError and HttpException return above without reaching here, so by
     // construction every exception captured to Sentry is an unexpected one.

@@ -14,6 +14,7 @@ import {
   type AdmitApplicationResultDto,
   type BookAdmissionAssessmentInput,
   type OfferAdmissionInput,
+  type RecordAdmissionResultInput,
   type RecordAdmissionAcceptanceInput,
   type RejectAdmissionInput,
 } from "@school-kit/types";
@@ -79,6 +80,16 @@ export class AdmissionDecisionsService {
       return current.assessmentAt !== null;
     });
     await this.mail.send(authCtx.schoolId, id, { kind: "ASSESSMENT", changed });
+  }
+
+  /** Record the assessment result. School-only: never emailed, never in the audit row. */
+  async recordResult(authCtx: AuthContext, id: string, input: RecordAdmissionResultInput, req: RequestContext): Promise<void> {
+    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_ROLES);
+    await withTenant(authCtx.schoolId, async (db) => {
+      const current = await load(db, authCtx.schoolId, id);
+      if (!ADMISSION_OPEN_STATUSES.includes(current.status as (typeof ADMISSION_OPEN_STATUSES)[number])) throw stale(current.status);
+      await move(db, authCtx, id, [current.status], current.status, { assessmentResult: input.result }, "admission.assessment-result", req);
+    });
   }
 
   /** Offer a place, with the letter the family sees in full (§16.8 answer 2). */

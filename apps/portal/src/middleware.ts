@@ -40,6 +40,13 @@ const PROTECTED = [/^\/$/, /^\/students(\/|$)/, /^\/calendar$/, /^\/messages(\/|
 
 export function middleware(req: NextRequest): NextResponse {
   const code = schoolCodeFromHost(req.headers.get("host"));
+  if (/^\/(?:parents\/)?pay\//.test(req.nextUrl.pathname)) {
+    const response = code ? schoolAddress(req, code) : NextResponse.next();
+    response.headers.set("Cache-Control", "no-store");
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return response;
+  }
   if (code) return schoolAddress(req, code);
   if (!PROTECTED.some((re) => re.test(req.nextUrl.pathname))) return NextResponse.next();
   return requireSession(req);

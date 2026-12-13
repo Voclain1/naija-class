@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 
+import { installmentOutstanding } from "../payments/installment-progress.js";
 import { withGuardian, withTenant } from "@school-kit/db";
 import {
   ConflictError,
@@ -35,6 +36,8 @@ function toPortalPaymentDto(dto: PaymentDto): PortalPaymentDto {
     invoiceId: dto.invoiceId,
     studentId: dto.studentId,
     amount: dto.amount,
+    allocatedKobo: dto.allocatedKobo,
+    unappliedKobo: dto.unappliedKobo,
     method: dto.method,
     status: dto.status,
     paidAt: dto.paidAt,
@@ -68,11 +71,13 @@ export class PortalPaymentsService {
     invoiceId: string,
     reqCtx: RequestContext,
     returnTo: PortalPayReturnTo = "portal",
+    installmentId?: string,
   ): Promise<PaystackInitResponseDto> {
     const { paymentId, customerEmail, amount, subaccountCode, schoolCode } = await withTenant(
       guardianCtx.schoolId,
       (db) =>
         withGuardian(guardianCtx.guardianId, studentId, db, async (db2) => {
+          await db2.$queryRaw`SELECT id FROM invoices WHERE school_id = ${guardianCtx.schoolId} AND id = ${invoiceId} AND student_id = ${studentId} FOR UPDATE`;
           const invoice = await db2.invoice.findUnique({
             where: { id: invoiceId },
             select: { id: true, studentId: true, status: true, totalDue: true, totalPaid: true },
@@ -83,7 +88,7 @@ export class PortalPaymentsService {
           if (!invoice || invoice.studentId !== studentId) {
             throw new NotFoundError("Invoice not found.");
           }
-          if (invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
+          if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
             throw new ConflictError(
               "INVOICE_NOT_PAYABLE",
               `Invoice cannot accept payments in status ${invoice.status}.`,
@@ -105,7 +110,12 @@ export class PortalPaymentsService {
             );
           }
 
-          const remaining = invoice.totalDue - invoice.totalPaid;
+          const invoiceBalance = invoice.totalDue - invoice.totalPaid;
+          const targetBalance = installmentId
+            ? await installmentOutstanding(db2, guardianCtx.schoolId, invoiceId, installmentId, invoice.totalPaid)
+            : invoiceBalance;
+          if (targetBalance === null) throw new NotFoundError("Instalment not found.");
+          const remaining = Math.min(invoiceBalance, targetBalance);
           if (remaining <= 0) {
             throw new ConflictError("INVOICE_ALREADY_PAID", "This invoice is already fully paid.");
           }
@@ -131,6 +141,7 @@ export class PortalPaymentsService {
               invoiceId,
               studentId,
               amount: remaining,
+              installmentId,
               method: "PAYSTACK",
               status: "PENDING",
               recordedBy: null, // no staff actor — see PortalPaymentDto's own comment

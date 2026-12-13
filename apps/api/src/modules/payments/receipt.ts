@@ -1,3 +1,4 @@
+import { ReceiptFailure } from "./receipt-state.js";
 import { Logger } from "@nestjs/common";
 
 import type { PrismaClient } from "@school-kit/db";
@@ -43,7 +44,8 @@ export interface ReceiptData {
   student: { name: string; admissionNumber: string; className: string | null };
   /** e.g. "First Term 2026/2027". */
   termLabel: string | null;
-  amount: number; // kobo
+  amount: number; // gross, in kobo
+  allocatedKobo?: number; // legacy payments were fully allocated
   method: string; // CASH | POS | BANK_TRANSFER | PAYSTACK
   reference: string | null;
   invoice: { totalDue: number; totalPaidAfter: number }; // kobo, server-computed
@@ -115,6 +117,8 @@ export function buildBrandedReceiptHtml(r: ReceiptData): string {
   const brand = safeBrandColor(r.school.primaryColor);
   const balance = Math.max(r.invoice.totalDue - r.invoice.totalPaidAfter, 0);
   const settled = balance === 0;
+  const allocated = r.allocatedKobo ?? r.amount;
+  const unapplied = r.amount - allocated;
   const method = METHOD_LABELS[r.method] ?? r.method.replace(/_/g, " ").toLowerCase();
   const contact = [r.school.phone, r.school.email].filter((x): x is string => !!x && x.trim() !== "");
 
@@ -296,13 +300,17 @@ export function buildBrandedReceiptHtml(r: ReceiptData): string {
 
   <div class="amount">
     <div>
-      <div class="label">Amount received</div>
+      <div class="label">${unapplied > 0 ? "Gross funds received" : "Amount received"}</div>
       <div class="figure">${e(formatKobo(r.amount))}</div>
     </div>
     <div class="chip">${settled ? "Paid in full" : `${e(formatKobo(balance))} outstanding`}</div>
   </div>
   <div class="words">${e(receiptAmountInWords(r.amount))}</div>
 
+  ${unapplied > 0 ? `<div class="ledger">
+    <div><div class="k">Applied to this invoice</div><div class="v">${e(formatKobo(allocated))}</div></div>
+    <div><div class="k">Unapplied funds</div><div class="v">${e(formatKobo(unapplied))}</div></div>
+  </div>` : ""}
   <div class="ledger">
     <div><div class="k">Invoice total</div><div class="v">${e(formatKobo(r.invoice.totalDue))}</div></div>
     <div><div class="k">Paid to date</div><div class="v">${e(formatKobo(r.invoice.totalPaidAfter))}</div></div>
@@ -401,27 +409,26 @@ async function loadLogoDataUri(storage: StorageService, schoolId: string, logoUr
 }
 
 /**
- * Gather, render and store a payment's receipt. `receiptNumber` is passed on
- * re-issue (the number never changes); otherwise one is drawn.
+ * Everything a receipt shows, read from the database. Shared by the stored HTML
+ * receipt (issueReceipt) and the on-demand PDF so the two can never disagree.
  */
-export async function issueReceipt(
+export async function buildReceiptData(
   db: PrismaClient,
-  storage: StorageService,
   args: {
     schoolId: string;
     paymentId: string;
     totalPaidAfter: number;
-    receiptNumber?: string;
-    /** From loadReceiptLogo, fetched before the transaction opened. */
+    receiptNumber: string;
     logoDataUri: string | null;
   },
-): Promise<{ receiptNumber: string; receiptUrl: string }> {
+): Promise<ReceiptData> {
   const payment = await db.payment.findUniqueOrThrow({
     where: { id: args.paymentId },
     select: {
       invoiceId: true,
       studentId: true,
       amount: true,
+      allocatedKobo: true,
       method: true,
       reference: true,
       recordedBy: true,
@@ -469,10 +476,8 @@ export async function issueReceipt(
       : Promise.resolve(null),
   ]);
 
-  const receiptNumber = args.receiptNumber ?? (await allocateReceiptNumber(db, args.schoolId, lagosYear(paidAt)));
-
-  const html = buildBrandedReceiptHtml({
-    receiptNumber,
+  return {
+    receiptNumber: args.receiptNumber,
     paidAt,
     school: {
       name: school.name,
@@ -490,6 +495,7 @@ export async function issueReceipt(
     },
     termLabel: term ? `${term.name} ${term.academicYear.label}` : null,
     amount: payment.amount,
+    allocatedKobo: payment.allocatedKobo ?? payment.amount,
     method: payment.method,
     reference: payment.reference,
     invoice: { totalDue: invoice.totalDue, totalPaidAfter: args.totalPaidAfter },
@@ -500,14 +506,58 @@ export async function issueReceipt(
           role: recorder.roles[0]?.role.name ?? null,
         }
       : null,
-  });
+  };
+}
 
-  const receiptUrl = await storage.put(
-    args.schoolId,
-    { kind: "payment-receipt", paymentId: args.paymentId },
-    Buffer.from(html, "utf8"),
-    "text/html",
-    "inline",
-  );
+/**
+ * Gather, render and store a payment's receipt. `receiptNumber` is passed on
+ * re-issue (the number never changes); otherwise one is drawn.
+ */
+export async function issueReceipt(
+  db: PrismaClient,
+  storage: StorageService,
+  args: {
+    schoolId: string;
+    paymentId: string;
+    totalPaidAfter: number;
+    receiptNumber?: string;
+    /** From loadReceiptLogo, fetched before the transaction opened. */
+    logoDataUri: string | null;
+  },
+): Promise<{ receiptNumber: string; receiptUrl: string }> {
+  const paidRow = await db.payment.findUniqueOrThrow({
+    where: { id: args.paymentId },
+    select: { paidAt: true, createdAt: true },
+  });
+  const receiptNumber =
+    args.receiptNumber ?? (await allocateReceiptNumber(db, args.schoolId, lagosYear(paidRow.paidAt ?? paidRow.createdAt)));
+
+  let html: string;
+  try {
+    html = buildBrandedReceiptHtml(
+      await buildReceiptData(db, {
+        schoolId: args.schoolId,
+        paymentId: args.paymentId,
+        totalPaidAfter: args.totalPaidAfter,
+        receiptNumber,
+        logoDataUri: args.logoDataUri,
+      }),
+    );
+  } catch (err) {
+    throw new ReceiptFailure("DATA", err);
+  }
+
+  let receiptUrl: string;
+  try {
+    receiptUrl = await storage.put(
+      args.schoolId,
+      { kind: "payment-receipt", paymentId: args.paymentId },
+      Buffer.from(html, "utf8"),
+      "text/html",
+      "inline",
+    );
+  } catch (err) {
+    throw new ReceiptFailure("STORAGE", err);
+  }
   return { receiptNumber, receiptUrl };
 }

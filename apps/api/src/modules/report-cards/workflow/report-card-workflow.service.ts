@@ -30,6 +30,9 @@ import { assertNoReleasedCards } from "./released-guard";
 import { EventNotifierService } from "../../notifications/event-notifier.service.js";
 import { isArmFullySignedOff } from "./subject-reviewed-cascade";
 import { assertAllInState, distinctStatuses } from "./transitions";
+import { lockAcademicConfigShared } from "../../grading/grading-resolution";
+import { assertReauthenticated } from "../../academic-changes/reauthenticate";
+import { archiveCardVersions, freezeIssuedSubjects } from "../report-card-revisions";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -84,6 +87,7 @@ export class ReportCardWorkflowService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       await this.assertOwnerAdminOrFormTeacher(db, authCtx, input.classArmId);
 
       const cards = await this.loadArmCards(db, input);
@@ -120,6 +124,7 @@ export class ReportCardWorkflowService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
       if (!arm) throw new NotFoundError("Class arm not found.");
 
@@ -173,6 +178,7 @@ export class ReportCardWorkflowService {
     const accessMode: ResultAccessModeDto = input.accessMode ?? "FREE";
 
     const result: ReportCardTransitionResultDto = await withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const term = await db.term.findUnique({ where: { id: input.termId }, select: { id: true } });
       if (!term) throw new NotFoundError("Term not found.");
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
@@ -187,6 +193,9 @@ export class ReportCardWorkflowService {
         // reopen (D18).
         data: { status: "RELEASED", releasedAt: new Date(), pdfStatus: "PENDING", accessMode },
       });
+
+      // Freeze exactly what is being issued, in the same transaction.
+      await freezeIssuedSubjects(db, authCtx.schoolId, input.termId, input.classArmId);
 
       // Compose the slice-5 enqueue in THIS tx. Throws here roll the release back.
       const enqueuedCount = await this.reportCards.enqueueArmRenderInTx(
@@ -206,6 +215,9 @@ export class ReportCardWorkflowService {
         enqueuedCount,
         accessMode,
       });
+      if (accessMode === "FREE") await this.events?.queuePaidResults?.(
+        db, authCtx.schoolId, input.termId, input.classArmId, cards.map(({ studentId }) => studentId),
+      );
       return { status: "RELEASED", cardCount: cards.length };
     });
 
@@ -241,6 +253,7 @@ export class ReportCardWorkflowService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
+      await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
       if (!arm) throw new NotFoundError("Class arm not found.");
 
@@ -250,6 +263,16 @@ export class ReportCardWorkflowService {
       });
       if (cards.length === 0) {
         throw new ConflictError("NO_REPORT_CARDS", "No report cards to reopen — build the arm first.");
+      }
+
+      // A release is what families see. Withdrawing it needs the same Danger Zone
+      // confirmation as the reviewed change, so this older endpoint cannot be the
+      // easy way around it.
+      if (cards.some((c) => c.status === "RELEASED")) {
+        if (input.typedPhrase !== "REOPEN RESULTS" || input.reason.length < 3) {
+          throw new ConflictError("DANGER_ZONE_CONFIRMATION_REQUIRED", 'Reopening released results needs the typed phrase "REOPEN RESULTS" and a reason of at least 3 characters.');
+        }
+        await assertReauthenticated(authCtx, input.currentPassword);
       }
 
       // Race guard: never reopen while a render is mid-flight (the worker would
@@ -262,6 +285,12 @@ export class ReportCardWorkflowService {
       }
 
       const fromStatuses = [...new Set(cards.map((c) => c.status))].sort();
+      // Keep the version the card held before it goes back to draft.
+      await archiveCardVersions(db, {
+        schoolId: authCtx.schoolId, termId: input.termId, classArmId: input.classArmId, actorId: authCtx.userId,
+        reason: input.reason ?? null, operationId: null,
+        statuses: ["SUBJECT_REVIEWED", "FORM_REVIEWED", "PRINCIPAL_APPROVED", "RELEASED"],
+      });
       await db.reportCard.updateMany({
         where: { termId: input.termId, classArmId: input.classArmId },
         data: {
@@ -462,7 +491,7 @@ export class ReportCardWorkflowService {
   private loadArmCards(db: TenantDb, input: { termId: string; classArmId: string }) {
     return db.reportCard.findMany({
       where: { termId: input.termId, classArmId: input.classArmId },
-      select: { id: true, status: true, promotionStatus: true },
+      select: { id: true, status: true, promotionStatus: true, studentId: true },
     });
   }
 

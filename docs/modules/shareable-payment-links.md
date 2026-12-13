@@ -676,8 +676,15 @@ The existing partial unique Paystack-reference index makes webhook retries a
 failed verification records no money and emits a structured alert.
 
 All balance-changing paths call one finance-layer invalidation helper inside
-their transaction. After commit, a retryable worker/service archives the
-remote Payment Request and advances `ARCHIVE_PENDING → ARCHIVED`. This keeps
+their transaction. After commit, `PaymentLinkInvalidationService.archivePending`
+archives the remote Payment Request (GET-verify before POST, so a provider
+confirmation is never recorded twice) and advances `ARCHIVE_PENDING → ARCHIVED`.
+A failure leaves the link `ARCHIVE_PENDING` with an incremented `retryCount`,
+and the `PaymentLinkArchiveSweeperService` retries it every 15 minutes with
+bounded exponential backoff (5 min → 6 h cap, never auto-gives-up); staff can
+also retry manually, see stuck links in `GET /invoices/payment-links/stuck`, and
+— after 24 hours, with a reason and explicit confirmation, audited as
+`payment-link.archive-bypass` — create a replacement link anyway. This keeps
 the money mutation atomic and external cleanup observable.
 
 ## 7. Verification matrix

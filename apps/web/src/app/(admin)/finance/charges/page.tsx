@@ -96,7 +96,7 @@ export default function ChargesPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <div className="space-y-1">
+      <div className="finance-page-heading space-y-1">
         <h1 className="font-serif text-2xl font-semibold">Charges</h1>
         <p className="text-sm text-muted-foreground">
           Amounts a student owes on top of the fee catalog, such as transport or an excursion. A charge waits

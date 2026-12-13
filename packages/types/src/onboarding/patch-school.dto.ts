@@ -53,6 +53,11 @@ const schoolSettingsSchema = z.object({
   bankAccountName: z.string().trim().min(1, "account name cannot be blank").nullable(),
   bankAccountNumber: bankAccountNumberSchema.nullable(),
   bankDetailsEnabled: z.boolean(),
+  // Re-authentication for a CHANGE of where parents are told to pay (2026-12-01,
+  // docs/direct-bank-transfer-api.md): required whenever bankName,
+  // bankAccountName or bankAccountNumber would differ from what is stored,
+  // otherwise 403 REAUTHENTICATION_REQUIRED. Never stored, never audited.
+  currentPassword: z.string().min(1).max(200),
   modulePreferences: schoolModulePreferencesSchema,
 });
 
@@ -61,7 +66,7 @@ export const patchSchoolSchema = onboardingStep1Schema
   .merge(schoolSettingsSchema)
   .partial()
   .strict()
-  .refine((data) => Object.keys(data).length > 0, {
+  .refine((data) => Object.keys(data).filter((key) => key !== "currentPassword").length > 0, {
     message: "at least one field is required",
   });
 

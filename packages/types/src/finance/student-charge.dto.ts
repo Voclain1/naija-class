@@ -99,6 +99,30 @@ export interface WaitingChargesStudentDto {
   total: number; // kobo
 }
 
+/**
+ * Why a student's OPEN charges were not billed onto a supplementary invoice.
+ * PR #605 phase 2 (C5): the sequence-0 term invoice is an eligible anchor only
+ * while it is ISSUED / PARTIALLY_PAID / OVERDUE / PAID. Every other anchor
+ * status leaves the charges waiting — for the replacement term invoice (cancelled),
+ * for generation (draft), for a fresh live term invoice (refunded), or because
+ * there is no term invoice / no current enrolment at all.
+ */
+export type WaitingReason =
+  | "NO_TERM_INVOICE"
+  | "ANCHOR_CANCELLED"
+  | "ANCHOR_DRAFT"
+  | "ANCHOR_REFUNDED"
+  | "NO_CURRENT_ENROLMENT";
+
+export interface WaitingChargesWaitingDto {
+  studentId: string;
+  studentName: string | null;
+  admissionNumber: string | null;
+  reason: WaitingReason;
+  /** The anchor term invoice's status, or null when there is no anchor. */
+  anchorStatus: string | null;
+}
+
 export interface WaitingChargesPreviewDto {
   /** Students with a term invoice and OPEN charges: billed by "Bill waiting charges". */
   toBill: WaitingChargesStudentDto[];
@@ -108,10 +132,14 @@ export interface WaitingChargesPreviewDto {
    * charges ride on the term invoice when it is generated.
    */
   waitingForTermInvoice: number;
+  /** Per-student waiting reasons (C5). `waitingForTermInvoice` is kept for back-compat. */
+  waiting: WaitingChargesWaitingDto[];
 }
 
 export interface BillWaitingChargesResponseDto {
   created: number;
   chargesBilled: number;
   total: number; // kobo
+  /** Students not billed by this run, with the reason each one was skipped (C5). */
+  skipped: Array<{ studentId: string; reason: WaitingReason }>;
 }

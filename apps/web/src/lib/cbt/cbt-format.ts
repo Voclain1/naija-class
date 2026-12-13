@@ -34,7 +34,7 @@ export function cbtProgressLabel(progress: CbtCandidateProgressDto | null, quest
 }
 
 /** What a teacher reads beside an attempt. Flags never decide anything (D6). */
-export function cbtFlagLabel(flag: CbtAttemptFlag, focusLosses: number): string {
+export function cbtFlagLabel(flag: CbtAttemptFlag, focusLosses: number, extraMinutes = 0): string {
   switch (flag) {
     case "LATE_START":
       return "Started after the latest start";
@@ -46,6 +46,8 @@ export function cbtFlagLabel(flag: CbtAttemptFlag, focusLosses: number): string 
       return "Arrived after the close";
     case "LEFT_WINDOW":
       return `Left the exam window ${focusLosses === 1 ? "once" : `${focusLosses} times`}`;
+    case "EXTRA_TIME":
+      return `Extra time added on this computer: ${extraMinutes} min`;
   }
 }
 

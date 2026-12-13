@@ -28,9 +28,11 @@ datasource db {
 // ---------- Tenancy ----------
 
 model School {
+  installmentPolicy Json? @map("installment_policy")
   id                        String       @id @default(uuid())
   name                      String
   slug                      String       @unique // for subdomains: <slug>.schoolkit.ng
+  academicWorkPending       Boolean      @default(false) @map("academic_work_pending") // background academic change queued or running
   motto                     String?
   logoUrl                   String?      @map("logo_url")
   address                   String?
@@ -210,6 +212,14 @@ model School {
   //                          NULL = the platform default (VOICE_DEFAULT_MONTHLY_SECONDS).
   //                          Set by the platform operator only.
   voiceMonthlySecondsBudget    Int?            @map("voice_monthly_seconds_budget")
+  //   aiDataClassification  LIVE (default) or FICTIONAL (2026-11-22,
+  //                          docs/modules/assistant-ai-governance.md). Set by
+  //                          the platform admin only, and only while the school
+  //                          holds no student or guardian records. A FICTIONAL
+  //                          school is a pilot tenant of invented records; its
+  //                          AI understanding needs the FICTIONAL release, a
+  //                          LIVE school's needs the LIVE release.
+  aiDataClassification         String          @default("LIVE") @map("ai_data_classification")
   //   smartImportEnabled     Smart Student Import (photograph a register,
   //                          the model transcribes it) for this school
   //                          (2026-10-11). Off by default, switched on by the
@@ -279,6 +289,13 @@ model School {
   //                          Always read through parseFeatureSwitches, never
   //                          trusted as typed.
   featureSwitches              Json            @default("{}") @map("feature_switches")
+  // True while some voice session at this school has a provider hang-up still to do (assistant_voice_sessions.hangup_state).
+  // The recovery sweep reads only schools where it is true, since the session table is under RLS. No student or staff data.
+  voiceHangupPending           Boolean         @default(false) @map("voice_hangup_pending")
+  // Direct Bank Transfer (docs/direct-bank-transfer-api.md): the school's own
+  // opt-in. Default off. Also needs the platform switch `direct-bank-transfer`
+  // and a complete bank_name / bank_account_name / bank_account_number.
+  directBankTransferEnabled    Boolean         @default(false) @map("direct_bank_transfer_enabled")
 
   //   admissionNumber*       admission numbers assigned by SchoolKit
   //                          (2026-10-12, docs/modules/admission-numbers.md).
@@ -357,6 +374,18 @@ model School {
   admissionNumberCounters AdmissionNumberCounter[]
   reportExports           ReportExport[]
   previousAddresses       SchoolPreviousAddress[]
+
+  messagingInboundMessages MessagingInboundMessage[]
+  paystackPaymentExceptions PaystackPaymentException[]
+  messagingWalletEntries  MessagingWalletEntry[]
+  messagingWalletTopUps   MessagingWalletTopUp[]
+  metaSignupSession       MessagingMetaSignupSession?
+  metaSchoolConnection    MessagingSchoolMetaConnection?
+  metaMessagingAccount    MessagingMetaAccount?
+  metaMessagingEvents     MessagingMetaEvent[]
+  termiiMessagingEvents   MessagingTermiiEvent[]
+  messagingGuardianConsents MessagingGuardianConsent[]
+  reminderFrequency         MessagingReminderFrequency[]
 
   @@map("schools")
 }
@@ -453,6 +482,28 @@ model User {
   bvnEncrypted Bytes?  @map("bvn_encrypted")
   bvnLast4     String? @map("bvn_last4")
 
+  // Staff Management 2.0, Stage A (docs/modules/staff-management-v2.md §4).
+  // Identity and employment detail the old model had nowhere to keep, plus the
+  // lifecycle that EXPLAINS isActive: isActive stays the single signal every
+  // guard reads; these columns say why it is what it is. All nullable or
+  // defaulted, so an old client and an old row are unaffected.
+  middleName          String?          @map("middle_name")
+  department          String?
+  jobTitle            String?          @map("job_title")
+  employmentType      EmploymentType?  @map("employment_type")
+  employmentStartDate DateTime?        @map("employment_start_date") @db.Date
+  employmentStatus    EmploymentStatus @default(ACTIVE) @map("employment_status")
+  employmentEndDate   DateTime?        @map("employment_end_date") @db.Date
+  employmentEndReason String?          @map("employment_end_reason")
+  suspendedAt         DateTime?        @map("suspended_at")
+  suspensionReason    String?          @map("suspension_reason")
+  archivedAt          DateTime?        @map("archived_at")
+  // Bumped by every change to who this person is allowed to be (roles,
+  // suspension). The freshness proof of a staff preview and the optimistic
+  // lock of its confirmation; NOT read by any request guard, which re-reads
+  // roles and isActive itself.
+  accessVersion       Int              @default(0) @map("access_version")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -490,7 +541,20 @@ model User {
 
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@index([schoolId])
+  @@index([schoolId, archivedAt])
   @@map("users")
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  ENDED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  VOLUNTEER
 }
 
 model Role {
@@ -532,6 +596,11 @@ model Session {
   deviceName String?           @map("device_name")
   lastSeenAt DateTime          @default(now()) @map("last_seen_at")
   expiresAt  DateTime          @map("expires_at")
+  // Set when a suspension ends this session. The row is kept (until the
+  // sweeper removes it after expiry) so the guard can tell a deactivated
+  // account (USER_INACTIVE) from an ordinary sign-out (INVALID_SESSION);
+  // a revoked row never authenticates again, including after reactivation.
+  revokedAt  DateTime?         @map("revoked_at")
   createdAt  DateTime          @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -642,6 +711,10 @@ model AcademicYear {
   teacherAssignments TeacherAssignment[] // Phase 1 / Slice 11 back-relation.
   timetables         Timetable[] // Phase 8 / CP3 — composite (school_id, id) FK target.
 
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
+
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@unique([schoolId, label])
   @@index([schoolId])
@@ -658,6 +731,11 @@ model Term {
   startDate      DateTime @map("start_date") @db.Date
   endDate        DateTime @map("end_date") @db.Date
   isCurrent      Boolean  @default(false) @map("is_current")
+  // Flexibility 2.0 / Stage 1: the grading revision THIS term uses. NULL means
+  // the school's current default. Set when a change keeps an earlier term on the
+  // scheme its scores were entered under. Plain text (no FK): resolved in code.
+  gradingRevisionId String? @map("grading_revision_id")
+  boundarySetId     String? @map("boundary_set_id")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
@@ -668,6 +746,10 @@ model Term {
   timetablePublications TimetablePublication[] // Phase 8 / CP4 — published snapshots (D45).
   examPapers            ExamPaper[] // Phase 8c / CP5c back-relation.
   subjectHides          SubjectHide[] // 2026-11-02
+
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
 
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@unique([academicYearId, sequence])
@@ -711,6 +793,10 @@ model ClassLevel {
   libraryBookLevels     LibraryBookLevel[] // Phase 9 / CP6.1
   libraryResourceLevels LibraryResourceLevel[] // Phase 9 / CP6.3
   admissionApplications AdmissionApplication[] // Phase 9 / CP7.1
+
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
 
   @@unique([schoolId, code])
   @@index([schoolId])
@@ -793,6 +879,10 @@ model Subject {
   libraryBooks     LibraryBook[] // Phase 9 / CP6.1
   libraryResources LibraryResource[] // Phase 9 / CP6.3
   hides            SubjectHide[] // 2026-11-02
+
+  gradingOverrides GradingOverride[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
 
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@unique([schoolId, code])
@@ -1161,6 +1251,8 @@ model Guardian {
   @@unique([schoolId, email])
   @@index([schoolId])
   @@index([schoolId, phone]) // backs the link-existing picker's phone search
+  messagingConsents MessagingGuardianConsent[]
+
   @@map("guardians")
 }
 
@@ -1273,6 +1365,8 @@ model NotificationPreference {
   emailEnabled Boolean  @default(true) @map("email_enabled")
   smsEnabled   Boolean  @default(false) @map("sms_enabled")
   pushEnabled  Boolean  @default(false) @map("push_enabled")
+  paidWhatsAppEnabled Boolean @default(false) @map("paid_whatsapp_enabled")
+  walletSmsEnabled Boolean @default(false) @map("wallet_sms_enabled")
   updatedBy    String   @map("updated_by")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -2174,13 +2268,48 @@ model GradingScheme {
   schoolId  String   @map("school_id")
   name      String // "WAEC-style (default)"
   isActive  Boolean  @default(true) @map("is_active")
+  // Academic & Results Flexibility 2.0 / Stage 1 (docs/modules/academic-flexibility.md):
+  // the revision a term uses when it has no pin of its own. NULL only for a row
+  // created before the migration backfilled it. Plain text, not an FK, because
+  // the revision table points back at this one.
+  currentRevisionId String   @map("current_revision_id")
+  currentBoundarySetId String @map("current_boundary_set_id")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   components GradingComponent[]
+  revisions  GradingSchemeRevision[]
 
-  @@unique([schoolId]) // one scheme per school
+  @@unique([schoolId]) // one scheme row per school; its REVISIONS carry the history
   @@map("grading_schemes")
+}
+
+// An immutable version of a school's component set. A revision is never edited
+// once it has been used: a change creates the next version and moves the school
+// default (and/or specific terms) onto it, so a score always resolves to the
+// component rows it was entered against. Stage 1 of Academic & Results
+// Flexibility 2.0 (docs/modules/academic-flexibility.md).
+model GradingSchemeRevision {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  schemeId    String   @map("scheme_id")
+  version     Int // 1, 2, 3 … per school
+  // Display only, generated by the server from the components, e.g.
+  // "Midterm Test 30 + Examination 70".
+  summary     String
+  createdBy   String?  @map("created_by") // users.id; NULL for the backfilled version 1
+  reason      String?
+  operationId String?  @map("operation_id") // the academic_change_operations row that made it
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  scheme     GradingScheme      @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+  components GradingComponent[]
+
+  gradingOverrides GradingOverride[]
+
+  @@unique([schoolId, schemeId, version])
+  @@index([schoolId])
+  @@map("grading_scheme_revisions")
 }
 
 // N rows per scheme (CA1, CA2, Project, Exam, Practical…). weight is an integer
@@ -2203,14 +2332,21 @@ model GradingComponent {
   label      String // "First CA", "Project"
   weight     Int // integer percent; Σ weight per scheme = 100
   orderIndex Int      @map("order_index") // display order, left→right in the gradebook grid
+  // Flexibility 2.0 / Stage 1. The revision that owns this row, and the row of
+  // the previous revision it continues (so a renamed or re-weighted column keeps
+  // its lineage, and its exam-paper links). Plain text lineage, no FK.
+  revisionId        String   @map("revision_id")
+  sourceComponentId String?  @map("source_component_id")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  scheme     GradingScheme     @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+  scheme     GradingScheme         @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+  revision   GradingSchemeRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
   scores     AssessmentScore[]
   examPapers ExamPaper[] // Phase 8c / CP5c — the gradebook column a paper is for.
 
-  @@unique([schoolId, schemeId, key])
+  @@unique([schoolId, revisionId, key])
+  @@index([schoolId, revisionId])
   @@index([schoolId])
   @@map("grading_components")
 }
@@ -2220,6 +2356,28 @@ model GradingComponent {
 // 0..100 without gaps or overlaps — a service-layer invariant (+ bulk-PUT Zod
 // refine), not a DB constraint. Default bands A1..F9 — see
 // packages/db/src/seeds/grading.ts.
+// An immutable version of a school's letter-grade bands (Flexibility 2.0). The
+// bands of a set are never edited: a change creates the next set, and terms and
+// report cards keep pointing at the set they were graded under.
+model GradeBoundarySet {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  version     Int
+  summary     String
+  createdBy   String?  @map("created_by")
+  reason      String?
+  operationId String?  @map("operation_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  boundaries GradeBoundary[]
+
+  gradeBoundaryOverrides GradeBoundaryOverride[]
+
+  @@unique([schoolId, version])
+  @@index([schoolId])
+  @@map("grade_boundary_sets")
+}
+
 model GradeBoundary {
   id         String   @id @default(uuid())
   schoolId   String   @map("school_id")
@@ -2231,9 +2389,207 @@ model GradeBoundary {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  @@unique([schoolId, letter])
+  setId      String   @map("set_id")
+
+  set GradeBoundarySet @relation(fields: [setId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, setId, letter])
+  @@index([schoolId, setId])
   @@index([schoolId])
   @@map("grade_boundaries")
+}
+
+// ---------- Academic & Results Flexibility 2.0 / Stage 1 ----------
+// docs/modules/academic-flexibility.md. One row per proposed high-impact
+// academic change: the validated proposal, its impact at preview time, the
+// confirmation requirements, and the outcome. The confirmation secret is only
+// ever stored as a hash and is bound to the actor, the proposal, the
+// configuration revision and the impact fingerprint.
+model AcademicChangeOperation {
+  id                String    @id @default(uuid())
+  schoolId          String    @map("school_id")
+  kind              String // "GRADING_SCHEME_CHANGE"
+  status            String // PREVIEWED | QUEUED | STAGING | READY | COMMITTING | EXECUTING | COMPLETED | FAILED | CANCELLED | EXPIRED | RESTORED
+  riskLevel         String    @map("risk_level") // ROUTINE | SIGNIFICANT | DANGER_ZONE
+  actorId           String    @map("actor_id")
+  actorRole         String    @map("actor_role")
+  proposal          Json // the validated proposal, no student names
+  proposalHash      String    @map("proposal_hash")
+  baseRevisionId    String    @map("base_revision_id")
+  impact            Json // counts only
+  impactFingerprint String    @map("impact_fingerprint")
+  confirmation      Json // { phrase|null, acknowledgementRequired, reasonRequired, reauthRequired }
+  tokenHash         String    @map("token_hash")
+  tokenExpiresAt    DateTime  @map("token_expires_at")
+  tokenUsedAt       DateTime? @map("token_used_at")
+  idempotencyKey    String?   @map("idempotency_key")
+  confirmedBy       String?   @map("confirmed_by")
+  confirmationMethod String?  @map("confirmation_method") // NONE | ACKNOWLEDGED | TYPED_PHRASE | TYPED_PHRASE_REAUTH
+  reason            String?
+  snapshotId        String?   @map("snapshot_id")
+  result            Json?
+  errorCode         String?   @map("error_code")
+  progress          Json? // { phase, done, total } — observable while EXECUTING
+  // Durable execution (docs/modules/academic-execution.md)
+  executionMode     String    @default("SYNC") @map("execution_mode") // SYNC | ASYNC
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(3) @map("max_attempts")
+  nextAttemptAt     DateTime? @map("next_attempt_at")
+  leaseOwner        String?   @map("lease_owner")
+  leaseExpiresAt    DateTime? @map("lease_expires_at")
+  heartbeatAt       DateTime? @map("heartbeat_at")
+  cancelRequestedAt DateTime? @map("cancel_requested_at")
+  cancelledAt       DateTime? @map("cancelled_at")
+  stageCursor       Json?     @map("stage_cursor")
+  failure           Json? // { code, retryable, attempt, at } — never row data
+  createdAt         DateTime  @default(now()) @map("created_at")
+  executedAt        DateTime? @map("executed_at")
+  completedAt       DateTime? @map("completed_at")
+
+  @@unique([schoolId, actorId, idempotencyKey], map: "academic_change_operations_school_id_actor_id_idempotency_key_k")
+  @@index([schoolId, createdAt])
+  @@index([schoolId, status])
+  @@map("academic_change_operations")
+}
+
+// A recoverable record of what an operation changed: the previous
+// configuration pointers, plus (as snapshot rows) the score and summary rows an
+// archive-and-reset or migration replaced. Tenant-scoped, counts-only in every
+// list view, and retained until expiresAt.
+model AcademicChangeStagedRow {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  operationId String   @map("operation_id")
+  bucket      String
+  key         String
+  payload     Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([operationId, bucket, key], map: "academic_change_staged_rows_op_bucket_key_key")
+  @@index([schoolId, operationId])
+  @@map("academic_change_staged_rows")
+}
+
+// An earlier version of a report card, kept whole when a reopen superseded it.
+// Immutable (trigger report_card_revision_immutable_guard).
+model ReportCardRevision {
+  id             String           @id @default(uuid())
+  schoolId       String           @map("school_id")
+  reportCardId   String           @map("report_card_id")
+  studentId      String           @map("student_id")
+  termId         String           @map("term_id")
+  classArmId     String           @map("class_arm_id")
+  revisionNumber Int              @map("revision_number")
+  status         ReportCardStatus
+  wasIssued      Boolean          @map("was_issued")
+  snapshot       Json
+  reason         String?
+  operationId    String?          @map("operation_id")
+  archivedBy     String           @map("archived_by")
+  archivedAt     DateTime         @default(now()) @map("archived_at")
+
+  @@unique([reportCardId, revisionNumber], map: "report_card_revisions_card_number_key")
+  @@index([schoolId, termId, classArmId], map: "report_card_revisions_school_term_arm_idx")
+  @@index([schoolId, studentId, termId], map: "report_card_revisions_school_student_idx")
+  @@map("report_card_revisions")
+}
+
+// "For this session / class level / subject, use this saved revision." The most
+// specific active match wins. Ended, never edited (trigger grading_override_guard).
+model GradingOverride {
+  id              String    @id @default(uuid())
+  schoolId        String    @map("school_id")
+  academicYearId  String?   @map("academic_year_id")
+  termId          String?   @map("term_id")
+  classLevelId    String?   @map("class_level_id")
+  subjectId       String?   @map("subject_id")
+  revisionId      String    @map("revision_id")
+  version         Int
+  active          Boolean   @default(true)
+  reason          String?
+  operationId     String?   @map("operation_id")
+  createdBy       String    @map("created_by")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  endedAt         DateTime? @map("ended_at")
+  endedBy         String?   @map("ended_by")
+  endedOperationId String?  @map("ended_operation_id")
+
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_year_fkey")
+  term Term? @relation(fields: [termId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_term_fkey")
+  classLevel ClassLevel? @relation(fields: [classLevelId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_class_level_fkey")
+  subject Subject? @relation(fields: [subjectId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_subject_fkey")
+  revision GradingSchemeRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grading_overrides_revision_fkey")
+  @@index([schoolId, active], map: "grading_overrides_school_active_idx")
+  @@index([revisionId], map: "grading_overrides_revision_idx")
+  @@map("grading_overrides")
+}
+
+model GradeBoundaryOverride {
+  id               String    @id @default(uuid())
+  schoolId         String    @map("school_id")
+  academicYearId   String?   @map("academic_year_id")
+  termId           String?   @map("term_id")
+  classLevelId     String?   @map("class_level_id")
+  subjectId        String?   @map("subject_id")
+  boundarySetId    String    @map("boundary_set_id")
+  version          Int
+  active           Boolean   @default(true)
+  reason           String?
+  operationId      String?   @map("operation_id")
+  createdBy        String    @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  endedAt          DateTime? @map("ended_at")
+  endedBy          String?   @map("ended_by")
+  endedOperationId String?   @map("ended_operation_id")
+
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_year_fkey")
+  term Term? @relation(fields: [termId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_term_fkey")
+  classLevel ClassLevel? @relation(fields: [classLevelId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_class_level_fkey")
+  subject Subject? @relation(fields: [subjectId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_subject_fkey")
+  set GradeBoundarySet @relation(fields: [boundarySetId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "grade_boundary_overrides_set_fkey")
+  @@index([schoolId, active], map: "grade_boundary_overrides_school_active_idx")
+  @@index([boundarySetId], map: "grade_boundary_overrides_set_idx")
+  @@map("grade_boundary_overrides")
+}
+
+model AcademicSnapshot {
+  id           String    @id @default(uuid())
+  schoolId     String    @map("school_id")
+  operationId  String    @map("operation_id")
+  description  String
+  createdBy    String    @map("created_by")
+  scope        Json // { termIds, ... }
+  previousState Json     @map("previous_state") // default revision, term pins, exam-paper links
+  newState     Json      @map("new_state")
+  rowCount     Int       @map("row_count")
+  status       String // AVAILABLE | RESTORED | EXPIRED | SUPERSEDED
+  // Informational only (an approved retention policy may set it); nothing purges or
+  // refuses a restore on it. NULL = keep indefinitely.
+  expiresAt    DateTime? @map("expires_at")
+  restoredAt   DateTime? @map("restored_at")
+  restoredBy   String?   @map("restored_by")
+  restoreResult Json?    @map("restore_result")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  rows AcademicSnapshotRow[]
+
+  @@index([schoolId, createdAt])
+  @@index([schoolId, operationId])
+  @@map("academic_snapshots")
+}
+
+model AcademicSnapshotRow {
+  id         String @id @default(uuid())
+  schoolId   String @map("school_id")
+  snapshotId String @map("snapshot_id")
+  tableName  String @map("table_name") // assessment_scores | assessments
+  rowId      String @map("row_id")
+  payload    Json
+
+  snapshot AcademicSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, snapshotId, tableName])
+  @@map("academic_snapshot_rows")
 }
 
 // ---------- Phase 2 / Slice 2 — Assessment + AssessmentScore ----------
@@ -2307,6 +2663,8 @@ model Assessment {
   remark              String?
   subjectPosition     Int?      @map("subject_position")
   classPosition       Int?      @map("class_position")
+  gradingRevisionId   String?   @map("grading_revision_id") // revision the total was computed under
+  boundarySetId       String?   @map("boundary_set_id") // boundary set the letter grade was computed under
   subjectComment      String?   @map("subject_comment") // per-subject; AI-hook-ready (Phase 5), plain text
   subjectSignedOffAt  DateTime? @map("subject_signed_off_at")
   subjectSignedOffBy  String?   @map("subject_signed_off_by") // users.id
@@ -2382,6 +2740,22 @@ model ReportCard {
   principalApprovedAt  DateTime?           @map("principal_approved_at")
   principalApprovedBy  String?             @map("principal_approved_by") // users.id
   releasedAt           DateTime?           @map("released_at")
+  // The grading revision and boundary set this card was built under. Rendering
+  // reads these, so an old card keeps its original columns and letter key even
+  // after the school changes either (Flexibility 2.0).
+  gradingRevisionId    String?             @map("grading_revision_id")
+  boundarySetId        String?             @map("boundary_set_id")
+  // BUILT: stamped when the card was built. BACKFILLED_AT_MIGRATION: the
+  // configuration on record when versioning arrived, not verified history.
+  configStampBasis     String?             @map("config_stamp_basis")
+  // Which version of this card the family sees. Starts at 1; a reopen of a card
+  // that had moved through review or release archives the held version in
+  // report_card_revisions and moves this on (Flexibility 2.0, Stage 2).
+  revisionNumber       Int                 @default(1) @map("revision_number")
+  // Subject rows exactly as shown when released (null before this was recorded).
+  issuedSubjects       Json?               @map("issued_subjects")
+  // The revision whose PDF is stored at the revision-keyed path; null = the older revision-less path.
+  pdfRevision          Int?                @map("pdf_revision")
   pdfStatus            ReportCardPdfStatus @default(PENDING) @map("pdf_status")
   artifactUrl          String?             @map("artifact_url") // R2: schools/<id>/report-cards/<termId>/<studentId>.pdf
   generatedAt          DateTime?           @map("generated_at")
@@ -2578,8 +2952,11 @@ model DiscountRule {
 // carry the frozen snapshot. (Mirrors the released-report-card snapshot pattern.)
 //
 // The @@unique([schoolId, studentId, termId, sequence]) constraint enforces one
-// TERM invoice (sequence 0) per student per term. CANCELLED invoices hold the
-// slot — re-generation after cancel is not supported. Phase 9 / CP5.1 (F2):
+// TERM invoice (sequence 0) per student per term. A CANCELLED unpaid term
+// invoice can be regenerated (#565, extended by #605): the old row is re-keyed
+// to a negative sequence and a fresh sequence-0 invoice is issued, carrying the
+// released OPEN charges and (as a prompt, not a copy) the previous plan's
+// existence. Phase 9 / CP5.1 (F2):
 // sequence 1, 2, … are SUPPLEMENTARY invoices, issued only when the bursar bills
 // student charges raised after the term invoice went out
 // (docs/modules/phase-9.md §13 CP5-D3).
@@ -2617,11 +2994,12 @@ model Invoice {
   issuedAt       DateTime?       @map("issued_at")
   issuedBy       String?         @map("issued_by")
   createdAt      DateTime        @default(now()) @map("created_at")
+  archivedAt     DateTime?       @map("archived_at")
   updatedAt      DateTime        @updatedAt @map("updated_at")
   payments       Payment[]
   paymentPlans   PaymentPlan[]
   paymentLinks   PaymentLink[]
-  // Phase 9 / CP5.1 — 0 = the term invoice; 1, 2, … = supplementary invoices.
+  // Zero is the current term slot, negatives are cancelled term history, positives are supplements.
   sequence       Int             @default(0)
   charges        StudentCharge[]
 
@@ -2692,6 +3070,9 @@ enum PaymentLinkStatus {
 }
 
 model PaymentLink {
+  installmentId String? @map("installment_id")
+  installment PaymentPlanInstallment? @relation(fields: [installmentId], references: [id], onDelete: Restrict)
+  expiresAt DateTime? @map("expires_at")
   id                   String            @id @default(uuid())
   schoolId             String            @map("school_id")
   invoiceId            String            @map("invoice_id")
@@ -2708,10 +3089,11 @@ model PaymentLink {
   lastAttemptAt        DateTime          @default(now()) @map("last_attempt_at")
   createdAt            DateTime          @default(now()) @map("created_at")
   updatedAt            DateTime          @updatedAt @map("updated_at")
+  invalidatedAt        DateTime?         @map("invalidated_at")
   archivedAt           DateTime?         @map("archived_at")
   paidAt               DateTime?         @map("paid_at")
 
-  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
 
   @@index([schoolId, invoiceId, status])
   @@map("payment_links")
@@ -2745,6 +3127,9 @@ enum PaymentStatus {
 }
 
 model Payment {
+  installmentId String? @map("installment_id")
+  installment PaymentPlanInstallment? @relation(fields: [installmentId], references: [id], onDelete: Restrict)
+  allocatedKobo Int? @map("allocated_kobo")
   id                String        @id @default(uuid())
   schoolId          String        @map("school_id")
   invoiceId         String        @map("invoice_id")
@@ -2764,6 +3149,10 @@ model Payment {
   // of recording the cash twice. Nullable — web callers and every existing row
   // carry none, and Postgres unique indexes allow any number of NULLs.
   idempotencyKey    String?       @map("idempotency_key")
+  // v1.2 receipt reliability (docs/direct-bank-transfer-api.md §15)
+  receiptAttempts        Int       @default(0) @map("receipt_attempts")
+  receiptLastAttemptAt   DateTime? @map("receipt_last_attempt_at")
+  receiptLastErrorClass  String?   @map("receipt_last_error_class") // STORAGE | DATA | OTHER
   createdAt         DateTime      @default(now()) @map("created_at")
   updatedAt         DateTime      @updatedAt @map("updated_at")
 
@@ -2841,6 +3230,8 @@ model PaymentPlan {
 }
 
 model PaymentPlanInstallment {
+  payments Payment[]
+  paymentLinks PaymentLink[]
   id       String      @id @default(uuid())
   schoolId String      @map("school_id")
   planId   String      @map("plan_id")
@@ -3484,8 +3875,22 @@ model NotificationDelivery {
   channel       String // PUSH | SMS | EMAIL | NONE — what the rail chose
   sentAt        DateTime      @default(now()) @map("sent_at")
 
+  providerRef       String?   @map("provider_ref")
+  providerAccountId String?   @map("provider_account_id")
+  providerState     String?   @map("provider_state")
+  providerStateAt   DateTime? @map("provider_state_at")
+  dispatchState     String?   @map("dispatch_state")
+  dispatchClaimedAt DateTime? @map("dispatch_claimed_at")
+  dispatchNotBefore DateTime? @map("dispatch_not_before")
+  dispatchReason    String?   @map("dispatch_reason")
+  dispatchRateVersion String? @map("dispatch_rate_version")
+  dispatchEstimateKobo Int?   @map("dispatch_estimate_kobo")
+  financialEscalatedAt DateTime? @map("financial_escalated_at")
+
   @@unique([schoolId, eventType, eventId, principalType, principalId])
   @@index([schoolId, sentAt])
+  @@unique([schoolId, providerAccountId, providerRef], map: "notification_deliveries_provider_ref_idx")
+  @@index([schoolId, dispatchState, sentAt], map: "notification_deliveries_dispatch_idx")
   @@map("notification_deliveries")
 }
 
@@ -4951,6 +5356,8 @@ model AdmissionApplication {
   assessmentKind       String?             @map("assessment_kind")
   assessmentAt         DateTime?           @map("assessment_at")
   assessmentNote       String?             @map("assessment_note")
+  /// The school's recorded result of the assessment (e.g. "72/100, recommended").
+  assessmentResult     String?             @map("assessment_result")
   /// The offer letter the family saw, in full.
   offerLetter          String?             @map("offer_letter")
   offeredAt            DateTime?           @map("offered_at")
@@ -5715,6 +6122,8 @@ model WorkflowProposal {
 // Created by confirming a reviewed workflow proposal; its sends are an outbox
 // holding ids and states only, never contact details, text or amounts.
 model ReminderCampaign {
+  approvedSmsUnitKobo Int? @map("approved_sms_unit_kobo")
+  approvedWhatsAppUnitKobo Int? @map("approved_whatsapp_unit_kobo")
   id                  String                 @id @default(uuid())
   schoolId            String                 @map("school_id")
   proposalId          String                 @unique @map("proposal_id")
@@ -5726,6 +6135,9 @@ model ReminderCampaign {
   templateVersion     String                 @map("template_version")
   includePaymentPlans Boolean                @map("include_payment_plans")
   overdueOnly         Boolean                @map("overdue_only")
+  scheduledFor        DateTime?              @map("scheduled_for")
+  includeInvoiceLink  Boolean                @default(false) @map("include_invoice_link")
+  useWhatsApp         Boolean                @default(false) @map("use_whatsapp")
   createdAt           DateTime               @default(now()) @map("created_at")
   updatedAt           DateTime               @default(now()) @map("updated_at")
   haltedAt            DateTime?              @map("halted_at")
@@ -5741,6 +6153,7 @@ model ReminderCampaignSend {
   schoolId    String           @map("school_id")
   campaignId  String           @map("campaign_id")
   studentId   String           @map("student_id")
+  invoiceId   String?   @map("invoice_id")
   guardianId  String           @map("guardian_id")
   channel     String
   channelUsed String?          @map("channel_used")
@@ -5894,9 +6307,434 @@ model AssistantVoiceSession {
   billedSeconds         Int       @default(0) @map("billed_seconds")
   estimatedCostMicroUsd Int       @default(0) @map("estimated_cost_micro_usd")
   recentTurnIds         String[]  @default([]) @map("recent_turn_ids")
+  // The provider's own id for this session's call, taken by the SERVER from the provider's response (never from the
+  // browser); used only to ask the provider to end it.
+  providerCallId        String?   @map("provider_call_id")
+  // The durable end-of-call queue: NONE, PENDING, DONE or FAILED. Row-level so it survives a restart.
+  hangupState           String    @default("NONE") @map("hangup_state")
+  hangupAttempts        Int       @default(0) @map("hangup_attempts")
+  hangupNextAt          DateTime? @map("hangup_next_at")
+  hangupLastStatus      Int?      @map("hangup_last_status")
+  hangupFinishedAt      DateTime? @map("hangup_finished_at")
+  // Set when the server begins creating this session's one provider call, so two connects cannot both create one.
+  connectingAt          DateTime? @map("connecting_at")
 
   @@index([schoolId, status])
   @@index([schoolId, startedAt(sort: Desc)])
   @@index([schoolId, userId, status])
   @@map("assistant_voice_sessions")
+}
+
+// SchoolKit Assistant release decisions (2026-11-22,
+// docs/modules/assistant-ai-governance.md). PLATFORM-level, so no school_id:
+// attestations, authorisations and revocations of a data scope, recorded by
+// the platform admin. Append-only: the runtime role may insert and read only.
+model AiReleaseEvent {
+  id                  String   @id @default(uuid())
+  scope               String
+  action              String
+  requirementId       String?  @map("requirement_id")
+  requirementsVersion String   @map("requirements_version")
+  statementSha256     String?  @map("statement_sha256")
+  reference           String
+  recordedBy          String   @map("recorded_by")
+  recordedAt          DateTime @default(now()) @map("recorded_at")
+
+  @@index([scope, recordedAt(sort: Desc)])
+  @@map("ai_release_events")
+}
+
+// A school owner's decisions on the SchoolKit Assistant's AI terms
+// (2026-11-22). Append-only evidence: version, a hash of the exact wording,
+// who and when. The latest row decides; withdrawing is a new row.
+model SchoolAiTermsEvent {
+  id            String   @id @default(uuid())
+  schoolId      String   @map("school_id")
+  action        String
+  version       String
+  wordingSha256 String   @map("wording_sha256")
+  userId        String   @map("user_id")
+  ipAddress     String?  @map("ip_address")
+  recordedAt    DateTime @default(now()) @map("recorded_at")
+
+  @@index([schoolId, recordedAt(sort: Desc)])
+  @@map("school_ai_terms_events")
+}
+
+model MessagingWalletEntry {
+  releasedKobo Int    @default(0) @map("released_kobo")
+  id         String   @id
+  schoolId   String   @map("school_id")
+  reference  String
+  kind       String
+  amountKobo Int      @map("amount_kobo")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([schoolId, kind, reference], map: "messaging_wallet_entries_school_id_kind_reference_key")
+  @@index([schoolId, createdAt(sort: Desc), id(sort: Desc)], map: "messaging_wallet_history_idx")
+  @@map("messaging_wallet_entries")
+}
+
+model MessagingMetaAccount {
+  schoolId      String @id @map("school_id")
+  wabaId        String @map("waba_id")
+  phoneNumberId String @unique @map("phone_number_id")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@map("messaging_meta_accounts")
+}
+
+model MessagingMetaEvent {
+  id            String    @id
+  schoolId      String    @map("school_id")
+  wabaId        String    @map("waba_id")
+  phoneNumberId String    @map("phone_number_id")
+  providerRef   String    @map("provider_ref")
+  state         String
+  occurredAt    DateTime  @map("occurred_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  processedAt   DateTime? @map("processed_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([schoolId, wabaId, phoneNumberId, providerRef, state, occurredAt], map: "messaging_meta_events_dedup_key")
+  @@index([schoolId, processedAt, createdAt], map: "messaging_meta_events_pending_idx")
+  @@map("messaging_meta_events")
+}
+
+model MessagingWalletTopUp {
+  recoveryAttempts Int @default(0) @map("recovery_attempts")
+  nextRecoveryAt DateTime? @map("next_recovery_at")
+  estimatedFeeKobo Int? @map("estimated_fee_kobo")
+  actualFeeKobo Int? @map("actual_fee_kobo")
+  reconciliationCode String? @map("reconciliation_code")
+  verifiedAt DateTime? @map("verified_at")
+  reference       String   @id
+  schoolId        String   @map("school_id")
+  clientRequestId String   @map("client_request_id")
+  createdBy       String   @map("created_by")
+  amountKobo      Int      @map("amount_kobo")
+  checkoutUrl     String?  @map("checkout_url")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([schoolId, clientRequestId])
+  @@map("messaging_wallet_top_ups")
+}
+
+model MessagingPlatformReservationDaily {
+  day          DateTime @id @db.Date
+  reservedKobo BigInt   @map("reserved_kobo")
+
+  @@map("messaging_platform_reservations_daily")
+}
+
+model MessagingMetaSignupSession {
+  schoolId  String    @id @map("school_id")
+  ownerId   String    @map("owner_id")
+  stateHash String    @map("state_hash")
+  expiresAt DateTime  @map("expires_at")
+  claimedAt DateTime? @map("claimed_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@map("messaging_meta_signup_sessions")
+}
+
+model MessagingSchoolMetaConnection {
+  schoolId       String    @id @map("school_id")
+  wabaId         String    @unique @map("waba_id")
+  phoneNumberId  String    @unique @map("phone_number_id")
+  encryptedToken String?   @map("encrypted_token")
+  activationPending Boolean @default(false) @map("activation_pending")
+  displayPhone String? @map("display_phone")
+  connectedAt    DateTime  @default(now()) @map("connected_at")
+  disconnectedAt DateTime? @map("disconnected_at")
+  revokedAt      DateTime? @map("revoked_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@map("messaging_school_meta_connections")
+}
+
+model MessagingTermiiEvent {
+  id          String    @id
+  schoolId    String    @map("school_id")
+  accountId   String    @map("account_id")
+  reportId    String    @map("report_id")
+  providerRef String    @map("provider_ref")
+  state       String
+  receivedAt  DateTime  @default(now()) @map("received_at")
+  processedAt DateTime? @map("processed_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([schoolId, accountId, reportId, providerRef, state], map: "messaging_termii_event_dedup")
+  @@index([schoolId, processedAt, receivedAt], map: "messaging_termii_events_pending_idx")
+  @@map("messaging_termii_events")
+}
+
+model MessagingGuardianConsent {
+  schoolId           String    @map("school_id")
+  guardianId         String    @map("guardian_id")
+  phone              String
+  consentVersion     String    @map("consent_version")
+  challengeHash      String?   @map("challenge_hash")
+  challengeExpiresAt DateTime? @map("challenge_expires_at")
+  challengeIssuedAt  DateTime? @map("challenge_issued_at")
+  verifiedAt         DateTime? @map("verified_at")
+  withdrawnAt        DateTime? @map("withdrawn_at")
+
+  school   School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  guardian Guardian @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, guardianId])
+  @@index([schoolId, phone], map: "messaging_guardian_consents_school_phone_idx")
+  @@map("messaging_guardian_consents")
+}
+
+model MessagingReminderFrequency {
+  schoolId    String   @map("school_id")
+  studentId   String   @map("student_id")
+  guardianId  String   @map("guardian_id")
+  campaignId  String   @map("campaign_id")
+  attemptedAt DateTime @map("attempted_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, studentId, guardianId])
+  @@map("messaging_reminder_frequency")
+}
+
+/// Account-scoped authenticated callback inbox. Tenant routing uses the exact provider reference.
+model MessagingTermiiInbox {
+  chargedKobo Int? @map("charged_kobo")
+  billingContractRef String? @map("billing_contract_ref")
+  accountId   String   @map("account_id")
+  reportId    String   @map("report_id")
+  providerRef String   @map("provider_ref")
+  state       String
+  receivedAt  DateTime @default(now()) @map("received_at")
+
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+
+  @@id([accountId, reportId, providerRef, state])
+  @@index([accountId, nextAttemptAt, receivedAt], map: "messaging_termii_inbox_account_attempt_idx")
+  @@map("messaging_termii_inbox")
+}
+
+model MessagingEmergencyControl {
+  revision    BigInt   @id @default(autoincrement())
+  channel     String
+  stopped     Boolean
+  actorId     String   @map("actor_id")
+  evidenceRef String   @map("evidence_ref")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([channel, revision(sort: Desc)], map: "messaging_emergency_controls_latest_idx")
+  @@map("messaging_emergency_controls")
+}
+
+model MessagingInboundMessage {
+  id            String   @id
+  schoolId      String   @map("school_id")
+  guardianId    String   @map("guardian_id")
+  providerRef   String   @map("provider_ref")
+  encryptedText String   @map("encrypted_text")
+  occurredAt    DateTime @map("occurred_at")
+  expiresAt     DateTime @map("expires_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([schoolId, providerRef])
+  @@index([schoolId, guardianId, occurredAt(sort: Desc), id(sort: Desc)], map: "messaging_inbound_history_idx")
+  @@index([schoolId, expiresAt], map: "messaging_inbound_expiry_idx")
+  @@map("messaging_inbound_messages")
+}
+
+model MessagingSpendLimitRevision {
+  revision    BigInt   @id @default(autoincrement())
+  scope       String
+  dailyKobo   Int?     @map("daily_kobo")
+  actorId     String   @map("actor_id")
+  evidenceRef String   @map("evidence_ref")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([scope, revision(sort: Desc)], map: "messaging_spend_limit_latest_idx")
+  @@map("messaging_spend_limit_revisions")
+}
+
+model MessagingReviewRevision {
+  revision    BigInt   @id @default(autoincrement())
+  scope       String
+  reviewKey   String   @map("review_key")
+  snapshot    Json
+  actorId     String   @map("actor_id")
+  evidenceRef String   @map("evidence_ref")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([scope, reviewKey, revision(sort: Desc)], map: "messaging_review_latest_idx")
+  @@map("messaging_review_revisions")
+}
+
+model PaystackWebhookInbox {
+  mode          String
+  eventKey      String    @map("event_key")
+  eventType     String    @map("event_type")
+  payload       Json?
+  attempts      Int       @default(0)
+  receivedAt    DateTime  @default(now()) @map("received_at")
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at")
+  claimId       String?   @map("claim_id")
+  claimedUntil  DateTime? @map("claimed_until")
+  processedAt   DateTime? @map("processed_at")
+  deadAt        DateTime? @map("dead_at")
+
+  @@id([mode, eventKey])
+  @@map("paystack_webhook_inbox")
+}
+
+model PaystackPaymentException {
+  schoolId         String   @map("school_id")
+  reference        String
+  reason           String
+  invoiceId        String   @map("invoice_id")
+  expectedKobo     Int?     @map("expected_kobo")
+  observedKobo     BigInt?  @map("observed_kobo")
+  observedCurrency String?  @map("observed_currency")
+  unappliedKobo    Int?     @map("unapplied_kobo")
+  createdAt        DateTime @default(now()) @map("created_at")
+  reviewStatus     String   @default("OPEN") @map("review_status")
+  reviewedAt       DateTime? @map("reviewed_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  @@id([schoolId, reference, reason])
+  @@map("paystack_payment_exceptions")
+}
+
+model InstallmentRequest {
+  id         String   @id @default(uuid())
+  schoolId   String   @map("school_id")
+  invoiceId  String   @map("invoice_id")
+  guardianId String?  @map("guardian_id")
+  explanation String?
+  schedule   Json
+  status     String
+  revision   Int      @default(1)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([schoolId, invoiceId])
+  @@map("installment_requests")
+}
+
+// ---------- Direct Bank Transfer (issue #577) ----------
+//
+// NOT a ledger. A claim is a parent's statement that they transferred money;
+// nothing here changes an invoice. Approval posts through the ordinary payment
+// engine (a `payments` row, method BANK_TRANSFER) and links it here.
+
+// What a parent was told to pay to, frozen when the checkout was issued.
+model BankTransferCheckout {
+  id                     String   @id @default(uuid())
+  schoolId               String   @map("school_id")
+  invoiceId              String   @map("invoice_id")
+  installmentId          String?  @map("installment_id") // no FK: plans are replaced, never edited
+  studentId              String   @map("student_id")
+  guardianId             String?  @map("guardian_id")
+  publicLinkId           String?  @map("public_link_id")
+  supersededAt           DateTime? @map("superseded_at")
+  expectedKobo           Int      @map("expected_kobo")
+  referenceCode          String   @map("reference_code")
+  bankName               String   @map("bank_name")
+  accountName            String   @map("account_name")
+  accountNumber          String   @map("account_number")
+  destinationFingerprint String   @map("destination_fingerprint")
+  expiresAt              DateTime @map("expires_at")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  claims BankTransferClaim[]
+  publicLink PublicPaymentLink? @relation(fields: [publicLinkId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, referenceCode])
+  @@index([schoolId, invoiceId, guardianId])
+  @@map("bank_transfer_checkouts")
+}
+
+model BankTransferClaim {
+  id               String    @id @default(uuid())
+  schoolId         String    @map("school_id")
+  checkoutId       String    @map("checkout_id")
+  invoiceId        String    @map("invoice_id")
+  installmentId    String?   @map("installment_id")
+  studentId        String    @map("student_id")
+  guardianId       String?   @map("guardian_id")
+  publicLinkId     String?   @map("public_link_id")
+  submitterRef     String    @map("submitter_ref") // "g:<guardianId>" or "l:<publicLinkId>"
+  proofStatus      String?   @map("proof_status") // CLEAN | QUARANTINED
+  paidToPreviousAccount Boolean @default(false) @map("paid_to_previous_account")
+  status           String // PENDING | APPROVED | REJECTED (CHECK in the migration)
+  claimedKobo      Int       @map("claimed_kobo")
+  payerName        String    @map("payer_name")
+  transferredAt    DateTime  @map("transferred_at")
+  bankReference    String?   @map("bank_reference")
+  proofExt         String?   @map("proof_ext")
+  proofMime        String?   @map("proof_mime")
+  proofBytes       Int?      @map("proof_bytes")
+  submissionKey    String    @map("submission_key")
+  submissionHash   String    @map("submission_hash")
+  resubmissionOf   String?   @map("resubmission_of")
+  decidedAt        DateTime? @map("decided_at")
+  decidedBy        String?   @map("decided_by")
+  verifiedKobo     Int?      @map("verified_kobo")
+  appliedKobo      Int?      @map("applied_kobo")
+  bankTxnId        String?   @map("bank_txn_id")
+  bankTxnNorm      String?   @map("bank_txn_norm")
+  bankCreditedAt   DateTime? @map("bank_credited_at")
+  paymentId        String?   @unique @map("payment_id")
+  rejectReason     String?   @map("reject_reason")
+  rejectNote       String?   @map("reject_note")
+  identifierKind   String?   @map("identifier_kind") // BANK_REFERENCE | WEAK_REFERENCE | NONE (set on approval)
+  identifierSource String?   @map("identifier_source") // STATEMENT | PARENT_REFERENCE
+  statementVerified Boolean  @default(false) @map("statement_verified")
+  duplicateReview  Json?     @map("duplicate_review")
+  allowResubmission Boolean  @default(true) @map("allow_resubmission")
+  decisionNote     String?   @map("decision_note")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  checkout BankTransferCheckout @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  publicLink PublicPaymentLink? @relation(fields: [publicLinkId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, submitterRef, submissionKey])
+  @@index([schoolId, status, createdAt])
+  @@index([schoolId, invoiceId])
+  @@map("bank_transfer_claims")
+}
+
+// A tokenised, sign-in-free payment page for one invoice (or one instalment).
+// The token is "<schoolId>.<random>"; only its SHA-256 is stored.
+model PublicPaymentLink {
+  id            String    @id @default(uuid())
+  schoolId      String    @map("school_id")
+  invoiceId     String    @map("invoice_id")
+  installmentId String?   @map("installment_id")
+  studentId     String    @map("student_id")
+  tokenHash     String    @unique @map("token_hash")
+  createdBy     String    @map("created_by")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  lastUsedAt    DateTime? @map("last_used_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  checkouts BankTransferCheckout[]
+  claims    BankTransferClaim[]
+
+  @@index([schoolId, invoiceId])
+  @@map("public_payment_links")
 }
