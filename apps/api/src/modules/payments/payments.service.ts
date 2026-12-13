@@ -85,7 +85,7 @@ function asUuid(value: unknown): string | null {
 export const GUARDIAN_CHECKOUT_KEY_PREFIX = "guardian-checkout:";
 
 function recoverableCheckout(payment: { publicCheckoutLinkId?: string | null; idempotencyKey?: string | null }) {
-  return !!recoverableCheckout(payment) || !!payment.idempotencyKey?.startsWith(GUARDIAN_CHECKOUT_KEY_PREFIX);
+  return !!payment.publicCheckoutLinkId || !!payment.idempotencyKey?.startsWith(GUARDIAN_CHECKOUT_KEY_PREFIX);
 }
 
 export const PAYSTACK_IN_FLIGHT_WINDOW_MS = 30 * 60 * 1000; // 30 minutes
