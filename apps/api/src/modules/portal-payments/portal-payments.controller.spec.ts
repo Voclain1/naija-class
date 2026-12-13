@@ -63,6 +63,7 @@ function makePaystackStub() {
     // specifically mock a completed payment.
     verifyTransaction: vi.fn(async (reference: string) => ({
       status: "abandoned",
+      currency: "NGN",
       reference,
       amount: 0,
       paid_at: null as string | null,
@@ -715,6 +716,11 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
       .set("Authorization", `Bearer ${token}`);
     expect(init.status).toBe(200);
     const { reference, paymentId } = init.body;
+    paystackStub.verifyTransaction.mockResolvedValueOnce({ status: "abandoned", currency: "NGN", reference, amount: 0, paid_at: null });
+    const firstPoll = await request(app.getHttpServer())
+      .get(`/api/v1/portal/payments/${reference}`)
+      .set("Authorization", `Bearer ${token}`);
+    expect(firstPoll.body.status).toBe("FAILED");
 
     const os = await import("node:os");
     const path = await import("node:path");
