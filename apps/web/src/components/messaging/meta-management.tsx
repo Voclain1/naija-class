@@ -158,7 +158,7 @@ export function MetaManagement({ names, onChanged }: { names: string[]; onChange
       <label className="block space-y-1 text-sm"><span>Language code</span><input className={input} value={language} disabled={busy} onChange={e => setLanguage(e.target.value)} /></label>
       <label className="block space-y-1 text-sm"><span>Body (use sequential numbered variables)</span><textarea className={input} rows={4} value={body} maxLength={1024} disabled={busy} onChange={e => setBody(e.target.value)} placeholder="Hello {{1}}, your fee balance is {{2}}." /></label>
       <label className="block space-y-1 text-sm"><span>Example for each variable, one per line (fictional values only)</span><textarea className={input} rows={3} value={samples} disabled={busy} onChange={e => setSamples(e.target.value)} /></label>
-      {payment && <label className="block space-y-1 text-sm"><span>Payment button text (Paystack URL is configured by SchoolKit)</span><input className={input} value={button} maxLength={25} disabled={busy} onChange={e => setButton(e.target.value)} /></label>}
+      {payment && <label className="block space-y-1 text-sm"><span>Payment button text (the SchoolKit /pay link is configured by SchoolKit)</span><input className={input} value={button} maxLength={25} disabled={busy} onChange={e => setButton(e.target.value)} /></label>}
       <Button disabled={!valid || busy || uncertain} onClick={() => void action("template")}>Submit for approval</Button>
     </div>
     {note && <p role="status" className="text-sm">{note}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}

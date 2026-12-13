@@ -47,6 +47,54 @@ it("streams only PDF receipts and keeps error responses private", async () => {
   expect(await expired.json()).toMatchObject({ error: { code: "PAYMENT_LINK_EXPIRED" } });
 });
 
+it("forwards Checkout 2.0 online initiation and verification without cookies or authorization", async () => {
+  const fetcher = vi.fn(async (target: string, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    expect(headers.has("cookie")).toBe(false);
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.get("content-type")).toContain("application/json");
+    return Response.json({ attemptId: id, status: "PENDING", authorizationUrl: null, amountKobo: 100, allocatedKobo: null, receiptAvailable: false });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const headers = { "Content-Type": "application/json", Cookie: "sk_portal_session=fictional", Authorization: "Bearer fictional" };
+  const start = await POST(
+    new NextRequest(url, { method: "POST", headers, body: JSON.stringify({ requestId: id, returnOrigin: "https://portal.schoolkit.ng" }) }),
+    context(["online"]),
+  );
+  expect(start.status).toBe(200);
+  expect(fetcher.mock.calls[0][0]).toMatch(/\/public\/pay\/[^/]+\/online$/);
+  const verify = await POST(
+    new NextRequest(url, { method: "POST", headers, body: "{}" }),
+    context(["online", id, "verify"]),
+  );
+  expect(verify.status).toBe(200);
+  expect(fetcher.mock.calls[1][0]).toMatch(/\/online\/[^/]+\/verify$/);
+});
+
+it("streams the online attempt receipt PDF and rejects other online actions", async () => {
+  const fetcher = vi.fn(async (target: string) => {
+    expect(target).toMatch(/\/online\/[^/]+\/receipt\.pdf$/);
+    return new Response("%PDF-fixture", { headers: { "Content-Type": "application/pdf" } });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const receipt = await GET(new NextRequest(url), context(["online", id, "receipt.pdf"]));
+  expect(receipt.status).toBe(200);
+  expect(await receipt.text()).toBe("%PDF-fixture");
+  for (const [method, action] of [
+    ["GET", ["online"]],
+    ["GET", ["online", id, "verify"]],
+    ["POST", ["online", id, "receipt.pdf"]],
+    ["POST", ["online", "not-a-uuid", "verify"]],
+    ["POST", ["online", id, "refund"]],
+  ] as const) {
+    const response = method === "GET"
+      ? await GET(new NextRequest(url), context([...action]))
+      : await POST(new NextRequest(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), context([...action]));
+    expect(response.status).toBe(404);
+  }
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
 it("rejects unknown actions without making an upstream request", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);

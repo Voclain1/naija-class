@@ -78,6 +78,27 @@ describe("a school's own address", () => {
   });
 });
 
+describe("public checkout return (Checkout 2.0)", () => {
+  it("serves /pay/return on the portal address, uncached and unindexed", () => {
+    const res = middleware(at("https://portal.schoolkit.ng/pay/return?reference=fictional"));
+    expect(rewrittenTo(res)).toBeNull();
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
+
+  it("serves the school-domain parent path and sends the bare path to it", () => {
+    const parent = middleware(at("https://virgo.schoolkit.ng/parents/pay/return"));
+    expect(rewrittenTo(parent)).toBe("https://virgo.schoolkit.ng/pay/return");
+    expect(parent.headers.get("cache-control")).toBe("no-store");
+    const bare = middleware(at("https://virgo.schoolkit.ng/pay/return"));
+    expect(bare.headers.get("location")).toBe("https://virgo.schoolkit.ng/parents/pay/return");
+    const link = middleware(at("https://virgo.schoolkit.ng/parents/pay/fictional-token"));
+    expect(rewrittenTo(link)).toBe("https://virgo.schoolkit.ng/pay/fictional-token");
+  });
+});
+
 describe("the portal's own address", () => {
   it("still asks for a session on the signed-in pages, and leaves public pages alone", () => {
     const home = middleware(at("https://portal.schoolkit.ng/"));

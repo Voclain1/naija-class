@@ -87,19 +87,24 @@ export function GuardianBankTransfer({ checkout, onDone }: {
     }
   }
 
-  if (!destination || checkout.superseded) return <Notice tone="danger">Bank details changed. Start a new checkout or contact your school if you already sent money.</Notice>;
+  if (!destination || checkout.superseded) return <Notice tone="danger">Bank details changed. Do not send a transfer to the previous account. Start a new checkout, or contact your school if you already sent money.</Notice>;
+  const expired = Date.parse(checkout.expiresAt) <= Date.now();
   return <Card style={{ gap: 16, borderRadius: 18 }}>
     <Caption>SchoolKit · Secure checkout</Caption>
     <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 16, gap: 6 }}>
       <Caption>Amount payable</Caption><Heading>{formatKobo(checkout.currentPayableKobo)}</Heading>
     </View>
+    {checkout.amountChangedSinceIssued && <Notice tone="warning">The amount due has changed since this checkout was issued. Check the updated amount above and report only what you transferred.</Notice>}
+    {expired
+      ? <Notice tone="danger">This checkout expired. Go back and start a new checkout before sending money.</Notice>
+      : <Caption>{`Use these details before ${new Date(checkout.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" })} WAT.`}</Caption>}
     <Heading>Bank details</Heading>
     <Body>{destination.bankName}</Body><Caption>{destination.accountName}</Caption>
     <Heading>{destination.accountNumber}</Heading>
     <Button title={copied ? "Copied" : "Copy account number"} variant="secondary"
       onPress={() => void Clipboard.setStringAsync(destination.accountNumber).then(() => setCopied(true)).catch(() => setError("Could not copy the account number."))} />
-    <View style={{ gap: 4 }}><Caption>Transfer reference</Caption><Body>{checkout.referenceCode}</Body><Button title="Copy reference" variant="secondary" onPress={() => void Clipboard.setStringAsync(checkout.referenceCode).catch(() => setError("Could not copy the reference."))} /></View>
-    <Caption>After sending the transfer, report it below. Your school checks the credit before recording payment.</Caption>
+    <View style={{ gap: 4 }}><Caption>Transfer reference — put this in the narration</Caption><Body>{checkout.referenceCode}</Body><Button title="Copy reference" variant="secondary" onPress={() => void Clipboard.setStringAsync(checkout.referenceCode).catch(() => setError("Could not copy the reference."))} /></View>
+    <Caption>After sending the transfer, report it below. A pending report does not change your balance — your school checks the credit before recording payment.</Caption>
     <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16 }}>
       <Heading>Confirm your transfer</Heading>
       <Caption>Enter the details of the payment you sent.</Caption>
@@ -111,7 +116,7 @@ export function GuardianBankTransfer({ checkout, onDone }: {
       <Button title={proof ? `Replace proof · ${proof.name}` : "Attach proof (optional)"} variant="secondary" disabled={busy} onPress={() => void attach()} />
       {proof && <Button title="Remove proof" variant="secondary" disabled={busy} onPress={() => setProof(undefined)} />}
       {error && <Notice tone="danger">{error}</Notice>}
-      <Button title="I’ve made the transfer" loading={busy} disabled={busy} onPress={() => void submit()} />
+      <Button title="I’ve made the transfer" loading={busy} disabled={busy || expired} onPress={() => void submit()} />
     </View>
   </Card>;
 }

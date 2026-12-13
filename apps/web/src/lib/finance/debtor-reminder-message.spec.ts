@@ -95,9 +95,13 @@ describe("buildDebtorReminderMessage — payment options", () => {
     expect(msg).not.toContain("contact the school");
   });
 
-  it("includes the Paystack link when one is LIVE", () => {
-    const msg = buildDebtorReminderMessage({ ...base, paymentLinkUrl: "https://pay.example/abc" });
-    expect(msg).toContain("Pay online: https://pay.example/abc");
+  it("includes the SchoolKit payment link created for the invoice", () => {
+    const msg = buildDebtorReminderMessage({
+      ...base,
+      paymentLinkUrl: "https://portal.schoolkit.example/pay/fictional-token",
+    });
+    expect(msg).toContain("Pay online: https://portal.schoolkit.example/pay/fictional-token");
+    expect(msg).not.toContain("paystack");
   });
 
   it("includes transfer details, with the account number intact", () => {
@@ -111,7 +115,7 @@ describe("buildDebtorReminderMessage — payment options", () => {
     const msg = buildDebtorReminderMessage({
       ...base,
       portalUrl: "https://portal.schoolkit.ng",
-      paymentLinkUrl: "https://pay.example/abc",
+      paymentLinkUrl: "https://portal.schoolkit.example/pay/fictional-token",
       bankDetails: BANK,
     });
     expect(msg).toContain("Pay online:");

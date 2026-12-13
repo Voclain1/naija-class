@@ -125,9 +125,9 @@ test("guardian and public payers submit, receive verified allocations and downlo
     await expectPdf(parent);
 
     await admin.page.goto("/staff/finance/invoices/" + invoice.id);
-    const links = admin.page.getByRole("region", { name: "Public payment links" });
-    await links.getByRole("button", { name: "Generate public payment link" }).click();
-    const urlField = links.getByLabel("New public payment link");
+    const links = admin.page.getByRole("region", { name: "SchoolKit payment links" });
+    await links.getByRole("button", { name: "Create SchoolKit payment link" }).click();
+    const urlField = links.getByLabel("New SchoolKit payment link");
     await expect(urlField).toHaveValue(/\/pay\//);
     const wholeUrl = await urlField.inputValue();
     await expect(links.getByRole("link", { name: "Share by email" })).toHaveAttribute("href", /^mailto:/);
@@ -169,7 +169,7 @@ test("guardian and public payers submit, receive verified allocations and downlo
 
     await admin.page.goto("/staff/finance/invoices/" + invoice.id);
     await links.getByLabel("Payment target").selectOption({ label: "Instalment 2" });
-    await links.getByRole("button", { name: "Generate public payment link" }).click();
+    await links.getByRole("button", { name: "Create a new link" }).click();
     await expect(urlField).toHaveValue(/\/pay\//);
     const partUrl = await urlField.inputValue();
     await anonymous.goto(partUrl);
@@ -323,9 +323,9 @@ test("guardian sees only the latest issued replacement and an old public checkou
     await expect(parent.getByText(/Original tuition/)).toBeVisible();
 
     await admin.page.goto(`/staff/finance/invoices/${original!.id}`);
-    const links = admin.page.getByRole("region", { name: "Public payment links" });
-    await links.getByRole("button", { name: "Generate public payment link" }).click();
-    const field = links.getByLabel("New public payment link");
+    const links = admin.page.getByRole("region", { name: "SchoolKit payment links" });
+    await links.getByRole("button", { name: "Create SchoolKit payment link" }).click();
+    const field = links.getByLabel("New SchoolKit payment link");
     await expect(field).toHaveValue(/\/pay\//);
     const oldLink = await field.inputValue();
 

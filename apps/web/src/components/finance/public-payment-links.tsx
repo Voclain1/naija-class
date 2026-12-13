@@ -7,19 +7,34 @@ import {
 } from "@school-kit/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { apiFetch } from "@/lib/api-client";
+import {
+  createPublicPaymentLink,
+  listPublicPaymentLinks,
+  revokePublicPaymentLink,
+} from "@/lib/finance/invoices-api";
+import {
+  createdSchoolKitPayUrl,
+  publicPaymentLinkListRow,
+  publicPaymentLinkShareText,
+} from "@/lib/finance/shareable-payment-link";
 
 const displayDate = (value: string) => new Date(value).toLocaleString("en-NG", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos",
 }) + " WAT";
 
+// Canonical Checkout 2.0 staff payment links (docs/checkout-v2-api.md).
+//
+// The token-bearing SchoolKit /pay/... URL is returned only by the create
+// call and is shown/copyable/shareable only in that moment. The list below
+// is metadata (target, status, expiry) with revoke by explicit id — it
+// never reconstructs a URL, because the token is stored hashed. When a
+// URL is lost, staff explicitly create a new link.
 export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite }: {
   invoiceId: string;
   installments: { id: string; paid: boolean }[];
   payable: boolean;
   canWrite: boolean;
 }) {
-  const path = `/finance/invoices/${encodeURIComponent(invoiceId)}/public-links`;
   const busyRef = useRef(false);
   const [links, setLinks] = useState<PublicPaymentLinkDto[]>();
   const [created, setCreated] = useState<PublicPaymentLinkCreatedDto>();
@@ -30,14 +45,14 @@ export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite 
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void apiFetch<PublicPaymentLinkDto[]>(path, { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setLinks(data);
+    let cancelled = false;
+    void listPublicPaymentLinks(invoiceId).then((data) => {
+      if (!cancelled) setLinks(data);
     }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not load payment links.");
+      if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not load payment links.");
     });
-    return () => controller.abort();
-  }, [path, refresh]);
+    return () => { cancelled = true; };
+  }, [invoiceId, refresh]);
 
   async function perform(action: () => Promise<void>) {
     if (busyRef.current) return;
@@ -65,7 +80,11 @@ export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite 
     });
     if (!body.success) return setError("Choose a payable target and a validity from 1 to 60 days.");
     void perform(async () => {
-      const issued = await apiFetch<PublicPaymentLinkCreatedDto>(path, { method: "POST", body: body.data });
+      const issued = await createPublicPaymentLink(invoiceId, body.data);
+      if (!createdSchoolKitPayUrl(issued)) {
+        // Never present a non-SchoolKit URL as the share link.
+        throw new Error("The new link was not a SchoolKit payment link, so it has not been shown for sharing. Create a new link or contact support.");
+      }
       setCreated(issued);
       setRefresh((n) => n + 1);
     });
@@ -73,11 +92,11 @@ export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite 
 
   function revoke(id: string) {
     void perform(async () => {
-      const link = await apiFetch<PublicPaymentLinkDto>(`/finance/public-links/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+      const link = await revokePublicPaymentLink(id);
       setLinks((current) => current?.map((item) => item.id === link.id ? link : item));
       setCreated((current) => current?.id === link.id ? undefined : current);
       setRevoking(undefined);
-      setNotice("Public payment link revoked.");
+      setNotice("SchoolKit payment link revoked. Create a new link if the family still needs one.");
     });
   }
 
@@ -86,12 +105,16 @@ export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite 
     const index = installments.findIndex((item) => item.id === id);
     return index < 0 ? "Instalment" : `Instalment ${index + 1}`;
   };
-  const shareText = created && `SchoolKit school payment link (expires ${displayDate(created.expiresAt)}): ${created.url}`;
+  const shareText = created ? publicPaymentLinkShareText(created) : null;
 
-  return <section className="grid gap-4 rounded-xl border bg-card p-4 sm:p-6" aria-label="Public payment links">
+  return <section className="grid gap-4 rounded-xl border bg-card p-4 sm:p-6" aria-label="SchoolKit payment links">
     <div>
-      <h2 className="text-lg font-semibold">Public payment links</h2>
-      <p className="text-sm text-muted-foreground">Anyone with the link can view and pay the selected invoice or instalment. Share it only with the intended payer.</p>
+      <h2 className="text-lg font-semibold">SchoolKit payment links</h2>
+      <p className="text-sm text-muted-foreground">
+        Anyone with the link can view and pay the selected invoice or instalment on SchoolKit, so share it only
+        with the intended payer. A link&apos;s address is shown only when it is created — if it is lost, create a
+        new link; earlier links stay listed below by status and expiry and can be revoked.
+      </p>
     </div>
     {canWrite && payable && <form className="flex flex-wrap items-end gap-3" onSubmit={generate}>
       <label className="grid gap-1 text-sm font-medium">Payment target
@@ -104,18 +127,21 @@ export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite 
         <Input name="days" className="w-28" type="number" min={1} max={BANK_TRANSFER_LIMITS.publicLinkMaxDays}
           step={1} defaultValue={BANK_TRANSFER_LIMITS.publicLinkDefaultDays} required />
       </label>
-      <Button type="submit" disabled={busy}>Generate public payment link</Button>
+      <Button type="submit" disabled={busy}>{created ? "Create a new link" : "Create SchoolKit payment link"}</Button>
     </form>}
-    {created && <div className="grid gap-3 rounded-lg border bg-accent p-3">
+    {created && shareText && <div className="grid gap-3 rounded-lg border bg-accent p-3">
       <p className="text-sm font-medium">Copy or share this private link now. SchoolKit can only show it when it is created.</p>
-      <Input aria-label="New public payment link" value={created.url} readOnly onFocus={(e) => e.currentTarget.select()} />
-      <p className="text-sm">Expires {displayDate(created.expiresAt)}.</p>
+      <Input aria-label="New SchoolKit payment link" value={created.url} readOnly onFocus={(e) => e.currentTarget.select()} />
+      <p className="text-sm">{targetLabel(created.installmentId)} · Expires {displayDate(created.expiresAt)}.</p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(created.url)
           .then(() => setNotice("Link copied.")).catch(() => setNotice("Select and copy the link from the field above."))}>Copy link</Button>
-        <Button variant="outline" asChild><a href={`mailto:?subject=${encodeURIComponent("SchoolKit payment link")}&body=${encodeURIComponent(shareText!)}`}>Share by email</a></Button>
-        <Button variant="outline" asChild><a href={`https://wa.me/?text=${encodeURIComponent(shareText!)}`} target="_blank" rel="noopener noreferrer">Share on WhatsApp</a></Button>
-        <Button type="button" variant="ghost" onClick={() => setCreated(undefined)}>Hide link</Button>
+        <Button variant="outline" asChild><a href={`mailto:?subject=${encodeURIComponent("SchoolKit payment link")}&body=${encodeURIComponent(shareText)}`}>Share by email</a></Button>
+        <Button variant="outline" asChild><a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer">Share on WhatsApp</a></Button>
+        <Button type="button" variant="ghost" onClick={() => {
+          setCreated(undefined);
+          setNotice("Link hidden. It cannot be shown again — create a new link if you need another address to share.");
+        }}>Hide link</Button>
       </div>
     </div>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
@@ -123,20 +149,23 @@ export function PublicPaymentLinks({ invoiceId, installments, payable, canWrite 
       setError("");
       setRefresh((n) => n + 1);
     }}>Refresh links</button></p>}
-    {!links && !error && <p role="status" className="text-sm">Loading public links…</p>}
-    {links?.length === 0 && <p className="text-sm text-muted-foreground">No public links have been issued.</p>}
+    {!links && !error && <p role="status" className="text-sm">Loading payment links…</p>}
+    {links?.length === 0 && <p className="text-sm text-muted-foreground">No SchoolKit payment links have been issued for this invoice.</p>}
     {!!links?.length && <ul className="divide-y">
       {links.map((link) => {
-        const status = link.status === "ACTIVE" && Date.parse(link.expiresAt) <= Date.now() ? "EXPIRED" : link.status;
-        return <li key={link.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+        const row = publicPaymentLinkListRow(link, targetLabel);
+        return <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
           <div>
-            <p className="font-semibold">{targetLabel(link.installmentId)} · {status.toLowerCase()}</p>
-            <p className="text-muted-foreground">Expires {displayDate(link.expiresAt)}</p>
+            <p className="font-semibold">{row.targetLabel} · {row.statusLabel}</p>
+            <p className="text-muted-foreground">
+              Created {displayDate(row.createdAt)} · Expires {displayDate(row.expiresAt)}
+              {row.lastUsedAt ? ` · Last opened ${displayDate(row.lastUsedAt)}` : ""}
+            </p>
           </div>
-          {status === "ACTIVE" && canWrite && (revoking === link.id ? <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={busy} variant="destructive" onClick={() => revoke(link.id)}>Confirm revoke</Button>
+          {row.revocable && canWrite && (revoking === row.id ? <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={busy} variant="destructive" onClick={() => revoke(row.id)}>Confirm revoke</Button>
             <Button type="button" variant="outline" onClick={() => setRevoking(undefined)}>Keep link</Button>
-          </div> : <Button type="button" variant="outline" disabled={busy} onClick={() => setRevoking(link.id)}>Revoke link</Button>)}
+          </div> : <Button type="button" variant="outline" disabled={busy} onClick={() => setRevoking(row.id)}>Revoke link</Button>)}
         </li>;
       })}
     </ul>}

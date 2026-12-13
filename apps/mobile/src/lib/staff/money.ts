@@ -85,7 +85,9 @@ export function moneyAbilities(
   return {
     recordPayment: hasPermission(permissions, "payment.record"),
     remind: hasPermission(permissions, "finance.debtors.remind"),
-    // PaymentLinksService also checks the owner/admin/bursar ROLE.
+    // Canonical public-link create/list/revoke also checks the
+    // owner/admin/bursar ROLE (list: payment.read, create/revoke:
+    // payment.record), so the phone offers links only with all three.
     paymentLink: financeRole && hasPermission(permissions, "payment.read") && hasPermission(permissions, "payment.record"),
     logExpense: hasPermission(permissions, "expense.create") && hasPermission(permissions, "expense-category.read"),
     attachReceipt: hasPermission(permissions, "expense.update"),

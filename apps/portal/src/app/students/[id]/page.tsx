@@ -14,7 +14,7 @@
 import { InstallmentRequests } from "./installment-requests";
 import Link from "@/components/portal-link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type {
   PaystackInitResponseDto,
@@ -47,6 +47,11 @@ import type { PortalPaymentOptionDto, PortalPaymentOptionsDto } from "@school-ki
 import { portalJson } from "@/lib/portal-api";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
 import { GuardianDirectBankTransfer, type GuardianPaymentSelection } from "@/components/finance/direct-bank-transfer";
+import {
+  isStaleCheckoutStatus,
+  paystackRedirectUrl,
+  resolveMethodSelection,
+} from "@/lib/checkout-methods";
 import { SchoolBanner } from "@/components/school-banner";
 import { schoolCodeHere } from "@/lib/portal-path";
 import { usePortalRouter } from "@/lib/portal-router";
@@ -137,7 +142,7 @@ async function parseErrorMessage(res: Response): Promise<string> {
 export default function StudentDetailPage() {
   const params = useParams<{ id: string }>();
   const router = usePortalRouter();
-  const [options, setOptions] = useState<{ studentId: string; invoices: PortalPaymentOptionDto[]; legacy: boolean }>();
+  const [options, setOptions] = useState<{ studentId: string; invoices: PortalPaymentOptionDto[] }>();
   const [optionsFailed, setOptionsFailed] = useState(false);
   const [invoiceRefresh, setInvoiceRefresh] = useState(0);
   const [optionsRetry, setOptionsRetry] = useState(0);
@@ -159,7 +164,10 @@ export default function StudentDetailPage() {
     void portalJson<PortalPaymentOptionsDto>(`/students/${encodeURIComponent(params.id)}/payment-options`, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
-        if (result.ok || result.status === 404) setOptions({ studentId: params.id, invoices: result.ok ? result.body.invoices : [], legacy: !result.ok });
+        // Checkout 2.0: a failed options call (404 included) must never be
+        // read as "Paystack is available". No method is offered until the
+        // server says which ones exist; the guardian gets a retry instead.
+        if (result.ok) setOptions({ studentId: params.id, invoices: result.body.invoices });
         else setOptionsFailed(true);
       });
     return () => controller.abort();
@@ -400,8 +408,9 @@ export default function StudentDetailPage() {
             )}
 
             {state.invoices.map((invoice) => (
-              <InvoiceCard key={invoice.id} invoice={invoice} methodsLoading={options?.studentId !== params.id}
-                legacyMethods={options?.legacy === true} methodsFailed={optionsFailed} onRetryMethods={() => { setOptionsFailed(false); setOptionsRetry((n) => n + 1); }}
+              <InvoiceCard key={invoice.id} invoice={invoice} methodsLoading={options?.studentId !== params.id && !optionsFailed}
+                methodsFailed={optionsFailed} onRetryMethods={() => { setOptionsFailed(false); setOptionsRetry((n) => n + 1); }}
+                onStaleBalance={() => { setInvoiceRefresh((n) => n + 1); setOptionsRetry((n) => n + 1); }}
                 option={options?.studentId === params.id ? options.invoices.find((item) => item.invoiceId === invoice.id) : undefined} />
             ))}
 
@@ -417,7 +426,9 @@ export default function StudentDetailPage() {
               <section aria-label="Payments on withdrawn invoices" className="rounded-lg border p-4 text-sm">
                 <h3 className="font-semibold">Payments on withdrawn invoices</h3>
                 {state.historicalReceipts.map((receipt) => <div key={receipt.paymentId} className="mt-3">
-                  <p>Funds received: {formatNaira(receipt.amountKobo)}{receipt.receiptNumber ? ` · ${receipt.receiptNumber}` : ""}</p>
+                  <p>Funds received: {formatNaira(receipt.amountKobo)} · Applied: {formatNaira(receipt.appliedKobo)}
+                    {receipt.unappliedKobo > 0 && <> · Held for school review: {formatNaira(receipt.unappliedKobo)}</>}
+                    {receipt.receiptNumber ? ` · ${receipt.receiptNumber}` : ""}</p>
                   {receipt.receiptAvailable ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(params.id)}/payments/${encodeURIComponent(receipt.paymentId)}/receipt.pdf`} />
                     : <p>{receipt.receiptStatus === "VOID" ? "Payment reversed" : receipt.receiptStatus === "UNAPPLIED" ? "Funds awaiting reconciliation" : "Receipt unavailable"}</p>}
                 </div>)}
@@ -527,16 +538,21 @@ type PayState =
 // already paid — shown inline via the server's own message, not a generic
 // failure, matching how INVOICE_ALREADY_PAID's error message reads as
 // production copy already ("This invoice is already fully paid.").
-function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFailed, onRetryMethods }: {
-  invoice: PortalInvoiceDto; option?: PortalPaymentOptionDto; legacyMethods: boolean; methodsLoading: boolean; methodsFailed: boolean; onRetryMethods: () => void;
+function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMethods, onStaleBalance }: {
+  invoice: PortalInvoiceDto; option?: PortalPaymentOptionDto; methodsLoading: boolean; methodsFailed: boolean; onRetryMethods: () => void; onStaleBalance: () => void;
 }) {
   const [payState, setPayState] = useState<PayState>({ kind: "idle" });
+  const paying = useRef(false);
   const [selection, setSelection] = useState<GuardianPaymentSelection>();
   const [pendingTransfers, setPendingTransfers] = useState(invoice.pendingBankTransferClaims ?? 0);
   const balance = invoice.totalDue - invoice.totalPaid;
   const canPay = PAYABLE_STATUSES.has(invoice.status) && balance > 0;
 
   async function onPay(installmentId?: string) {
+    // Duplicate clicks must not start two provider sessions. The ref (not
+    // state) closes the same-tick double-click window.
+    if (paying.current) return;
+    paying.current = true;
     setPayState({ kind: "starting" });
     try {
       const res = await fetch(
@@ -556,12 +572,32 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
             ? ((body as { error?: { message?: string } }).error?.message ??
                 "Something went wrong. Try again.")
             : "Could not reach the server. Try again in a moment.";
+        // 409 = stale balance / method changed / attempt already pending.
+        // Re-read the invoice and methods so the next choice is made on
+        // current figures, instead of retrying against the stale ones.
+        if (isStaleCheckoutStatus(res.status)) onStaleBalance();
+        paying.current = false;
         setPayState({ kind: "error", message });
         return;
       }
-      const { authorizationUrl } = body as PaystackInitResponseDto;
-      window.location.href = authorizationUrl;
+      const redirect = paystackRedirectUrl(
+        (body as PaystackInitResponseDto | null)?.authorizationUrl,
+      );
+      if (!redirect) {
+        // Provider failure / ambiguous initiation: stay here, do not
+        // navigate anywhere, and do not claim a payment started.
+        paying.current = false;
+        setPayState({
+          kind: "error",
+          message: "We could not start the online payment. No payment was taken — please try again, or contact the school.",
+        });
+        return;
+      }
+      // Stay locked while the browser leaves: unlocking here would reopen
+      // the duplicate-session window during navigation.
+      window.location.href = redirect;
     } catch {
+      paying.current = false;
       setPayState({
         kind: "error",
         message: "Could not reach the server. Try again in a moment.",
@@ -569,17 +605,19 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
     }
   }
 
+  const methodSelection = resolveMethodSelection({ option, loading: methodsLoading, failed: methodsFailed });
   function choosePayment(target: GuardianPaymentSelection) {
-    if (methodsLoading) return;
+    // Explicit method selection always comes next — even with one method.
+    // Tapping Pay on the invoice never auto-redirects to Paystack and never
+    // silently creates a bank-transfer checkout (Checkout 2.0).
+    if (methodSelection.kind !== "methods") return;
     const live = option?.targets.find((item) => item.installmentId === target.installmentId);
-    if (option && (!live || live.payableKobo <= 0)) return;
-    if (legacyMethods || (option?.methods.paystack.available && !option.methods.bankTransfer.available)) {
-      void onPay(target.installmentId ?? undefined);
-      return;
-    }
-    setSelection(live ? { ...target, amount: live.payableKobo, label: live.label } : target);
+    if (!live || live.payableKobo <= 0) return;
+    setPayState({ kind: "idle" });
+    setSelection({ ...target, amount: live.payableKobo, label: live.label });
   }
-  const noMethod = !legacyMethods && !methodsLoading && (!option || (!option.methods.paystack.available && !option.methods.bankTransfer.available));
+  const noMethod = methodSelection.kind === "none";
+  const methodsUnavailable = methodSelection.kind === "unavailable";
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-sm">
@@ -657,7 +695,7 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
                 <span className="tabular-nums">
                   {item.outstanding === 0 ? "Paid" : canPay ? (
                     <button type="button" className="rounded-md border px-3 py-1.5 font-medium"
-                      disabled={payState.kind === "starting" || methodsLoading || noMethod || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
+                      disabled={payState.kind === "starting" || methodSelection.kind !== "methods" || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
                       Pay {formatNaira(item.outstanding)}
                     </button>
                   ) : "Closed"}
@@ -687,15 +725,18 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
       )}
 
       <GuardianDirectBankTransfer invoice={invoice} option={option} selection={selection} onCloseSelection={() => setSelection(undefined)}
+        payStarting={payState.kind === "starting"}
         onPaystack={(installmentId) => void onPay(installmentId)} onPending={setPendingTransfers} />
 
-      {canPay && methodsLoading && !methodsFailed && <p role="status" className="text-sm text-muted-foreground">Checking available payment methods…</p>}
-      {canPay && methodsFailed && <p role="alert" className="text-sm">Could not check payment methods. <button type="button" className="underline" onClick={onRetryMethods}>Retry</button></p>}
-      {canPay && noMethod && <p className="text-sm text-muted-foreground">No payment method is available. Contact the school.</p>}
+      {canPay && methodsLoading && <p role="status" className="text-sm text-muted-foreground">Checking available payment methods…</p>}
+      {canPay && methodsUnavailable && <p role="alert" className="text-sm">Could not check payment methods. <button type="button" className="underline" onClick={onRetryMethods}>Retry</button> or contact the school.</p>}
+      {canPay && noMethod && <p className="text-sm text-muted-foreground">No payment method is available online. Contact the school to pay this invoice.</p>}
       {Boolean(invoice.receipts?.length) && <section aria-label="Receipts" className="grid gap-2 border-t pt-3">
         <h4 className="font-semibold">Receipts</h4>
         {invoice.receipts?.map((receipt) => <div key={receipt.paymentId} id={`receipt-${receipt.paymentId}`} className="scroll-mt-4 rounded-lg border border-slate-200 p-3 text-sm">
-          <p>{receipt.method.replaceAll("_", " ")} · {formatNaira(receipt.appliedKobo)}{receipt.receiptAvailable && receipt.receiptNumber && ` · ${receipt.receiptNumber}`}</p>
+          <p>{receipt.method.replaceAll("_", " ")} · Received {formatNaira(receipt.amountKobo)} · Applied {formatNaira(receipt.appliedKobo)}
+            {receipt.unappliedKobo > 0 && <> · Held for school review {formatNaira(receipt.unappliedKobo)}</>}
+            {receipt.receiptAvailable && receipt.receiptNumber && ` · ${receipt.receiptNumber}`}</p>
           {receipt.receiptAvailable ? <ReceiptDownload path={`/api/portal/students/${encodeURIComponent(invoice.studentId)}/payments/${encodeURIComponent(receipt.paymentId)}/receipt.pdf`} />
             : receipt.receiptStatus === "PENDING" ? <p>Receipt being prepared</p>
               : receipt.receiptStatus === "FAILED" ? <p>Receipt delayed. Contact the school if it remains unavailable.</p>
@@ -714,10 +755,10 @@ function InvoiceCard({ invoice, option, legacyMethods, methodsLoading, methodsFa
           <button
             type="button"
             onClick={() => choosePayment({ installmentId: null, amount: balance, label: "Whole invoice" })}
-            disabled={payState.kind === "starting" || methodsLoading || noMethod}
+            disabled={payState.kind === "starting" || methodSelection.kind !== "methods"}
             className="h-10 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {payState.kind === "starting" ? "Redirecting to payment…" : `Pay full balance · ${formatNaira(balance)}`}
+            {payState.kind === "starting" ? "Starting payment…" : `Pay full balance · ${formatNaira(balance)}`}
           </button>
           <p className="text-xs text-muted-foreground">{ONLINE_PAYMENT_NOTE}</p>
         </div>

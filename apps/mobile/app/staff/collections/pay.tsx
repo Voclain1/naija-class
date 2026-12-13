@@ -103,7 +103,7 @@ export default function RecordPaymentScreen() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["staff", schoolId, userId, "debtors"] }),
         queryClient.invalidateQueries({ queryKey: ["staff", schoolId, userId, "collections"] }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.staffPaymentLink(schoolId, userId, invoiceId ?? "") }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.staffPublicPaymentLinks(schoolId, userId, invoiceId ?? "") }),
       ]);
     },
     onError: (error) => {

@@ -1,62 +1,159 @@
-import type { PaymentLinkStateDto } from "@school-kit/types";
+import type {
+  PaymentLinkStateDto,
+  PublicPaymentLinkCreatedDto,
+  PublicPaymentLinkDto,
+} from "@school-kit/types";
 
-// Which Paystack link, if any, may go into a debtor's WhatsApp reminder.
+// Checkout 2.0 staff payment links (docs/checkout-v2-api.md).
 //
-// Plan-first: docs/modules/school-bank-details.md, D5b — the link is fetched
-// when the share is clicked, never per row, and the message omits the line
-// rather than promising a link that does not work.
+// The ONLY link a staff surface may newly share is a canonical SchoolKit
+// public link: POST /finance/invoices/:invoiceId/public-links returns the
+// token-bearing /pay/... URL exactly once. The list endpoint returns
+// metadata only (id, target, status, expiry) — the token is stored hashed,
+// so a URL can never be recovered or reconstructed from a listed link.
+// A lost URL is replaced by explicitly creating a NEW link, never by
+// re-reading an old one.
+//
+// Legacy provider payment requests (GET/POST .../payment-link and
+// .../payment-link/archive) manage previously issued Paystack requests
+// only. Their URLs are never the default share: staff surfaces show their
+// status and offer archival, and direct sharing to a fresh SchoolKit link.
 
-/** How long the share waits for the link before sending without it. */
-export const PAYMENT_LINK_FETCH_TIMEOUT_MS = 4000;
+/** How long a share action waits for link creation before sending without it. */
+export const PAYMENT_LINK_CREATE_TIMEOUT_MS = 4000;
 
 /**
- * The link's URL if it may be quoted beside `balance`, otherwise null.
- *
- * Two conditions, and both are necessary:
- *
- *   - `LIVE`. Every other state (CONNECT_PAYSTACK, NOT_CREATED, CREATING,
- *     RETRYABLE_FAILURE) has no payable URL.
- *   - The link's amount EQUALS the balance the message quotes. A LIVE link is
- *     archived when an invoice's balance changes (PaymentLinkInvalidationService),
- *     but the debtor list on screen can be older than that: a payment that lands
- *     after the page loaded would otherwise produce "₦45,000 is outstanding —
- *     Pay online: <link for ₦30,000>". Two figures in one message that
- *     disagree is worse than one figure and no link.
- *
- * This compares two numbers the API returned. It does not compute a balance.
+ * True only for an https SchoolKit checkout URL (a /pay/<token> path on a
+ * non-Paystack host). This is the guard that stops a legacy provider URL —
+ * or any other URL a stale response might carry — from being quoted to a
+ * family as the way to pay.
  */
-export function shareablePaymentLinkUrl(
-  state: PaymentLinkStateDto | null | undefined,
-  balance: number,
-): string | null {
-  if (!state || state.state !== "LIVE") return null;
-  if (state.amount !== balance) return null;
-  if (state.expiresAt && (!Number.isFinite(Date.parse(state.expiresAt)) || Date.parse(state.expiresAt) <= Date.now())) return null;
-  return state.url || null;
+export function isSchoolKitPayUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === "paystack.com" || host.endsWith(".paystack.com")) return false;
+  // …/pay/<token> — the token segment must be present and non-empty. A
+  // school-domain parent path may prefix it, so only the tail is pinned.
+  return /(?:^|\/)pay\/[^/]+\/?$/.test(parsed.pathname);
 }
 
 /**
- * Fetch the link state and resolve it to a quotable URL. NEVER rejects: a
- * 403 (a role without payment.read), a 404, a network error, or a slow
- * response all resolve to null, and the reminder goes out without that line.
- * A reminder without a link is still useful; a share button that does nothing
- * is not.
+ * The URL from a freshly created canonical link, if it may be shared.
+ * Anything that is not a SchoolKit /pay/... URL (for example a provider
+ * URL from a legacy-shaped response) resolves to null: share nothing
+ * rather than share the wrong destination.
  */
-export async function resolveShareablePaymentLink(
-  fetchState: () => Promise<PaymentLinkStateDto>,
-  balance: number,
-  timeoutMs: number = PAYMENT_LINK_FETCH_TIMEOUT_MS,
+export function createdSchoolKitPayUrl(
+  created: PublicPaymentLinkCreatedDto | null | undefined,
+): string | null {
+  if (!created) return null;
+  if (!Number.isFinite(Date.parse(created.expiresAt)) || Date.parse(created.expiresAt) <= Date.now()) {
+    return null;
+  }
+  return isSchoolKitPayUrl(created.url) ? created.url : null;
+}
+
+/**
+ * Create a canonical link for a share action and resolve it to a quotable
+ * SchoolKit URL. NEVER rejects: a 403 (a role without payment.record), a
+ * network error, a slow response, or a non-SchoolKit URL all resolve to
+ * null and the reminder goes out without that line. Each call mints a new
+ * link — that is deliberate, because a previously created link's URL
+ * cannot be shown again.
+ */
+export async function resolveCreatedSchoolKitPaymentLink(
+  createLink: () => Promise<PublicPaymentLinkCreatedDto>,
+  timeoutMs: number = PAYMENT_LINK_CREATE_TIMEOUT_MS,
 ): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), timeoutMs);
   });
   try {
-    const state = await Promise.race([fetchState(), timeout]);
-    return shareablePaymentLinkUrl(state, balance);
+    const created = await Promise.race([createLink(), timeout]);
+    return createdSchoolKitPayUrl(created);
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Share text for a link shown at creation time — the only moment its URL exists client-side. */
+export function publicPaymentLinkShareText(created: PublicPaymentLinkCreatedDto): string | null {
+  const url = createdSchoolKitPayUrl(created);
+  if (!url) return null;
+  const expires = new Date(created.expiresAt).toLocaleString("en-NG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Lagos",
+  });
+  return `SchoolKit school payment link (expires ${expires} WAT): ${url}`;
+}
+
+export type PublicPaymentLinkListRow = {
+  id: string;
+  targetLabel: string;
+  statusLabel: string;
+  expiresAt: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revocable: boolean;
+  // Deliberately no url/token field: listing is metadata only and must
+  // never reconstruct a shareable URL.
+};
+
+/** Metadata-only view of a listed link. Never carries or rebuilds a URL. */
+export function publicPaymentLinkListRow(
+  link: PublicPaymentLinkDto,
+  targetLabel: (installmentId: string | null) => string,
+  nowMs: number = Date.now(),
+): PublicPaymentLinkListRow {
+  const status =
+    link.status === "ACTIVE" && Date.parse(link.expiresAt) <= nowMs ? "EXPIRED" : link.status;
+  return {
+    id: link.id,
+    targetLabel: targetLabel(link.installmentId),
+    statusLabel: status.toLowerCase(),
+    expiresAt: link.expiresAt,
+    createdAt: link.createdAt,
+    lastUsedAt: link.lastUsedAt,
+    revocable: status === "ACTIVE",
+  };
+}
+
+/**
+ * Plain-language status for a LEGACY provider payment request. Management
+ * copy only: it never includes the provider URL, because new sharing goes
+ * through a canonical SchoolKit link.
+ */
+export function legacyPaymentRequestStatusLabel(
+  state: PaymentLinkStateDto | null | undefined,
+): string {
+  if (!state) return "Checking for a legacy payment request…";
+  switch (state.state) {
+    case "LIVE":
+      return "A legacy provider payment request is still live for this target. Create a SchoolKit payment link above for any new sharing; archive the legacy request here when it should stop accepting payments.";
+    case "CREATING":
+      return state.lifecycle === "INVALIDATION_PENDING"
+        ? "A legacy provider payment request is being invalidated. Refresh before relying on its status."
+        : "A legacy provider payment request is being prepared or archived. Refresh shortly.";
+    case "RETRYABLE_FAILURE":
+      return state.lifecycle === "EXPIRED"
+        ? "The legacy provider payment request has expired. Use a SchoolKit payment link for new sharing."
+        : "The last legacy provider payment request could not be completed. Use a SchoolKit payment link for new sharing.";
+    case "CONNECT_PAYSTACK":
+      return "No legacy provider payment request exists, and online payment is not connected. SchoolKit payment links can still be created above.";
+    case "NOT_CREATED":
+      return state.lifecycle === "ALREADY_PAID"
+        ? "This invoice is already paid, so no legacy payment request is needed."
+        : "No legacy provider payment request exists for this target.";
   }
 }

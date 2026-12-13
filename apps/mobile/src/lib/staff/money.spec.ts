@@ -2,7 +2,7 @@ import {
   createExpenseSchema,
   sendRemindersSchema,
   type ExpenseDto,
-  type PaymentLinkStateDto,
+  type PublicPaymentLinkCreatedDto,
   type SendRemindersResult,
 } from "@school-kit/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,9 +16,12 @@ vi.mock("expo-file-system/legacy", () => ({
 
 import { setTokenProvider } from "../api/client";
 import {
+  staffArchiveLegacyPaymentRequest,
   staffCreateExpense,
-  staffCreatePaymentLink,
-  staffPaymentLink,
+  staffCreatePublicPaymentLink,
+  staffLegacyPaymentRequest,
+  staffListPublicPaymentLinks,
+  staffRevokePublicPaymentLink,
   staffSendReminders,
 } from "../api/staff-money";
 import {
@@ -111,7 +114,7 @@ describe("who may do what with money", () => {
     });
   });
 
-  it("offers payment links only to owner, admin or bursar — the role PaymentLinksService checks", () => {
+  it("offers payment links only to owner, admin or bursar — the role the public-link endpoints check", () => {
     expect(moneyAbilities([{ key: "teacher" }], ["*"]).paymentLink).toBe(false);
     expect(moneyAbilities([{ key: "owner" }], ["*"]).paymentLink).toBe(true);
   });
@@ -205,23 +208,52 @@ describe("money bindings", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("reads and creates a payment link on the invoice's route", async () => {
-    const live: PaymentLinkStateDto = {
-      state: "LIVE",
-      id: "l1",
-      url: "https://paystack.com/pay/abc",
-      amount: 5_000_000,
-      currency: "NGN",
-      schoolName: "Test School",
-      studentLabel: "Adaeze O.",
-      requestCode: "PRQ_1",
-      createdAt: "2026-09-22T08:00:00.000Z",
+  it("creates, lists and revokes canonical SchoolKit links; legacy is read/archive only", async () => {
+    const createdLink: PublicPaymentLinkCreatedDto = {
+      id: "11111111-1111-4111-8111-111111111111",
+      url: "https://portal.schoolkit.example/pay/fictional-token",
+      token: "fictional-token",
+      installmentId: null,
+      expiresAt: "2099-01-01T00:00:00.000Z",
     };
-    respond(live);
-    await staffPaymentLink("inv-1");
-    expect((fetchMock.mock.calls.at(-1) as [string, RequestInit])[0]).toMatch(/\/invoices\/inv-1\/payment-link$/);
-    await staffCreatePaymentLink("inv-1");
-    expect((fetchMock.mock.calls.at(-1) as [string, RequestInit])[1].method).toBe("POST");
+    respond(createdLink, 201);
+    await staffCreatePublicPaymentLink("inv-1");
+    let [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toMatch(/\/finance\/invoices\/inv-1\/public-links$/);
+    expect(init.method).toBe("POST");
+
+    // Instalment-scoped creation carries the instalment id.
+    await staffCreatePublicPaymentLink("inv-1", {
+      installmentId: "22222222-2222-4222-8222-222222222222",
+      validityDays: 7,
+    });
+    [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      installmentId: "22222222-2222-4222-8222-222222222222",
+      validityDays: 7,
+    });
+
+    respond([]);
+    await staffListPublicPaymentLinks("inv-1");
+    [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toMatch(/\/finance\/invoices\/inv-1\/public-links$/);
+    expect(init.method ?? "GET").toBe("GET");
+
+    respond({ id: createdLink.id, status: "REVOKED" });
+    await staffRevokePublicPaymentLink(createdLink.id);
+    [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toMatch(new RegExp(`/finance/public-links/${createdLink.id}/revoke$`));
+    expect(init.method).toBe("POST");
+
+    // Legacy provider requests: status and archival only, never creation.
+    respond({ state: "NOT_CREATED" });
+    await staffLegacyPaymentRequest("inv-1");
+    [url] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toMatch(/\/invoices\/inv-1\/payment-link$/);
+    await staffArchiveLegacyPaymentRequest("inv-1");
+    [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    expect(url).toMatch(/\/invoices\/inv-1\/payment-link\/archive$/);
+    expect(init.method).toBe("POST");
   });
 
   it("creates an expense with a body the API validates, amount in kobo", async () => {
