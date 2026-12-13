@@ -348,7 +348,7 @@ function DebtorsWorkspace() {
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border">
+          <div role="region" aria-label="Outstanding invoices table" tabIndex={0} className="finance-table-scroll rounded-lg border">
             <Table stackOnMobile>
               <TableHeader>
                 <TableRow>

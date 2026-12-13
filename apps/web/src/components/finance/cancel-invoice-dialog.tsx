@@ -90,7 +90,7 @@ export function CancelInvoiceDialog({ children, onCancelled }: Props) {
           if (!next) dispatch({ type: "dismiss" });
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-xl">
           {confirmation && (
             <>
               <DialogHeader>

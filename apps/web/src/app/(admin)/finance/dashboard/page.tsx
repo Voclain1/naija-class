@@ -601,7 +601,7 @@ export default function FinanceDashboardPage() {
             </div>
           )}
 
-          <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] 2xl:items-start">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] 2xl:items-start">
             {/* Revenue trajectory — how the term's collections built over
                 time. Weeks that have not happened yet render as a shaded
                 "not yet" region, never as zero.
@@ -611,8 +611,8 @@ export default function FinanceDashboardPage() {
                 `{trajectory && ...}`, so a failed fetch removed it from the page
                 with no message — indistinguishable from a feature that was never
                 built. The heading stays put; only its contents change. */}
-            <Card>
-              <CardContent className="pt-6">
+            <Card className="min-w-0" data-finance-measure>
+              <CardContent className="min-w-0 px-4 pt-6 sm:px-6">
                 <h2 className="mb-4 font-serif text-lg font-medium text-foreground">
                   Revenue trajectory
                 </h2>
@@ -636,8 +636,8 @@ export default function FinanceDashboardPage() {
                 "Unassigned" bucket that makes these rows sum to the totals.
                 Its own endpoint, not a wider FinanceDashboardDto: that DTO's
                 key set is pinned because staff mobile consumes it. */}
-            <Card>
-              <CardContent className="pt-6">
+            <Card className="min-w-0" data-finance-measure>
+              <CardContent className="min-w-0 px-4 pt-6 sm:px-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-serif text-lg font-medium text-foreground">
                     Collection by class level
