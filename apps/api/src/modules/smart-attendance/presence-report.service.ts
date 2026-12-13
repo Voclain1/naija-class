@@ -98,7 +98,7 @@ export class PresenceReportService {
   }
 }
 
-export function presenceDayScope(schoolId: string, input: PresenceDayCsvQuery, now: Date) {
+export function presenceDayScope(schoolId: string, input: PresenceDayCsvQuery, now: Date): Prisma.Sql {
   const from = new Date(input.from);
   const to = new Date(input.to);
   const classScope = input.classArmId || input.classLevelId ? Prisma.sql`
