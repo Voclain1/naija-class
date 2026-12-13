@@ -27,7 +27,7 @@ import {
 
 import type { AuthContext } from "../../common/auth/auth-context";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service";
-import { isPaystackPaymentRequestCode, PAYSTACK_PAYMENT_REQUEST_BASE } from "../../common/paystack/payment-request-code";
+import { hasCheckoutMethod, issueCheckoutLink, REMINDER_CHECKOUT_VALIDITY_MS } from "../bank-transfers/checkout-link-issuance.js";
 import { smsSenderFor } from "../../common/termii/sms-sender";
 import { normalizeNigerianPhone } from "../../common/termii/termii.service";
 import { fingerprint } from "../../common/workflow/fingerprint";
@@ -632,25 +632,6 @@ export class ReminderCampaignsService {
       if (job.whatsappInvoiceId && (facts.onlyInvoiceId !== job.whatsappInvoiceId || facts.onPaymentPlan)) {
         return "WHATSAPP_INVOICE_CHANGED";
       }
-      if (campaign.include_invoice_link && job.channel === "EMAIL" && facts.onlyInvoiceId) {
-        const school = await db.school.findUnique({
-          where: { id: job.schoolId },
-          select: { paystackPaymentsEnabled: true, paystackSubaccountCode: true, paystackSplitCode: true },
-        });
-        if (school?.paystackPaymentsEnabled && school.paystackSubaccountCode && school.paystackSplitCode) {
-          const link = await db.paymentLink.findFirst({
-            where: {
-              schoolId: job.schoolId, invoiceId: facts.onlyInvoiceId, status: "LIVE", archivedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-              amount: facts.balance, currency: "NGN",
-            },
-            select: { requestCode: true, hostedUrl: true },
-          });
-          if (isPaystackPaymentRequestCode(link?.requestCode)) {
-            const expected = `${PAYSTACK_PAYMENT_REQUEST_BASE}${link.requestCode}`;
-            if (link.hostedUrl === expected) job.paymentUrl = expected;
-          }
-        }
-      }
       const frequency = Math.max(1, this.port.frequencyMinutes(job.schoolId));
       if (frequency > 0) {
         const cutoff = new Date(now.getTime() - frequency * 60_000);
@@ -665,6 +646,19 @@ export class ReminderCampaignsService {
           WHERE messaging_reminder_frequency.campaign_id = EXCLUDED.campaign_id
              OR messaging_reminder_frequency.attempted_at <= ${cutoff}`;
         if (!marked) return "FREQUENCY_LIMIT";
+      }
+      if (campaign.include_invoice_link && job.channel === "EMAIL" && facts.onlyInvoiceId && await hasCheckoutMethod(db, job.schoolId)) {
+        try {
+          const issued = await issueCheckoutLink(db, {
+            schoolId: job.schoolId, invoiceId: facts.onlyInvoiceId, installmentId: null,
+            userId: campaign.confirmed_by, ipAddress: null, validityMs: REMINDER_CHECKOUT_VALIDITY_MS,
+            expectedAmount: facts.balance,
+          });
+          if (issued.amount === facts.balance) job.paymentUrl = issued.url;
+        } catch (error) {
+          if (error instanceof ConflictError || error instanceof NotFoundError) return "NO_BALANCE";
+          throw error;
+        }
       }
       job.balance = facts.balance;
       job.dueDate = facts.earliestDueDate;

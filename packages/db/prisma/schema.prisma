@@ -3149,6 +3149,9 @@ enum PaymentStatus {
 }
 
 model Payment {
+  publicCheckoutLinkId String? @map("public_checkout_link_id")
+  publicCheckoutUrl String? @map("public_checkout_url")
+  publicCheckoutSubaccount String? @map("public_checkout_subaccount")
   installmentId String? @map("installment_id")
   installment PaymentPlanInstallment? @relation(fields: [installmentId], references: [id], onDelete: Restrict)
   allocatedKobo Int? @map("allocated_kobo")

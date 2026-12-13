@@ -893,7 +893,7 @@ export function buildReminderHtml(opts: {
     </tr>
   </table>
   ${dueLine}
-  ${opts.paymentUrl ? `<p><a href="${escapeHtml(opts.paymentUrl)}">Pay this invoice on Paystack</a></p>` : "<p>Please contact the school to arrange payment.</p>"}
+  ${opts.paymentUrl ? `<p><a href="${escapeHtml(opts.paymentUrl)}">Pay this invoice on SchoolKit</a></p>` : "<p>Please contact the school to arrange payment.</p>"}
   <p style="color:#6b7280;font-size:13px">This message was sent by ${escapeHtml(opts.schoolName)} via School Kit.</p>
 </body>
 </html>`;

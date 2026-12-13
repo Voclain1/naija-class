@@ -730,6 +730,8 @@ export class PaymentsService {
           installmentId: true,
           amount: true,
           method: true,
+          paystackReference: true,
+          publicCheckoutLinkId: true,
           status: true,
         },
       });
@@ -742,7 +744,7 @@ export class PaymentsService {
       // Idempotency: terminal rows are never re-processed.
       if (
         payment.status === "SUCCESS" ||
-        payment.status === "FAILED" ||
+        (payment.status === "FAILED" && !(payment.publicCheckoutLinkId && eventType === "charge.success")) ||
         payment.status === "REVERSED"
       ) {
         this.logger.log(
@@ -1034,6 +1036,8 @@ export class PaymentsService {
           installmentId: true,
           amount: true,
           method: true,
+          paystackReference: true,
+          publicCheckoutLinkId: true,
           status: true,
         },
       });
@@ -1360,7 +1364,7 @@ export class PaymentsService {
 
   private async applyPaystackSuccess(
     db: PrismaClient,
-    payment: PaymentCore,
+    payment: PaymentCore & { publicCheckoutLinkId?: string | null; paystackReference?: string | null },
     paystackData: Record<string, unknown>,
     paidAt: Date,
   ): Promise<boolean> {
@@ -1369,7 +1373,8 @@ export class PaymentsService {
       where: { id: payment.invoiceId }, select: { totalDue: true, totalPaid: true, status: true },
     });
     if (payment.method !== "PAYSTACK" || !Number.isSafeInteger(paystackData.amount) || paystackData.amount !== payment.amount ||
-        (paystackData.currency !== undefined && paystackData.currency !== "NGN")) {
+        (paystackData.currency !== undefined && paystackData.currency !== "NGN") ||
+        (payment.publicCheckoutLinkId && (paystackData.currency !== "NGN" || paystackData.reference !== payment.paystackReference))) {
       await recordPaystackException(db, payment.schoolId, payment.invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
         "VERIFICATION_MISMATCH", payment.amount, paystackData.amount, paystackData.currency);
       return false;
@@ -1393,7 +1398,7 @@ export class PaymentsService {
     // introduced the first caller that can genuinely race the webhook —
     // the original single staff-triggered call site never needed this.
     const claim = await db.payment.updateMany({
-      where: { id: payment.id, status: "PENDING" },
+      where: { id: payment.id, status: payment.publicCheckoutLinkId ? { in: ["PENDING", "FAILED"] } : "PENDING" },
       data: {
         status: "SUCCESS",
         allocatedKobo: allocated,

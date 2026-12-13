@@ -312,7 +312,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     expect(await auditCount(fx, link.id, "payment-link.archive")).toBe(1);
   });
 
-  it("P2-C7-05: stuck link blocks create(); 24 h bypass creates the replacement, old link keeps retrying", async () => {
+  it("P2-C7-05: SchoolKit sharing is independent of the old stuck link, which keeps retrying", async () => {
     const fx = await setupSchool();
     const { id: invoiceId } = await makeInvoice(fx, AMOUNT);
     const link = await makeLink(fx, invoiceId, {
@@ -325,7 +325,7 @@ describe("PaymentLinkArchiveSweeperService (C7)", () => {
     const blocked = await links.get(staffCtx(fx), invoiceId);
     expect(blocked).toMatchObject({ state: "CREATING", lifecycle: "INVALIDATION_PENDING", retryCount: 4 });
     await expect(links.create(staffCtx(fx), invoiceId, reqCtx)).resolves.toMatchObject({
-      state: "CREATING", lifecycle: "INVALIDATION_PENDING",
+      state: "LIVE", url: expect.stringContaining("/pay/"),
     });
     // Bypass with Paystack recovered for the new link, old request still live.
     const recovered = recoveredPaystack(link.requestCode!, { invoiceId, schoolId: fx.schoolId }, fx.splitCode);

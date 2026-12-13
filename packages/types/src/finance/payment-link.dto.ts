@@ -18,7 +18,7 @@ export type PaymentLinkStateDto =
       currency: "NGN";
       schoolName: string;
       studentLabel: string;
-      requestCode: string;
+      requestCode?: string;
       createdAt: string;
       expiresAt?: string | null;
     };

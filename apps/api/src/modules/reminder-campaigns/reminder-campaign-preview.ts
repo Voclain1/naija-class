@@ -18,7 +18,7 @@ import { normalizeNigerianPhone } from "../../common/termii/termii.service";
 import { fingerprint } from "../../common/workflow/fingerprint";
 import { blockedAddresses } from "../announcements/announcement-email.shared";
 import { buildReminderSms } from "../finance/finance.service";
-import { isPaystackPaymentRequestCode, PAYSTACK_PAYMENT_REQUEST_BASE } from "../../common/paystack/payment-request-code";
+import { hasCheckoutMethod } from "../bank-transfers/checkout-link-issuance.js";
 import { normalizeGuardianWhatsAppPhone, WHATSAPP_CONSENT_VERSION } from "../notifications/messaging/guardian-messaging-consent.service";
 import { countSmsSegments } from "../notifications/messaging/messaging-pricing";
 import { isQuietHour } from "../notifications/quiet-hours";
@@ -191,13 +191,7 @@ export async function computeReminderPreview(
     select: { guardianId: true, phone: true },
   }) : [];
   const phoneOf = new Map(consents.map(({ guardianId, phone }) => [guardianId, phone]));
-  const liveLinks = whatsappReady ? await db.paymentLink.findMany({
-    where: { schoolId, invoiceId: { in: [...debt.values()].flatMap((facts) => facts.onlyInvoiceId ? [facts.onlyInvoiceId] : []) },
-      status: "LIVE", archivedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }], currency: "NGN" },
-    select: { invoiceId: true, amount: true, requestCode: true, hostedUrl: true },
-  }) : [];
-  const linkOf = new Map(liveLinks.filter(({ requestCode, hostedUrl }) =>
-    isPaystackPaymentRequestCode(requestCode) && hostedUrl === `${PAYSTACK_PAYMENT_REQUEST_BASE}${requestCode}`).map((link) => [link.invoiceId, link]));
+  const checkoutAvailable = whatsappReady && await hasCheckoutMethod(db, schoolId);
   let whatsappRecipients = 0;
 
   const rows: ReminderCampaignStudentPreview[] = [];
@@ -220,7 +214,7 @@ export async function computeReminderPreview(
       ? guardians.find((g) => !!g.phone && phoneOf.get(g.id)?.startsWith("234") && normalizeGuardianWhatsAppPhone(g.phone) === phoneOf.get(g.id))
       : guardians.find((g) => g.phone) ?? guardians[0];
     const invoiceId = facts?.onlyInvoiceId;
-    const whatsapp = whatsappReady && lead && facts && invoiceId && !facts.onPaymentPlan && linkOf.get(invoiceId)?.amount === facts.balance;
+    const whatsapp = whatsappReady && lead && facts && invoiceId && !facts.onPaymentPlan && checkoutAvailable;
     const smsOk = !wantsWhatsApp && can.sms && !!lead?.phone;
     const mobile: ReminderCampaignStudentPreview["planned"]["mobile"] = wantsWhatsApp ? (whatsapp ? "WHATSAPP" : "NONE") : !lead
       ? "NONE"

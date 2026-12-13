@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import { checkoutButtonBase } from "../../bank-transfers/checkout-link-issuance.js";
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma, type PrismaClient, withTenant } from "@school-kit/db";
@@ -303,7 +304,7 @@ export function schoolTemplateComponents(input: MessagingMetaTemplateSubmission)
     type: "BODY", text: body, ...(ids.length && { example: { body_text: [bodyExamples] } }),
   }];
   if (paymentButtonText) components.push({
-    type: "BUTTONS", buttons: [{ type: "URL", text: paymentButtonText, url: "https://paystack.com/pay/{{1}}", example: ["https://paystack.com/pay/example-code"] }],
+    type: "BUTTONS", buttons: [{ type: "URL", text: paymentButtonText, url: `${checkoutButtonBase()}{{1}}`, example: [`${checkoutButtonBase()}00000000-0000-4000-8000-000000000000.${"A".repeat(43)}`] }],
   });
   return components;
 }

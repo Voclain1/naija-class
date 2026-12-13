@@ -19,6 +19,8 @@ import {
   BANK_TRANSFER_LIMITS,
   createBankTransferCheckoutSchema,
   submitBankTransferClaimSchema,
+  startPublicOnlinePaymentSchema,
+  type StartPublicOnlinePaymentInput,
   type CreateBankTransferCheckoutInput,
   type PublicBankTransferCheckoutDto,
   type PublicBankTransferClaimDto,
@@ -46,6 +48,33 @@ export class PublicPaymentsController {
   page(@Param("token") token: string, @Res({ passthrough: true }) res: Response): Promise<PublicPaymentPageDto> {
     res.set("Cache-Control", "no-store");
     return this.links.page(token);
+  }
+
+  @Post("online")
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  online(
+    @Param("token") token: string,
+    @Body(new ZodValidationPipe(startPublicOnlinePaymentSchema)) body: StartPublicOnlinePaymentInput,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    res.set("Cache-Control", "no-store");
+    return this.links.startOnline(token, body);
+  }
+
+  @Post("online/:attemptId/verify")
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  verifyOnline(@Param("token") token: string, @Param("attemptId") id: string, @Res({ passthrough: true }) res: Response) {
+    res.set("Cache-Control", "no-store");
+    return this.links.verifyOnline(token, id);
+  }
+
+  @Get("online/:attemptId/receipt.pdf")
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  async onlineReceipt(@Param("token") token: string, @Param("attemptId") id: string, @Res() res: Response) {
+    const { filename, pdf } = await this.links.onlineReceipt(token, id);
+    sendReceiptPdf(res, filename, pdf);
   }
 
   @Post("bank-transfer/checkout")

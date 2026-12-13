@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { isPaystackPaymentRequestCode } from "../../../common/paystack/payment-request-code";
+import { checkoutButtonBase, isCheckoutToken } from "../../bank-transfers/checkout-link-issuance.js";
 
 export const META_TEMPLATE_NAMES = [
   "fee_payment_reminder", "fee_payment_confirmation", "fee_invoice_issued",
@@ -45,7 +45,7 @@ export async function sendMetaTemplate(
   template: VerifiedMetaTemplate | undefined,
   recipient: string,
   fields: Readonly<Record<string, string>>,
-  paymentCode?: string,
+  paymentCode?: string | (() => Promise<string | null>),
   fetchImpl: typeof fetch = fetch,
   beforeSubmit?: () => Promise<boolean>,
 ): Promise<MetaSendOutcome> {
@@ -61,7 +61,7 @@ export async function sendMetaTemplate(
   const expectsPayment = ["fee_payment_reminder", "fee_invoice_issued", "fee_payment_overdue"].includes(template.name);
   const index = template.paymentButtonIndex;
   if (values.some((value) => !value) ||
-      (expectsPayment && (index === undefined || !Number.isInteger(index) || index < 0 || !isPaystackPaymentRequestCode(paymentCode))) ||
+      (expectsPayment && (index === undefined || !Number.isInteger(index) || index < 0 || (typeof paymentCode !== "function" && !isCheckoutToken(paymentCode)))) ||
       (!expectsPayment && (index !== undefined || paymentCode !== undefined))) {
     return { status: "BLOCKED", reason: "PARAMETERS" };
   }
@@ -70,10 +70,12 @@ export async function sendMetaTemplate(
 
   const components: unknown[] = [];
   if (values.length) components.push({ type: "body", parameters: values.map((text) => ({ type: "text", text })) });
-  if (index !== undefined) {
-    components.push({ type: "button", sub_type: "url", index: String(index), parameters: [{ type: "text", text: paymentCode }] });
-  }
   if (beforeSubmit && !(await beforeSubmit())) return { status: "BLOCKED", reason: "RECIPIENT" };
+  if (index !== undefined) {
+    const token = typeof paymentCode === "function" ? await paymentCode() : paymentCode;
+    if (!isCheckoutToken(token)) return { status: "BLOCKED", reason: "PARAMETERS" };
+    components.push({ type: "button", sub_type: "url", index: String(index), parameters: [{ type: "text", text: token }] });
+  }
   try {
     const response = await fetchImpl(`https://graph.facebook.com/${account.graphVersion}/${account.phoneNumberId}/messages`, {
       method: "POST",
@@ -134,7 +136,7 @@ async function currentMetaReview(
     if (template.paymentButtonIndex === undefined) return dynamic.length === 0 ? "CURRENT" : "TEMPLATE";
     const button = buttons[template.paymentButtonIndex];
     return dynamic.length === 1 && dynamic[0] === template.paymentButtonIndex && button?.type === "URL" &&
-      button.url === "https://paystack.com/pay/{{1}}" ? "CURRENT" : "TEMPLATE";
+      button.url === `${checkoutButtonBase()}{{1}}` ? "CURRENT" : "TEMPLATE";
   } catch {
     return "TEMPLATE";
   }
