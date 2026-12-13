@@ -10,9 +10,10 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 // against docs/checkout-v2-api.md when they land.
 //
 // Screenshots land in the Playwright output dir (test-results/…) via
-// info.outputPath and are also attached to the report. See
-// testing-and-screenshots.md in the frontend worktree root for how to run
-// this file and collect them.
+// info.outputPath and are also attached to the report. The -preview.png
+// suffix matches ci.yml's always-uploaded preview-screenshot artifact glob,
+// so a green CI run still publishes them. See testing-and-screenshots.md
+// in the frontend worktree root for how to run this file and collect them.
 
 const portal = "http://localhost:3002";
 const student = "20000000-0000-4000-8000-000000000001";
@@ -28,7 +29,7 @@ const destination = {
 };
 
 async function shot(page: Page, info: TestInfo, name: string) {
-  const body = await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+  const body = await page.screenshot({ path: info.outputPath(`${name}-preview.png`), fullPage: true });
   await info.attach(name, { body, contentType: "image/png" });
 }
 
