@@ -19,7 +19,7 @@
 
 import Link from "@/components/portal-link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import type { PortalPaymentDto } from "@school-kit/types";
 import { formatKobo } from "@school-kit/types";
@@ -54,15 +54,7 @@ function PaymentCallbackContent() {
   const searchParams = useSearchParams();
   const reference = searchParams.get("reference");
   const [state, setState] = useState<PollState>({ kind: "polling", attempt: 0 });
-  const cancelledRef = useRef(false);
   const [retryToken, setRetryToken] = useState(0);
-
-  useEffect(() => {
-    cancelledRef.current = false;
-    return () => {
-      cancelledRef.current = true;
-    };
-  }, []);
 
   useEffect(() => {
     if (!reference) {
@@ -75,24 +67,41 @@ function PaymentCallbackContent() {
       });
       return;
     }
+    // Capture the validated reference in a non-null local: TypeScript does
+    // not preserve the narrowing above inside the nested async poll().
+    const validatedReference: string = reference;
 
+    // Per-run cancellation: unmount, a route/reference change or a manual
+    // retry tears this run down, so a late or stale response can never
+    // overwrite a newer run's state or schedule a timer after cleanup.
+    let cancelled = false;
+    const controller = new AbortController();
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
+
+    function scheduleRetry() {
+      if (cancelled) return;
+      setState({ kind: "polling", attempt });
+      timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+    }
 
     async function poll() {
       attempt += 1;
       try {
-        const res = await fetch(`/api/portal/payments/${encodeURIComponent(reference)}`, { cache: "no-store" });
-        if (cancelledRef.current) return;
+        const res = await fetch(`/api/portal/payments/${encodeURIComponent(validatedReference)}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (cancelled) return;
 
         if (res.ok) {
           const payment = (await res.json()) as PortalPaymentDto;
+          if (cancelled) return;
           // PENDING is not a result. Keep verifying (server-side) for the
           // retry window, then offer a manual re-check — never report it
           // as "not completed", which invites a second payment.
           if (payment.status === "PENDING" && attempt < MAX_ATTEMPTS) {
-            setState({ kind: "polling", attempt });
-            timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+            scheduleRetry();
             return;
           }
           setState({ kind: "resolved", payment });
@@ -104,6 +113,7 @@ function PaymentCallbackContent() {
         // rather than burning the retry budget on it.
         if (res.status === 404 || res.status === 403) {
           const body: unknown = await res.json().catch(() => null);
+          if (cancelled) return;
           const message =
             body !== null && typeof body === "object" && "error" in body
               ? ((body as { error?: { message?: string } }).error?.message ??
@@ -119,22 +129,22 @@ function PaymentCallbackContent() {
           setState({ kind: "unresolved" });
           return;
         }
-        setState({ kind: "polling", attempt });
-        timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        scheduleRetry();
       } catch {
-        if (cancelledRef.current) return;
+        if (cancelled) return;
         if (attempt >= MAX_ATTEMPTS) {
           setState({ kind: "unresolved" });
           return;
         }
-        setState({ kind: "polling", attempt });
-        timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        scheduleRetry();
       }
     }
 
     setState({ kind: "polling", attempt: 0 });
     void poll();
     return () => {
+      cancelled = true;
+      controller.abort();
       if (timer) clearTimeout(timer);
     };
   }, [reference, retryToken]);
