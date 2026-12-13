@@ -317,7 +317,7 @@ export class PaidMessagingService {
               userId: checkout.userId, ipAddress: null, validityMs: REMINDER_CHECKOUT_VALIDITY_MS,
             expectedAmount: checkout.outstanding,
             });
-            return link.amount === checkout.outstanding ? link.token : null;
+            return link.token;
           });
         } catch {
           // No token or provider submission on a stale invoice or failed write.

@@ -27,11 +27,6 @@ interface RequestContext {
 }
 
 const ACTIVE_STATUSES = ["CREATING", "LIVE"] as const;
-// Paystack's hosted Payment Request page greets the payer with customer.email
-// even when first_name/last_name are populated. Keep this synthetic and
-// deliberately human-readable: a per-link UUID here is parent-visible.
-const PAYMENT_LINK_CUSTOMER_EMAIL = "parent@schoolkit.ng";
-
 @Injectable()
 export class PaymentLinksService {
   constructor(private readonly paystack: PaystackService, @Optional() private readonly config?: ConfigService) {}
@@ -74,7 +69,7 @@ export class PaymentLinksService {
         !school.paystackSubaccountCode ||
         !school.paystackSplitCode
       ) {
-        return { state: "CONNECT_PAYSTACK" };
+        return { state: "NOT_CREATED" };
       }
 
       const active = await db.paymentLink.findFirst({

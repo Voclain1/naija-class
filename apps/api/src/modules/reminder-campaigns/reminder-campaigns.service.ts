@@ -654,7 +654,7 @@ export class ReminderCampaignsService {
             userId: campaign.confirmed_by, ipAddress: null, validityMs: REMINDER_CHECKOUT_VALIDITY_MS,
             expectedAmount: facts.balance,
           });
-          if (issued.amount === facts.balance) job.paymentUrl = issued.url;
+          job.paymentUrl = issued.url;
         } catch (error) {
           if (error instanceof ConflictError || error instanceof NotFoundError) return "NO_BALANCE";
           throw error;
