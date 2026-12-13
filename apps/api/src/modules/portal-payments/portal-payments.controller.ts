@@ -23,10 +23,10 @@ export class PortalPaymentsController {
     @CurrentGuardian() guardianCtx: GuardianAuthContext,
     @Param("id") studentId: string,
     @Param("invoiceId") invoiceId: string,
-    @Body(new ZodValidationPipe(portalPaySchema)) body: { returnTo: PortalPayReturnTo; installmentId?: string },
+    @Body(new ZodValidationPipe(portalPaySchema)) body: { returnTo: PortalPayReturnTo; installmentId?: string; requestId?: string },
     @Ip() ip: string,
   ): Promise<PaystackInitResponseDto> {
-    return this.service.initiate(guardianCtx, studentId, invoiceId, { ipAddress: ip }, body.returnTo, body.installmentId);
+    return this.service.initiate(guardianCtx, studentId, invoiceId, { ipAddress: ip }, body.returnTo, body.installmentId, body.requestId);
   }
 
   @Get("payments/:reference")

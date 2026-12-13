@@ -1,4 +1,6 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+
+import { Injectable } from "@nestjs/common";
 
 import { installmentOutstanding } from "../payments/installment-progress.js";
 import { withGuardian, withTenant } from "@school-kit/db";
@@ -15,7 +17,7 @@ import type { GuardianAuthContext } from "../../common/auth/guardian-auth-contex
 import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { portalBaseUrl } from "../../common/portal-url";
 import { parentSiteUrl } from "../../common/school-site-url.js";
-import { assertNoPaystackInFlight, parsePaystackReference, PaymentsService } from "../payments/payments.service.js";
+import { assertNoPaystackInFlight, GUARDIAN_CHECKOUT_KEY_PREFIX, PAYSTACK_IN_FLIGHT_WINDOW_MS, parsePaystackReference, PaymentsService } from "../payments/payments.service.js";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -36,6 +38,8 @@ function toPortalPaymentDto(dto: PaymentDto): PortalPaymentDto {
     invoiceId: dto.invoiceId,
     studentId: dto.studentId,
     amount: dto.amount,
+    installmentId: dto.installmentId,
+    receiptStatus: dto.receiptStatus,
     allocatedKobo: dto.allocatedKobo,
     unappliedKobo: dto.unappliedKobo,
     method: dto.method,
@@ -48,8 +52,6 @@ function toPortalPaymentDto(dto: PaymentDto): PortalPaymentDto {
 
 @Injectable()
 export class PortalPaymentsService {
-  private readonly logger = new Logger(PortalPaymentsService.name);
-
   constructor(
     private readonly paystack: PaystackService,
     private readonly paymentsService: PaymentsService,
@@ -72,11 +74,15 @@ export class PortalPaymentsService {
     reqCtx: RequestContext,
     returnTo: PortalPayReturnTo = "portal",
     installmentId?: string,
+    requestId?: string,
   ): Promise<PaystackInitResponseDto> {
-    const { paymentId, customerEmail, amount, subaccountCode, schoolCode } = await withTenant(
+    const stableRequestId = requestId ?? randomUUID();
+    const key = `${GUARDIAN_CHECKOUT_KEY_PREFIX}${guardianCtx.guardianId}:${stableRequestId}`;
+    const reservation = await withTenant(
       guardianCtx.schoolId,
       (db) =>
         withGuardian(guardianCtx.guardianId, studentId, db, async (db2) => {
+          await db2.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
           await db2.$queryRaw`SELECT id FROM invoices WHERE school_id = ${guardianCtx.schoolId} AND id = ${invoiceId} AND student_id = ${studentId} FOR UPDATE`;
           const invoice = await db2.invoice.findUnique({
             where: { id: invoiceId },
@@ -88,6 +94,24 @@ export class PortalPaymentsService {
           if (!invoice || invoice.studentId !== studentId) {
             throw new NotFoundError("Invoice not found.");
           }
+          const existing = await db2.payment.findFirst({
+            where: { schoolId: guardianCtx.schoolId, idempotencyKey: key },
+            select: { id: true, invoiceId: true, studentId: true, installmentId: true, amount: true, status: true,
+              paystackReference: true, publicCheckoutUrl: true, publicCheckoutSubaccount: true, createdAt: true, paystackData: true },
+          });
+          if (existing) {
+            if (existing.invoiceId !== invoiceId || existing.studentId !== studentId ||
+                existing.installmentId !== (installmentId ?? null) ||
+                (existing.status === "PENDING" && JSON.stringify(existing.paystackData) !== JSON.stringify({ guardianCheckoutReturnTo: returnTo }))) {
+              throw new ConflictError("IDEMPOTENCY_CONFLICT", "This request belongs to a different payment target.");
+            }
+            if (existing.status !== "PENDING") {
+              throw new ConflictError("GUARDIAN_CHECKOUT_RECOVER", "Check this payment before starting another.", {
+                paymentId: existing.id, reference: existing.paystackReference,
+              });
+            }
+          }
+
           if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
             throw new ConflictError(
               "INVOICE_NOT_PAYABLE",
@@ -120,6 +144,19 @@ export class PortalPaymentsService {
             throw new ConflictError("INVOICE_ALREADY_PAID", "This invoice is already fully paid.");
           }
 
+          if (existing) {
+            const reusable = existing.status === "PENDING" && existing.amount === remaining &&
+              existing.publicCheckoutSubaccount === school.paystackSubaccountCode &&
+              Date.now() - existing.createdAt.getTime() < PAYSTACK_IN_FLIGHT_WINDOW_MS;
+            if (reusable && existing.publicCheckoutUrl && existing.paystackReference) {
+              return { kind: "REPLAY" as const, paymentId: existing.id, reference: existing.paystackReference,
+                authorizationUrl: existing.publicCheckoutUrl };
+            }
+            throw new ConflictError("GUARDIAN_CHECKOUT_RECOVER", "Check this payment before starting another.", {
+              paymentId: existing.id, reference: existing.paystackReference,
+            });
+          }
+
           // One live checkout per invoice, shared with the staff path
           // (assertNoPaystackInFlight's own comment).
           await assertNoPaystackInFlight(db2, invoiceId);
@@ -135,15 +172,18 @@ export class PortalPaymentsService {
           const resolvedEmail =
             guardian?.email ?? `noreply-guardian-${guardianCtx.guardianId.slice(0, 8)}@schoolkit.ng`;
 
+          const id = randomUUID();
+          const reference = `PSK-${guardianCtx.schoolId}-${id}`;
           const payment = await db2.payment.create({
             data: {
-              schoolId: guardianCtx.schoolId,
+              id, schoolId: guardianCtx.schoolId,
               invoiceId,
               studentId,
               amount: remaining,
               installmentId,
               method: "PAYSTACK",
-              status: "PENDING",
+              status: "PENDING", paystackReference: reference, idempotencyKey: key,
+              publicCheckoutSubaccount: school.paystackSubaccountCode, paystackData: { guardianCheckoutReturnTo: returnTo },
               recordedBy: null, // no staff actor — see PortalPaymentDto's own comment
             },
             select: { id: true },
@@ -166,7 +206,7 @@ export class PortalPaymentsService {
           });
 
           return {
-            paymentId: payment.id,
+            kind: "NEW" as const, paymentId: payment.id, reference,
             customerEmail: resolvedEmail,
             amount: remaining,
             subaccountCode: school.paystackSubaccountCode,
@@ -175,40 +215,37 @@ export class PortalPaymentsService {
         }),
     );
 
-    // Phase 2: call Paystack outside the DB transaction — avoids holding a
-    // connection open during a network call. Same two-phase shape as the
-    // staff flow's initPaystack.
-    const paystackReference = `PSK-${guardianCtx.schoolId}-${paymentId}`;
-    let initData: { authorization_url: string };
+    const { paymentId, reference } = reservation;
+    if (reservation.kind === "REPLAY") return { authorizationUrl: reservation.authorizationUrl, paymentId, reference };
+    const recover = () => new ConflictError(
+      "GUARDIAN_CHECKOUT_RECOVER", "Check this payment before starting another.", { paymentId, reference },
+    );
+    let authorizationUrl: string;
     try {
-      initData = await this.paystack.initializeTransaction({
-        amount,
-        email: customerEmail,
-        reference: paystackReference,
-        subaccount: subaccountCode,
-        // The one real divergence from the staff call site, which passes
-        // no callbackUrl and relies on Paystack's dashboard-configured
-        // default (apps/web) — that default would land a guardian on the
-        // wrong app entirely.
-        callbackUrl: paymentCallbackUrl(returnTo, schoolCode),
+      const init = await this.paystack.initializeTransaction({
+        amount: reservation.amount,
+        email: reservation.customerEmail,
+        reference,
+        subaccount: reservation.subaccountCode,
+        callbackUrl: paymentCallbackUrl(returnTo, reservation.schoolCode),
       });
-    } catch (err) {
-      this.logger.error(`Paystack init failed for guardian-initiated payment ${paymentId}: ${String(err)}`);
-      await withTenant(guardianCtx.schoolId, (db) =>
-        db.payment.update({ where: { id: paymentId }, data: { status: "FAILED" } }),
-      );
-      throw err;
+      const url = new URL(init.authorization_url);
+      if (init.reference !== reference || url.origin !== "https://checkout.paystack.com" ||
+          url.username || url.password || url.pathname === "/") throw recover();
+      authorizationUrl = url.toString();
+    } catch {
+      // An ambiguous provider response cannot safely retire this reference.
+      throw recover();
     }
 
-    await withTenant(guardianCtx.schoolId, (db) =>
-      db.payment.update({ where: { id: paymentId }, data: { paystackReference } }),
+    const stored = await withTenant(guardianCtx.schoolId, (db) =>
+      db.payment.updateMany({
+        where: { schoolId: guardianCtx.schoolId, id: paymentId, status: "PENDING" },
+        data: { publicCheckoutUrl: authorizationUrl },
+      }),
     );
-
-    return {
-      authorizationUrl: initData.authorization_url,
-      reference: paystackReference,
-      paymentId,
-    };
+    if (stored.count !== 1) throw recover();
+    return this.initiate(guardianCtx, studentId, invoiceId, reqCtx, returnTo, installmentId, stableRequestId);
   }
 
   // GET /portal/payments/:reference
