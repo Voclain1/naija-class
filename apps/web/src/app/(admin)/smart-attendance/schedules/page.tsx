@@ -94,10 +94,10 @@ export default function SmartAttendanceSchedulesPage() {
       roleId: pick<string>(row, "roleId") ?? "",
       priority: String(pick<number>(row, "priority") ?? 0),
       weekdays: pick<number[]>(row, "weekdays", "schoolWeekdays") ?? [1, 2, 3, 4, 5],
-      start: minutesToHHMM(pick<number>(row, "startMinutes", "startMinuteOfDay")) || "07:30",
+      start: minutesToHHMM(pick<number>(row, "startMinute")) || "07:30",
       durationMinutes: String(pick<number>(row, "durationMinutes") ?? 480),
-      earlyGraceMinutes: String(pick<number>(row, "earlyGraceMinutes") ?? 0),
-      lateGraceMinutes: String(pick<number>(row, "lateGraceMinutes") ?? 0),
+      earlyGraceMinutes: String(pick<number>(row, "departureGraceMinutes") ?? 0),
+      lateGraceMinutes: String(pick<number>(row, "graceMinutes") ?? 0),
       enabled: pick<boolean>(row, "enabled") ?? true,
     });
   }
@@ -134,15 +134,15 @@ export default function SmartAttendanceSchedulesPage() {
     setStatus(null);
     try {
       await putSchedule({
-        ...(form.id ? { id: form.id } : {}),
+        id: form.id || crypto.randomUUID(),
         staffId: form.staffId.trim() || null,
         roleId: form.roleId.trim() || null,
         priority,
         weekdays: form.weekdays,
-        startMinutes,
+        startMinute: startMinutes,
         durationMinutes,
-        earlyGraceMinutes,
-        lateGraceMinutes,
+        graceMinutes: lateGraceMinutes,
+        departureGraceMinutes: earlyGraceMinutes,
         enabled: form.enabled,
       });
       setStatus({ kind: "ok", text: "Shift rule saved." });
@@ -165,9 +165,9 @@ export default function SmartAttendanceSchedulesPage() {
     setCalStatus(null);
     try {
       await putCalendar({
-        date: calDate,
-        isSchoolDay: calIsSchoolDay,
-        ...(calLabel.trim() ? { label: calLabel.trim() } : {}),
+        day: calDate,
+        working: calIsSchoolDay,
+        reason: "SUPERVISOR_REGISTER",
       });
       setCalStatus({
         kind: "ok",
@@ -368,7 +368,7 @@ export default function SmartAttendanceSchedulesPage() {
                     <Badge variant={enabled ? "success" : "muted"}>{enabled ? "Enabled" : "Disabled"}</Badge>
                   </span>
                   <p className="text-sm tabular-nums">
-                    {minutesToHHMM(pick<number>(row, "startMinutes", "startMinuteOfDay")) || "—"}
+                    {minutesToHHMM(pick<number>(row, "startMinute")) || "—"}
                     {" · "}
                     {pick<number>(row, "durationMinutes") ?? "—"} min
                     {" · priority "}
@@ -377,9 +377,9 @@ export default function SmartAttendanceSchedulesPage() {
                   <p className="text-xs text-muted-foreground">
                     {weekdayNames(pick<number[]>(row, "weekdays", "schoolWeekdays"))}
                     {" · early grace "}
-                    {pick<number>(row, "earlyGraceMinutes") ?? 0}m
+                    {pick<number>(row, "departureGraceMinutes") ?? 0}m
                     {" · late grace "}
-                    {pick<number>(row, "lateGraceMinutes") ?? 0}m
+                    {pick<number>(row, "graceMinutes") ?? 0}m
                   </p>
                   <Button
                     type="button"
