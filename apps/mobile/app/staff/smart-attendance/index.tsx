@@ -513,7 +513,7 @@ export default function SmartAttendanceScannerScreen() {
 
             {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
 
-            {phase === "confirming" && pending ? (
+            {(phase === "confirming" || phase === "submitting") && pending ? (
               <Card style={styles.confirmCard}>
                 <Caption>{offlineMode ? "Offline capture — provisional" : "Confirm this is the person in front of you"}</Caption>
                 <Text style={[styles.confirmName, { color: colors.foreground }]}>

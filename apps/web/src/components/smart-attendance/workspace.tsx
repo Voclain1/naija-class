@@ -840,23 +840,24 @@ export function CorrectionForm({
   onCancel?: () => void;
 }) {
   const [action, setAction] = useState<"VOID" | "IN" | "OUT">("VOID");
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState<"MISSED_SCAN"|"WRONG_DIRECTION"|"WRONG_HOLDER"|"DUPLICATE"|"VERIFIED_REGISTER">("MISSED_SCAN");
   const [capturedAt, setCapturedAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<FormStatusState>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!reason.trim()) {
-      setStatus({ kind: "error", text: "Give a reason — corrections are audited." });
+    if (action !== "VOID" && !capturedAt) {
+      setStatus({ kind: "error", text: "Give the verified time for a replacement check-in or check-out." });
       return;
     }
     setBusy(true);
     setStatus(null);
     try {
       await correctEvent(eventId, {
+        id: crypto.randomUUID(),
         action,
-        reason: reason.trim(),
+        reason,
         ...(action !== "VOID" && capturedAt
           ? { capturedAt: new Date(capturedAt).toISOString() }
           : {}),
@@ -898,9 +899,9 @@ export function CorrectionForm({
           </select>
         </Field>
         <Field
-          label="Corrected time (optional)"
+          label="Corrected time"
           htmlFor={`${idPrefix}-time`}
-          hint={action === "VOID" ? "Not needed when voiding." : "Leave blank to use the original capture time."}
+          hint={action === "VOID" ? "Not needed when voiding." : "The verified time within the event school day."}
         >
           <Input
             id={`${idPrefix}-time`}
@@ -911,14 +912,14 @@ export function CorrectionForm({
           />
         </Field>
         <Field label="Reason (required)" htmlFor={`${idPrefix}-reason`}>
-          <Input
-            id={`${idPrefix}-reason`}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. Gate register shows 7:42 arrival"
-            disabled={busy}
-            required
-          />
+          <select id={`${idPrefix}-reason`} className={selectCls} value={reason}
+            onChange={(e) => setReason(e.target.value as typeof reason)} disabled={busy} required>
+            <option value="MISSED_SCAN">Missed scan</option>
+            <option value="WRONG_DIRECTION">Wrong direction</option>
+            <option value="WRONG_HOLDER">Wrong person</option>
+            <option value="DUPLICATE">Duplicate</option>
+            <option value="VERIFIED_REGISTER">Verified register</option>
+          </select>
         </Field>
       </div>
       <FormStatus status={status} />
