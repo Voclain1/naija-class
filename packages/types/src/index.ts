@@ -17,6 +17,7 @@ export * from './students/index.js';
 export * from './photos/index.js';
 export * from './id-cards/index.js';
 export * from './smart-attendance/index.js';
+export * from './smart-attendance/extensions.js';
 export * from './store/index.js';
 export * from './announcements/index.js';
 export * from './behaviour/index.js';

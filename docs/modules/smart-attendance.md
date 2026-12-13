@@ -52,3 +52,68 @@ Current limitations include fixed Lagos calendar days, one shared staff arrival 
 ## Migration and recovery
 
 `20270304120000_smart_attendance` adds four independent tenant tables, indexes, tenant-bound station and correction references, FORCE RLS, and runtime privileges. Runtime events can be inserted and read. Normal update/delete is barred. The existing authorized tenant purge can erase a school's gate records when it has marked deletion started. Historical holder IDs are opaque snapshots; new scans validate the live rows under the tenant lock. Roll back by disabling capture and retaining this schema and event history. Never reverse the migration to undo a rollout with recorded events.
+
+## Extension contract 1.1
+
+The v1 routes, payloads and permissions remain unchanged. Additive routes use
+`/api/v1/smart-attendance/extensions`. Use the shared `presence*Input` schemas
+from @school-kit/types. All data and secret-bearing responses are no-store.
+The school toggles and exact platform environment gates
+`SMART_ATTENDANCE_OFFLINE`, `SMART_ATTENDANCE_MOBILE`, `SMART_ATTENDANCE_SCHEDULES`
+and `SMART_ATTENDANCE_NOTIFICATIONS` default off. The online master switch still applies.
+
+| Method/path | Request and response |
+| --- | --- |
+| GET /features, PUT /features | Owner/admin. Four boolean flags, plus read-only platform readiness. |
+| GET /devices, POST /devices | Owner/admin. List with offset; enroll with stationId and label. Returns deviceId and deviceKey once. Bind the key to the assigned operator's device. |
+| POST /devices/:id/revoke | Owner/admin. Disables future grants and prevents accepting unresolved captures from the device. |
+| POST /offline/grants | Assigned operator with deviceId/deviceKey and live staff session. Grant id, startsAt, expiresAt, stationId, direction and provisional=true. Grants last eight hours and cannot be silently reissued while an equivalent grant remains active. |
+| POST /offline/sync | Same device proof, grantId, and 1–25 distinct UUID items with direction, signed physical credential, identityConfirmed=true, elapsedMs and deviceCapturedAt. Each acknowledgement contains id, status, reason and replayed. |
+| GET /offline/reviews, POST /offline/reviews/:id | presence.review or owner/admin. Lists 50 per offset, including device/station and disposition. Accept or reject with a reason code. Reviewer must be someone other than the capturing operator. |
+| POST /mobile/credential | Staff session with a valid physical card. Responds with opaque credential and expiresAt. No credential issuance if disabled. |
+| POST /mobile/lookup, POST /mobile/scans | Same supervised scanner rules as online; use only the mobile credential and its dedicated routes. |
+| GET /schedules, PUT /schedules, PUT /calendar | Owner/admin. Staff-specific, role-specific or school-wide shift rules, then priority. Calendar override can close or open a date. |
+| POST /reports/query, POST /reports/export | presence.read or presence.export respectively, or owner/admin. From/to span at most 31 days; optional class level, class arm, staff role, department, holder and exceptions filters. Returns day rows, whole-scope per-day trends, page totals and hasMore. |
+
+### Security and operating decisions
+
+- Treat offline capture as provisional even after sync returns REVIEW. An offline
+  clock is never authoritative. Project elapsed monotonic time from the server
+  anchor, compare to device time (two-minute tolerance), and reject impossible,
+  expired, revoked, foreign-school or invalid cards. Recheck card and authority
+  during approval. Replaced or expired credentials fail closed. Do not reset a
+  device's monotonic anchor after reboot. Quarantine that queue for supervision.
+  Persist a sync acknowledgement per UUID before clearing local data. REVIEW
+  and REJECTED have durable server records; RETRY has none and must stay local.
+  A session replacement can prevent sync by design. Keep that queue quarantined,
+  with authorized supervisor recovery pending; never assign it to another user.
+- Keep the device key in platform secure storage and the local queue encrypted
+  per tenant/device/operator. Store no signing key. On revoke/sign-out stop
+  capturing. Do not autosync queues from a different user or session. A grant
+  is an authorization window, never proof of clock integrity or physical presence.
+- Supervisor approval chronologically replays accepted events. An OUT waiting
+  for an IN remains reviewable on PRESENCE_REVIEW_SEQUENCE. Repeat the exact
+  review decision to replay its acknowledgement. Invalid evidence remains in the
+  review log. The online correction workflow can resolve already recorded errors.
+- A mobile QR is a 45-second random credential bound to the staff session and
+  active physical card. Issuing another rotates the former. An assigned scanner
+  cannot redeem their own credential. Consumption and the supervised event
+  commit together. Retry with the original scan id. Physical cards remain usable.
+- Scheduled shifts preserve the start date across midnight and accept a paired
+  departure through the stored shift end plus two hours. Clock times use Lagos.
+  Capture does not close an open shift automatically or infer payroll. Prior
+  calendar-day projections remain intact. Staff IDs outrank roles; higher
+  priorities win within scope, then UUID resolves ties. Whole-scope trend counts
+  are observed presence only. Historical class filters use term enrollment;
+  staff role and department use current records, not historical HR snapshots.
+- Gate notices use the existing deduplicated guardian push dispatcher with
+  quiet hours. Only freshly committed, online student events are eligible.
+  The worker rechecks the school opt-in, link, correction/supersession and
+  15-minute freshness gate. Offline approvals and backfills never notify.
+  The existing dispatcher is best effort after commit; a process interruption
+  can miss a notice. No paid messaging channel is involved.
+- Apply `20270305120000_presence_extensions` after the v1 migration. It adds
+  nullable shift snapshot columns and separate tenant tables. Existing records
+  are preserved. Turn off the added capabilities to recover, preserving
+  pending reviews and accepted attendance. Device, queue and notice retention
+  require pilot approval. No frontend offline queue or production activation is included.
