@@ -201,9 +201,17 @@ describe("adaptive-icon.png — Android masking rules", () => {
 });
 
 describe("app.json — identity and linking", () => {
-  it("uses matching iOS and Android application identifiers", () => {
+  it("uses the QA Android package so it installs beside production", () => {
+    // QA branch only (qa/smart-attendance-android): the Android package is
+    // ng.schoolkit.qa so the internal QA APK installs side-by-side with the
+    // production ng.schoolkit.app instead of replacing it. iOS is untouched —
+    // this branch produces an Android QA build only. The URL scheme stays
+    // "schoolkit" (asserted below) because the Paystack return address is
+    // built from it; the trade-off is that schoolkit:// links may offer an
+    // app chooser when both apps are installed.
+    expect(expo.name).toBe("SchoolKit QA");
     expect(expo.ios?.bundleIdentifier).toBe("ng.schoolkit.app");
-    expect(expo.android?.package).toBe("ng.schoolkit.app");
+    expect(expo.android?.package).toBe("ng.schoolkit.qa");
   });
 
   it("declares a URL scheme", () => {
@@ -302,6 +310,17 @@ describe("eas.json — build profiles", () => {
     // slow and the wrong audience for a build meant for one tester.
     expect(eas.build.development?.distribution).toBe("internal");
     expect(eas.build.preview?.distribution).toBe("internal");
+  });
+
+  it("points the qa profile at the real API as an internal APK", () => {
+    // Smart Attendance device QA runs against production data with fictional
+    // records; the qa profile must therefore bake in the production API and
+    // stay internal-distribution, like preview.
+    expect(eas.build.qa?.distribution).toBe("internal");
+    expect(eas.build.qa?.env?.EXPO_PUBLIC_API_URL).toBe(PRODUCTION_API);
+    expect(eas.build.qa?.env?.EXPO_PUBLIC_WEB_URL).toBe(
+      "https://app.schoolkit.ng",
+    );
   });
 
   it("uses remote app version management", () => {

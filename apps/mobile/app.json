@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "School Kit",
+    "name": "SchoolKit QA",
     "slug": "school-kit",
     "owner": "voclains-team",
     "version": "1.0.0",
@@ -13,12 +13,11 @@
       "bundleIdentifier": "ng.schoolkit.app"
     },
     "android": {
-      "package": "ng.schoolkit.app",
+      "package": "ng.schoolkit.qa",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0E5C43"
-      },
-      "googleServicesFile": "./google-services.json"
+      }
     },
     "web": {
       "bundler": "metro",
