@@ -17,6 +17,7 @@ import { Check, Loader2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  BoundedNote,
   DirectionBadge,
   EmptyNote,
   ErrorState,
@@ -24,8 +25,8 @@ import {
   FormStatus,
   LoadingState,
   Panel,
+  PersonRef,
   SmartAttendanceShell,
-  asArray,
   errMsg,
   pick,
   selectCls,
@@ -36,7 +37,7 @@ import {
   decideOfflineReview,
   listOfflineReviews,
 } from "@/lib/smart-attendance/smart-attendance-api";
-import { formatTimeLagos, shortHolderId } from "@/lib/smart-attendance/logic";
+import { formatTimeLagos, personContext, shortHolderId } from "@/lib/smart-attendance/logic";
 
 const ACCEPT_REASONS = [
   { value: "SUPERVISOR_REGISTER", label: "Confirmed in supervisor register" },
@@ -56,7 +57,7 @@ export default function SmartAttendanceReviewsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [status, setStatus] = useState<FormStatusState>(null);
 
-  const rows = asArray(reviews.data);
+  const rows = reviews.data?.data ?? [];
 
   function decisionFor(id: string): Decision {
     return decisions[id] ?? { accept: true, reason: ACCEPT_REASONS[0].value };
@@ -120,16 +121,18 @@ export default function SmartAttendanceReviewsPage() {
           />
         ) : (
           <ul className="flex min-w-0 flex-col gap-3">
-            {rows.map((row, index) => {
-              const id = String(pick(row, "id") ?? index);
-              const cardId = pick<string>(row, "cardId", "holderId");
+            {rows.map((row) => {
+              const id = row.id;
+              const cardId = row.cardId;
               const capturedAt = pick<string>(row, "capturedAt", "occurredAt", "createdAt");
               const grant = pick<Record<string, unknown>>(row, "grant");
               const grantDevice = pick<Record<string, unknown>>(grant, "device");
               const stationId =
                 pick<string>(row, "stationId") ?? pick<string>(grantDevice, "stationId");
               const deviceLabel = pick<string>(grantDevice, "label");
-              const queueReason = pick<string>(row, "reason");
+              const queueReason = row.reason;
+              const personName = row.person.displayName;
+              const context = personContext(row.person);
               const decision = decisionFor(id);
               const busy = busyId === id;
               const reasons = decision.accept ? ACCEPT_REASONS : REJECT_REASONS;
@@ -139,7 +142,9 @@ export default function SmartAttendanceReviewsPage() {
                   className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border/80 bg-stone-50 p-4 dark:bg-stone-900/40"
                 >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {cardId ? (
+                    {personName ? (
+                      <PersonRef holderId={cardId ?? id} person={row.person} />
+                    ) : cardId ? (
                       <span className="inline-flex items-center gap-1.5">
                         <Badge variant="muted">Card</Badge>
                         <code title={cardId} className="rounded-md bg-stone-100 px-1.5 py-0.5 font-mono text-xs dark:bg-stone-800">
@@ -149,6 +154,19 @@ export default function SmartAttendanceReviewsPage() {
                     ) : (
                       <Badge variant="warning">Unmatched credential</Badge>
                     )}
+                    {context && !personName ? (
+                      <span className="text-xs text-muted-foreground">{context}</span>
+                    ) : null}
+                    {row.operatorDisplayName ? (
+                      <span className="text-xs text-muted-foreground">
+                        Operator {row.operatorDisplayName}
+                      </span>
+                    ) : null}
+                    {row.reviewerDisplayName ? (
+                      <span className="text-xs text-muted-foreground">
+                        Reviewed by {row.reviewerDisplayName}
+                      </span>
+                    ) : null}
                     <DirectionBadge direction={pick<string>(row, "direction")} />
                     <span className="text-sm tabular-nums text-muted-foreground">
                       {capturedAt ? `Captured ${formatTimeLagos(capturedAt)}` : "Capture time unknown"}
@@ -229,6 +247,9 @@ export default function SmartAttendanceReviewsPage() {
             })}
           </ul>
         )}
+        {reviews.data?.hasMore ? (
+          <BoundedNote shown={rows.length} hasMore noun="reviews" />
+        ) : null}
       </Panel>
     </SmartAttendanceShell>
   );

@@ -10,7 +10,7 @@ export default function SmartAttendanceStudentsPage() {
     <SmartAttendanceShell
       active="students"
       title="Students"
-      subtitle="Student arrival and departure by school day. Pick a date, find a holder reference, open the detail to see the gate events behind the day."
+      subtitle="Student arrival and departure by school day. Pick a date, search by name or class, open the detail to see the gate events behind the day."
     >
       <HolderWorkspace kind="STUDENT" />
     </SmartAttendanceShell>

@@ -3,12 +3,11 @@
 /**
  * Smart Attendance — overview dashboard.
  *
- * Today's figures come from two bounded day pages (students + staff,
- * limit 100 each). They are labelled as bounded and as-of the fetch time;
- * they are never presented as whole-school totals.
+ * Today's figures are the server-aggregated contract 1.2 dashboard totals
+ * (GET /read/dashboard), labelled as-of the fetch time. Absences are never
+ * inferred: gate silence has no attendance meaning.
  */
 
-import { useMemo } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -21,13 +20,10 @@ import {
   TriangleAlert,
   Users,
 } from "lucide-react";
-import type { PresenceDayDto } from "@school-kit/types";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  BoundedNote,
-  DayTable,
   EmptyNote,
   ErrorState,
   LoadingState,
@@ -38,36 +34,40 @@ import {
   useAsync,
 } from "@/components/smart-attendance/workspace";
 import {
+  getDashboard,
   getPolicy,
-  listDays,
 } from "@/lib/smart-attendance/smart-attendance-api";
-import { summarizeDays, todayLagos } from "@/lib/smart-attendance/logic";
-
-const PAGE_LIMIT = 100;
+import {
+  dashboardGroup,
+  formatMinutes,
+  todayLagos,
+} from "@/lib/smart-attendance/logic";
 
 interface OverviewData {
   policy: unknown;
-  students: { data: PresenceDayDto[]; hasMore: boolean };
-  staff: { data: PresenceDayDto[]; hasMore: boolean };
+  dashboard: Awaited<ReturnType<typeof getDashboard>>;
   fetchedAt: Date;
 }
 
 export default function SmartAttendanceOverviewPage() {
   const today = todayLagos();
   const { data, error, loading, reload } = useAsync<OverviewData>(async () => {
-    const [policy, students, staff] = await Promise.all([
+    const [policy, dashboard] = await Promise.all([
       getPolicy(),
-      listDays({ day: today, kind: "STUDENT", limit: PAGE_LIMIT, offset: 0 }),
-      listDays({ day: today, kind: "STAFF", limit: PAGE_LIMIT, offset: 0 }),
+      getDashboard(today),
     ]);
-    return { policy, students, staff, fetchedAt: new Date() };
+    return { policy, dashboard, fetchedAt: new Date() };
   }, [today]);
 
-  const summary = useMemo(() => {
-    if (!data) return null;
-    const all = [...data.students.data, ...data.staff.data];
-    return { all, stats: summarizeDays(all) };
-  }, [data]);
+  const students = dashboardGroup(data?.dashboard, "STUDENT");
+  const staff = dashboardGroup(data?.dashboard, "STAFF");
+  const lateTotal = students.late + staff.late;
+  const attentionTotal =
+    students.missingCheckout +
+    staff.missingCheckout +
+    students.reviewRequired +
+    staff.reviewRequired +
+    (data?.dashboard.sequenceExceptions ?? 0);
 
   const policyEnabled = pick<boolean>(data?.policy, "enabled");
   const policyVersion = pick<number>(data?.policy, "version", "policyVersion");
@@ -101,7 +101,7 @@ export default function SmartAttendanceOverviewPage() {
         <LoadingState label="Reading today's gate record…" />
       ) : error && !data ? (
         <ErrorState error={error} onRetry={reload} title="Could not load the overview" />
-      ) : data && summary ? (
+      ) : data ? (
         <>
           <Panel
             title={
@@ -134,51 +134,48 @@ export default function SmartAttendanceOverviewPage() {
             }
           >
             <p className="text-sm text-muted-foreground">
-              Figures below cover the first {PAGE_LIMIT} student days and first{" "}
-              {PAGE_LIMIT} staff days recorded for{" "}
-              <strong className="text-foreground">{today}</strong> (Africa/Lagos),
-              as of{" "}
+              Figures below are the whole-school totals for{" "}
+              <strong className="text-foreground">{data.dashboard.day}</strong>{" "}
+              (Africa/Lagos), as of{" "}
               {data.fetchedAt.toLocaleTimeString("en-NG", {
                 timeZone: "Africa/Lagos",
                 hour: "numeric",
                 minute: "2-digit",
               })}{" "}
-              WAT. They are a bounded snapshot, not whole-school totals
-              {data.students.hasMore || data.staff.hasMore
-                ? " — more records exist beyond this page."
-                : "."}
+              WAT, aggregated by the server from gate scans. People who have
+              not scanned are not counted as absent.
             </p>
           </Panel>
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              label="Students recorded"
-              value={data.students.data.length}
-              hint={data.students.hasMore ? `First ${PAGE_LIMIT} only — more exist` : "In today's bounded page"}
+              label="Students checked in"
+              value={students.checkedIn}
+              hint={`${students.inside} still inside · ${students.late} late`}
               tone="emerald"
               icon={<GraduationCap className="h-5 w-5" />}
               href="/smart-attendance/students"
             />
             <StatCard
-              label="Staff recorded"
-              value={data.staff.data.length}
-              hint={data.staff.hasMore ? `First ${PAGE_LIMIT} only — more exist` : "In today's bounded page"}
+              label="Staff checked in"
+              value={staff.checkedIn}
+              hint={`${staff.inside} still inside · ${staff.late} late`}
               tone="sky"
               icon={<Users className="h-5 w-5" />}
               href="/smart-attendance/staff"
             />
             <StatCard
               label="Late arrivals"
-              value={summary.stats.late}
-              hint="Within the bounded pages above, judged against policy arrival + grace"
+              value={lateTotal}
+              hint="Judged against policy arrival + grace"
               tone="gold"
               icon={<Clock className="h-5 w-5" />}
               href="/smart-attendance/reports"
             />
             <StatCard
               label="Needs attention"
-              value={summary.stats.missingCheckout + summary.stats.reviewRequired}
-              hint={`${summary.stats.missingCheckout} missing check-out · ${summary.stats.reviewRequired} flagged for review`}
+              value={attentionTotal}
+              hint={`${students.missingCheckout + staff.missingCheckout} missing check-out · ${students.reviewRequired + staff.reviewRequired} flagged for review · ${data.dashboard.sequenceExceptions} sequence exceptions`}
               tone="rose"
               icon={<TriangleAlert className="h-5 w-5" />}
               href="/smart-attendance/exceptions"
@@ -187,14 +184,14 @@ export default function SmartAttendanceOverviewPage() {
 
           <div className="grid min-w-0 gap-5 lg:grid-cols-3">
             <Panel
-              title="Still on site"
-              description="Open visits in today's bounded pages — checked in, not yet checked out."
+              title="Inside now"
+              description="Server totals for today — checked in, still inside, and completed time. Open Students or Staff for the named records behind these figures."
               className="lg:col-span-2"
             >
-              {summary.all.filter((d) => d.openSince).length === 0 ? (
+              {students.checkedIn + staff.checkedIn === 0 ? (
                 <EmptyNote
-                  title="Nobody is shown as still in"
-                  body="Either everyone in the bounded pages has checked out, or no scans have landed yet today. Open the gate scanner to record arrivals."
+                  title="No scans recorded yet today"
+                  body="No gate scans have landed for this school day yet. Open the gate scanner to record arrivals."
                   action={
                     <Button asChild size="sm">
                       <Link href="/gate">
@@ -204,17 +201,24 @@ export default function SmartAttendanceOverviewPage() {
                   }
                 />
               ) : (
-                <div className="flex min-w-0 flex-col gap-3">
-                  <DayTable
-                    days={summary.all.filter((d) => d.openSince).slice(0, 12)}
-                    caption="People still on site today"
-                  />
-                  <BoundedNote
-                    shown={Math.min(12, summary.all.filter((d) => d.openSince).length)}
-                    hasMore={summary.all.filter((d) => d.openSince).length > 12}
-                    noun="open visits"
-                  />
-                </div>
+                <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+                  {[
+                    { label: "Students", group: students },
+                    { label: "Staff", group: staff },
+                  ].map(({ label, group }) => (
+                    <div
+                      key={label}
+                      className="rounded-2xl border border-border/80 bg-stone-50 p-4 dark:bg-stone-900/40"
+                    >
+                      <dt className="text-sm font-semibold">{label}</dt>
+                      <dd className="mt-2 flex flex-col gap-1 text-sm tabular-nums text-muted-foreground">
+                        <span><strong className="text-foreground">{group.inside}</strong> still inside of {group.checkedIn} checked in</span>
+                        <span>{group.late} late · {formatMinutes(group.completedMinutes)} completed</span>
+                        <span>{group.missingCheckout} missing check-out · {group.reviewRequired} for review</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
               )}
             </Panel>
 

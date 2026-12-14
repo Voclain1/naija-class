@@ -143,3 +143,41 @@ the designated documentation integrator owns it during parallel work.
    file. Frontend renders CSV client-side from the audited page; confirm
    bounded-page export is the intended UX versus a full-range file
    export.
+
+## Contract 1.2 adoption (2026-12-14)
+
+Backend PR #619 advanced to `507cbe1a` with contract 1.2 read endpoints
+under `/smart-attendance/read`. The frontend now consumes them; the four
+Codex gaps above are closed by that contract and the workarounds they
+forced are removed:
+
+- **Dashboard aggregation (gap 1):** the overview reads
+  `GET /read/dashboard` server totals per student/staff group
+  (checked in, inside, late, completed minutes, missing check-out,
+  review required, plus sequence exceptions) instead of paging
+  `GET /days` client-side. Absences are never inferred.
+- **Display fields (gap 2):** students, staff, events, exceptions,
+  reports and offline reviews render the server-joined `person`
+  identity (display name, class level/arm, staff roles), event
+  `actorDisplayName`, and review operator/reviewer names, falling back
+  to a short holder reference only when the server cannot name someone.
+  Page search matches name and class/role context as well as reference.
+- **Staff picker (gap 3):** station operator and schedule staff member
+  are picked by name via `GET /read/operators` (debounced search).
+  That endpoint is owner/admin only; a 403 degrades the picker to a
+  read-only view of the current selection with an explanation rather
+  than breaking the page for `presence.read`-only users.
+- **Export (gap 4):** reports download the complete server-rendered
+  CSV (`POST /read/exports/days.csv` / `events.csv`, house
+  `apiFetchResponse` + `saveResponseAsFile` pattern, filename from
+  Content-Disposition) instead of rendering one bounded JSON page
+  client-side. Ranges over 10,000 rows are refused with
+  `413 PRESENCE_EXPORT_TOO_LARGE` before download; the UI tells the
+  admin to narrow the range or filters and retry.
+
+Also fixed: the E2E manual-entry locator. `getByLabel(/card|credential|code/i)`
+resolved to the camera `<video>` labelled "Camera view for scanning
+cards and codes"; all four uses now target the textbox named exactly
+"Type a card code manually". The camera accessibility label is
+unchanged. Gate auth model and web-offline-disabled stance are
+unchanged; no backend files touched.

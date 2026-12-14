@@ -8,9 +8,11 @@
  * same loading / empty / error language.
  *
  * Data honesty rules baked into these components:
- *  - Days and events carry `holderId` only — no names. We show a short,
- *    stable holder reference (full id on hover / title) and say so in copy
- *    rather than inventing names or firing unbounded per-row joins.
+ *  - Contract 1.2 read rows carry a server-joined `person` identity
+ *    (display name, class level/arm, staff roles). We show the name with
+ *    its context; when the server cannot name someone we fall back to a
+ *    short holder reference (full id on hover / title) rather than firing
+ *    unbounded per-row joins.
  *  - Lists are bounded pages. Where a page is capped we label it as such
  *    ("first 100", "more available") instead of implying a whole-school
  *    total we did not fetch.
@@ -47,7 +49,12 @@ import {
   Users,
   BarChart3,
 } from "lucide-react";
-import type { PresenceDayDto, PresenceEventDto } from "@school-kit/types";
+import type {
+  NamedPresenceDay,
+  NamedPresenceEvent,
+  PresenceOperatorDto,
+  PresenceReadIdentity,
+} from "@school-kit/types";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -58,11 +65,15 @@ import {
   correctEvent,
   listDays as apiListDays,
   listEvents as apiListEvents,
+  listOperators,
 } from "@/lib/smart-attendance/smart-attendance-api";
 import {
   formatMinutes,
   formatTimeLagos,
+  matchesPersonSearch,
   outcomeLabel,
+  personContext,
+  personLabel,
   shortHolderId,
   todayLagos,
 } from "@/lib/smart-attendance/logic";
@@ -459,8 +470,6 @@ export function BoundedNote({
       {hasMore
         ? " — this is a bounded page and more exist. Narrow the filters or page forward to see the rest; counts on this page cover only what is shown."
         : "."}{" "}
-      People are shown by short holder reference because attendance records
-      carry an ID, not a name.
     </p>
   );
 }
@@ -489,6 +498,36 @@ export function HolderRef({
       >
         {shortHolderId(holderId)}
       </code>
+    </span>
+  );
+}
+
+/** Named person cell: display name + class/role context, reference fallback. */
+export function PersonRef({
+  kind,
+  holderId,
+  person,
+}: {
+  kind?: string | null;
+  holderId: string;
+  person?: PresenceReadIdentity | null;
+}) {
+  const context = personContext(person);
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      {kind ? (
+        <Badge variant={kind === "STAFF" ? "secondary" : "muted"} className="shrink-0">
+          {kind === "STAFF" ? "Staff" : kind === "STUDENT" ? "Student" : kind}
+        </Badge>
+      ) : null}
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate font-medium" title={holderId}>
+          {personLabel(person, holderId)}
+        </span>
+        {context ? (
+          <span className="truncate text-xs text-muted-foreground">{context}</span>
+        ) : null}
+      </span>
     </span>
   );
 }
@@ -528,13 +567,13 @@ export function DayTable({
   selectedHolderId,
   caption = "Attendance days",
 }: {
-  days: PresenceDayDto[];
-  onSelect?: (day: PresenceDayDto) => void;
+  days: NamedPresenceDay[];
+  onSelect?: (day: NamedPresenceDay) => void;
   selectedHolderId?: string | null;
   caption?: string;
 }) {
   return (
-    <div className="min-w-0 overflow-x-auto rounded-xl border border-border/70">
+    <div className="relative min-w-0 overflow-x-auto rounded-xl border border-border/70">
       <table className="w-full border-collapse text-sm" aria-label={caption}>
         <thead className="bg-stone-50 dark:bg-stone-900/60">
           <tr>
@@ -558,7 +597,7 @@ export function DayTable({
                 aria-selected={onSelect ? selected : undefined}
               >
                 <td className={tdCls}>
-                  <HolderRef kind={day.holderKind} holderId={day.holderId} />
+                  <PersonRef kind={day.holderKind} holderId={day.holderId} person={day.person} />
                 </td>
                 <td className={`${tdCls} tabular-nums`}>{day.schoolDay}</td>
                 <td className={`${tdCls} tabular-nums`}>
@@ -603,7 +642,7 @@ export function DayTable({
                       size="sm"
                       variant={selected ? "default" : "outline"}
                       onClick={() => onSelect(day)}
-                      aria-label={`View detail for holder ${shortHolderId(day.holderId)}`}
+                      aria-label={`View detail for ${personLabel(day.person, day.holderId)}`}
                     >
                       {selected ? "Viewing" : "View"}
                     </Button>
@@ -618,7 +657,7 @@ export function DayTable({
   );
 }
 
-export function eventField(event: PresenceEventDto, ...keys: string[]): string | undefined {
+export function eventField(event: NamedPresenceEvent, ...keys: string[]): string | undefined {
   const value = pick<unknown>(event, ...keys);
   return value === undefined ? undefined : String(value);
 }
@@ -628,12 +667,12 @@ export function EventTable({
   renderAction,
   caption = "Attendance events",
 }: {
-  events: PresenceEventDto[];
-  renderAction?: (event: PresenceEventDto) => ReactNode;
+  events: NamedPresenceEvent[];
+  renderAction?: (event: NamedPresenceEvent) => ReactNode;
   caption?: string;
 }) {
   return (
-    <div className="min-w-0 overflow-x-auto rounded-xl border border-border/70">
+    <div className="relative min-w-0 overflow-x-auto rounded-xl border border-border/70">
       <table className="w-full border-collapse text-sm" aria-label={caption}>
         <thead className="bg-stone-50 dark:bg-stone-900/60">
           <tr>
@@ -642,6 +681,7 @@ export function EventTable({
             <th scope="col" className={thCls}>Direction</th>
             <th scope="col" className={thCls}>Outcome</th>
             <th scope="col" className={thCls}>Station</th>
+            <th scope="col" className={thCls}>Recorded by</th>
             {renderAction ? <th scope="col" className={thCls}><span className="sr-only">Actions</span></th> : null}
           </tr>
         </thead>
@@ -658,7 +698,11 @@ export function EventTable({
                 </td>
                 <td className={tdCls}>
                   {holderId ? (
-                    <HolderRef kind={eventField(event, "holderKind")} holderId={holderId} />
+                    <PersonRef
+                      kind={eventField(event, "holderKind")}
+                      holderId={holderId}
+                      person={event.person}
+                    />
                   ) : (
                     <span className="text-muted-foreground">Unmatched credential</span>
                   )}
@@ -677,6 +721,9 @@ export function EventTable({
                   ) : (
                     "—"
                   )}
+                </td>
+                <td className={tdCls}>
+                  {event.actorDisplayName ?? <span className="text-muted-foreground">—</span>}
                 </td>
                 {renderAction ? <td className={tdCls}>{renderAction(event)}</td> : null}
               </tr>
@@ -989,6 +1036,225 @@ export function Pager({
 }
 
 
+
+/* ------------------------------------------------------------------ */
+/* Operator / staff picker (contract 1.2 GET /read/operators)          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Searchable staff picker backed by GET /read/operators (owner/admin
+ * only, up to 50 active staff per page). Debounced search; picking a
+ * result sets the id and shows the display name. A 403 (presence.read
+ * without owner/admin) degrades to a read-only view of the current
+ * selection with an explanation — the page around it keeps working.
+ */
+export function OperatorPicker({
+  id,
+  label,
+  hint,
+  value,
+  valueLabel,
+  onChange,
+  allowClear = false,
+  clearLabel = "Clear selection",
+  disabled = false,
+}: {
+  id: string;
+  label: string;
+  hint?: ReactNode;
+  value: string;
+  valueLabel?: string;
+  onChange: (id: string, displayName: string) => void;
+  allowClear?: boolean;
+  clearLabel?: string;
+  disabled?: boolean;
+}) {
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [nonce, setNonce] = useState(0);
+  const [results, setResults] = useState<PresenceOperatorDto[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [forbidden, setForbidden] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    listOperators(debounced, 0)
+      .then((page) => {
+        if (cancelled) return;
+        setResults(page.data);
+        setHasMore(page.hasMore);
+        setForbidden(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 403) {
+          setForbidden(true);
+          setResults([]);
+          setHasMore(false);
+        } else {
+          setError(err);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debounced, nonce]);
+
+  const resolvedLabel =
+    valueLabel ||
+    results.find((operator) => operator.id === value)?.displayName ||
+    "";
+
+  if (forbidden) {
+    return (
+      <Field label={label} hint={hint}>
+        <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-stone-50 px-3.5 py-3 dark:bg-stone-900/40">
+          <p className="text-sm">
+            {value ? (
+              <>
+                Current selection:{" "}
+                {resolvedLabel ? (
+                  <strong className="font-medium">{resolvedLabel}</strong>
+                ) : (
+                  <code title={value} className="font-mono text-xs">
+                    {shortHolderId(value)}
+                  </code>
+                )}
+              </>
+            ) : (
+              "No one selected."
+            )}
+          </p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Searching staff here needs owner or admin access, so this
+            selection is read-only for you. Ask an owner or admin to change
+            it.
+          </p>
+          {allowClear && value ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="self-start"
+              disabled={disabled}
+              onClick={() => onChange("", "")}
+            >
+              {clearLabel}
+            </Button>
+          ) : null}
+        </div>
+      </Field>
+    );
+  }
+
+  return (
+    <Field label={label} htmlFor={id} hint={hint}>
+      <div className="flex min-w-0 flex-col gap-2">
+        {value ? (
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant="success">Selected</Badge>
+            <strong className="font-medium">
+              {resolvedLabel || shortHolderId(value)}
+            </strong>
+            <code title={value} className="font-mono text-xs text-muted-foreground">
+              {shortHolderId(value)}
+            </code>
+            {allowClear ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => onChange("", "")}
+              >
+                {clearLabel}
+              </Button>
+            ) : null}
+          </p>
+        ) : null}
+        <span className="relative block min-w-0">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <Input
+            id={id}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search staff by name…"
+            className="pl-9"
+            autoComplete="off"
+            disabled={disabled}
+          />
+        </span>
+        {loading ? (
+          <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> Searching staff…
+          </p>
+        ) : error ? (
+          <p className="flex flex-wrap items-center gap-2 text-xs text-rose-700 dark:text-rose-400" role="alert">
+            {errMsg(error)}
+            <Button type="button" size="sm" variant="outline" onClick={() => setNonce((n) => n + 1)}>
+              Retry search
+            </Button>
+          </p>
+        ) : results.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            No active staff match “{debounced}”. Check the spelling, or clear the search.
+          </p>
+        ) : (
+          <>
+            <ul
+              className="flex max-h-56 min-w-0 flex-col gap-1 overflow-y-auto rounded-xl border border-border/70 p-1.5"
+              aria-label="Staff search results"
+            >
+              {results.map((operator) => {
+                const selected = operator.id === value;
+                return (
+                  <li key={operator.id}>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={selected}
+                      aria-label={`Select ${operator.displayName}`}
+                      onClick={() => onChange(operator.id, operator.displayName)}
+                      className={`flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                        selected
+                          ? "bg-emerald-50 font-medium dark:bg-emerald-950/40"
+                          : "hover:bg-stone-50 dark:hover:bg-stone-900/40"
+                      }`}
+                    >
+                      <span className="truncate">{operator.displayName}</span>
+                      {selected ? <Badge variant="success">Selected</Badge> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {hasMore ? (
+              <p className="text-xs text-muted-foreground">
+                More staff match than are shown — keep typing to narrow the list.
+              </p>
+            ) : null}
+          </>
+        )}
+      </div>
+    </Field>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Holder workspace (Students / Staff)                                 */
 /* ------------------------------------------------------------------ */
@@ -996,26 +1262,24 @@ export function Pager({
 const HOLDER_PAGE = 50;
 
 /**
- * One bounded day list for a holder kind, with a holder-reference search
- * and a detail panel (that holder's day + events) for the selection.
- * Search filters the loaded page by holderId; an exact full ID can also
- * be looked up directly against the API.
+ * One bounded day list for a holder kind, with a name/reference search
+ * and a detail panel (that person's day + events) for the selection.
+ * Search filters the loaded page by display name, class/role context or
+ * holderId (contract 1.2 named read rows).
  */
 export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
   const [day, setDay] = useState(todayLagos());
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<PresenceDayDto | null>(null);
+  const [selected, setSelected] = useState<NamedPresenceDay | null>(null);
 
   const list = useAsync(
     () => apiListDays({ day, kind, limit: HOLDER_PAGE, offset }),
     [day, kind, offset],
   );
 
-  const visible = (list.data?.data ?? []).filter(
-    (row) =>
-      !search.trim() ||
-      row.holderId.toLowerCase().includes(search.trim().toLowerCase()),
+  const visible = (list.data?.data ?? []).filter((row) =>
+    matchesPersonSearch(row.person, row.holderId, search),
   );
 
   const detail = useAsync(
@@ -1036,7 +1300,7 @@ export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
     <div className="flex min-w-0 flex-col gap-5">
       <Panel
         title={kind === "STUDENT" ? "Student days" : "Staff days"}
-        description="One row per person per school day, from gate scans. People appear by short holder reference — attendance records carry an ID, not a name, so search by that reference."
+        description="One row per person per school day, from gate scans, with names and class or role from the school record."
       >
         <div className="mb-4 grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-end">
           <Field label="School day" htmlFor={`holder-day-${kind}`}>
@@ -1053,7 +1317,7 @@ export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
             />
           </Field>
           <Field
-            label="Search this page by holder reference"
+            label="Search this page by name or reference"
             htmlFor={`holder-search-${kind}`}
             hint="Filters the loaded page only — it does not search the whole school."
           >
@@ -1066,8 +1330,8 @@ export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
                 id={`holder-search-${kind}`}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="e.g. 9f2c…"
-                className="pl-9 font-mono"
+                placeholder="Name, class, role or reference…"
+                className="pl-9"
                 autoComplete="off"
               />
             </span>
@@ -1083,7 +1347,7 @@ export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
             title={search ? "No match on this page" : `No ${noun} recorded for ${day}`}
             body={
               search
-                ? "The reference does not appear in the loaded page. Clear the search, page forward, or check the date."
+                ? "That name or reference does not appear in the loaded page. Clear the search, page forward, or check the date."
                 : "No gate scans have produced a day record yet. If the school day has started, check that the policy is enabled and a station is scanning."
             }
           />
@@ -1112,11 +1376,11 @@ export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
         <Panel
           title={
             <span className="flex flex-wrap items-center gap-2">
-              Holder detail
-              <HolderRef kind={selected.holderKind} holderId={selected.holderId} />
+              Person detail
+              <PersonRef kind={selected.holderKind} holderId={selected.holderId} person={selected.person} />
             </span>
           }
-          description={`Day record and gate events for ${day}. The full holder ID is in the reference tooltip; names are not carried on attendance records.`}
+          description={`Day record and gate events for ${day}.`}
           actions={
             <Button type="button" variant="outline" size="sm" onClick={() => setSelected(null)}>
               Close detail
@@ -1124,17 +1388,17 @@ export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
           }
         >
           {detail.loading && !detail.data ? (
-            <LoadingState label="Loading holder detail…" />
+            <LoadingState label="Loading person detail…" />
           ) : detail.error && !detail.data ? (
             <ErrorState error={detail.error} onRetry={detail.reload} />
           ) : detail.data ? (
             <div className="flex min-w-0 flex-col gap-4">
               {detail.data.days.length > 0 ? (
-                <DayTable days={detail.data.days} caption="Selected holder day record" />
+                <DayTable days={detail.data.days} caption="Selected person day record" />
               ) : (
                 <EmptyNote
                   title="No day record"
-                  body="This holder has events but no settled day record for the selected date yet."
+                  body="This person has events but no settled day record for the selected date yet."
                 />
               )}
               <div className="min-w-0">
@@ -1142,11 +1406,11 @@ export function HolderWorkspace({ kind }: { kind: "STUDENT" | "STAFF" }) {
                 {detail.data.events.length === 0 ? (
                   <EmptyNote
                     title="No events"
-                    body="No gate events were recorded for this holder on the selected day."
+                    body="No gate events were recorded for this person on the selected day."
                   />
                 ) : (
                   <div className="flex min-w-0 flex-col gap-3">
-                    <EventTable events={detail.data.events} caption="Selected holder gate events" />
+                    <EventTable events={detail.data.events} caption="Selected person gate events" />
                     <BoundedNote
                       shown={detail.data.events.length}
                       hasMore={detail.data.eventsHasMore}

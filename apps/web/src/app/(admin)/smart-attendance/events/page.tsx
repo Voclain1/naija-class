@@ -6,7 +6,7 @@
  */
 
 import { useState } from "react";
-import type { PresenceEventDto } from "@school-kit/types";
+import type { NamedPresenceEvent } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +36,7 @@ export default function SmartAttendanceEventsPage() {
   const [kind, setKind] = useState<"" | "STUDENT" | "STAFF">("");
   const [outcome, setOutcome] = useState<string>("");
   const [offset, setOffset] = useState(0);
-  const [correcting, setCorrecting] = useState<PresenceEventDto | null>(null);
+  const [correcting, setCorrecting] = useState<NamedPresenceEvent | null>(null);
 
   const list = useAsync(
     () =>

@@ -4,7 +4,9 @@
  * Smart Attendance — reports.
  * Range queries are capped at 31 days server-side; we validate the same
  * bound here so admins get a clear message instead of a raw rejection.
- * CSV export is rendered client-side from one bounded export page.
+ * Report rows are named (contract 1.2 POST /read/reports); CSV export is
+ * the complete server-rendered file for the range (POST /read/exports/*),
+ * refused over 10,000 rows with a narrow-the-scope message.
  */
 
 import { useMemo, useState, type FormEvent } from "react";
@@ -24,20 +26,17 @@ import {
   SmartAttendanceShell,
   StatCard,
   Toggle,
-  asArray,
   errMsg,
-  pick,
   selectCls,
   useAsync,
   type FormStatusState,
 } from "@/components/smart-attendance/workspace";
 import {
-  exportEvents,
-  exportReport,
+  downloadDaysCsv,
+  downloadEventsCsv,
   queryReport,
 } from "@/lib/smart-attendance/smart-attendance-api";
 import { formatMinutes, todayLagos } from "@/lib/smart-attendance/logic";
-import { exportRowsAsCsv } from "@/lib/csv-export";
 
 const MAX_RANGE_DAYS = 31;
 
@@ -121,62 +120,23 @@ export default function SmartAttendanceReportsPage() {
     setExporting(which);
     setStatus(null);
     try {
+      const query = {
+        from,
+        to,
+        ...(kind ? { kind } : {}),
+        exceptionsOnly,
+      };
       if (which === "report") {
-        const result = await exportReport({
-          limit: 100,
-          offset: 0,
-          from,
-          to,
-          ...(kind ? { kind } : {}),
-          exceptionsOnly,
-        });
-        const exportRows = result.data;
-        if (exportRows.length === 0) {
-          setStatus({ kind: "error", text: "Nothing to export for this range and filter." });
-          return;
-        }
-        exportRowsAsCsv(`smart-attendance-${from}-to-${to}.csv`, exportRows, [
-          { header: "School day", accessor: (r) => r.schoolDay },
-          { header: "Person type", accessor: (r) => r.holderKind },
-          { header: "Holder ID", accessor: (r) => r.holderId },
-          { header: "First in", accessor: (r) => r.firstIn ?? "" },
-          { header: "Last out", accessor: (r) => r.lastOut ?? "" },
-          { header: "Completed minutes", accessor: (r) => r.completedMinutes ?? "" },
-          { header: "Late minutes", accessor: (r) => r.lateMinutes ?? "" },
-          { header: "Missing check-out", accessor: (r) => (r.missingCheckout ? "yes" : "no") },
-          { header: "Review required", accessor: (r) => (r.reviewRequired ? "yes" : "no") },
-          { header: "Policy version", accessor: (r) => r.policyVersion },
-        ]);
+        await downloadDaysCsv(query);
         setStatus({
           kind: "ok",
-          text: `Exported ${exportRows.length} day rows (one bounded page). Holder IDs are exported in full; names are not carried on attendance records.`,
+          text: `Day-rows CSV downloaded for ${from} to ${to} — the complete matching range, names included.`,
         });
       } else {
-        // The events export is a single-day bounded page; export the
-        // range's start date and say so in the confirmation.
-        const result = await exportEvents({
-          day: from,
-          ...(kind ? { kind } : {}),
-          limit: 100,
-          offset: 0,
-        });
-        const exportRows = asArray<Record<string, unknown>>(result.data);
-        if (exportRows.length === 0) {
-          setStatus({ kind: "error", text: "No events to export for this range." });
-          return;
-        }
-        exportRowsAsCsv(`smart-attendance-events-${from}.csv`, exportRows, [
-          { header: "Event ID", accessor: (r) => String(pick(r, "id") ?? "") },
-          { header: "Captured at", accessor: (r) => String(pick(r, "capturedAt", "occurredAt", "createdAt") ?? "") },
-          { header: "Person type", accessor: (r) => String(pick(r, "holderKind") ?? "") },
-          { header: "Holder ID", accessor: (r) => String(pick(r, "holderId") ?? "") },
-          { header: "Direction", accessor: (r) => String(pick(r, "action", "direction") ?? "") },
-          { header: "Outcome", accessor: (r) => String(pick(r, "outcome") ?? "") },
-          { header: "Station ID", accessor: (r) => String(pick(r, "stationId") ?? "") },
-        ]);
+        await downloadEventsCsv({ from, to, ...(kind ? { kind } : {}) });
         setStatus({
           kind: "ok",
-          text: `Exported ${exportRows.length} events for ${from} (one bounded page${result.hasMore ? ", more exist" : ""}). Events export one day at a time — change the From date for another day.`,
+          text: `Events CSV downloaded for ${from} to ${to} — the complete matching range, names included.`,
         });
       }
     } catch (err) {
@@ -194,7 +154,7 @@ export default function SmartAttendanceReportsPage() {
     >
       <Panel
         title="Report range"
-        description={`Up to ${MAX_RANGE_DAYS} days per run. Longer history is exported month by month so no single request can stall the gate.`}
+        description={`Up to ${MAX_RANGE_DAYS} days per run. CSV downloads cover the complete matching range (up to 10,000 rows); longer history is exported month by month.`}
       >
         <form onSubmit={run} className="flex min-w-0 flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-3">
