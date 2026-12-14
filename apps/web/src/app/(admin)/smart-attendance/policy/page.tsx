@@ -214,6 +214,14 @@ export default function SmartAttendancePolicyPage() {
           </form>
         </Panel>
       ) : null}
+      <Panel
+        title="Offline scanning"
+        description="Web gate scanning is online only. Offline capture is not available in the browser: if the connection drops, scans are not queued on this device and must be repeated after reconnecting. Enrolled native devices may queue provisional captures where the offline feature is enabled."
+      >
+        <p className="text-sm text-muted-foreground">
+          Nothing captured on the web is ever shown as confirmed until the server accepts it.
+        </p>
+      </Panel>
     </SmartAttendanceShell>
   );
 }
