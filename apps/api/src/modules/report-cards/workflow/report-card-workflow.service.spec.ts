@@ -204,9 +204,18 @@ describe("ReportCardWorkflowService (cp1 — state machine + gates)", () => {
 
     await signColumn(schoolId, ownerId, { termId, classArmId: armId, subjectId: s1 });
     expect(await statuses(schoolId, termId, armId)).toEqual(["DRAFT"]); // subject 2 still unsigned
+    const pending = await reportCards.getBoard(ctx(schoolId, ownerId), { termId, classArmId: armId });
+    expect(pending.signOffProgress).toEqual({ ready: false, subjects: [
+      { subjectId: s1, subjectName: "Subj c1", total: 1, signedOff: 1 },
+      { subjectId: s2, subjectName: "Subj c2", total: 1, signedOff: 0 },
+    ] });
+    await expect(workflow.formReview(ctx(schoolId, ownerId), { termId, classArmId: armId }, reqCtx)).rejects.toMatchObject({ code: "SUBJECTS_NOT_SIGNED_OFF" });
 
     await signColumn(schoolId, ownerId, { termId, classArmId: armId, subjectId: s2 });
     expect(await statuses(schoolId, termId, armId)).toEqual(["SUBJECT_REVIEWED"]);
+    const ready = await reportCards.getBoard(ctx(schoolId, ownerId), { termId, classArmId: armId });
+    expect(ready.signOffProgress?.ready).toBe(true);
+    expect(ready.signOffProgress?.subjects.every((subject) => subject.total === subject.signedOff)).toBe(true);
   }, 60_000);
 
   // The opposite order (2026-10-10): every subject signed off, THEN cards
