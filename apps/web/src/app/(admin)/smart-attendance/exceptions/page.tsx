@@ -11,7 +11,7 @@
  */
 
 import { useState } from "react";
-import type { PresenceEventDto } from "@school-kit/types";
+import type { NamedPresenceEvent } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +38,7 @@ const LIMIT = 100;
 
 export default function SmartAttendanceExceptionsPage() {
   const [day, setDay] = useState(todayLagos());
-  const [correcting, setCorrecting] = useState<PresenceEventDto | null>(null);
+  const [correcting, setCorrecting] = useState<NamedPresenceEvent | null>(null);
 
   const data = useAsync(async () => {
     const [alreadyIn, noOpenVisit, studentDays, staffDays] = await Promise.all([
@@ -69,7 +69,7 @@ export default function SmartAttendanceExceptionsPage() {
     />
   ) : null;
 
-  const actionFor = (event: PresenceEventDto) => {
+  const actionFor = (event: NamedPresenceEvent) => {
     const id = eventField(event, "id");
     if (!id) return null;
     const open = correcting === event;
@@ -171,7 +171,7 @@ export default function SmartAttendanceExceptionsPage() {
 
           <Panel
             title="Days flagged for review"
-            description="Day records the system could not settle: review required, or no check-out by close of day. Find the holder's events in Students / Staff, then correct the underlying event."
+            description="Day records the system could not settle: review required, or no check-out by close of day. Find the person's events in Students / Staff, then correct the underlying event."
           >
             {data.data.flaggedDays.length === 0 ? (
               <EmptyNote

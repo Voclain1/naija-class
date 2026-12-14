@@ -19,6 +19,7 @@ import {
   Field,
   FormStatus,
   LoadingState,
+  OperatorPicker,
   Panel,
   SmartAttendanceShell,
   Toggle,
@@ -42,6 +43,7 @@ import { shortHolderId, todayLagos } from "@/lib/smart-attendance/logic";
 interface ScheduleForm {
   id: string | null;
   staffId: string;
+  staffLabel: string;
   roleId: string;
   priority: string;
   weekdays: number[];
@@ -55,6 +57,7 @@ interface ScheduleForm {
 const blankForm = (): ScheduleForm => ({
   id: null,
   staffId: "",
+  staffLabel: "",
   roleId: "",
   priority: "0",
   weekdays: [1, 2, 3, 4, 5],
@@ -91,6 +94,7 @@ export default function SmartAttendanceSchedulesPage() {
     setForm({
       id: pick<string>(row, "id") ?? null,
       staffId: pick<string>(row, "staffId") ?? "",
+      staffLabel: "",
       roleId: pick<string>(row, "roleId") ?? "",
       priority: String(pick<number>(row, "priority") ?? 0),
       weekdays: pick<number[]>(row, "weekdays", "schoolWeekdays") ?? [1, 2, 3, 4, 5],
@@ -207,21 +211,19 @@ export default function SmartAttendanceSchedulesPage() {
         >
           <form onSubmit={submit} className="flex min-w-0 flex-col gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field
-                label="Staff ID (optional)"
-                htmlFor="schedule-staff"
-                hint="One person's UUID. A staff picker is pending — paste the ID from the staff record."
-              >
-                <Input
-                  id="schedule-staff"
-                  value={form.staffId}
-                  onChange={(e) => setForm({ ...form, staffId: e.target.value })}
-                  className="font-mono"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={busy}
-                />
-              </Field>
+              <OperatorPicker
+                id="schedule-staff"
+                label="Staff member (optional)"
+                hint="One person, picked by name. Leave blank to apply by role or to everyone."
+                value={form.staffId}
+                valueLabel={form.staffLabel}
+                disabled={busy}
+                allowClear
+                clearLabel="Clear staff member"
+                onChange={(staffId, staffLabel) =>
+                  setForm({ ...form, staffId, staffLabel })
+                }
+              />
               <Field label="Role ID (optional)" htmlFor="schedule-role" hint="Applies to everyone holding this role.">
                 <Input
                   id="schedule-role"

@@ -2,8 +2,9 @@
 
 /**
  * Smart Attendance — gate stations admin.
- * A station is a named scanning point bound to one operator. The operator
- * is entered by staff UUID for now; a staff picker is pending (Codex).
+ * A station is a named scanning point bound to one operator, picked by
+ * name via the contract 1.2 operator search (owner/admin only; other
+ * readers see the current operator read-only).
  */
 
 import { useState, type FormEvent } from "react";
@@ -18,6 +19,7 @@ import {
   Field,
   FormStatus,
   LoadingState,
+  OperatorPicker,
   Panel,
   SmartAttendanceShell,
   Toggle,
@@ -37,6 +39,7 @@ interface StationForm {
   id: string;
   name: string;
   operatorId: string;
+  operatorLabel: string;
   direction: Direction;
   enabled: boolean;
 }
@@ -45,12 +48,10 @@ const blankForm = (): StationForm => ({
   id: crypto.randomUUID(),
   name: "",
   operatorId: "",
+  operatorLabel: "",
   direction: "BOTH",
   enabled: true,
 });
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function SmartAttendanceStationsPage() {
   const stations = useAsync(() => listStations(false), []);
@@ -66,6 +67,7 @@ export default function SmartAttendanceStationsPage() {
       id: String(pick(row, "id") ?? crypto.randomUUID()),
       name: String(pick(row, "name") ?? ""),
       operatorId: String(pick(row, "operatorId", "operatorStaffId") ?? ""),
+      operatorLabel: "",
       direction: (pick<string>(row, "direction", "directionMode") ?? "BOTH") as Direction,
       enabled: pick<boolean>(row, "enabled") ?? true,
     });
@@ -78,10 +80,10 @@ export default function SmartAttendanceStationsPage() {
       setStatus({ kind: "error", text: "Give the station a name gate staff will recognise." });
       return;
     }
-    if (!UUID_RE.test(form.operatorId.trim())) {
+    if (!form.operatorId.trim()) {
       setStatus({
         kind: "error",
-        text: "Operator must be a staff UUID. Copy it from the staff record until the staff picker lands.",
+        text: "Pick the operator who will run this station.",
       });
       return;
     }
@@ -154,24 +156,19 @@ export default function SmartAttendanceStationsPage() {
                   <option value="OUT">Check-out only</option>
                 </select>
               </Field>
-              <Field
-                label="Operator staff ID (UUID)"
-                htmlFor="station-operator"
-                hint="Paste the operator's staff UUID. A searchable staff picker is pending — until it lands, copy the ID from the staff record. The operator is who the station's scans are attributed to."
-                className="sm:col-span-2"
-              >
-                <Input
+              <div className="sm:col-span-2">
+                <OperatorPicker
                   id="station-operator"
+                  label="Operator"
+                  hint="The operator is who the station's scans are attributed to. Search active staff by name."
                   value={form.operatorId}
-                  onChange={(e) => setForm({ ...form, operatorId: e.target.value })}
-                  placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                  className="font-mono"
-                  autoComplete="off"
-                  spellCheck={false}
+                  valueLabel={form.operatorLabel}
                   disabled={busy}
-                  required
+                  onChange={(operatorId, operatorLabel) =>
+                    setForm({ ...form, operatorId, operatorLabel })
+                  }
                 />
-              </Field>
+              </div>
             </div>
             <p className="text-xs text-muted-foreground">
               Station ID{" "}

@@ -1,7 +1,7 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 // Smart Attendance frontend (feat/smart-attendance-frontend, stacked on
-// feat/smart-attendance-backend @8913cfb, contract 1.1:
+// feat/smart-attendance-backend, contract 1.2 read endpoints @507cbe1a:
 // docs/modules/smart-attendance.md on the backend branch).
 //
 // WHY FULLY MOCKED (page.route), NOT REAL-STACK SEEDED:
@@ -37,8 +37,11 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 //     /smart-attendance/exceptions, /smart-attendance/stations,
 //     /smart-attendance/policy, /smart-attendance/reports.
 //   Gate: station picker labelled /station/i; direction toggle buttons
-//     "IN"/"OUT" (aria-pressed or radio); manual entry labelled
-//     /card|credential|code/i with a /look up|check|find/i submit;
+//     "IN"/"OUT" (aria-pressed or radio); manual entry is the textbox
+//     named exactly "Type a card code manually" (a /card|code/i label
+//     regex also matches the camera <video> labelled "Camera view for
+//     scanning cards and codes" — never use it for the input) with a
+//     /look up|check|find/i submit;
 //     identity confirmation showing the lookup displayName with
 //     /confirm|record/i and /cancel|not (them|this person)/i actions;
 //     outcome announced in an aria-live region; camera start button
@@ -91,11 +94,27 @@ const station = {
   enabled: true,
 };
 
+function personFor(holderKind: "STUDENT" | "STAFF", displayName: string) {
+  return holderKind === "STUDENT"
+    ? {
+        displayName,
+        classLevel: { id: "30000000-0000-4000-8000-000000000031", name: "JSS 1" },
+        classArm: { id: "30000000-0000-4000-8000-000000000032", name: "A" },
+        staffRoles: [],
+      }
+    : {
+        displayName,
+        classLevel: null,
+        classArm: null,
+        staffRoles: [{ id: "30000000-0000-4000-8000-000000000033", name: "Teacher" }],
+      };
+}
+
 function dayRow(holderKind: "STUDENT" | "STAFF", holderId: string, displayName: string) {
   return {
     holderKind,
     holderId,
-    displayName, // harmless if contract 1.1 still omits it; see journal gap
+    person: personFor(holderKind, displayName),
     schoolDay: "2026-12-13",
     firstIn: "2026-12-13T06:42:00.000Z",
     lastOut: null,
@@ -113,8 +132,9 @@ function eventRow(outcome: string, action: "IN" | "OUT" = "IN") {
     id: `30000000-0000-4000-8000-0000000000${outcome === "RECORDED" ? "11" : outcome === "ALREADY_IN" ? "12" : "13"}`,
     holderKind: "STUDENT",
     holderId: studentId,
-    displayName: "Ada Fixture",
+    person: personFor("STUDENT", "Ada Fixture"),
     actorId: operatorId,
+    actorDisplayName: "Fixture Operator",
     stationId,
     referenceId: null,
     action,
@@ -142,16 +162,21 @@ type MockOptions = {
   failPaths?: string[];
   /** Empty lists/days/events everywhere. */
   empty?: boolean;
+  /** Operator search answers 403 (presence.read without owner/admin). */
+  operatorsForbidden?: boolean;
+  /** CSV exports answer 413 PRESENCE_EXPORT_TOO_LARGE. */
+  exportTooLarge?: boolean;
 };
 
 type Calls = {
   lookups: Record<string, unknown>[];
   scans: Record<string, unknown>[];
+  exports: string[];
 };
 
 async function mockApi(page: Page, opts: MockOptions = {}): Promise<Calls> {
   await page.context().addCookies([{ name: "sk_session", value: "fixture-only", url: web }]);
-  const calls: Calls = { lookups: [], scans: [] };
+  const calls: Calls = { lookups: [], scans: [], exports: [] };
   const outcomes = [...(opts.scanOutcomes ?? ["RECORDED"])];
   let expired = opts.expireFirstScan ?? false;
   const permissions = ["presence.read", "presence.review", "presence.export", "attendance.read"];
@@ -235,13 +260,39 @@ async function mockApi(page: Page, opts: MockOptions = {}): Promise<Calls> {
         },
       });
     }
-    if (sub === "/days" && method === "GET") {
-      const data = opts.empty
+    // Contract 1.2 read endpoints (named rows, dashboard, operators, CSV).
+    if (sub === "/read/dashboard" && method === "GET") {
+      const day = new URL(request.url()).searchParams.get("day") ?? "2026-12-13";
+      const zero = (kind: string) => ({
+        kind, checkedIn: 0, inside: 0, late: 0,
+        completedMinutes: 0, missingCheckout: 0, reviewRequired: 0,
+      });
+      return route.fulfill({
+        json: opts.empty
+          ? { day, groups: [zero("STUDENT"), zero("STAFF")], sequenceExceptions: 0 }
+          : {
+              day,
+              groups: [
+                { kind: "STUDENT", checkedIn: 1, inside: 1, late: 0, completedMinutes: 0, missingCheckout: 0, reviewRequired: 0 },
+                { kind: "STAFF", checkedIn: 1, inside: 1, late: 1, completedMinutes: 120, missingCheckout: 0, reviewRequired: 1 },
+              ],
+              sequenceExceptions: 1,
+            },
+      });
+    }
+    if (sub === "/read/days" && method === "GET") {
+      const params = new URL(request.url()).searchParams;
+      const all = opts.empty
         ? []
         : [dayRow("STUDENT", studentId, "Ada Fixture"), dayRow("STAFF", staffId, "Bola Fixture")];
+      const data = all.filter(
+        (row) =>
+          (!params.get("kind") || row.holderKind === params.get("kind")) &&
+          (!params.get("holderId") || row.holderId === params.get("holderId")),
+      );
       return route.fulfill({ json: { data, hasMore: false } });
     }
-    if (sub === "/events" && method === "GET") {
+    if (sub === "/read/events" && method === "GET") {
       const outcome = new URL(request.url()).searchParams.get("outcome");
       const data = opts.empty
         ? []
@@ -250,8 +301,83 @@ async function mockApi(page: Page, opts: MockOptions = {}): Promise<Calls> {
           : [eventRow("RECORDED"), eventRow("ALREADY_IN"), eventRow("NO_OPEN_VISIT", "OUT")];
       return route.fulfill({ json: { data, hasMore: false } });
     }
-    if (sub === "/exports/events" && method === "POST") {
-      return route.fulfill({ json: { data: opts.empty ? [] : [eventRow("RECORDED")], hasMore: false } });
+    if (sub === "/read/reports" && method === "POST") {
+      const data = opts.empty ? [] : [{ ...dayRow("STUDENT", studentId, "Ada Fixture"), earlyDepartureMinutes: null }];
+      return route.fulfill({
+        json: {
+          data,
+          trends: [{ schoolDay: "2026-12-13", present: data.length, late: 0, missingCheckout: 0 }],
+          hasMore: false,
+          pageTotals: { completedMinutes: 0, lateVisits: 0, missingCheckouts: 0 },
+        },
+      });
+    }
+    if (sub === "/read/offline-reviews" && method === "GET") {
+      const data = opts.empty
+        ? []
+        : [{
+            id: "30000000-0000-4000-8000-000000000041",
+            grantId: "30000000-0000-4000-8000-000000000042",
+            cardId: "30000000-0000-4000-8000-000000000043",
+            direction: "IN",
+            status: "PENDING",
+            reason: "OFFLINE_CAPTURE",
+            decisionReason: null,
+            capturedAt: "2026-12-13T06:42:00.000Z",
+            receivedAt: "2026-12-13T07:00:00.000Z",
+            reviewedAt: null,
+            reviewerId: null,
+            person: personFor("STUDENT", "Ada Fixture"),
+            operatorDisplayName: "Fixture Operator",
+            reviewerDisplayName: null,
+            grant: { device: { label: "Gate phone (fictional)", stationId, operatorId } },
+          }];
+      return route.fulfill({ json: { data, hasMore: false } });
+    }
+    if (sub === "/read/operators" && method === "GET") {
+      if (opts.operatorsForbidden) {
+        return route.fulfill({
+          status: 403,
+          json: { error: { code: "FORBIDDEN", message: "Owner or admin access required" } },
+        });
+      }
+      const search = (new URL(request.url()).searchParams.get("search") ?? "").toLowerCase();
+      const all = [
+        { id: operatorId, displayName: "Fixture Operator" },
+        { id: staffId, displayName: "Bola Fixture" },
+      ];
+      const data = all.filter((operator) =>
+        operator.displayName.toLowerCase().includes(search),
+      );
+      return route.fulfill({ json: { data, hasMore: false } });
+    }
+    if (
+      (sub === "/read/exports/days.csv" || sub === "/read/exports/events.csv") &&
+      method === "POST"
+    ) {
+      calls.exports.push(sub);
+      if (opts.exportTooLarge) {
+        return route.fulfill({
+          status: 413,
+          json: {
+            error: {
+              code: "PRESENCE_EXPORT_TOO_LARGE",
+              message: "Export exceeds 10,000 rows",
+            },
+          },
+        });
+      }
+      const isDays = sub.endsWith("days.csv");
+      return route.fulfill({
+        status: 200,
+        contentType: "text/csv; charset=utf-8",
+        headers: {
+          "content-disposition": `attachment; filename="smart-attendance-${isDays ? "days" : "events"}-fixture.csv"`,
+        },
+        body: isDays
+          ? "schoolDay,displayName\r\n2026-12-13,Ada Fixture\r\n"
+          : "capturedAt,displayName,actorDisplayName\r\n2026-12-13T06:42:00.000Z,Ada Fixture,Fixture Operator\r\n",
+      });
     }
     if (/^\/events\/[^/]+\/corrections$/.test(sub) && method === "POST") {
       return route.fulfill({ json: { event: eventRow("RECORDED"), replayed: false } });
@@ -273,22 +399,8 @@ async function mockApi(page: Page, opts: MockOptions = {}): Promise<Calls> {
         label: "Gate phone (fictional)", revokedAt: null, createdAt: "2026-12-13T06:00:00.000Z",
       }] });
     }
-    if (sub === "/extensions/offline/reviews" && method === "GET") {
-      return route.fulfill({ json: [] });
-    }
     if (sub === "/extensions/schedules" && method === "GET") {
       return route.fulfill({ json: [] });
-    }
-    if (sub.startsWith("/extensions/reports/") && method === "POST") {
-      const data = opts.empty ? [] : [{ ...dayRow("STUDENT", studentId, "Ada Fixture"), earlyDepartureMinutes: null }];
-      return route.fulfill({
-        json: {
-          data,
-          trends: [{ schoolDay: "2026-12-13", present: data.length, late: 0, missingCheckout: 0 }],
-          hasMore: false,
-          pageTotals: { completedMinutes: 0, lateVisits: 0, missingCheckouts: 0 },
-        },
-      });
     }
     if (method === "GET") return route.fulfill({ json: { data: [], hasMore: false } });
     return route.fulfill({ status: 404, json: { error: { message: "Unavailable in this fixture" } } });
@@ -298,7 +410,7 @@ async function mockApi(page: Page, opts: MockOptions = {}): Promise<Calls> {
 
 /** Manual-entry path: type a fictional credential, look up, confirm identity. */
 async function manualScan(page: Page, credential: string) {
-  const input = page.getByLabel(/card|credential|code/i).first();
+  const input = page.getByRole("textbox", { name: "Type a card code manually", exact: true });
   await input.fill(credential);
   await page.getByRole("button", { name: /look up|check|find/i }).first().click();
 }
@@ -330,7 +442,7 @@ test("gate: operator with no station assignment sees the empty state and cannot 
     page.getByText(/no station|not assigned|ask (an|your) admin|no gate/i).first(),
   ).toBeVisible();
   // Manual entry, if rendered at all, must not reach lookup/scan unassigned.
-  const input = page.getByLabel(/card|credential|code/i).first();
+  const input = page.getByRole("textbox", { name: "Type a card code manually", exact: true });
   if ((await input.count()) > 0 && (await input.isEnabled())) {
     await input.fill("fixture-card-001");
     const submit = page.getByRole("button", { name: /look up|check|find/i }).first();
@@ -539,7 +651,7 @@ for (const adminPage of ADMIN_PAGES) {
   });
 
   test(`admin ${adminPage.path} renders its error state with retry`, async ({ page }) => {
-    await mockApi(page, { failPaths: ["/policy", "/stations", "/days", "/events", "/extensions"] });
+    await mockApi(page, { failPaths: ["/policy", "/stations", "/read", "/extensions"] });
     await page.goto(adminPage.path);
     if (adminPage.path.endsWith("/reports")) {
       // Reports query on demand, not on load: run one to surface the error.
@@ -566,6 +678,105 @@ test("admin policy page is honest that web offline scanning is unavailable", asy
   await expect(page.getByText(/not available|unavailable|online only|requires (a )?connection/i).first()).toBeVisible();
 });
 
+
+// ------------------------------------------------- contract 1.2 reads ---
+
+test("admin overview shows server dashboard totals, not bounded-page counts", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/smart-attendance");
+  await expect(page.getByText("Students checked in")).toBeVisible();
+  await expect(page.getByText("Staff checked in")).toBeVisible();
+  await expect(page.getByText(/1 still inside · 0 late/)).toBeVisible();
+  await expect(page.getByText(/1 sequence exceptions/)).toBeVisible();
+  await expect(page.getByText(/whole-school totals/)).toBeVisible();
+  await expect(page.getByText(/not counted as absent/)).toBeVisible();
+});
+
+test("admin students shows named records with class context and name search", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/smart-attendance/students");
+  await expect(page.getByText("Ada Fixture")).toBeVisible();
+  await expect(page.getByText("JSS 1 · A")).toBeVisible();
+  await page.getByLabel(/search this page by name/i).fill("jss");
+  await expect(page.getByText("Ada Fixture")).toBeVisible();
+  await page.getByLabel(/search this page by name/i).fill("bola");
+  await expect(page.getByText(/no match on this page/i)).toBeVisible();
+});
+
+test("admin events shows the named person and who recorded the scan", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/smart-attendance/events");
+  await expect(page.getByText("Ada Fixture").first()).toBeVisible();
+  await expect(page.getByText("Recorded by")).toBeVisible();
+  await expect(page.getByText("Fixture Operator", { exact: true }).first()).toBeVisible();
+});
+
+test("admin stations operator picker searches by name and saves the selection", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/smart-attendance/stations");
+  await page.getByRole("button", { name: /edit station/i }).click();
+  // Current operator resolves by name from the operator search.
+  await expect(page.getByText("Fixture Operator", { exact: true }).first()).toBeVisible();
+  await page.getByLabel("Operator", { exact: true }).fill("Bola");
+  await page.getByRole("button", { name: "Select Bola Fixture" }).click();
+  await expect(page.getByText("Bola Fixture").first()).toBeVisible();
+  await page.getByRole("button", { name: /save station/i }).click();
+  await expect(page.getByText(/saved/i).first()).toBeVisible();
+});
+
+test("admin stations operator picker degrades read-only on 403 without breaking the page", async ({ page }) => {
+  await mockApi(page, { operatorsForbidden: true });
+  await page.goto("/smart-attendance/stations");
+  await expect(page.getByRole("heading", { name: /stations|gates/i }).first()).toBeVisible();
+  await page.getByRole("button", { name: /edit station/i }).click();
+  await expect(page.getByText(/current selection/i)).toBeVisible();
+  await expect(page.getByText(/owner or admin access/i)).toBeVisible();
+  await expect(page.getByText(/read-only for you/i)).toBeVisible();
+});
+
+test("admin schedules staff picker selects by name and clears back to everyone", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/smart-attendance/schedules");
+  await page.getByRole("button", { name: /new shift rule/i }).click();
+  await page.getByLabel(/staff member/i).fill("Bola");
+  await page.getByRole("button", { name: "Select Bola Fixture" }).click();
+  await expect(page.getByText("Bola Fixture").first()).toBeVisible();
+  await page.getByRole("button", { name: /clear staff member/i }).click();
+  await expect(page.getByRole("button", { name: /clear staff member/i })).toHaveCount(0);
+});
+
+test("admin reports downloads complete server CSV files for days and events", async ({ page }) => {
+  const calls = await mockApi(page);
+  await page.goto("/smart-attendance/reports");
+  const daysDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: /export day rows csv/i }).click();
+  expect((await daysDownload).suggestedFilename()).toContain(".csv");
+  await expect(page.getByText(/complete matching range, names included/i)).toBeVisible();
+
+  const eventsDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: /export events csv/i }).click();
+  expect((await eventsDownload).suggestedFilename()).toContain(".csv");
+  expect(calls.exports).toEqual([
+    "/read/exports/days.csv",
+    "/read/exports/events.csv",
+  ]);
+});
+
+test("admin reports surfaces the 413 export-too-large instruction", async ({ page }) => {
+  await mockApi(page, { exportTooLarge: true });
+  await page.goto("/smart-attendance/reports");
+  await page.getByRole("button", { name: /export day rows csv/i }).click();
+  await expect(page.getByText(/more than 10,000 rows/i)).toBeVisible();
+  await expect(page.getByText(/narrow the date range or filters/i)).toBeVisible();
+});
+
+test("admin reviews shows named offline reviews with the operator", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/smart-attendance/reviews");
+  await expect(page.getByText("Ada Fixture")).toBeVisible();
+  await expect(page.getByText(/operator fixture operator/i)).toBeVisible();
+});
+
 // -------------------------------------------------- viewports / a11y -----
 
 for (const viewport of VIEWPORTS) {
@@ -579,7 +790,7 @@ for (const viewport of VIEWPORTS) {
     await shot(page, info, `${viewport.name}-overview`);
 
     await page.goto("/gate");
-    await expect(page.getByLabel(/card|credential|code/i).first()).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Type a card code manually", exact: true })).toBeVisible();
     await expectNoHorizontalOverflow(page, `${viewport.name} gate`);
     await shot(page, info, `${viewport.name}-gate-scanner`);
 
@@ -621,7 +832,7 @@ test("accessibility: labels, aria-live outcome, keyboard path and focus return",
   expect(unnamed, "controls without accessible names").toEqual([]);
 
   // Keyboard-only: focus manual entry, type, Enter to look up.
-  const input = page.getByLabel(/card|credential|code/i).first();
+  const input = page.getByRole("textbox", { name: "Type a card code manually", exact: true });
   await input.focus();
   await expect(input).toBeFocused();
   await page.keyboard.type("fixture-card-001");

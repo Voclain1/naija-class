@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  csvCell, formatMinutes, isMobileCredential, minutesToTime, outcomeLabel,
-  scanFeedback, shortHolderId, summarizeDays, timeToMinutes, todayLagos,
+  dashboardGroup, formatMinutes, isMobileCredential, matchesPersonSearch,
+  minutesToTime, outcomeLabel, personContext, personLabel, scanFeedback,
+  shortHolderId, timeToMinutes, todayLagos,
 } from "./logic";
 
 describe("smart attendance logic", () => {
@@ -25,17 +26,44 @@ describe("smart attendance logic", () => {
     expect(scanFeedback("ALREADY_IN", "IN").tone).toBe("duplicate");
     expect(scanFeedback("NO_OPEN_VISIT", "OUT").tone).toBe("warning");
   });
-  it("summarizes a bounded day page", () => {
-    const summary = summarizeDays([
-      { holderKind: "STUDENT", holderId: "a", schoolDay: "2026-12-13", firstIn: "x", lastOut: null, openSince: "x", completedMinutes: 0, lateMinutes: 12, missingCheckout: false, reviewRequired: true, policyVersion: 1 },
-      { holderKind: "STAFF", holderId: "b", schoolDay: "2026-12-13", firstIn: "x", lastOut: "y", openSince: null, completedMinutes: 400, lateMinutes: 0, missingCheckout: true, reviewRequired: false, policyVersion: 1 },
-    ]);
-    expect(summary).toMatchObject({ total: 2, present: 2, open: 1, late: 1, missingCheckout: 1, reviewRequired: 1, completedMinutes: 400 });
+  it("names people from the read identity, with a reference fallback", () => {
+    const student = {
+      displayName: "Ada Fixture",
+      classLevel: { id: "l1", name: "JSS 1" },
+      classArm: { id: "a1", name: "A" },
+      staffRoles: [],
+    };
+    const staff = {
+      displayName: "Bola Fixture",
+      classLevel: null,
+      classArm: null,
+      staffRoles: [{ id: "r1", name: "Teacher" }],
+    };
+    const unnamed = { displayName: null, classLevel: null, classArm: null, staffRoles: [] };
+    expect(personLabel(student, "holder-1")).toBe("Ada Fixture");
+    expect(personContext(student)).toBe("JSS 1 · A");
+    expect(personContext(staff)).toBe("Teacher");
+    expect(personLabel(unnamed, "12345678-1234-1234-1234-123456789abc")).toBe("…789abc");
+    expect(matchesPersonSearch(student, "holder-1", "ada")).toBe(true);
+    expect(matchesPersonSearch(student, "holder-1", "jss")).toBe(true);
+    expect(matchesPersonSearch(staff, "holder-2", "teacher")).toBe(true);
+    expect(matchesPersonSearch(student, "holder-1", "bola")).toBe(false);
   });
-  it("recognises rotating mobile credentials and escapes CSV", () => {
+  it("reads dashboard groups, zero-filling a missing kind", () => {
+    const dashboard = {
+      day: "2026-12-13",
+      groups: [
+        { kind: "STUDENT" as const, checkedIn: 3, inside: 2, late: 1, completedMinutes: 90, missingCheckout: 0, reviewRequired: 1 },
+      ],
+      sequenceExceptions: 2,
+    };
+    expect(dashboardGroup(dashboard, "STUDENT").inside).toBe(2);
+    expect(dashboardGroup(dashboard, "STAFF")).toMatchObject({ kind: "STAFF", checkedIn: 0, inside: 0 });
+    expect(dashboardGroup(null, "STUDENT").checkedIn).toBe(0);
+  });
+  it("recognises rotating mobile credentials", () => {
     expect(isMobileCredential(`sk-presence:v1:${"a".repeat(43)}`)).toBe(true);
     expect(isMobileCredential("printed-card-code")).toBe(false);
     expect(shortHolderId("12345678-1234-1234-1234-123456789abc")).toBe("…789abc");
-    expect(csvCell('a,"b"')).toBe('"a,""b"""');
   });
 });
