@@ -32,9 +32,13 @@ Notes and deliberate trade-offs:
   signing credentials for the new `ng.schoolkit.qa` application id on first
   build (EAS-managed keystore generation, or maintainer confirmation in the
   credentials prompt).
-- `.github/workflows/mobile-build.yml` gains `qa` as a profile choice (and
-  default on this branch) so the build can be dispatched from the QA branch;
-  it still requires the `EXPO_TOKEN` repository secret.
+- `.github/workflows/mobile-build.yml` is unchanged: the GitHub App used for
+  this branch cannot write workflow files (403), so `qa` is not a dispatch
+  choice yet. Until a maintainer adds it, build locally with the `qa`
+  profile below, or dispatch the existing workflow from this branch with the
+  `preview` profile — same internal-APK shape and API env, and the QA app
+  identity comes from `app.json` on this branch either way. Dispatch still
+  requires the `EXPO_TOKEN` repository secret.
 - `__tests__/app-config.spec.ts` identity/profile assertions updated for the
   QA package and `qa` profile so the config gate stays meaningful here.
 
