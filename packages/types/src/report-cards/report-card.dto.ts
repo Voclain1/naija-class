@@ -109,7 +109,15 @@ export interface ReportCardBoardRowDto {
   reportCard: ReportCardDto;
 }
 
+export interface ReportCardSignOffProgressDto {
+  /** Existing assessment rows, matching the approval gate (not curriculum coverage). */
+  subjects: Array<{ subjectId: string; subjectName: string; total: number; signedOff: number }>;
+  ready: boolean;
+}
+
 export interface ReportCardBoardResponse {
+  /** Optional for compatibility with an older API during rolling deployment. */
+  signOffProgress?: ReportCardSignOffProgressDto;
   data: ReportCardBoardRowDto[];
   // True when the term is the last of its academic year — the only term whose
   // cards take a promotion status, and whose approval requires one (§20.3).
