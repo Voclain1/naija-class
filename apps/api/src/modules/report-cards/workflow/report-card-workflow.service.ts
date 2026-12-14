@@ -99,7 +99,7 @@ export class ReportCardWorkflowService {
       if (!(await isArmFullySignedOff(db, input.termId, input.classArmId))) {
         throw new ConflictError(
           "SUBJECTS_NOT_SIGNED_OFF",
-          "Every subject must be signed off before the arm can go to form review.",
+          "Before sending report cards for approval, open Gradebook for this class and term, save the required scores and select Sign off column for each outstanding subject. Check the report card board for sign-off progress.",
         );
       }
 
