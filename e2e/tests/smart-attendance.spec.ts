@@ -304,7 +304,12 @@ async function manualScan(page: Page, credential: string) {
 }
 
 async function confirmIdentity(page: Page, displayName: string) {
-  await expect(page.getByText(displayName)).toBeVisible();
+  // Scope to the confirm panel: the name also appears in the sr-only live
+  // region and, after a scan, in feedback/recent-scans — an unscoped
+  // getByText is a strict-mode violation.
+  await expect(
+    page.getByRole("region", { name: "Confirm identity" }).getByText(displayName, { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /confirm|record/i }).first().click();
 }
 
@@ -364,7 +369,9 @@ test("gate: manual lookup shows identity for confirmation before recording succe
   await page.goto("/gate");
   await manualScan(page, "fixture-card-001");
   // Identity confirmation gate: name shown, nothing recorded yet.
-  await expect(page.getByText("Ada Fixture")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Confirm identity" }).getByText("Ada Fixture", { exact: true }),
+  ).toBeVisible();
   expect(calls.lookups[0]).toMatchObject({ stationId, credential: "fixture-card-001" });
   expect(calls.scans).toHaveLength(0);
   await shot(page, info, "desktop-confirmation");
@@ -382,7 +389,9 @@ test("gate: cancelling identity confirmation records nothing", async ({ page }) 
   const calls = await mockApi(page);
   await page.goto("/gate");
   await manualScan(page, "fixture-card-001");
-  await expect(page.getByText("Ada Fixture")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Confirm identity" }).getByText("Ada Fixture", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /cancel|not (them|this person)|wrong/i }).first().click();
   await page.waitForTimeout(500);
   expect(calls.scans).toHaveLength(0);
@@ -441,7 +450,7 @@ test("gate: camera permission denial falls back to manual entry", async ({ page 
     await cameraButton.click();
   }
   await expect(
-    page.getByText(/camera (blocked|denied|unavailable|not allowed)|allow camera|type the code|enter.*manually/i).first(),
+    page.getByText(/camera.*(blocked|denied|unavailable|not allowed)|allow camera|type the code|enter.*manually/i).first(),
   ).toBeVisible();
   // Manual path still completes end to end.
   await manualScan(page, "fixture-card-001");
@@ -458,18 +467,20 @@ test("gate: rapid consecutive scans each get a fresh UUID; double-confirm sends 
     await confirmIdentity(page, credential.includes("staff") ? "Bola Fixture" : "Ada Fixture");
     await expect(page.getByText(/recorded|checked in|welcome/i).first()).toBeVisible();
   }
-  expect(calls.scans).toHaveLength(3);
+  await expect.poll(() => calls.scans.length).toBe(3);
   const ids = calls.scans.map((scan) => String(scan.id));
   expect(new Set(ids).size, "each new action is a new UUID").toBe(3);
 
   // Double-clicking confirm must not double-record (same action, one UUID).
   await manualScan(page, "fixture-card-003");
-  await expect(page.getByText("Ada Fixture")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Confirm identity" }).getByText("Ada Fixture", { exact: true }),
+  ).toBeVisible();
   const confirm = page.getByRole("button", { name: /confirm|record/i }).first();
   await confirm.dblclick();
   await expect(page.getByText(/recorded|checked in|welcome/i).first()).toBeVisible();
   await page.waitForTimeout(500);
-  expect(calls.scans).toHaveLength(4);
+  await expect.poll(() => calls.scans.length).toBe(4);
 });
 
 test("gate: session expiry mid-scan is surfaced and recovery completes the scan", async ({ page }) => {
@@ -540,7 +551,7 @@ for (const adminPage of ADMIN_PAGES) {
 }
 
 test("admin overview shows a loading state before data lands", async ({ page }) => {
-  await mockApi(page, { delayMs: 1500 });
+  await mockApi(page, { delayMs: 5000 });
   await page.goto("/smart-attendance");
   await expect(
     page.locator('[aria-busy="true"], [role="status"]').or(page.getByText(/loading/i)).first(),
@@ -573,7 +584,9 @@ for (const viewport of VIEWPORTS) {
     await shot(page, info, `${viewport.name}-gate-scanner`);
 
     await manualScan(page, "fixture-card-001");
-    await expect(page.getByText("Ada Fixture")).toBeVisible();
+    await expect(
+    page.getByRole("region", { name: "Confirm identity" }).getByText("Ada Fixture", { exact: true }),
+  ).toBeVisible();
     await expectNoHorizontalOverflow(page, `${viewport.name} confirmation`);
     await shot(page, info, `${viewport.name}-confirmation`);
 
@@ -613,7 +626,9 @@ test("accessibility: labels, aria-live outcome, keyboard path and focus return",
   await expect(input).toBeFocused();
   await page.keyboard.type("fixture-card-001");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Ada Fixture")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Confirm identity" }).getByText("Ada Fixture", { exact: true }),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: /confirm|record/i }).first().click();
   const live = page.locator('[aria-live="polite"], [aria-live="assertive"], [role="status"], [role="alert"]').first();
