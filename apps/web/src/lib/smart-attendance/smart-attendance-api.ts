@@ -69,21 +69,21 @@ export const putStation = (input: PresenceStationDto) =>
 
 export const lookup = (stationId: string, credential: string) =>
   apiFetch<PresenceIdentityDto>(`${BASE}/lookup`, {
-    method: "POST", body: { stationId, credential },
+    method: "POST", body: { stationId, credential }, notifyOnUnauthorized: false,
   });
 export const scan = (input: {
   stationId: string; id: string; direction: "IN" | "OUT";
   credential: string; identityConfirmed: true;
-}) => apiFetch<PresenceScanResult>(`${BASE}/scans`, { method: "POST", body: input });
+}) => apiFetch<PresenceScanResult>(`${BASE}/scans`, { method: "POST", body: input, notifyOnUnauthorized: false });
 
 export const mobileLookup = (stationId: string, credential: string) =>
   apiFetch<PresenceIdentityDto>(`${EXT}/mobile/lookup`, {
-    method: "POST", body: { stationId, credential },
+    method: "POST", body: { stationId, credential }, notifyOnUnauthorized: false,
   });
 export const mobileScan = (input: {
   stationId: string; id: string; direction: "IN" | "OUT";
   credential: string; identityConfirmed: true;
-}) => apiFetch<PresenceScanResult>(`${EXT}/mobile/scans`, { method: "POST", body: input });
+}) => apiFetch<PresenceScanResult>(`${EXT}/mobile/scans`, { method: "POST", body: input, notifyOnUnauthorized: false });
 
 export interface DayQuery {
   day: string; kind?: "STUDENT" | "STAFF"; holderId?: string;

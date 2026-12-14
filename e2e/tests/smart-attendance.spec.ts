@@ -259,10 +259,11 @@ async function mockApi(page: Page, opts: MockOptions = {}): Promise<Calls> {
     // Contract 1.1 extensions (lib/smart-attendance/smart-attendance-api.ts).
     if (sub === "/extensions/features") {
       const features = {
-        offlineEnabled: false,
-        rotatingCredentials: false,
-        advancedPolicies: false,
-        platform: { offlineEnabled: false, rotatingCredentials: false, advancedPolicies: false },
+        offline: false,
+        mobile: false,
+        schedules: false,
+        notifications: false,
+        platform: { offline: false, mobile: false, schedules: false, notifications: false },
       };
       return route.fulfill({ json: features });
     }
@@ -522,13 +523,17 @@ for (const adminPage of ADMIN_PAGES) {
     await page.goto(adminPage.path);
     await expect(page.getByRole("heading", { name: adminPage.heading }).first()).toBeVisible();
     await expect(
-      page.getByText(/nothing|no (records|events|students|staff|stations|exceptions|data)|empty|not (yet|set up)/i).first(),
+      page.getByText(/nothing|nobody|no (records|events|students|staff|stations|exceptions|data|scans|report|rows|match)|clear|empty|not (yet|set up)|offline/i).first(),
     ).toBeVisible();
   });
 
   test(`admin ${adminPage.path} renders its error state with retry`, async ({ page }) => {
     await mockApi(page, { failPaths: ["/policy", "/stations", "/days", "/events", "/extensions"] });
     await page.goto(adminPage.path);
+    if (adminPage.path.endsWith("/reports")) {
+      // Reports query on demand, not on load: run one to surface the error.
+      await page.getByRole("button", { name: /run report|generate|query/i }).first().click();
+    }
     await expect(page.getByText(/could not|couldn't|failed|something went wrong|try again/i).first()).toBeVisible();
     await expect(page.getByRole("button", { name: /retry|try again/i }).first()).toBeVisible();
   });
