@@ -215,3 +215,63 @@ export function pageRows<T>(page: T[] | PresencePage<T> | null | undefined): T[]
 export function ackRows(result: { acks?: OfflineAck[] } | OfflineAck[]): OfflineAck[] {
   return Array.isArray(result) ? result : result.acks ?? [];
 }
+
+// --- Phase 1 access discovery + classroom confirmation ---------------------
+//
+// The server decides what this person may open; the client renders exactly
+// that. Gate scanning follows the station assignment alone, classroom
+// confirmation follows the form-teacher assignment, and the overview follows
+// owner/admin or presence.read. Mirrors PresenceAccessDto /
+// PresenceClassroomDto in @school-kit/types.
+
+export interface PresenceClassroomArm {
+  id: string;
+  name: string;
+  classLevelName: string;
+}
+
+export interface PresenceAccess {
+  administer: boolean;
+  overview: boolean;
+  review: boolean;
+  export: boolean;
+  gateStations: PresenceStation[];
+  classroomArms: PresenceClassroomArm[];
+  enabled: boolean;
+  platformEnabled: boolean;
+}
+
+export interface PresenceClassroomStudent {
+  studentId: string;
+  displayName: string;
+  admissionNumber: string;
+  classroomStatus: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED" | null;
+  confirmedByName: string | null;
+  confirmedAt: string | null;
+  gateArrivedAt: string | null;
+  gateLateMinutes: number | null;
+}
+
+export interface PresenceClassroom {
+  day: string;
+  termId: string;
+  classArm: PresenceClassroomArm;
+  students: PresenceClassroomStudent[];
+}
+
+export function getSmartAttendanceAccess(): Promise<PresenceAccess> {
+  return apiFetch(`${BASE}/access`);
+}
+
+export function getClassroomConfirmation(classArmId: string, day?: string): Promise<PresenceClassroom> {
+  const query = day ? `?day=${encodeURIComponent(day)}` : "";
+  return apiFetch(`${BASE}/classroom/${encodeURIComponent(classArmId)}${query}`);
+}
+
+/** Whether the Smart Attendance entry belongs in this person's menu at all.
+ *  Any one server-granted capability earns it; none means no entry. */
+export function hasSmartAttendanceAccess(access: PresenceAccess | null | undefined): boolean {
+  if (!access) return false;
+  return access.administer || access.overview || access.review || access.export ||
+    access.gateStations.length > 0 || access.classroomArms.length > 0;
+}

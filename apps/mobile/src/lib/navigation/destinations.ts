@@ -38,6 +38,10 @@ export interface StaffContext {
   teachesSubjects: boolean;
   /** Whether teacher scope says they are house master of a hostel (CP6b.2). */
   housesHostels: boolean;
+  /** Whether GET /smart-attendance/access grants this person any Smart
+   *  Attendance capability (gate station, classroom arm, overview, review,
+   *  export or administration). Server-decided; absent until it answers. */
+  smartAttendanceAccess?: boolean;
   /** Whether this build knows the website's address. */
   webConfigured: boolean;
 }
@@ -137,6 +141,22 @@ export function staffDestinations(ctx: StaffContext): Destination[] {
   // passed to them (docs/modules/phase-9.md §17.8).
   if (can("messages.read")) {
     out.push({ key: "messages", label: "Messages", hint: "From parents", icon: "chatbubbles-outline", group: "School", route: "/staff/messages" });
+  }
+  // Smart Attendance (Phase 1, 2026-12-16): gate scanning, classroom
+  // confirmation and the school-wide overview behind one entry. The gate is
+  // the server's own answer from GET /smart-attendance/access — a station
+  // assignment, a form-teacher arm, presence.read/review/export or
+  // owner/admin — never a role name guessed here. Traditional class
+  // attendance above stays exactly as it was; this does not replace it.
+  if (ctx.smartAttendanceAccess) {
+    out.push({
+      key: "smart-attendance",
+      label: "Smart Attendance",
+      hint: teacher && ctx.formArms.length > 0 ? "Gate and classroom confirmation" : "Gate, classroom and overview",
+      icon: "scan-outline",
+      group: teacher && ctx.formArms.length > 0 ? "Teaching" : "School",
+      route: "/staff/smart-attendance",
+    });
   }
   if (admin && can("reports.completeness.read")) {
     out.push({ key: "reports", label: "Reports", hint: "What's behind", icon: "bar-chart-outline", group: "School", route: "/staff/reports" });

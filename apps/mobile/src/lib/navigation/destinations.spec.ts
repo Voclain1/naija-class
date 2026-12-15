@@ -223,3 +223,34 @@ describe("Incidents (Phase 9 / CP11.2)", () => {
     expect(keys(BURSAR)).not.toContain("incidents");
   });
 });
+
+describe("Smart Attendance (Phase 1)", () => {
+  it("shows the entry only when the server grants a capability", () => {
+    // No access answer yet, or an answer granting nothing: no entry, for
+    // every role — including owner and form teacher.
+    expect(keys(OWNER)).not.toContain("smart-attendance");
+    expect(keys(TEACHER)).not.toContain("smart-attendance");
+    expect(keys({ ...BURSAR, smartAttendanceAccess: false })).not.toContain("smart-attendance");
+  });
+
+  it("offers it to a form teacher under Teaching, beside the traditional register", () => {
+    const destinations = staffDestinations({ ...TEACHER, smartAttendanceAccess: true });
+    expect(destinations.find((d) => d.key === "smart-attendance")).toMatchObject({
+      label: "Smart Attendance",
+      route: "/staff/smart-attendance",
+      group: "Teaching",
+    });
+    // Traditional class attendance is not replaced or hidden.
+    expect(destinations.find((d) => d.key === "attendance-arm-1")?.route).toBe("/staff/attendance/arm-1");
+  });
+
+  it("offers it to owner/admin and to a gate operator under School", () => {
+    expect(staffDestinations({ ...OWNER, smartAttendanceAccess: true })
+      .find((d) => d.key === "smart-attendance")).toMatchObject({ route: "/staff/smart-attendance", group: "School" });
+    // A gate operator may hold no teaching or admin role at all; the station
+    // assignment is what the server reported.
+    const operator = { ...base, roles: [{ key: "security" }], permissions: [], smartAttendanceAccess: true };
+    expect(staffDestinations(operator).find((d) => d.key === "smart-attendance"))
+      .toMatchObject({ route: "/staff/smart-attendance", group: "School" });
+  });
+});
