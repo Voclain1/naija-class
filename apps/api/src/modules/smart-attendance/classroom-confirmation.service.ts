@@ -79,17 +79,22 @@ export class ClassroomConfirmationService {
       );
     }
     const parsed = parseCardCredential(input.credential);
+    // Resolved before the transaction (it is a cross-tenant slug lookup),
+    // but only revealed after the access gate below.
+    const wrongSchool = parsed
+      ? (await resolveSchoolCode(parsed.slug))?.schoolId !== ctx.schoolId
+      : false;
     try {
       return await withTenant(ctx.schoolId, async (db) => {
       await actor(db, ctx);
-      await policyForScan(db, ctx.schoolId);
-      // Access first: an unauthorised caller learns nothing about the card,
-      // not even which school it belongs to.
+      // Access first: an unauthorised caller learns nothing about the card
+      // or the school's Smart Attendance switch.
       await this.assertClassroomAccess(db, ctx, classArmId);
+      await policyForScan(db, ctx.schoolId);
       if (!parsed) {
         throw new ClassroomCardError("CLASSROOM_CARD_INVALID", "That QR code is not a SchoolKit ID card.");
       }
-      if ((await resolveSchoolCode(parsed.slug))?.schoolId !== ctx.schoolId) {
+      if (wrongSchool) {
         throw new ClassroomCardError(
           "CLASSROOM_CARD_WRONG_SCHOOL",
           "That card belongs to another school.",
@@ -167,8 +172,8 @@ export class ClassroomConfirmationService {
     const day = input.day ?? lagosToday();
     return withTenant(ctx.schoolId, async (db) => {
       await actor(db, ctx);
-      await policyForScan(db, ctx.schoolId);
       await this.assertClassroomAccess(db, ctx, classArmId);
+      await policyForScan(db, ctx.schoolId);
       const dateObj = parseIsoDate(day);
       const term = await resolveTermForDate(db, dateObj);
 
