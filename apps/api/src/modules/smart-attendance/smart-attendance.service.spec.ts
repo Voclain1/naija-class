@@ -888,6 +888,103 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
     expect(ledger.every((e) => e.source === "QUICK_ROSTER" && e.cardId === null)).toBe(true);
   });
 
+  it("replays the original event after a register correction without rewriting it", async () => {
+    const c = await classroomFixture();
+    const attendance = new AttendanceService({
+      queuePaidAbsence: async () => undefined,
+      attendanceAbsent: async () => undefined,
+    } as never);
+    const reqCtx = { ipAddress: null, userAgent: null };
+    const ada = await c.pupil("Ada");
+    const bola = await c.pupil("Bola");
+    const chidi = await c.pupil("Chidi");
+    const adaScan = randomUUID();
+    const bolaScan = randomUUID();
+    const batchId = randomUUID();
+
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: adaScan, credential: ada.credential,
+    })).toMatchObject({ outcome: "CONFIRMED", replayed: false, classroomStatus: "PRESENT" });
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: bolaScan, credential: bola.credential,
+    })).toMatchObject({ outcome: "CONFIRMED", replayed: false, classroomStatus: "PRESENT" });
+    const batch = await classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: batchId, studentIds: [chidi.student.id],
+    });
+    expect(batch.results[0]).toMatchObject({ outcome: "CONFIRMED", classroomStatus: "PRESENT" });
+
+    const ledgerBefore = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId }, orderBy: { ordinal: "asc" },
+    }));
+    expect(ledgerBefore).toHaveLength(3);
+    expect(ledgerBefore.every((e) => e.outcome === "CONFIRMED"
+      && e.actorId === c.people.formTeacher.id && e.registerStatus === "PRESENT")).toBe(true);
+
+    // Exact retry before any correction: normal replay, nothing rewritten.
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: adaScan, credential: ada.credential,
+    })).toMatchObject({
+      outcome: "CONFIRMED", replayed: true,
+      classroomStatus: "PRESENT", confirmationSource: "STUDENT_QR",
+    });
+
+    // The teacher then corrects the register: Ada absent, Bola excused,
+    // Chidi absent. Corrections restamp the source; the ledger must not move.
+    await attendance.markBulk(c.formCtx, {
+      classArmId: c.people.arm.id, date: c.day,
+      records: [
+        { studentId: ada.student.id, status: "ABSENT" },
+        { studentId: bola.student.id, status: "EXCUSED" },
+        { studentId: chidi.student.id, status: "ABSENT" },
+      ],
+    }, reqCtx);
+
+    // Exact retries return the stored outcome beside the CURRENT register
+    // mark, so the client can report the correction instead of a fresh
+    // confirmation.
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: adaScan, credential: ada.credential,
+    })).toMatchObject({
+      outcome: "CONFIRMED", replayed: true,
+      classroomStatus: "ABSENT", confirmationSource: "MANUAL_REGISTER",
+    });
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: bolaScan, credential: bola.credential,
+    })).toMatchObject({
+      outcome: "CONFIRMED", replayed: true,
+      classroomStatus: "EXCUSED", confirmationSource: "MANUAL_REGISTER",
+    });
+    const rosterReplay = await classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: batchId, studentIds: [chidi.student.id],
+    });
+    expect(rosterReplay.replayed).toBe(true);
+    expect(rosterReplay.counts).toEqual(batch.counts);
+    expect(rosterReplay.results[0]).toMatchObject({
+      outcome: "CONFIRMED", replayed: true, source: "QUICK_ROSTER",
+      classroomStatus: "ABSENT", confirmationSource: "MANUAL_REGISTER",
+    });
+
+    // Original events are byte-for-byte the same rows: same ids, outcomes,
+    // actors, timestamps and register-status snapshot; no new events.
+    const ledgerAfter = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId }, orderBy: { ordinal: "asc" },
+    }));
+    expect(ledgerAfter).toEqual(ledgerBefore);
+
+    // And the corrected register marks stand.
+    const marks = await withTenant(c.schoolId, (db) => db.attendanceRecord.findMany({
+      where: { schoolId: c.schoolId }, orderBy: { studentId: "asc" },
+      select: { studentId: true, status: true, source: true },
+    }));
+    expect(marks).toHaveLength(3);
+    expect(marks.find((m) => m.studentId === ada.student.id))
+      .toMatchObject({ status: "ABSENT", source: "MANUAL_REGISTER" });
+    expect(marks.find((m) => m.studentId === bola.student.id))
+      .toMatchObject({ status: "EXCUSED", source: "MANUAL_REGISTER" });
+    expect(marks.find((m) => m.studentId === chidi.student.id))
+      .toMatchObject({ status: "ABSENT", source: "MANUAL_REGISTER" });
+  });
+
   it("treats the Africa/Lagos day as today between 00:00 and 01:00 Lagos", async () => {
     // 23:30 UTC on 15 Dec is 00:30 Lagos on 16 Dec: the Lagos day is today,
     // the next Lagos day is still future.
