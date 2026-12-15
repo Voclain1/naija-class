@@ -110,3 +110,66 @@ export interface PresenceDayDto {
   reviewRequired: boolean;
   policyVersion: number;
 }
+
+// --- Phase 1 access discovery (2026-12-16) ---------------------------------
+//
+// One server-backed answer to "what may this person open in Smart
+// Attendance?" so clients never guess from role names. Gate access comes
+// only from an enabled station assignment; classroom access only from being
+// the form teacher of the arm (owner/admin see every active arm); overview
+// is owner/admin or presence.read. The two checkpoints stay separate
+// records: a gate arrival is never classroom confirmation, and a missing
+// scan is never an absence.
+
+export interface PresenceClassroomArmDto {
+  id: string;
+  name: string;
+  classLevelName: string;
+}
+
+export interface PresenceAccessDto {
+  /** Owner/admin: policy, stations, schedules and school-wide administration. */
+  administer: boolean;
+  /** Owner/admin or presence.read: school-wide gate overview and history. */
+  overview: boolean;
+  /** Owner/admin or presence.review: corrections and offline review. */
+  review: boolean;
+  /** Owner/admin or presence.export. */
+  export: boolean;
+  /** Enabled stations assigned to the caller. Empty means no gate scanning,
+   *  whatever the caller's role. */
+  gateStations: PresenceStationDto[];
+  /** Arms whose classroom confirmation the caller may open: the form
+   *  teacher's assigned arms, or every active arm for owner/admin. */
+  classroomArms: PresenceClassroomArmDto[];
+  /** School policy switch and platform gate, for honest client copy. */
+  enabled: boolean;
+  platformEnabled: boolean;
+}
+
+export const presenceClassroomQuery = z.object({
+  day: day.optional(),
+}).strict();
+export type PresenceClassroomQuery = z.infer<typeof presenceClassroomQuery>;
+
+export interface PresenceClassroomStudentDto {
+  studentId: string;
+  displayName: string;
+  admissionNumber: string;
+  /** The classroom register's mark for the day; null = not confirmed yet.
+   *  Never inferred from gate activity. */
+  classroomStatus: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED" | null;
+  confirmedByName: string | null;
+  confirmedAt: string | null;
+  /** The separate gate record for the day; null = no gate arrival recorded.
+   *  Silence at the gate has no attendance meaning on its own. */
+  gateArrivedAt: string | null;
+  gateLateMinutes: number | null;
+}
+
+export interface PresenceClassroomDto {
+  day: string;
+  termId: string;
+  classArm: PresenceClassroomArmDto;
+  students: PresenceClassroomStudentDto[];
+}

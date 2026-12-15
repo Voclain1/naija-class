@@ -149,6 +149,26 @@ names and empty roles. Birth dates, addresses, contact information, account
 permissions, QR secrets and other academic or HR records are excluded.
 Scanner assignment alone grants none of these routes.
 
+## Phase 1 access discovery and classroom confirmation (2026-12-16)
+
+Product direction: two distinct checkpoints. Gate scanning records arrival and
+departure at an authorised station; classroom confirmation is the form
+teacher's register record for their assigned class. They are separate records:
+gate arrival never implies classroom attendance, and a missing scan never
+implies absence. Fingerprint authentication is postponed; the existing signed
+student ID-card QR credential is the card for both checkpoints.
+
+| Route | Authorization and shape |
+| --- | --- |
+| GET /access | Any active staff session. Returns the caller's server-resolved capabilities: `administer` (system owner/admin), `overview` (owner/admin or presence.read), `review`, `export`, `gateStations` (enabled stations assigned to the caller — empty means no gate scanning, whatever the role), `classroomArms` (the form teacher's assigned active arms; every active arm for owner/admin, capped at 500), plus school `enabled` and `platformEnabled`. Clients use this for navigation instead of guessing from role names. |
+| GET /classroom/:classArmId?day=YYYY-MM-DD | The arm's form teacher, or owner/admin. A subject teacher of the arm gets 403; anyone else (including presence.read holders and gate operators) gets 404 so the arm stays invisible. `day` defaults to the Africa/Lagos school day and must fall inside a term. Returns the arm, term and roster with, per student, the classroom register mark (`classroomStatus`, `confirmedByName`, `confirmedAt`; null = not confirmed yet) beside the separate gate record (`gateArrivedAt`, `gateLateMinutes`; null = no gate arrival recorded). Neither record is inferred from the other. |
+
+Classroom confirmation writes still go through the existing daily register
+(`POST /attendance/mark`, same form-teacher gate) until Phase 2 connects QR
+scanning and quick-roster confirmation to this surface. Traditional
+subject/class attendance is unchanged. No route here accepts a school
+identifier; all responses are no-store.
+
 ## Recovery and delivery assessment
 
 - **Offline queues.** A stored server item can already be reviewed after the
