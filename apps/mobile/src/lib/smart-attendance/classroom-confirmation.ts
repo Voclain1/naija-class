@@ -3,8 +3,11 @@
 // Pure copy/selection logic for the classroom screen, kept out of the
 // component so every server outcome and error code has a tested, honest
 // message. Nothing here calls a student confirmed before the server does:
-// CONFIRMED and ALREADY_CONFIRMED are the only success-toned outcomes, and
-// a network failure says plainly that nothing was recorded yet and the
+// CONFIRMED and ALREADY_CONFIRMED are success-toned only while the
+// register's current mark (returned beside the stored outcome) still
+// reflects that confirmation — an idempotent replay after a register
+// correction reports the correction, never a fresh confirmation. A
+// network failure says plainly that nothing was recorded yet and the
 // same request can be retried safely (the idempotency id is retained by
 // the screen until the server answers).
 
@@ -33,29 +36,92 @@ const REASON_COPY: Record<string, string> = {
   NOT_ON_ROSTER: "That student is not on this class register for today.",
 };
 
+const STATUS_WORD: Record<string, string> = {
+  PRESENT: "present",
+  LATE: "late",
+  ABSENT: "absent",
+  EXCUSED: "excused",
+};
+
+/** The stored outcome says what the confirmation did; classroomStatus and
+ *  confirmationSource say what the register shows NOW. On an idempotent
+ *  replay the two can differ (the register was corrected after the
+ *  original confirmation), and the current register always wins the
+ *  wording — the original event stays in the ledger untouched. */
+function describeConfirmedOutcome(result: ClassroomConfirmResult, name: string): Feedback {
+  const status = result.classroomStatus;
+  if (status === "ABSENT" || status === "EXCUSED" || status === null) {
+    const recorded = result.outcome === "CONFIRMED"
+      ? `${name}'s confirmation was recorded earlier`
+      : `${name} was already confirmed earlier`;
+    return {
+      tone: "warning",
+      confirmed: false,
+      text: status === null
+        ? `${recorded}, but the register no longer has a mark for them today. Check the class register.`
+        : `${recorded}, but the register has since been corrected to ${STATUS_WORD[status]}. That corrected mark stands — this did not confirm them again.`,
+    };
+  }
+  if (status === "LATE") {
+    return {
+      tone: "warning",
+      confirmed: true,
+      text: result.outcome === "CONFIRMED" && result.replayed
+        ? `${name}'s confirmation was recorded earlier, and the register now shows them marked late.`
+        : `${name} is already confirmed in class (marked late). Nothing was changed.`,
+    };
+  }
+  // PRESENT. If the current mark's source is no longer this confirmation's
+  // source, the register was re-marked after the original event.
+  if (result.outcome === "CONFIRMED" && result.replayed
+    && result.confirmationSource !== null && result.confirmationSource !== result.source) {
+    const where = result.confirmationSource === "MANUAL_REGISTER"
+      ? "in the register"
+      : result.confirmationSource === "STUDENT_QR" ? "by QR card" : "by quick roster";
+    return {
+      tone: "info",
+      confirmed: true,
+      text: `${name}'s confirmation was recorded earlier, and the register now shows them present ${where}.`,
+    };
+  }
+  if (result.outcome === "ALREADY_CONFIRMED") {
+    return {
+      tone: "warning",
+      confirmed: true,
+      text: `${name} is already confirmed in class. Nothing was changed.`,
+    };
+  }
+  return {
+    tone: "info",
+    confirmed: true,
+    text: result.replayed
+      ? `${name} was already recorded from that ${result.source === "QUICK_ROSTER" ? "quick-roster confirmation" : "scan"} — confirmed in class.`
+      : `Confirmed in class: ${name}.`,
+  };
+}
+
 export function describeConfirmResult(result: ClassroomConfirmResult): Feedback {
   const name = result.student?.displayName ?? "This student";
   switch (result.outcome) {
     case "CONFIRMED":
-      return {
-        tone: "info",
-        confirmed: true,
-        text: result.replayed
-          ? `${name} was already recorded from that scan — confirmed in class.`
-          : `Confirmed in class: ${name}.`,
-      };
     case "ALREADY_CONFIRMED":
-      return {
-        tone: "warning",
-        confirmed: true,
-        text: `${name} is already confirmed in class${result.classroomStatus === "LATE" ? " (marked late)" : ""}. Nothing was changed.`,
-      };
-    case "CONFLICT":
+      return describeConfirmedOutcome(result, name);
+    case "CONFLICT": {
+      const status = result.classroomStatus;
+      if (status === "PRESENT" || status === "LATE") {
+        // Replay of a conflict whose blocking mark has since been corrected.
+        return {
+          tone: "info",
+          confirmed: true,
+          text: `${name} was not confirmed by that attempt because the register disagreed, but the register now shows them ${STATUS_WORD[status]}. Nothing was changed by this retry.`,
+        };
+      }
       return {
         tone: "danger",
         confirmed: false,
-        text: `${name} is marked ${result.classroomStatus === "EXCUSED" ? "excused" : "absent"} in the register, so this was not confirmed over it. Correct the register if that mark is wrong.`,
+        text: `${name} is marked ${status === "EXCUSED" ? "excused" : "absent"} in the register, so this was not confirmed over it. Correct the register if that mark is wrong.`,
       };
+    }
     case "REJECTED":
       return {
         tone: "danger",

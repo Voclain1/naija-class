@@ -60,6 +60,72 @@ describe("classroom confirmation feedback", () => {
     expect(texts[5]).toContain("not in this class");
   });
 
+  it("replay after no correction keeps normal success feedback", () => {
+    const feedback = describeConfirmResult(result({ replayed: true }));
+    expect(feedback.confirmed).toBe(true);
+    expect(feedback.tone).toBe("info");
+    expect(feedback.text).toContain("already recorded from that scan");
+    expect(feedback.text).toContain("confirmed in class");
+  });
+
+  it("replay after correction to ABSENT reports the correction, not a confirmation", () => {
+    const feedback = describeConfirmResult(result({
+      replayed: true, classroomStatus: "ABSENT", confirmationSource: "MANUAL_REGISTER",
+    }));
+    expect(feedback.confirmed).toBe(false);
+    expect(feedback.tone).toBe("warning");
+    expect(feedback.text).toContain("confirmation was recorded earlier");
+    expect(feedback.text).toContain("corrected to absent");
+    expect(feedback.text).not.toContain("Confirmed in class");
+  });
+
+  it("replay after correction to EXCUSED reports the correction, not a confirmation", () => {
+    const feedback = describeConfirmResult(result({
+      replayed: true, classroomStatus: "EXCUSED", confirmationSource: "MANUAL_REGISTER",
+    }));
+    expect(feedback.confirmed).toBe(false);
+    expect(feedback.text).toContain("corrected to excused");
+    expect(feedback.text).not.toContain("Confirmed in class");
+  });
+
+  it("quick-roster replay follows the same correction accuracy rules", () => {
+    const stillPresent = describeConfirmResult(result({
+      source: "QUICK_ROSTER", confirmationSource: "QUICK_ROSTER", replayed: true,
+    }));
+    expect(stillPresent.confirmed).toBe(true);
+    expect(stillPresent.text).toContain("quick-roster confirmation");
+
+    const corrected = describeConfirmResult(result({
+      source: "QUICK_ROSTER", replayed: true,
+      classroomStatus: "ABSENT", confirmationSource: "MANUAL_REGISTER",
+    }));
+    expect(corrected.confirmed).toBe(false);
+    expect(corrected.text).toContain("corrected to absent");
+    expect(corrected.text).not.toContain("Confirmed in class");
+  });
+
+  it("replay after re-marking present or late describes the current register honestly", () => {
+    const remarked = describeConfirmResult(result({
+      replayed: true, classroomStatus: "PRESENT", confirmationSource: "MANUAL_REGISTER",
+    }));
+    expect(remarked.confirmed).toBe(true);
+    expect(remarked.text).toContain("now shows them present in the register");
+
+    const late = describeConfirmResult(result({
+      replayed: true, classroomStatus: "LATE", confirmationSource: "MANUAL_REGISTER",
+    }));
+    expect(late.confirmed).toBe(true);
+    expect(late.text).toContain("marked late");
+
+    const alreadyCorrected = describeConfirmResult(result({
+      outcome: "ALREADY_CONFIRMED", replayed: true,
+      classroomStatus: "ABSENT", confirmationSource: "MANUAL_REGISTER",
+    }));
+    expect(alreadyCorrected.confirmed).toBe(false);
+    expect(alreadyCorrected.text).toContain("already confirmed earlier");
+    expect(alreadyCorrected.text).toContain("corrected to absent");
+  });
+
   it("explains a conflict as a register correction, never an overwrite", () => {
     const feedback = describeConfirmResult(result({ outcome: "CONFLICT", classroomStatus: "ABSENT" }));
     expect(feedback.text).toContain("marked absent");
