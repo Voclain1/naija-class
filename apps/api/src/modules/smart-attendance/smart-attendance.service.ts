@@ -44,11 +44,19 @@ export const eventDto = ({ id, holderKind, holderId, actorId, stationId, referen
   capturedAt: capturedAt.toISOString(), receivedAt: receivedAt.toISOString(), policyVersion,
 });
 
-function taggedCard(credential: string) {
+/** Parse a physical card credential (raw signed code or its portal /id URL)
+ *  without judging it. Null means malformed or forged; lifecycle and school
+ *  checks are the caller's, so classroom confirmation can name the exact
+ *  failure while the gate keeps its deliberately opaque answer. */
+export function parseCardCredential(credential: string) {
   const prefix = `${portalBaseUrl().replace(/\/$/, "")}/id/`;
   const raw = credential.startsWith(prefix) ? credential.slice(prefix.length) : credential;
-  if (!/^[a-z0-9-]{1,80}\.[0-9a-f-]{36}\.[A-Za-z0-9_-]{22}$/.test(raw)) throw new InvalidPresenceCardError();
-  const card = readIdCardToken(raw);
+  if (!/^[a-z0-9-]{1,80}\.[0-9a-f-]{36}\.[A-Za-z0-9_-]{22}$/.test(raw)) return null;
+  return readIdCardToken(raw);
+}
+
+function taggedCard(credential: string) {
+  const card = parseCardCredential(credential);
   if (!card) throw new InvalidPresenceCardError();
   return card;
 }
@@ -274,14 +282,15 @@ export class SmartAttendanceService {
       const term = await resolveTermForDate(db, dateObj);
       const roster = await loadRoster(db, classArmId, term.id, dateObj);
       const studentIds = roster.map((s) => s.id);
-      const [marks, gateDays] = await Promise.all([
+      const [marks, gateDays, policy] = await Promise.all([
         db.attendanceRecord.findMany({
           where: { schoolId: ctx.schoolId, classArmId, date: dateObj },
-          select: { studentId: true, status: true, markedBy: true, markedAt: true },
+          select: { studentId: true, status: true, source: true, markedBy: true, markedAt: true },
         }),
         db.presenceDay.findMany({
           where: { schoolId: ctx.schoolId, holderKind: "STUDENT", holderId: { in: studentIds }, schoolDay: dateObj },
         }),
+        db.presencePolicy.findUnique({ where: { schoolId: ctx.schoolId }, select: { enabled: true } }),
       ]);
       const markerIds = [...new Set(marks.map((m) => m.markedBy))];
       const markers = markerIds.length === 0 ? [] : await db.user.findMany({
@@ -295,6 +304,8 @@ export class SmartAttendanceService {
       return {
         day: date,
         termId: term.id,
+        enabled: policy?.enabled ?? false,
+        platformEnabled: platformEnabled(),
         classArm: { id: arm.id, name: arm.name, classLevelName: arm.classLevel.name },
         students: roster.map((s) => {
           const mark = markByStudent.get(s.id);
@@ -304,6 +315,7 @@ export class SmartAttendanceService {
             displayName: fullName(s),
             admissionNumber: s.admissionNumber,
             classroomStatus: mark?.status ?? null,
+            confirmationSource: mark?.source ?? null,
             confirmedByName: mark ? markerName.get(mark.markedBy) ?? null : null,
             confirmedAt: mark?.markedAt.toISOString() ?? null,
             gateArrivedAt: gate?.firstIn?.toISOString() ?? null,

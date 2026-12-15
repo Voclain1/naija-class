@@ -6,7 +6,7 @@
 // one place. Slice 7's 14 integration tests guard this extraction.
 
 import { withTenant } from "@school-kit/db";
-import { ValidationError } from "@school-kit/types";
+import { ValidationError, lagosTodayIso } from "@school-kit/types";
 
 // The tenant-scoped Prisma handle (the `db` passed into withTenant's callback).
 export type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
@@ -72,10 +72,17 @@ export async function loadRoster(
 }
 
 // A date may only be marked/read if it falls inside an academic term and is not
-// in the future. Both throw 400 (ValidationError). Returns the term id only.
-export async function resolveTermForDate(db: TenantDb, dateObj: Date): Promise<{ id: string }> {
-  const now = new Date();
-  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+// in the future. "Today" is the Africa/Lagos school day, not the UTC day:
+// between 00:00 and 01:00 Lagos the UTC date is still yesterday, and the
+// Lagos day must not read as a future date (Smart Attendance Phase 2).
+// Future Lagos days stay refused — this aligns the boundary, it does not
+// weaken it. Both throw 400 (ValidationError). Returns the term id only.
+export async function resolveTermForDate(
+  db: TenantDb,
+  dateObj: Date,
+  now: Date = new Date(),
+): Promise<{ id: string }> {
+  const today = parseIsoDate(lagosTodayIso(now));
   if (dateObj.getTime() > today.getTime()) {
     throw new ValidationError("Cannot record attendance for a future date.");
   }

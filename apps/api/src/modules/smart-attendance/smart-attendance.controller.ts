@@ -1,9 +1,11 @@
 import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import {
-  presenceClassroomQuery, presenceCorrectionSchema, presenceDaysQuery, presenceEventsQuery,
+  presenceClassroomConfirmQrSchema, presenceClassroomQuery, presenceClassroomQuickRosterSchema,
+  presenceCorrectionSchema, presenceDaysQuery, presenceEventsQuery,
   presenceLookupSchema, presencePolicySchema, presenceScanSchema, presenceStationSchema,
-  type PresenceClassroomQuery, type PresenceCorrectionInput, type PresenceDayQuery,
+  type PresenceClassroomConfirmQrInput, type PresenceClassroomQuery,
+  type PresenceClassroomQuickRosterInput, type PresenceCorrectionInput, type PresenceDayQuery,
   type PresenceEventQuery, type PresenceLookupInput, type PresencePolicyInput,
   type PresenceScanInput, type PresenceStationDto,
 } from "@school-kit/types";
@@ -14,6 +16,7 @@ import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { SmartAttendanceService } from "./smart-attendance.service.js";
+import { ClassroomConfirmationService } from "./classroom-confirmation.service.js";
 import { PresenceNotificationService } from "./presence-notification.service.js";
 
 const stationQuery = z.object({
@@ -25,7 +28,11 @@ const stationQuery = z.object({
 @Controller("smart-attendance")
 @UseGuards(AuthGuard)
 export class SmartAttendanceController {
-  constructor(private readonly service: SmartAttendanceService, private readonly notifications: PresenceNotificationService) {}
+  constructor(
+    private readonly service: SmartAttendanceService,
+    private readonly notifications: PresenceNotificationService,
+    private readonly classroomConfirmation: ClassroomConfirmationService,
+  ) {}
 
   /** What the caller may open in Smart Attendance (Phase 1 discovery). */
   @Get("access")
@@ -43,6 +50,32 @@ export class SmartAttendanceController {
     @Query(new ZodValidationPipe(presenceClassroomQuery)) query: PresenceClassroomQuery,
   ) {
     return this.service.classroom(ctx, classArmId.toLowerCase(), query.day);
+  }
+
+  /** Confirm one student by scanning their existing ID card (Phase 2). */
+  @Post("classroom/:classArmId/confirm-qr")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  @Throttle({ default: { limit: 900, ttl: 60_000 } })
+  confirmQr(
+    @CurrentUser() ctx: AuthContext,
+    @Param("classArmId", ParseUUIDPipe) classArmId: string,
+    @Body(new ZodValidationPipe(presenceClassroomConfirmQrSchema)) body: PresenceClassroomConfirmQrInput,
+  ) {
+    return this.classroomConfirmation.confirmQr(ctx, classArmId.toLowerCase(), body);
+  }
+
+  /** Confirm a reviewed roster selection in one batch (Phase 2). */
+  @Post("classroom/:classArmId/confirm-roster")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
+  confirmRoster(
+    @CurrentUser() ctx: AuthContext,
+    @Param("classArmId", ParseUUIDPipe) classArmId: string,
+    @Body(new ZodValidationPipe(presenceClassroomQuickRosterSchema)) body: PresenceClassroomQuickRosterInput,
+  ) {
+    return this.classroomConfirmation.confirmQuickRoster(ctx, classArmId.toLowerCase(), body);
   }
 
   @Get("policy")

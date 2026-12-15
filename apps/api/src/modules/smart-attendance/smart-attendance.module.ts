@@ -9,10 +9,11 @@ import { PresenceReadService } from "./presence-read.service.js";
 import { PresenceNotificationService } from "./presence-notification.service.js";
 import { SmartAttendanceController } from "./smart-attendance.controller.js";
 import { SmartAttendanceService } from "./smart-attendance.service.js";
+import { ClassroomConfirmationService } from "./classroom-confirmation.service.js";
 
 @Module({
   imports: [AuthModule],
   controllers: [SmartAttendanceController, PresenceExtensionsController, PresenceReadController],
-  providers: [SmartAttendanceService, PresenceExtensionsService, PresenceReportService, PresenceNotificationService, PresenceReadService],
+  providers: [SmartAttendanceService, ClassroomConfirmationService, PresenceExtensionsService, PresenceReportService, PresenceNotificationService, PresenceReadService],
 })
 export class SmartAttendanceModule {}

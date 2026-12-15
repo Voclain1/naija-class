@@ -65,7 +65,7 @@ export class AttendanceService {
 
       const marks = await db.attendanceRecord.findMany({
         where: { classArmId: query.classArmId, date: dateObj },
-        select: { studentId: true, status: true, note: true, markedBy: true, markedAt: true },
+        select: { studentId: true, status: true, source: true, note: true, markedBy: true, markedAt: true },
       });
       const marksByStudent = new Map(marks.map((m) => [m.studentId, m]));
 
@@ -76,6 +76,7 @@ export class AttendanceService {
           fullName: fullName(s),
           admissionNumber: s.admissionNumber,
           status: mark?.status ?? null,
+          source: mark?.source ?? null,
           note: mark?.note ?? null,
           markedBy: mark?.markedBy ?? null,
           markedAt: mark?.markedAt ?? null,
@@ -147,11 +148,13 @@ export class AttendanceService {
             termId: term.id,
             date: dateObj,
             status: r.status,
+            source: "MANUAL_REGISTER",
             note: r.note ?? null,
             markedBy: authCtx.userId,
           },
           update: {
             status: r.status,
+            source: "MANUAL_REGISTER",
             note: r.note ?? null,
             classArmId: input.classArmId,
             termId: term.id,

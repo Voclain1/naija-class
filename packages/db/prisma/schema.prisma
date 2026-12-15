@@ -2825,6 +2825,16 @@ enum AttendanceStatus {
   EXCUSED
 }
 
+// How a register mark was made (Smart Attendance Phase 2, 2026-12-16).
+// Existing rows backfill to MANUAL_REGISTER; QR and quick-roster classroom
+// confirmation stamp their own source and never silently overwrite a manual
+// mark (see docs/modules/smart-attendance.md).
+enum AttendanceSource {
+  MANUAL_REGISTER
+  STUDENT_QR
+  QUICK_ROSTER
+}
+
 // Daily attendance. UNIVERSAL — every school, no opt-in. One row per
 // (student × date). Re-marking updates the existing row (upsert on the unique
 // key), never inserts a duplicate. Flat plain-FK convention (no Prisma
@@ -2838,6 +2848,7 @@ model AttendanceRecord {
   termId     String           @map("term_id") // term containing `date`
   date       DateTime         @db.Date
   status     AttendanceStatus
+  source     AttendanceSource @default(MANUAL_REGISTER)
   note       String?
   markedBy   String           @map("marked_by") // users.id
   markedAt   DateTime         @default(now()) @map("marked_at")
@@ -6944,4 +6955,37 @@ model PresenceCalendarOverride {
 
   @@id([schoolId, day])
   @@map("presence_calendar_overrides")
+}
+
+// Classroom confirmation event ledger (Smart Attendance Phase 2). Append-only
+// audit of every QR / quick-roster confirmation attempt that reached a known
+// student (or a known card), including already-confirmed, conflict and
+// rejected outcomes. The register row is the current mark; this ledger is
+// the history, and it survives later register corrections. Idempotency keys
+// are client UUIDs (per scan, or batch-id:student-id for quick roster), so a
+// retry replays the stored outcome instead of writing twice.
+model ClassroomConfirmationEvent {
+  id             String
+  schoolId       String           @map("school_id")
+  ordinal        BigInt           @unique @default(autoincrement())
+  studentId      String?          @map("student_id")
+  classArmId     String           @map("class_arm_id")
+  termId         String           @map("term_id")
+  schoolDay      DateTime         @db.Date @map("school_day")
+  source         AttendanceSource
+  actorId        String           @map("actor_id")
+  cardId         String?          @map("card_id")
+  outcome        String
+  reason         String?
+  registerStatus AttendanceStatus? @map("register_status")
+  idempotencyKey String           @map("idempotency_key")
+  batchId        String?          @map("batch_id")
+  metadata       Json?
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@id([schoolId, id])
+  @@unique([schoolId, idempotencyKey])
+  @@index([schoolId, classArmId, schoolDay, ordinal], map: "classroom_confirmation_events_arm_day_idx")
+  @@index([schoolId, studentId, schoolDay, ordinal], map: "classroom_confirmation_events_student_day_idx")
+  @@map("classroom_confirmation_events")
 }
