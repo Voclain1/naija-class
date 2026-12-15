@@ -79,22 +79,22 @@ export class ClassroomConfirmationService {
       );
     }
     const parsed = parseCardCredential(input.credential);
-    if (!parsed) {
-      await this.auditRefusal(ctx, classArmId, "CLASSROOM_CARD_INVALID");
-      throw new ClassroomCardError("CLASSROOM_CARD_INVALID", "That QR code is not a SchoolKit ID card.");
-    }
-    if ((await resolveSchoolCode(parsed.slug))?.schoolId !== ctx.schoolId) {
-      await this.auditRefusal(ctx, classArmId, "CLASSROOM_CARD_WRONG_SCHOOL");
-      throw new ClassroomCardError(
-        "CLASSROOM_CARD_WRONG_SCHOOL",
-        "That card belongs to another school.",
-      );
-    }
-
-    return withTenant(ctx.schoolId, async (db) => {
+    try {
+      return await withTenant(ctx.schoolId, async (db) => {
       await actor(db, ctx);
       await policyForScan(db, ctx.schoolId);
+      // Access first: an unauthorised caller learns nothing about the card,
+      // not even which school it belongs to.
       await this.assertClassroomAccess(db, ctx, classArmId);
+      if (!parsed) {
+        throw new ClassroomCardError("CLASSROOM_CARD_INVALID", "That QR code is not a SchoolKit ID card.");
+      }
+      if ((await resolveSchoolCode(parsed.slug))?.schoolId !== ctx.schoolId) {
+        throw new ClassroomCardError(
+          "CLASSROOM_CARD_WRONG_SCHOOL",
+          "That card belongs to another school.",
+        );
+      }
       const dateObj = parseIsoDate(day);
       const term = await resolveTermForDate(db, dateObj);
 
@@ -144,7 +144,16 @@ export class ClassroomConfirmationService {
         student: { studentId: student.id, displayName: fullName(student), admissionNumber: student.admissionNumber },
         classArmId, termId: term.id, day, dateObj, source: "STUDENT_QR", cardId: card.id,
       });
-    });
+      });
+    } catch (error) {
+      // Invalid and wrong-school credentials never reach the ledger (no
+      // trusted student to attach one to); the attempt is audited in its
+      // own transaction, since the refusal rolled the first one back.
+      if (error instanceof ClassroomCardError) {
+        await this.auditRefusal(ctx, classArmId, error.code);
+      }
+      throw error;
+    }
   }
 
   /** Confirm a reviewed selection of roster students in one batch. Each
@@ -207,7 +216,9 @@ export class ClassroomConfirmationService {
         const reject = async (reason: ClassroomConfirmationReason) => {
           const event = await this.recordEvent(db, ctx, {
             id: randomUUID(), idempotencyKey: `${input.id}:${studentId}`,
-            batchId: input.id, studentId: student?.id ?? null,
+            // The requested id, even when unknown: batch replay compares
+            // the stored set with the retried set.
+            batchId: input.id, studentId,
             classArmId, termId: term.id, dateObj, source: "QUICK_ROSTER",
             cardId: null, outcome: "REJECTED", reason, registerStatus: null,
           });
@@ -431,8 +442,6 @@ export class ClassroomConfirmationService {
     };
   }
 
-  /** Invalid and wrong-school credentials never reach the ledger (no trusted
-   *  student to attach them to); the attempt itself is still audited. */
   private async auditRefusal(ctx: AuthContext, classArmId: string, code: string) {
     await withTenant(ctx.schoolId, async (db) => {
       await actor(db, ctx);
