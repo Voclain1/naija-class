@@ -246,6 +246,7 @@ export interface PresenceClassroomStudent {
   displayName: string;
   admissionNumber: string;
   classroomStatus: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED" | null;
+  confirmationSource: "MANUAL_REGISTER" | "STUDENT_QR" | "QUICK_ROSTER" | null;
   confirmedByName: string | null;
   confirmedAt: string | null;
   gateArrivedAt: string | null;
@@ -255,6 +256,8 @@ export interface PresenceClassroomStudent {
 export interface PresenceClassroom {
   day: string;
   termId: string;
+  enabled: boolean;
+  platformEnabled: boolean;
   classArm: PresenceClassroomArm;
   students: PresenceClassroomStudent[];
 }
@@ -274,4 +277,71 @@ export function hasSmartAttendanceAccess(access: PresenceAccess | null | undefin
   if (!access) return false;
   return access.administer || access.overview || access.review || access.export ||
     access.gateStations.length > 0 || access.classroomArms.length > 0;
+}
+
+// --- Phase 2 classroom confirmation writes ----------------------------------
+//
+// Same physical student ID card as the gate. The client UUID is the
+// idempotency key: retry the exact same id after a network failure and the
+// server replays the stored outcome instead of confirming twice. A new
+// scan or batch always gets a new id. Credentials are never cached.
+
+export type ClassroomConfirmOutcome =
+  | "CONFIRMED"
+  | "ALREADY_CONFIRMED"
+  | "CONFLICT"
+  | "REJECTED";
+
+export type ClassroomConfirmReason =
+  | "CARD_REVOKED"
+  | "CARD_REPLACED"
+  | "CARD_EXPIRED"
+  | "CARD_NOT_STUDENT"
+  | "STUDENT_INACTIVE"
+  | "WRONG_CLASS"
+  | "NOT_ON_ROSTER";
+
+export interface ClassroomConfirmResult {
+  outcome: ClassroomConfirmOutcome;
+  reason: ClassroomConfirmReason | null;
+  replayed: boolean;
+  day: string;
+  classArmId: string;
+  source: "STUDENT_QR" | "QUICK_ROSTER";
+  student: {
+    studentId: string;
+    displayName: string;
+    admissionNumber: string;
+  } | null;
+  classroomStatus: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED" | null;
+  confirmationSource: "MANUAL_REGISTER" | "STUDENT_QR" | "QUICK_ROSTER" | null;
+  confirmedAt: string | null;
+}
+
+export interface ClassroomQuickRosterResult {
+  day: string;
+  classArmId: string;
+  replayed: boolean;
+  results: ClassroomConfirmResult[];
+  counts: Record<ClassroomConfirmOutcome, number>;
+}
+
+export function confirmClassroomQr(
+  classArmId: string,
+  input: { id: string; credential: string },
+): Promise<ClassroomConfirmResult> {
+  return apiFetch(`${BASE}/classroom/${encodeURIComponent(classArmId)}/confirm-qr`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+export function confirmClassroomRoster(
+  classArmId: string,
+  input: { id: string; studentIds: string[] },
+): Promise<ClassroomQuickRosterResult> {
+  return apiFetch(`${BASE}/classroom/${encodeURIComponent(classArmId)}/confirm-roster`, {
+    method: "POST",
+    body: input,
+  });
 }

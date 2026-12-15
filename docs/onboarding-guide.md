@@ -385,8 +385,10 @@ Only the class's form teacher, you and your admins can mark a class register. If
 
 Smart Attendance records who came in and who went out at the school gate,
 using the QR code on each student and staff ID card. It works alongside
-the class register — it does not replace it. Form teachers still take the
-daily register as usual.
+the class register — it does not replace it. A gate arrival does not mark
+the class register, and a missing gate scan never means a student is
+absent. Form teachers confirm classroom attendance separately (below),
+and the daily register still works as usual.
 
 **Setting it up** (owner or admin, under **Smart Attendance → Policy** and
 **Smart Attendance → Stations**):
@@ -406,6 +408,18 @@ scan, type the code on the card instead. If someone was already recorded
 coming in, the page says so and does not record them twice. If someone
 tries to leave without a recorded arrival, the page says that too, so you
 can sort it out on the spot.
+
+**In the classroom (mobile app):** a form teacher opens **Smart
+Attendance**, chooses their class, and confirms students either by
+scanning each student's ID card — the same card used at the gate — or by
+**quick roster**: tap the students who are present, review the names,
+then confirm. Only the form teacher (or an owner/admin) can confirm a
+class. If a student is already marked present or late, the app says so
+and changes nothing; if they are marked absent or excused, the scan does
+not overwrite that mark — correct the register if it is wrong. Cancelled,
+replaced and expired cards are refused with the reason shown. The
+register shows how each mark was made: by QR card, by quick roster, or in
+the register.
 
 **Checking the day:** **Smart Attendance** shows who is in, who is late
 and who has not checked out. **Exceptions** lists the scans that need a
