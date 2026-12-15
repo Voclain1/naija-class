@@ -364,6 +364,133 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
     expect(exported).toBe(1);
   });
 
+  it("discovers access server-side and scopes classroom confirmation to the form teacher", async () => {
+    const c = await fixture();
+    const day = schoolDay();
+    await service.configure(c.owner, { ...settings, expectedVersion: 0 });
+    const gateId = randomUUID();
+    await service.saveStation(c.owner, { id: gateId, name: "Phase 1 gate", operatorId: c.operator.userId, direction: "BOTH", enabled: true });
+
+    const teacherRole = await basePrisma.role.findFirstOrThrow({
+      where: { schoolId: null, key: "teacher", isSystem: true }, select: { id: true },
+    });
+    const people = await withTenant(c.schoolId, async (db) => {
+      const make = async (label: string) => {
+        const user = await db.user.create({ data: {
+          schoolId: c.schoolId, email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
+          firstName: "Fictional", lastName: label,
+        } });
+        await db.userRole.create({ data: { userId: user.id, roleId: teacherRole.id } });
+        return user;
+      };
+      const formTeacher = await make("FormTeacher");
+      const otherTeacher = await make("OtherTeacher");
+      const subjectTeacher = await make("SubjectTeacher");
+      const reader = await db.user.create({ data: {
+        schoolId: c.schoolId, email: `reader-${randomUUID().slice(0, 8)}@example.test`,
+        firstName: "Fictional", lastName: "Reader",
+      } });
+      const readerRole = await db.role.create({ data: {
+        schoolId: c.schoolId, key: "presence-reader", name: "Presence reader", permissions: ["presence.read"],
+      } });
+      await db.userRole.create({ data: { userId: reader.id, roleId: readerRole.id } });
+
+      const level = await db.classLevel.findFirstOrThrow({ where: { schoolId: c.schoolId } });
+      const arm = await db.classArm.create({ data: {
+        schoolId: c.schoolId, classLevelId: level.id, name: "Phase 1 class", code: "phase1-class",
+        classTeacherId: formTeacher.id,
+      } });
+      const otherArm = await db.classArm.create({ data: {
+        schoolId: c.schoolId, classLevelId: level.id, name: "Other class", code: "phase1-other",
+        classTeacherId: otherTeacher.id,
+      } });
+      const term = await db.term.create({ data: {
+        schoolId: c.schoolId, academicYearId: c.year.id, sequence: 1, name: "Phase 1 term",
+        startDate: new Date(day), endDate: new Date(day),
+      } });
+      await db.enrollment.create({ data: {
+        schoolId: c.schoolId, studentId: c.student.id, academicYearId: c.year.id,
+        classArmId: arm.id, termId: term.id,
+      } });
+      const subject = await db.subject.create({ data: { schoolId: c.schoolId, name: "Phase 1 subject", code: "phase1-subject" } });
+      await db.teacherAssignment.create({ data: {
+        schoolId: c.schoolId, teacherId: subjectTeacher.id, classArmId: arm.id,
+        subjectId: subject.id, academicYearId: c.year.id,
+      } });
+      return { formTeacher, otherTeacher, subjectTeacher, reader, arm, otherArm, term };
+    });
+    const formCtx = await session(c.schoolId, people.formTeacher.id);
+    const otherCtx = await session(c.schoolId, people.otherTeacher.id);
+    const subjectCtx = await session(c.schoolId, people.subjectTeacher.id);
+    const readerCtx = await session(c.schoolId, people.reader.id);
+
+    // Discovery: each capability comes from its own grant, never a role name.
+    const ownerAccess = await service.access(c.owner);
+    expect(ownerAccess).toMatchObject({ administer: true, overview: true, review: true, export: true, enabled: true, platformEnabled: true });
+    expect(ownerAccess.gateStations).toEqual([]); // owner without a station assignment cannot scan
+    expect(ownerAccess.classroomArms.map((arm) => arm.id)).toEqual(expect.arrayContaining([people.arm.id, people.otherArm.id]));
+
+    const operatorAccess = await service.access(c.operator);
+    expect(operatorAccess).toMatchObject({ administer: false, overview: false, review: false, export: false });
+    expect(operatorAccess.gateStations.map((station) => station.id)).toEqual([gateId]);
+    expect(operatorAccess.classroomArms).toEqual([]);
+
+    const formAccess = await service.access(formCtx);
+    expect(formAccess).toMatchObject({ administer: false, overview: false });
+    expect(formAccess.gateStations).toEqual([]); // teacher alone earns no gate access
+    expect(formAccess.classroomArms).toEqual([
+      { id: people.arm.id, name: "Phase 1 class", classLevelName: expect.any(String) },
+    ]);
+
+    const readerAccess = await service.access(readerCtx);
+    expect(readerAccess).toMatchObject({ administer: false, overview: true, review: false });
+    expect(readerAccess.classroomArms).toEqual([]);
+    expect(readerAccess.gateStations).toEqual([]);
+
+    // Gate scanning still requires the station assignment itself.
+    const pupilCard = await issued(c);
+    for (const ctx of [formCtx, c.owner]) {
+      await expect(service.scan(ctx, {
+        id: randomUUID(), stationId: gateId, credential: pupilCard.credential,
+        direction: "IN", identityConfirmed: true,
+      })).rejects.toMatchObject({ code: "PRESENCE_STATION_UNAVAILABLE" });
+    }
+
+    // Classroom: assigned form teacher and owner in; everyone else out.
+    const before = await service.classroom(formCtx, people.arm.id, day);
+    expect(before.classArm.id).toBe(people.arm.id);
+    expect(before.students).toEqual([expect.objectContaining({
+      studentId: c.student.id, classroomStatus: null, confirmedByName: null, gateArrivedAt: null,
+    })]);
+    await expect(service.classroom(otherCtx, people.arm.id, day)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(service.classroom(subjectCtx, people.arm.id, day)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(service.classroom(readerCtx, people.arm.id, day)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(service.classroom(c.operator, people.arm.id, day)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(service.classroom(formCtx, people.otherArm.id, day)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await service.classroom(c.owner, people.arm.id, day)).students).toHaveLength(1);
+
+    // The two records stay separate: a gate arrival does not confirm the
+    // classroom, and a register mark does not invent a gate arrival.
+    const arrivedAt = new Date();
+    await withTenant(c.schoolId, (db) => db.presenceDay.create({ data: {
+      schoolId: c.schoolId, holderKind: "STUDENT", holderId: c.student.id,
+      schoolDay: new Date(day), policyVersion: 1, arrivalCutoff: 480, firstIn: arrivedAt,
+    } }));
+    const gateOnly = await service.classroom(formCtx, people.arm.id, day);
+    expect(gateOnly.students[0]).toMatchObject({ classroomStatus: null, gateArrivedAt: arrivedAt.toISOString() });
+
+    await withTenant(c.schoolId, (db) => db.attendanceRecord.create({ data: {
+      schoolId: c.schoolId, studentId: c.student.id, classArmId: people.arm.id, termId: people.term.id,
+      date: new Date(day), status: "PRESENT", markedBy: people.formTeacher.id,
+    } }));
+    const confirmed = await service.classroom(formCtx, people.arm.id, day);
+    expect(confirmed.students[0]).toMatchObject({
+      classroomStatus: "PRESENT", confirmedByName: "Fictional FormTeacher",
+      gateArrivedAt: arrivedAt.toISOString(),
+    });
+    expect(confirmed.students[0]?.confirmedAt).not.toBeNull();
+  });
+
   it("samples 100 accepted scans at ten per second across two concurrent stations", async () => {
     const perf = await fixture();
     const stations = [

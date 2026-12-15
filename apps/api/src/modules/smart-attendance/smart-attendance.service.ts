@@ -4,6 +4,7 @@ import { Injectable } from "@nestjs/common";
 import { withTenant, type PresenceDay, type PresenceEvent, type Prisma, type PrismaClient } from "@school-kit/db";
 import {
   BaseError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError,
+  type PresenceAccessDto, type PresenceClassroomArmDto, type PresenceClassroomDto,
   type PresenceCorrectionInput, type PresenceDayDto, type PresenceDayQuery,
   type PresenceEventDto, type PresenceEventQuery, type PresenceIdentityDto, type PresenceLookupInput,
   type PresencePolicyDto, type PresencePolicyInput, type PresenceScanInput, type PresenceStationDto,
@@ -12,8 +13,12 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { portalBaseUrl } from "../../common/portal-url.js";
 import { resolveSchoolCode } from "../../common/slug/school-code.js";
+import {
+  fullName, loadRoster, parseIsoDate, resolveTermForDate,
+} from "../attendance/shared/attendance-shared.util.js";
 import { readIdCardToken } from "../id-cards/id-card-token.js";
 import { lagosToday } from "../id-cards/id-cards.service.js";
+import { getTeacherScope } from "../teacher-scope/teacher-scope.helper.js";
 import { attendanceIdentities, eventActors } from "./presence-read-identity.js";
 import { foldVisits, lateMinutes } from "./presence-engine.js";
 import { scheduledDay } from "./presence-schedule.js";
@@ -76,6 +81,25 @@ export async function authorize(db: PrismaClient, ctx: AuthContext, permission?:
     (permission && Array.isArray(role.permissions) && role.permissions.includes(permission)))) {
     throw new ForbiddenError("You do not have access to this gate attendance operation.");
   }
+}
+
+/** The caller's presence capabilities, resolved server-side. Owner/admin is
+ *  the system role, exactly as authorize() treats it; a custom role that
+ *  merely shares the name earns nothing here either. */
+export async function presenceGrants(db: PrismaClient, ctx: AuthContext) {
+  const grants = await db.userRole.findMany({
+    where: { userId: ctx.userId, role: { OR: [{ schoolId: ctx.schoolId }, { schoolId: null }] } },
+    select: { role: { select: { key: true, isSystem: true, permissions: true } } },
+  });
+  const administer = grants.some(({ role }) => role.isSystem && (role.key === "owner" || role.key === "admin"));
+  const can = (permission: string) => administer ||
+    grants.some(({ role }) => Array.isArray(role.permissions) && role.permissions.includes(permission));
+  return {
+    administer,
+    overview: can("presence.read"),
+    review: can("presence.review"),
+    export: can("presence.export"),
+  };
 }
 
 export async function policyForScan(db: PrismaClient, schoolId: string) {
@@ -181,6 +205,112 @@ export class SmartAttendanceService {
         orderBy: [{ name: "asc" }, { id: "asc" }], skip: offset, take: limit,
       });
       return stations.map((row) => ({ ...row, direction: row.direction as PresenceStationDto["direction"] }));
+    });
+  }
+
+  /** Phase 1 access discovery: what this person may open, decided here and
+   *  nowhere else. Gate scanning follows the station assignment alone — a
+   *  teacher or admin without one gets an empty gateStations list. Classroom
+   *  arms are the form teacher's assigned arms; owner/admin get every active
+   *  arm for school-wide oversight. */
+  async access(ctx: AuthContext): Promise<PresenceAccessDto> {
+    return withTenant(ctx.schoolId, async (db) => {
+      await actor(db, ctx);
+      const grants = await presenceGrants(db, ctx);
+      const [stations, arms, policy] = await Promise.all([
+        db.presenceStation.findMany({
+          where: { schoolId: ctx.schoolId, operatorId: ctx.userId, enabled: true },
+          select: { id: true, name: true, enabled: true, operatorId: true, direction: true },
+          orderBy: [{ name: "asc" }, { id: "asc" }],
+        }),
+        db.classArm.findMany({
+          where: {
+            schoolId: ctx.schoolId, isActive: true,
+            ...(grants.administer ? {} : { classTeacherId: ctx.userId }),
+          },
+          select: { id: true, name: true, classLevel: { select: { name: true } } },
+          orderBy: [{ classLevel: { name: "asc" } }, { name: "asc" }, { id: "asc" }],
+          take: 500,
+        }),
+        db.presencePolicy.findUnique({ where: { schoolId: ctx.schoolId }, select: { enabled: true } }),
+      ]);
+      return {
+        ...grants,
+        gateStations: stations.map((row) => ({ ...row, direction: row.direction as PresenceStationDto["direction"] })),
+        classroomArms: arms.map((arm): PresenceClassroomArmDto => ({
+          id: arm.id, name: arm.name, classLevelName: arm.classLevel.name,
+        })),
+        enabled: policy?.enabled ?? false,
+        platformEnabled: platformEnabled(),
+      };
+    });
+  }
+
+  /** One arm's classroom confirmation view for a day: the register mark and
+   *  the gate record side by side, never merged into one another. Only the
+   *  arm's form teacher (or owner/admin) may open it — mirroring the daily
+   *  register gate: a subject teacher of the arm gets 403, anyone else 404
+   *  so the arm stays invisible to them. presence.read alone earns nothing
+   *  here; gate oversight and classroom confirmation are separate grants. */
+  async classroom(ctx: AuthContext, classArmId: string, day?: string): Promise<PresenceClassroomDto> {
+    return withTenant(ctx.schoolId, async (db) => {
+      await actor(db, ctx);
+      const arm = await db.classArm.findFirst({
+        where: { id: classArmId, schoolId: ctx.schoolId, isActive: true },
+        select: { id: true, name: true, classTeacherId: true, classLevel: { select: { name: true } } },
+      });
+      if (!arm) throw new NotFoundError("Class arm not found.");
+      const grants = await presenceGrants(db, ctx);
+      if (!grants.administer && arm.classTeacherId !== ctx.userId) {
+        const scope = await getTeacherScope(db, ctx.userId);
+        if (scope.classArms.some((a) => a.id === classArmId)) {
+          throw new ForbiddenError("Only the form teacher can open classroom confirmation for this class.");
+        }
+        throw new NotFoundError("Class arm not found.");
+      }
+
+      const date = day ?? lagosToday();
+      const dateObj = parseIsoDate(date);
+      const term = await resolveTermForDate(db, dateObj);
+      const roster = await loadRoster(db, classArmId, term.id, dateObj);
+      const studentIds = roster.map((s) => s.id);
+      const [marks, gateDays] = await Promise.all([
+        db.attendanceRecord.findMany({
+          where: { schoolId: ctx.schoolId, classArmId, date: dateObj },
+          select: { studentId: true, status: true, markedBy: true, markedAt: true },
+        }),
+        db.presenceDay.findMany({
+          where: { schoolId: ctx.schoolId, holderKind: "STUDENT", holderId: { in: studentIds }, schoolDay: dateObj },
+        }),
+      ]);
+      const markerIds = [...new Set(marks.map((m) => m.markedBy))];
+      const markers = markerIds.length === 0 ? [] : await db.user.findMany({
+        where: { schoolId: ctx.schoolId, id: { in: markerIds } },
+        select: { id: true, firstName: true, lastName: true },
+      });
+      const markerName = new Map(markers.map((u) => [u.id, `${u.firstName} ${u.lastName}`]));
+      const markByStudent = new Map(marks.map((m) => [m.studentId, m]));
+      const gateByStudent = new Map(gateDays.map((g) => [g.holderId, g]));
+
+      return {
+        day: date,
+        termId: term.id,
+        classArm: { id: arm.id, name: arm.name, classLevelName: arm.classLevel.name },
+        students: roster.map((s) => {
+          const mark = markByStudent.get(s.id);
+          const gate = gateByStudent.get(s.id);
+          return {
+            studentId: s.id,
+            displayName: fullName(s),
+            admissionNumber: s.admissionNumber,
+            classroomStatus: mark?.status ?? null,
+            confirmedByName: mark ? markerName.get(mark.markedBy) ?? null : null,
+            confirmedAt: mark?.markedAt.toISOString() ?? null,
+            gateArrivedAt: gate?.firstIn?.toISOString() ?? null,
+            gateLateMinutes: gate ? lateMinutes(gate) : null,
+          };
+        }),
+      };
     });
   }
 

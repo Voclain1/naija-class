@@ -1,10 +1,11 @@
 import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import {
-  presenceCorrectionSchema, presenceDaysQuery, presenceEventsQuery, presenceLookupSchema, presencePolicySchema,
-  presenceScanSchema, presenceStationSchema,
-  type PresenceCorrectionInput, type PresenceDayQuery, type PresenceEventQuery, type PresenceLookupInput,
-  type PresencePolicyInput, type PresenceScanInput, type PresenceStationDto,
+  presenceClassroomQuery, presenceCorrectionSchema, presenceDaysQuery, presenceEventsQuery,
+  presenceLookupSchema, presencePolicySchema, presenceScanSchema, presenceStationSchema,
+  type PresenceClassroomQuery, type PresenceCorrectionInput, type PresenceDayQuery,
+  type PresenceEventQuery, type PresenceLookupInput, type PresencePolicyInput,
+  type PresenceScanInput, type PresenceStationDto,
 } from "@school-kit/types";
 import { z } from "zod";
 
@@ -25,6 +26,24 @@ const stationQuery = z.object({
 @UseGuards(AuthGuard)
 export class SmartAttendanceController {
   constructor(private readonly service: SmartAttendanceService, private readonly notifications: PresenceNotificationService) {}
+
+  /** What the caller may open in Smart Attendance (Phase 1 discovery). */
+  @Get("access")
+  @Header("Cache-Control", "no-store")
+  access(@CurrentUser() ctx: AuthContext) {
+    return this.service.access(ctx);
+  }
+
+  /** One arm's classroom confirmation view; form teacher or owner/admin. */
+  @Get("classroom/:classArmId")
+  @Header("Cache-Control", "no-store")
+  classroom(
+    @CurrentUser() ctx: AuthContext,
+    @Param("classArmId", ParseUUIDPipe) classArmId: string,
+    @Query(new ZodValidationPipe(presenceClassroomQuery)) query: PresenceClassroomQuery,
+  ) {
+    return this.service.classroom(ctx, classArmId.toLowerCase(), query.day);
+  }
 
   @Get("policy")
   @Header("Cache-Control", "no-store")
