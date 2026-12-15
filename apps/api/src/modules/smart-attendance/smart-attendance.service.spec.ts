@@ -21,6 +21,9 @@ import { gateNoticeCurrent } from "./presence-notice.js";
 import { PresenceReadService } from "./presence-read.service.js";
 import { PresenceReportService } from "./presence-report.service.js";
 import { SmartAttendanceService } from "./smart-attendance.service.js";
+import { ClassroomConfirmationService } from "./classroom-confirmation.service.js";
+import { AttendanceService } from "../attendance/attendance.service.js";
+import { resolveTermForDate } from "../attendance/shared/attendance-shared.util.js";
 
 @Global()
 @Module({
@@ -32,6 +35,7 @@ import { SmartAttendanceService } from "./smart-attendance.service.js";
 class FictionalSessionCacheModule {}
 
 const service = new SmartAttendanceService();
+const classroom = new ClassroomConfirmationService();
 const schoolIds: string[] = [];
 const schoolDay = () => lagosToday();
 const settings = {
@@ -79,6 +83,91 @@ async function issued(fx: Fixture, staff = false) {
     studentId: staff ? null : fx.student.id, issuedBy: fx.owner.userId,
   } }));
   return { ...card, credential: idCardToken(fx.slug, card.id) };
+}
+
+
+// Phase 2 classroom fixture: one arm with a form teacher, a subject teacher,
+// an unassigned form teacher, a presence.read reader and a gate operator,
+// plus enrolled students with issued cards on request.
+async function classroomFixture() {
+  const c = await fixture();
+  const day = schoolDay();
+  await service.configure(c.owner, { ...settings, expectedVersion: 0 });
+  const gateId = randomUUID();
+  await service.saveStation(c.owner, {
+    id: gateId, name: "Phase 2 gate", operatorId: c.operator.userId, direction: "BOTH", enabled: true,
+  });
+  const teacherRole = await basePrisma.role.findFirstOrThrow({
+    where: { schoolId: null, key: "teacher", isSystem: true }, select: { id: true },
+  });
+  const people = await withTenant(c.schoolId, async (db) => {
+    const make = async (label: string) => {
+      const user = await db.user.create({ data: {
+        schoolId: c.schoolId, email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
+        firstName: "Fictional", lastName: label,
+      } });
+      await db.userRole.create({ data: { userId: user.id, roleId: teacherRole.id } });
+      return user;
+    };
+    const formTeacher = await make("FormTeacher");
+    const otherTeacher = await make("OtherTeacher");
+    const subjectTeacher = await make("SubjectTeacher");
+    const reader = await db.user.create({ data: {
+      schoolId: c.schoolId, email: `reader-${randomUUID().slice(0, 8)}@example.test`,
+      firstName: "Fictional", lastName: "Reader",
+    } });
+    const readerRole = await db.role.create({ data: {
+      schoolId: c.schoolId, key: "presence-reader", name: "Presence reader", permissions: ["presence.read"],
+    } });
+    await db.userRole.create({ data: { userId: reader.id, roleId: readerRole.id } });
+    const level = await db.classLevel.findFirstOrThrow({ where: { schoolId: c.schoolId } });
+    const arm = await db.classArm.create({ data: {
+      schoolId: c.schoolId, classLevelId: level.id, name: "Phase 2 class", code: "phase2-class",
+      classTeacherId: formTeacher.id,
+    } });
+    const otherArm = await db.classArm.create({ data: {
+      schoolId: c.schoolId, classLevelId: level.id, name: "Phase 2 other", code: "phase2-other",
+      classTeacherId: otherTeacher.id,
+    } });
+    const term = await db.term.create({ data: {
+      schoolId: c.schoolId, academicYearId: c.year.id, sequence: 1, name: "Phase 2 term",
+      startDate: new Date(day), endDate: new Date(day),
+    } });
+    const subject = await db.subject.create({ data: {
+      schoolId: c.schoolId, name: "Phase 2 subject", code: "phase2-subject",
+    } });
+    await db.teacherAssignment.create({ data: {
+      schoolId: c.schoolId, teacherId: subjectTeacher.id, classArmId: arm.id,
+      subjectId: subject.id, academicYearId: c.year.id,
+    } });
+    return { formTeacher, otherTeacher, subjectTeacher, reader, arm, otherArm, term };
+  });
+  const pupil = async (label: string, armId: string = people.arm.id, status = "ACTIVE") => {
+    const student = await withTenant(c.schoolId, async (db) => {
+      const row = await db.student.create({ data: {
+        schoolId: c.schoolId, admissionNumber: `${label}-${randomUUID().slice(0, 6)}`,
+        firstName: "Fictional", lastName: label, dateOfBirth: new Date("2014-01-01"),
+        gender: "FEMALE", status: status as never,
+      } });
+      await db.enrollment.create({ data: {
+        schoolId: c.schoolId, studentId: row.id, academicYearId: c.year.id,
+        classArmId: armId, termId: people.term.id,
+      } });
+      return row;
+    });
+    const card = await withTenant(c.schoolId, (db) => db.idCard.create({ data: {
+      schoolId: c.schoolId, academicYearId: c.year.id, cardNumber: randomUUID(),
+      holderKind: "STUDENT", studentId: student.id, issuedBy: c.owner.userId,
+    } }));
+    return { student, card, credential: idCardToken(c.slug, card.id) };
+  };
+  return {
+    ...c, day, gateId, people, pupil,
+    formCtx: await session(c.schoolId, people.formTeacher.id),
+    otherCtx: await session(c.schoolId, people.otherTeacher.id),
+    subjectCtx: await session(c.schoolId, people.subjectTeacher.id),
+    readerCtx: await session(c.schoolId, people.reader.id),
+  };
 }
 
 describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
@@ -489,6 +578,327 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
       gateArrivedAt: arrivedAt.toISOString(),
     });
     expect(confirmed.students[0]?.confirmedAt).not.toBeNull();
+  });
+
+  it("confirms classroom attendance by student QR with source, ledger and idempotent replay", async () => {
+    const c = await classroomFixture();
+    const ada = await c.pupil("Ada");
+    const scanId = randomUUID();
+
+    const first = await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: scanId, credential: ada.credential,
+    });
+    expect(first).toMatchObject({
+      outcome: "CONFIRMED", reason: null, replayed: false, source: "STUDENT_QR",
+      classroomStatus: "PRESENT", confirmationSource: "STUDENT_QR",
+      student: { studentId: ada.student.id },
+    });
+    expect(first.confirmedAt).not.toBeNull();
+
+    // Register mark carries the source; the gate record stays untouched.
+    const view = await service.classroom(c.formCtx, c.people.arm.id, c.day);
+    expect(view.students.find((s) => s.studentId === ada.student.id)).toMatchObject({
+      classroomStatus: "PRESENT", confirmationSource: "STUDENT_QR", gateArrivedAt: null,
+    });
+    expect(view).toMatchObject({ enabled: true, platformEnabled: true });
+
+    // Exact retry replays the stored outcome; a fresh scan of the same card
+    // is ALREADY_CONFIRMED and changes neither mark nor source.
+    const replay = await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: scanId, credential: ada.credential,
+    });
+    expect(replay).toMatchObject({ outcome: "CONFIRMED", replayed: true });
+    const again = await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: randomUUID(), credential: ada.credential,
+    });
+    expect(again).toMatchObject({
+      outcome: "ALREADY_CONFIRMED", replayed: false, confirmationSource: "STUDENT_QR",
+    });
+
+    // The same request id with a different card is an idempotency conflict.
+    const bola = await c.pupil("Bola");
+    await expect(classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: scanId, credential: bola.credential,
+    })).rejects.toMatchObject({ code: "CLASSROOM_IDEMPOTENCY_CONFLICT" });
+
+    // Concurrent scans of one card: exactly one CONFIRMED, the rest
+    // ALREADY_CONFIRMED, one register row.
+    const chidi = await c.pupil("Chidi");
+    const raced = await Promise.all([0, 1, 2].map(() => classroom.confirmQr(
+      c.formCtx, c.people.arm.id, { id: randomUUID(), credential: chidi.credential },
+    )));
+    expect(raced.filter((r) => r.outcome === "CONFIRMED")).toHaveLength(1);
+    expect(raced.filter((r) => r.outcome === "ALREADY_CONFIRMED")).toHaveLength(2);
+
+    // Concurrent exact retries of one request id: one write, one replay.
+    const dara = await c.pupil("Dara");
+    const retryId = randomUUID();
+    const retries = await Promise.all([0, 1].map(() => classroom.confirmQr(
+      c.formCtx, c.people.arm.id, { id: retryId, credential: dara.credential },
+    )));
+    expect(retries.map((r) => r.outcome)).toEqual(["CONFIRMED", "CONFIRMED"]);
+    expect(retries.filter((r) => r.replayed)).toHaveLength(1);
+
+    const ledger = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId }, orderBy: { ordinal: "asc" },
+    }));
+    expect(ledger.map((e) => e.outcome)).toEqual([
+      "CONFIRMED", "ALREADY_CONFIRMED",
+      "CONFIRMED", "ALREADY_CONFIRMED", "ALREADY_CONFIRMED",
+      "CONFIRMED",
+    ]);
+    expect(ledger.every((e) => e.source === "STUDENT_QR" && e.actorId === c.people.formTeacher.id)).toBe(true);
+    const marks = await withTenant(c.schoolId, (db) => db.attendanceRecord.count({
+      where: { schoolId: c.schoolId },
+    }));
+    expect(marks).toBe(3);
+
+    // A scan is present-tense: another day is refused, never backdated.
+    await expect(classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: randomUUID(), credential: bola.credential, day: "2020-01-01",
+    })).rejects.toMatchObject({ code: "CLASSROOM_SCAN_DAY" });
+  });
+
+  it("names card failures distinctly: revoked, replaced, expired, staff, inactive, wrong class and school", async () => {
+    const c = await classroomFixture();
+    const scan = (credential: string) => classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: randomUUID(), credential,
+    });
+
+    const revoked = await c.pupil("Revoked");
+    await withTenant(c.schoolId, (db) => db.idCard.update({
+      where: { id: revoked.card.id }, data: { status: "CANCELLED", endedAt: new Date() },
+    }));
+    expect(await scan(revoked.credential)).toMatchObject({ outcome: "REJECTED", reason: "CARD_REVOKED" });
+
+    const replaced = await c.pupil("Replaced");
+    await withTenant(c.schoolId, (db) => db.idCard.update({
+      where: { id: replaced.card.id }, data: { status: "REPLACED", endedAt: new Date() },
+    }));
+    expect(await scan(replaced.credential)).toMatchObject({ outcome: "REJECTED", reason: "CARD_REPLACED" });
+
+    // A card from a finished academic session is expired for today's scan.
+    const expired = await c.pupil("Expired");
+    await withTenant(c.schoolId, async (db) => {
+      const oldYear = await db.academicYear.create({ data: {
+        schoolId: c.schoolId, label: "Finished session",
+        startDate: new Date("2019-09-01"), endDate: new Date("2020-07-31"),
+      } });
+      await db.idCard.update({
+        where: { id: expired.card.id }, data: { academicYearId: oldYear.id },
+      });
+    });
+    expect(await scan(expired.credential)).toMatchObject({ outcome: "REJECTED", reason: "CARD_EXPIRED" });
+
+    const staffCard = await issued(c, true);
+    expect(await scan(staffCard.credential)).toMatchObject({ outcome: "REJECTED", reason: "CARD_NOT_STUDENT" });
+
+    const withdrawn = await c.pupil("Withdrawn", c.people.arm.id, "WITHDRAWN");
+    expect(await scan(withdrawn.credential)).toMatchObject({ outcome: "REJECTED", reason: "STUDENT_INACTIVE" });
+
+    const elsewhere = await c.pupil("Elsewhere", c.people.otherArm.id);
+    const wrongClass = await scan(elsewhere.credential);
+    expect(wrongClass).toMatchObject({
+      outcome: "REJECTED", reason: "WRONG_CLASS", student: { studentId: elsewhere.student.id },
+    });
+
+    // Forged and malformed credentials, and another school's genuine card.
+    const genuine = await c.pupil("Genuine");
+    const forged = genuine.credential.slice(0, -2) + (genuine.credential.endsWith("AA") ? "BB" : "AA");
+    await expect(scan(forged)).rejects.toMatchObject({ code: "CLASSROOM_CARD_INVALID" });
+    await expect(scan("not-a-card")).rejects.toMatchObject({ code: "CLASSROOM_CARD_INVALID" });
+    const foreign = await fixture();
+    const foreignCard = await issued(foreign);
+    await expect(scan(foreignCard.credential)).rejects.toMatchObject({ code: "CLASSROOM_CARD_WRONG_SCHOOL" });
+
+    // No register marks were made by any rejection; the ledger kept the
+    // known-student attempts and nothing for the untrusted credentials.
+    const marks = await withTenant(c.schoolId, (db) => db.attendanceRecord.count({
+      where: { schoolId: c.schoolId },
+    }));
+    expect(marks).toBe(0);
+    const ledger = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId }, orderBy: { ordinal: "asc" },
+      select: { outcome: true, reason: true },
+    }));
+    expect(ledger).toEqual([
+      { outcome: "REJECTED", reason: "CARD_REVOKED" },
+      { outcome: "REJECTED", reason: "CARD_REPLACED" },
+      { outcome: "REJECTED", reason: "CARD_EXPIRED" },
+      { outcome: "REJECTED", reason: "CARD_NOT_STUDENT" },
+      { outcome: "REJECTED", reason: "STUDENT_INACTIVE" },
+      { outcome: "REJECTED", reason: "WRONG_CLASS" },
+    ]);
+  });
+
+  it("scopes confirmation to the form teacher and owner/admin, never presence.read or the gate", async () => {
+    const c = await classroomFixture();
+    const ada = await c.pupil("Ada");
+    const attempt = (ctx: typeof c.formCtx) => classroom.confirmQr(ctx, c.people.arm.id, {
+      id: randomUUID(), credential: ada.credential,
+    });
+    await expect(attempt(c.otherCtx)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(attempt(c.subjectCtx)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(attempt(c.readerCtx)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(attempt(c.operator)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // Another tenant's owner cannot reach this arm at all.
+    const foreign = await fixture();
+    await expect(classroom.confirmQr(foreign.owner, c.people.arm.id, {
+      id: randomUUID(), credential: ada.credential,
+    })).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // Owner/admin may confirm; the ledger is invisible from the other tenant.
+    expect(await attempt(c.owner)).toMatchObject({ outcome: "CONFIRMED" });
+    const foreignLedger = await withTenant(foreign.schoolId, (db) =>
+      db.classroomConfirmationEvent.count({ where: { schoolId: c.schoolId } }));
+    expect(foreignLedger).toBe(0);
+
+    // With the school switch off, confirmation writes stop; the traditional
+    // register is a separate, universal surface.
+    const bola = await c.pupil("Bola");
+    await service.configure(c.owner, { ...settings, enabled: false, expectedVersion: 1 });
+    await expect(classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: randomUUID(), credential: bola.credential,
+    })).rejects.toMatchObject({ code: "PRESENCE_DISABLED" });
+    await expect(classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: randomUUID(), studentIds: [bola.student.id],
+    })).rejects.toMatchObject({ code: "PRESENCE_DISABLED" });
+  });
+
+  it("never overwrites a manual mark: present is already-confirmed, absent conflicts, correction restamps", async () => {
+    const c = await classroomFixture();
+    const attendance = new AttendanceService({
+      queuePaidAbsence: async () => undefined,
+      attendanceAbsent: async () => undefined,
+    } as never);
+    const reqCtx = { ipAddress: null, userAgent: null };
+    const present = await c.pupil("Present");
+    const absent = await c.pupil("Absent");
+    const late = await c.pupil("Late");
+    await attendance.markBulk(c.formCtx, {
+      classArmId: c.people.arm.id, date: c.day,
+      records: [
+        { studentId: present.student.id, status: "PRESENT" },
+        { studentId: absent.student.id, status: "ABSENT" },
+        { studentId: late.student.id, status: "LATE" },
+      ],
+    }, reqCtx);
+
+    const scan = (credential: string) => classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: randomUUID(), credential,
+    });
+    expect(await scan(present.credential)).toMatchObject({
+      outcome: "ALREADY_CONFIRMED", classroomStatus: "PRESENT", confirmationSource: "MANUAL_REGISTER",
+    });
+    expect(await scan(late.credential)).toMatchObject({
+      outcome: "ALREADY_CONFIRMED", classroomStatus: "LATE", confirmationSource: "MANUAL_REGISTER",
+    });
+    expect(await scan(absent.credential)).toMatchObject({
+      outcome: "CONFLICT", classroomStatus: "ABSENT", confirmationSource: "MANUAL_REGISTER",
+    });
+
+    // The manual ABSENT still stands until the teacher corrects the
+    // register; the correction restamps the source and the ledger keeps
+    // the conflict attempt.
+    const register = await attendance.getRegister(c.formCtx, {
+      classArmId: c.people.arm.id, date: c.day,
+    });
+    expect(register.records.find((r) => r.studentId === absent.student.id)).toMatchObject({
+      status: "ABSENT", source: "MANUAL_REGISTER",
+    });
+    await attendance.markBulk(c.formCtx, {
+      classArmId: c.people.arm.id, date: c.day,
+      records: [{ studentId: absent.student.id, status: "PRESENT" }],
+    }, reqCtx);
+    expect(await scan(absent.credential)).toMatchObject({
+      outcome: "ALREADY_CONFIRMED", classroomStatus: "PRESENT", confirmationSource: "MANUAL_REGISTER",
+    });
+    const ledger = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId, studentId: absent.student.id },
+      orderBy: { ordinal: "asc" }, select: { outcome: true },
+    }));
+    expect(ledger.map((e) => e.outcome)).toEqual(["CONFLICT", "ALREADY_CONFIRMED"]);
+  });
+
+  it("confirms a reviewed quick-roster batch with per-student outcomes and replay", async () => {
+    const c = await classroomFixture();
+    const ada = await c.pupil("Ada");
+    const bola = await c.pupil("Bola");
+    const absent = await c.pupil("Absent");
+    const withdrawn = await c.pupil("Withdrawn", c.people.arm.id, "WITHDRAWN");
+    const elsewhere = await c.pupil("Elsewhere", c.people.otherArm.id);
+    await withTenant(c.schoolId, (db) => db.attendanceRecord.createMany({
+      data: [
+        { schoolId: c.schoolId, studentId: bola.student.id, classArmId: c.people.arm.id,
+          termId: c.people.term.id, date: new Date(c.day), status: "PRESENT",
+          markedBy: c.people.formTeacher.id },
+        { schoolId: c.schoolId, studentId: absent.student.id, classArmId: c.people.arm.id,
+          termId: c.people.term.id, date: new Date(c.day), status: "ABSENT",
+          markedBy: c.people.formTeacher.id },
+      ],
+    }));
+
+    const batchId = randomUUID();
+    const studentIds = [
+      ada.student.id, bola.student.id, absent.student.id,
+      withdrawn.student.id, elsewhere.student.id, randomUUID(),
+    ];
+    const batch = await classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: batchId, studentIds,
+    });
+    expect(batch.replayed).toBe(false);
+    expect(batch.counts).toEqual({ CONFIRMED: 1, ALREADY_CONFIRMED: 1, CONFLICT: 1, REJECTED: 3 });
+    expect(batch.results.map((r) => [r.outcome, r.reason])).toEqual([
+      ["CONFIRMED", null],
+      ["ALREADY_CONFIRMED", null],
+      ["CONFLICT", null],
+      ["REJECTED", "STUDENT_INACTIVE"],
+      ["REJECTED", "NOT_ON_ROSTER"],
+      ["REJECTED", "NOT_ON_ROSTER"],
+    ]);
+    expect(batch.results[0]).toMatchObject({ source: "QUICK_ROSTER", confirmationSource: "QUICK_ROSTER" });
+    expect(batch.results[1]).toMatchObject({ confirmationSource: "MANUAL_REGISTER" });
+
+    // Opening the roster confirms nobody: only the batch above wrote marks.
+    const marks = await withTenant(c.schoolId, (db) => db.attendanceRecord.findMany({
+      where: { schoolId: c.schoolId }, select: { studentId: true, source: true },
+    }));
+    expect(marks).toHaveLength(3);
+
+    // Exact batch retry replays; the same batch id for other students is a
+    // conflict; a subject teacher cannot run a batch at all.
+    const replay = await classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: batchId, studentIds,
+    });
+    expect(replay.replayed).toBe(true);
+    expect(replay.counts).toEqual(batch.counts);
+    await expect(classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: batchId, studentIds: [ada.student.id],
+    })).rejects.toMatchObject({ code: "CLASSROOM_IDEMPOTENCY_CONFLICT" });
+    await expect(classroom.confirmQuickRoster(c.subjectCtx, c.people.arm.id, {
+      id: randomUUID(), studentIds: [ada.student.id],
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Ledger: one event per student, batch-linked, source-attributed.
+    const ledger = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId, batchId }, orderBy: { ordinal: "asc" },
+    }));
+    expect(ledger).toHaveLength(6);
+    expect(ledger.every((e) => e.source === "QUICK_ROSTER" && e.cardId === null)).toBe(true);
+  });
+
+  it("treats the Africa/Lagos day as today between 00:00 and 01:00 Lagos", async () => {
+    // 23:30 UTC on 15 Dec is 00:30 Lagos on 16 Dec: the Lagos day is today,
+    // the next Lagos day is still future.
+    const now = new Date("2026-12-15T23:30:00.000Z");
+    const db = {
+      term: { findFirst: async () => ({ id: "term-1" }) },
+    } as never;
+    await expect(resolveTermForDate(db, new Date("2026-12-16T00:00:00.000Z"), now))
+      .resolves.toEqual({ id: "term-1" });
+    await expect(resolveTermForDate(db, new Date("2026-12-17T00:00:00.000Z"), now))
+      .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 
   it("samples 100 accepted scans at ten per second across two concurrent stations", async () => {

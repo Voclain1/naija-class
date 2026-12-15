@@ -163,11 +163,81 @@ student ID-card QR credential is the card for both checkpoints.
 | GET /access | Any active staff session. Returns the caller's server-resolved capabilities: `administer` (system owner/admin), `overview` (owner/admin or presence.read), `review`, `export`, `gateStations` (enabled stations assigned to the caller — empty means no gate scanning, whatever the role), `classroomArms` (the form teacher's assigned active arms; every active arm for owner/admin, capped at 500), plus school `enabled` and `platformEnabled`. Clients use this for navigation instead of guessing from role names. |
 | GET /classroom/:classArmId?day=YYYY-MM-DD | The arm's form teacher, or owner/admin. A subject teacher of the arm gets 403; anyone else (including presence.read holders and gate operators) gets 404 so the arm stays invisible. `day` defaults to the Africa/Lagos school day and must fall inside a term. Returns the arm, term and roster with, per student, the classroom register mark (`classroomStatus`, `confirmedByName`, `confirmedAt`; null = not confirmed yet) beside the separate gate record (`gateArrivedAt`, `gateLateMinutes`; null = no gate arrival recorded). Neither record is inferred from the other. |
 
-Classroom confirmation writes still go through the existing daily register
-(`POST /attendance/mark`, same form-teacher gate) until Phase 2 connects QR
-scanning and quick-roster confirmation to this surface. Traditional
+Classroom confirmation writes arrived in Phase 2 (next section); the
+existing daily register (`POST /attendance/mark`, same form-teacher gate)
+remains available and authoritative for corrections. Traditional
 subject/class attendance is unchanged. No route here accepts a school
 identifier; all responses are no-store.
+
+## Phase 2 classroom QR and quick-roster confirmation (2026-12-16)
+
+Classroom confirmation writes connect to the Phase 1 surface. The same
+signed student ID-card credential used at the gate confirms classroom
+attendance; there is no second identity, QR format or issuance workflow.
+Confirmation is a register write with provenance, gated by the same
+platform switch and school policy as gate scanning (`PRESENCE_DISABLED`
+otherwise); the traditional register stays universal either way.
+
+| Route | Authorization and shape |
+| --- | --- |
+| POST /classroom/:classArmId/confirm-qr | The arm's form teacher, or owner/admin (subject teacher 403, anyone else 404, as Phase 1). Body: client UUID `id`, `credential`, optional `day`. A scan is present-tense: `day` must be the Africa/Lagos today (`CLASSROOM_SCAN_DAY` otherwise). Returns one confirmation result (below). |
+| POST /classroom/:classArmId/confirm-roster | Same authorization. Body: batch UUID `id`, 1–200 distinct `studentIds`, optional `day` (earlier day inside the term allowed, never future). Returns per-student results plus outcome counts; one student's conflict never blocks the rest. Opening the roster confirms nobody — selection and review are client steps before this call. |
+
+The server validates the signed credential (raw code or portal /id URL,
+parsed locally, never visited or stored), the card's school, lifecycle
+(cancelled/replaced), academic-year validity window, holder kind, student
+status, roster eligibility for the arm and term, and the caller's
+form-teacher authority — in that order, inside the tenant transaction with
+the card/student rows shared-locked as at the gate. Unlike the gate's
+deliberately opaque refusal, classroom feedback names the failure, because
+the caller is the class's own teacher holding the physical card:
+`REJECTED` outcomes carry `CARD_REVOKED`, `CARD_REPLACED`, `CARD_EXPIRED`,
+`CARD_NOT_STUDENT`, `STUDENT_INACTIVE`, `WRONG_CLASS` or `NOT_ON_ROSTER`;
+a malformed/forged credential is `CLASSROOM_CARD_INVALID` and another
+school's genuine card is `CLASSROOM_CARD_WRONG_SCHOOL` (both audited, no
+ledger row — there is no trusted student to attach one to).
+
+**Provenance.** `attendance_records.source` is `MANUAL_REGISTER`,
+`STUDENT_QR` or `QUICK_ROSTER`; migration
+`20270306120000_classroom_confirmation` backfills existing marks to
+`MANUAL_REGISTER`, and manual marking (including corrections) restamps
+`MANUAL_REGISTER`. The register and classroom DTOs expose the source.
+`classroom_confirmation_events` is the append-only ledger: school, student
+(nullable only for a rejected non-student card), arm, term, school day,
+source, actor, card id (QR only), outcome, reason, resulting register
+status, idempotency key, batch id and server timestamp. Runtime role is
+SELECT/INSERT only with the tenant-purge delete pattern of
+`presence_events`; register corrections never rewrite it.
+
+**Conflict policy — never silently overwrite.** No mark: create `PRESENT`
+with the confirmation source (`CONFIRMED`). `PRESENT`/`LATE` already
+marked: `ALREADY_CONFIRMED`, mark and source untouched. `ABSENT`/`EXCUSED`
+already marked: `CONFLICT`, mark untouched; the teacher corrects through
+the traditional register. Every outcome is ledgered.
+
+**Idempotency and concurrency.** The QR client UUID is the ledger id and
+idempotency key; an exact retry replays the stored outcome
+(`replayed: true`), reuse for a different card/arm/actor is
+`CLASSROOM_IDEMPOTENCY_CONFLICT`. Quick-roster keys are `batchId:studentId`
+under the batch lock; replaying the batch returns stored per-student
+outcomes, reusing the batch id for different students conflicts. A
+per-student-day advisory lock plus `SELECT … FOR UPDATE` on the register
+row serializes concurrent confirmations: exactly one `CONFIRMED`, the rest
+`ALREADY_CONFIRMED`.
+
+**Lagos school day.** `resolveTermForDate` now resolves "today" as the
+Africa/Lagos day, so the 00:00–01:00 Lagos window no longer reads as a
+future date across register reads/writes, subject attendance and classroom
+confirmation. Future Lagos days remain refused.
+
+Mobile: the classroom screen scans with the camera (manual code fallback),
+shows distinct visual/haptic feedback per outcome, and offers quick-roster
+selection of unmarked students only, with review before confirming. A
+network failure keeps the exact request for retry and never shows a
+confirmation the server has not made; there is no offline classroom queue.
+Phase 3 reconciliation builds on the separate gate/register fields and the
+ledger. Rollback: disable capture and retain the column and ledger; never
+reverse the migration once events exist.
 
 ## Recovery and delivery assessment
 

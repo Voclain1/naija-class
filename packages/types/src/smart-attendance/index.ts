@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import type { AttendanceSourceDto } from "../attendance/attendance.dto.js";
+
 const uuid = z.string().uuid().transform((value) => value.toLowerCase());
 const minute = z.number().int().min(0).max(1439);
 const day = z.string().date();
@@ -159,6 +161,8 @@ export interface PresenceClassroomStudentDto {
   /** The classroom register's mark for the day; null = not confirmed yet.
    *  Never inferred from gate activity. */
   classroomStatus: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED" | null;
+  /** How the mark was made; null when unmarked. */
+  confirmationSource: AttendanceSourceDto | null;
   confirmedByName: string | null;
   confirmedAt: string | null;
   /** The separate gate record for the day; null = no gate arrival recorded.
@@ -170,6 +174,93 @@ export interface PresenceClassroomStudentDto {
 export interface PresenceClassroomDto {
   day: string;
   termId: string;
+  /** School policy + platform gates for QR/quick-roster writes; the
+   *  traditional register keeps working either way. */
+  enabled: boolean;
+  platformEnabled: boolean;
   classArm: PresenceClassroomArmDto;
   students: PresenceClassroomStudentDto[];
+}
+
+// --- Phase 2 classroom confirmation (2026-12-16) ---------------------------
+//
+// The same signed student ID card that works at the gate confirms classroom
+// attendance here, and a controlled quick-roster confirms selected students
+// in one operation. Every attempt that reaches a known student/card is
+// written to the classroom confirmation ledger with its outcome; the
+// register mark carries the source that made it. Conflict policy: a QR or
+// quick-roster confirmation NEVER overwrites an existing manual mark —
+// PRESENT/LATE already on the register answers ALREADY_CONFIRMED, ABSENT or
+// EXCUSED answers CONFLICT and the teacher corrects through the register.
+
+export const attendanceSource = z.enum(["MANUAL_REGISTER", "STUDENT_QR", "QUICK_ROSTER"]);
+
+export const classroomConfirmationOutcome = z.enum([
+  "CONFIRMED",
+  "ALREADY_CONFIRMED",
+  "CONFLICT",
+  "REJECTED",
+]);
+export type ClassroomConfirmationOutcome = z.infer<typeof classroomConfirmationOutcome>;
+
+/** Why a confirmation was rejected; null for every other outcome. */
+export type ClassroomConfirmationReason =
+  | "CARD_REVOKED"
+  | "CARD_REPLACED"
+  | "CARD_EXPIRED"
+  | "CARD_NOT_STUDENT"
+  | "STUDENT_INACTIVE"
+  | "WRONG_CLASS"
+  | "NOT_ON_ROSTER";
+
+export const presenceClassroomConfirmQrSchema = z.object({
+  /** Client UUID for this scan action. Retry the exact same id to replay
+   *  the stored outcome; a new scan always gets a new id. */
+  id: uuid,
+  credential: z.string().min(1).max(512),
+  /** Defaults to the Africa/Lagos school day; a scan is present-tense, so
+   *  any other day is refused rather than backdated. */
+  day: day.optional(),
+}).strict();
+export type PresenceClassroomConfirmQrInput = z.infer<typeof presenceClassroomConfirmQrSchema>;
+
+export const presenceClassroomQuickRosterSchema = z.object({
+  /** Client UUID for this batch. Retrying the same batch id with the same
+   *  students replays per-student outcomes; reusing it for different
+   *  students is an idempotency conflict. */
+  id: uuid,
+  studentIds: z.array(uuid).min(1).max(200)
+    .refine((ids) => new Set(ids).size === ids.length, { message: "Each student may appear only once." }),
+  /** Defaults to the Africa/Lagos school day; an earlier day inside the
+   *  term is allowed for roster correction, never a future day. */
+  day: day.optional(),
+}).strict();
+export type PresenceClassroomQuickRosterInput = z.infer<typeof presenceClassroomQuickRosterSchema>;
+
+export interface PresenceClassroomConfirmResultDto {
+  outcome: ClassroomConfirmationOutcome;
+  reason: ClassroomConfirmationReason | null;
+  /** True when this is the stored outcome of an earlier identical request. */
+  replayed: boolean;
+  day: string;
+  classArmId: string;
+  source: "STUDENT_QR" | "QUICK_ROSTER";
+  student: {
+    studentId: string;
+    displayName: string;
+    admissionNumber: string;
+  } | null;
+  /** The register status after the attempt; null when no mark exists. */
+  classroomStatus: "PRESENT" | "ABSENT" | "LATE" | "EXCUSED" | null;
+  /** Source of the register mark after the attempt. */
+  confirmationSource: AttendanceSourceDto | null;
+  confirmedAt: string | null;
+}
+
+export interface PresenceClassroomQuickRosterResultDto {
+  day: string;
+  classArmId: string;
+  replayed: boolean;
+  results: PresenceClassroomConfirmResultDto[];
+  counts: Record<ClassroomConfirmationOutcome, number>;
 }
