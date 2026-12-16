@@ -985,6 +985,79 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
       .toMatchObject({ status: "ABSENT", source: "MANUAL_REGISTER" });
   });
 
+  it("replays with null current register state after the mark is removed", async () => {
+    const c = await classroomFixture();
+    const attendance = new AttendanceService({
+      queuePaidAbsence: async () => undefined,
+      attendanceAbsent: async () => undefined,
+    } as never);
+    const reqCtx = { ipAddress: null, userAgent: null };
+    const ada = await c.pupil("Ada");
+    const bola = await c.pupil("Bola");
+    const chidi = await c.pupil("Chidi");
+    const adaScan = randomUUID();
+    const bolaScan = randomUUID();
+    const batchId = randomUUID();
+
+    // Ada confirms by QR; Bola's manual ABSENT blocks her scan (CONFLICT);
+    // Chidi confirms by quick roster.
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: adaScan, credential: ada.credential,
+    })).toMatchObject({ outcome: "CONFIRMED", replayed: false, classroomStatus: "PRESENT" });
+    await attendance.markBulk(c.formCtx, {
+      classArmId: c.people.arm.id, date: c.day,
+      records: [{ studentId: bola.student.id, status: "ABSENT" }],
+    }, reqCtx);
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: bolaScan, credential: bola.credential,
+    })).toMatchObject({ outcome: "CONFLICT", replayed: false, classroomStatus: "ABSENT" });
+    const batch = await classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: batchId, studentIds: [chidi.student.id],
+    });
+    expect(batch.results[0]).toMatchObject({ outcome: "CONFIRMED", classroomStatus: "PRESENT" });
+
+    const ledgerBefore = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId }, orderBy: { ordinal: "asc" },
+    }));
+    expect(ledgerBefore).toHaveLength(3);
+    // Historical snapshots stay on the events: PRESENT, ABSENT, PRESENT.
+    expect(ledgerBefore.map((e) => [e.outcome, e.registerStatus])).toEqual([
+      ["CONFIRMED", "PRESENT"], ["CONFLICT", "ABSENT"], ["CONFIRMED", "PRESENT"],
+    ]);
+
+    // Every register mark is removed. Replays must report the CURRENT
+    // state as null — never the event's historical snapshot.
+    await withTenant(c.schoolId, (db) => db.attendanceRecord.deleteMany({
+      where: { schoolId: c.schoolId },
+    }));
+    const nullState = { classroomStatus: null, confirmationSource: null, confirmedAt: null };
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: adaScan, credential: ada.credential,
+    })).toMatchObject({ outcome: "CONFIRMED", replayed: true, ...nullState });
+    expect(await classroom.confirmQr(c.formCtx, c.people.arm.id, {
+      id: bolaScan, credential: bola.credential,
+    })).toMatchObject({ outcome: "CONFLICT", replayed: true, ...nullState });
+    const rosterReplay = await classroom.confirmQuickRoster(c.formCtx, c.people.arm.id, {
+      id: batchId, studentIds: [chidi.student.id],
+    });
+    expect(rosterReplay.replayed).toBe(true);
+    expect(rosterReplay.counts).toEqual(batch.counts);
+    expect(rosterReplay.results[0]).toMatchObject({
+      outcome: "CONFIRMED", replayed: true, source: "QUICK_ROSTER", ...nullState,
+    });
+
+    // Ledger rows are identical and no extra event was created; the
+    // register is still empty — replay itself changed nothing.
+    const ledgerAfter = await withTenant(c.schoolId, (db) => db.classroomConfirmationEvent.findMany({
+      where: { schoolId: c.schoolId }, orderBy: { ordinal: "asc" },
+    }));
+    expect(ledgerAfter).toEqual(ledgerBefore);
+    const marks = await withTenant(c.schoolId, (db) => db.attendanceRecord.findMany({
+      where: { schoolId: c.schoolId },
+    }));
+    expect(marks).toHaveLength(0);
+  });
+
   it("treats the Africa/Lagos day as today between 00:00 and 01:00 Lagos", async () => {
     // 23:30 UTC on 15 Dec is 00:30 Lagos on 16 Dec: the Lagos day is today,
     // the next Lagos day is still future.
