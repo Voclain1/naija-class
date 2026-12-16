@@ -116,6 +116,15 @@ export function describeConfirmResult(result: ClassroomConfirmResult): Feedback 
           text: `${name} was not confirmed by that attempt because the register disagreed, but the register now shows them ${STATUS_WORD[status]}. Nothing was changed by this retry.`,
         };
       }
+      if (status === null) {
+        // Replay of a conflict whose blocking mark has since been removed:
+        // no mark stands now, and the retry still confirms nobody.
+        return {
+          tone: "warning",
+          confirmed: false,
+          text: `${name}'s original attempt hit a register conflict, and no register mark currently stands for them. This retry did not confirm them — check the class register.`,
+        };
+      }
       return {
         tone: "danger",
         confirmed: false,

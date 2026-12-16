@@ -132,6 +132,46 @@ describe("classroom confirmation feedback", () => {
     expect(feedback.text).toContain("Correct the register");
   });
 
+  it("replay with no current mark never reports the student as currently confirmed", () => {
+    const confirmed = describeConfirmResult(result({
+      replayed: true, classroomStatus: null, confirmationSource: null, confirmedAt: null,
+    }));
+    expect(confirmed.confirmed).toBe(false);
+    expect(confirmed.tone).toBe("warning");
+    expect(confirmed.text).toContain("confirmation was recorded earlier");
+    expect(confirmed.text).toContain("no longer has a mark");
+    expect(confirmed.text).not.toContain("Confirmed in class");
+
+    const already = describeConfirmResult(result({
+      outcome: "ALREADY_CONFIRMED", replayed: true,
+      classroomStatus: null, confirmationSource: null, confirmedAt: null,
+    }));
+    expect(already.confirmed).toBe(false);
+    expect(already.text).toContain("already confirmed earlier");
+    expect(already.text).toContain("no longer has a mark");
+    expect(already.text).not.toContain("Confirmed in class");
+
+    const roster = describeConfirmResult(result({
+      source: "QUICK_ROSTER", replayed: true,
+      classroomStatus: null, confirmationSource: null, confirmedAt: null,
+    }));
+    expect(roster.confirmed).toBe(false);
+    expect(roster.text).toContain("no longer has a mark");
+  });
+
+  it("conflict replay with no current mark does not call the student absent", () => {
+    const feedback = describeConfirmResult(result({
+      outcome: "CONFLICT", replayed: true,
+      classroomStatus: null, confirmationSource: null, confirmedAt: null,
+    }));
+    expect(feedback.confirmed).toBe(false);
+    expect(feedback.text).toContain("original attempt hit a register conflict");
+    expect(feedback.text).toContain("no register mark currently stands");
+    expect(feedback.text).toContain("did not confirm them");
+    expect(feedback.text).toContain("check the class register");
+    expect(feedback.text).not.toContain("absent");
+  });
+
   it("distinguishes invalid, wrong-school, unauthorised and network failures", () => {
     expect(describeConfirmError(new ApiError(404, { code: "CLASSROOM_CARD_INVALID", message: "x" })).text)
       .toContain("not a SchoolKit ID card");
