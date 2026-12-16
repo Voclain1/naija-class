@@ -384,7 +384,9 @@ export class ClassroomConfirmationService {
       classArmId: event.classArmId,
       source: event.source as Source,
       student,
-      classroomStatus: mark?.status ?? event.registerStatus,
+      // Current register state only: a removed mark reports null, never
+      // the event's historical registerStatus snapshot.
+      classroomStatus: mark?.status ?? null,
       confirmationSource: mark?.source ?? null,
       confirmedAt: mark?.markedAt.toISOString() ?? null,
     };
