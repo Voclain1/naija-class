@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -11,8 +12,10 @@ import { PlacementPicker, type PlacementValue } from "./placement-picker";
 import { z } from "zod";
 
 import {
+  POSSIBLE_DUPLICATE_STUDENT_CODE,
   type AdmissionNumberSettingsDto,
   type CreateStudentInput,
+  type PossibleDuplicateStudent,
   type StudentDto,
   type UpdateStudentInput,
 } from "@school-kit/types";
@@ -151,6 +154,21 @@ function hasExtraDetails(values: FormValues): boolean {
   return EXTRA_DETAIL_FIELDS.some((f) => values[f].trim() !== "");
 }
 
+/** The candidates a POSSIBLE_DUPLICATE_STUDENT 409 names, or null. */
+function duplicateCandidates(error: ApiError): PossibleDuplicateStudent[] | null {
+  if (error.status !== 409 || error.code !== POSSIBLE_DUPLICATE_STUDENT_CODE) return null;
+  const candidates = (error.details as { candidates?: unknown } | undefined)?.candidates;
+  if (!Array.isArray(candidates)) return null;
+  return candidates.filter(
+    (c): c is PossibleDuplicateStudent =>
+      typeof c === "object" && c !== null &&
+      typeof (c as PossibleDuplicateStudent).id === "string" &&
+      typeof (c as PossibleDuplicateStudent).admissionNumber === "string" &&
+      typeof (c as PossibleDuplicateStudent).firstName === "string" &&
+      typeof (c as PossibleDuplicateStudent).lastName === "string",
+  );
+}
+
 export function StudentForm({ existing, admissionNumbering }: Props) {
   const numberHint = existing ? null : admissionNumberHint(admissionNumbering ?? null);
   const router = useRouter();
@@ -167,6 +185,15 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
   // anything, which reads as an error they caused rather than a question.
   const [placementBlocked, setPlacementBlocked] = useState(false);
   const [creationRequestId] = useState(() => crypto.randomUUID());
+  // #629: set when the server warns this may already be on the roll. Holds
+  // the exact payload that warned (same creationRequestId), so "Create
+  // anyway" resubmits that request with confirmDuplicate. Editing the form
+  // clears it — a changed record must warn (or not) on its own merits.
+  const [duplicateWarning, setDuplicateWarning] = useState<{
+    candidates: PossibleDuplicateStudent[];
+    payload: CreateStudentInput;
+  } | null>(null);
+  const [confirmingDuplicate, setConfirmingDuplicate] = useState(false);
   const form = useForm<FormValues>({
     resolver: zodResolver(studentFormSchema),
     defaultValues: defaultValues(existing),
@@ -190,6 +217,64 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
   // (student-import-enrollment.md D5). Making placement mandatory would remove
   // a state the CSV import still permits.
   const placementUnanswered = !existing && placement === undefined;
+
+  const handleSaveError = (error: unknown) => {
+    if (error instanceof ApiError) {
+      if (error.code === "ADMISSION_NUMBER_TAKEN") {
+        form.setError("admissionNumber", {
+          type: "manual",
+          message: "A student with that admission number already exists.",
+        });
+      } else if (
+        error.code === "ADMISSION_NUMBER_REQUIRED" ||
+        error.code === "ADMISSION_NUMBER_NEEDS_CLASS" ||
+        error.code === "ADMISSION_NUMBERS_EXHAUSTED" ||
+        error.code === "ADMISSION_FORMAT_INVALID"
+      ) {
+        form.setError("admissionNumber", { type: "manual", message: error.message });
+      } else {
+        form.setError("root", { type: "manual", message: error.message });
+      }
+    } else {
+      form.setError("root", {
+        type: "manual",
+        message: "Could not reach the server. Try again.",
+      });
+    }
+  };
+
+  const submitCreate = async (payload: CreateStudentInput) => {
+    try {
+      const created = await createStudent(payload);
+      setDuplicateWarning(null);
+      toast.success(
+        payload.enrollment
+          ? "Student created and added to their class."
+          : "Student created. They are not in a class yet — you can add them to one from their student page.",
+      );
+      router.push(`/students/${created.id}`);
+      router.refresh();
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const candidates = duplicateCandidates(error);
+        if (candidates && candidates.length > 0) {
+          setDuplicateWarning({ candidates, payload });
+          return;
+        }
+      }
+      handleSaveError(error);
+    }
+  };
+
+  const createAnyway = async () => {
+    if (!duplicateWarning || confirmingDuplicate) return;
+    setConfirmingDuplicate(true);
+    try {
+      await submitCreate({ ...duplicateWarning.payload, confirmDuplicate: true });
+    } finally {
+      setConfirmingDuplicate(false);
+    }
+  };
 
   const onSubmit = form.handleSubmit(async (values) => {
     if (values.admissionNumber.trim() === "" && !numberHint) {
@@ -226,52 +311,24 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
       ...(existing || !placement ? {} : { enrollment: placement }),
     };
 
-    try {
-      if (existing) {
+    if (existing) {
+      try {
         // PATCH accepts the same field shape; UpdateStudentInput is a
         // structural subset of CreateStudentInput.
         const saved = await updateStudent(existing.id, payload as UpdateStudentInput);
         toast.success("Student updated.");
         router.push(`/students/${saved.id}`);
         router.refresh();
-      } else {
-        const created = await createStudent(payload);
-        toast.success(
-          placement
-            ? "Student created and added to their class."
-            : "Student created. They are not in a class yet — you can add them to one from their student page.",
-        );
-        router.push(`/students/${created.id}`);
-        router.refresh();
+      } catch (error) {
+        handleSaveError(error);
       }
-    } catch (error) {
-      if (error instanceof ApiError) {
-        if (error.code === "ADMISSION_NUMBER_TAKEN") {
-          form.setError("admissionNumber", {
-            type: "manual",
-            message: "A student with that admission number already exists.",
-          });
-        } else if (
-          error.code === "ADMISSION_NUMBER_REQUIRED" ||
-          error.code === "ADMISSION_NUMBER_NEEDS_CLASS" ||
-          error.code === "ADMISSION_NUMBERS_EXHAUSTED" ||
-          error.code === "ADMISSION_FORMAT_INVALID"
-        ) {
-          form.setError("admissionNumber", { type: "manual", message: error.message });
-        } else {
-          form.setError("root", { type: "manual", message: error.message });
-        }
-      } else {
-        form.setError("root", {
-          type: "manual",
-          message: "Could not reach the server. Try again.",
-        });
-      }
+    } else {
+      await submitCreate(payload);
     }
   }, onInvalid);
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
+    <form onSubmit={onSubmit} onChange={() => setDuplicateWarning(null)} className="flex flex-col gap-6" noValidate>
       {form.formState.errors.root && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
           {form.formState.errors.root.message}
@@ -438,6 +495,7 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
           <PlacementPicker
             value={placement}
             onChange={(next) => {
+              setDuplicateWarning(null);
               setPlacement(next);
               setPlacementBlocked(false);
             }}
@@ -591,6 +649,58 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
           </div>
         </div>
       </section>
+
+      {duplicateWarning && (
+        <section
+          role="alertdialog"
+          aria-label="Possible duplicate student"
+          className="flex flex-col gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+        >
+          <div className="flex flex-col gap-1">
+            <h2 className="font-medium">This student may already be on the roll</h2>
+            <p className="text-sm">
+              {duplicateWarning.candidates.length === 1
+                ? "A student with the same name and date of birth already exists. Nothing was added yet."
+                : `${duplicateWarning.candidates.length} students with the same name and date of birth already exist. Nothing was added yet.`}
+            </p>
+          </div>
+          <ul className="flex flex-col gap-2">
+            {duplicateWarning.candidates.map((c) => (
+              <li
+                key={c.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-background px-3 py-2 text-sm text-foreground dark:border-amber-900"
+              >
+                <span>
+                  <span className="font-medium">
+                    {[c.firstName, c.middleName, c.lastName].filter(Boolean).join(" ")}
+                  </span>{" "}
+                  · {c.admissionNumber} · born {String(c.dateOfBirth).slice(0, 10)} ·{" "}
+                  {c.status.charAt(0) + c.status.slice(1).toLowerCase()}
+                </span>
+                <Link
+                  href={`/students/${c.id}`}
+                  className="font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  Open existing
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm">
+            If this is the same child, open their record instead of adding them again.
+            If it is a different child with the same name and date of birth, create anyway.
+          </p>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" onClick={() => setDuplicateWarning(null)} disabled={confirmingDuplicate}>
+              Keep editing
+            </Button>
+            <Button type="button" onClick={createAnyway} disabled={confirmingDuplicate}>
+              {confirmingDuplicate && <Loader2 className="h-4 w-4 animate-spin" />}
+              Create anyway
+            </Button>
+          </div>
+        </section>
+      )}
 
       <div className="flex gap-2">
         <Button

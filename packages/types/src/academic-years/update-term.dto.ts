@@ -7,6 +7,9 @@ export const updateTermSchema = z
     name: z.string().trim().min(1).max(40).optional(),
     startDate: z.coerce.date().optional(),
     endDate: z.coerce.date().optional(),
+    // #627: re-send a date edit with this after the admin has seen the
+    // impact warnings (409 TERM_UPDATE_IMPACT_CONFIRMATION_REQUIRED).
+    confirmImpact: z.boolean().optional(),
   })
   .strict()
   .refine((d) => Object.keys(d).length > 0, {

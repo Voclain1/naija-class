@@ -1,3 +1,5 @@
+import type { PossibleDuplicateStudent } from "@school-kit/types";
+
 // Pure helpers for the bulk student-add grid's submit pass, which since
 // 2026-10-12 sends POST /students/bulk batches rather than one request per row.
 //
@@ -96,4 +98,52 @@ export function conflictRows(error: {
     (r): r is { index: number; reason: "TAKEN" | "REPEATED_IN_REQUEST" } =>
       typeof r === "object" && r !== null && typeof (r as { index?: unknown }).index === "number",
   );
+}
+
+/** One warned row from a 409 POSSIBLE_DUPLICATE_STUDENTS (#629). */
+export interface BulkDuplicateRow {
+  index: number;
+  candidates: PossibleDuplicateStudent[];
+  relatedIndexes: number[];
+}
+
+function isCandidate(v: unknown): v is PossibleDuplicateStudent {
+  if (typeof v !== "object" || v === null) return false;
+  const c = v as Record<string, unknown>;
+  return (
+    typeof c.id === "string" &&
+    typeof c.admissionNumber === "string" &&
+    typeof c.firstName === "string" &&
+    (typeof c.middleName === "string" || c.middleName === null) &&
+    typeof c.lastName === "string" &&
+    typeof c.dateOfBirth === "string" &&
+    typeof c.status === "string"
+  );
+}
+
+/**
+ * The rows a 409 POSSIBLE_DUPLICATE_STUDENTS names, or null for any other
+ * error. Indexes are into the batch that was sent; `relatedIndexes` too.
+ * Malformed entries are dropped rather than shown as nameless warnings.
+ */
+export function duplicateRows(error: {
+  status?: number;
+  code?: string;
+  details?: unknown;
+}): BulkDuplicateRow[] | null {
+  if (error.status !== 409 || error.code !== "POSSIBLE_DUPLICATE_STUDENTS") return null;
+  const rows = (error.details as { rows?: unknown } | undefined)?.rows;
+  if (!Array.isArray(rows)) return null;
+  return rows.flatMap((r): BulkDuplicateRow[] => {
+    if (typeof r !== "object" || r === null) return [];
+    const row = r as { index?: unknown; candidates?: unknown; relatedIndexes?: unknown };
+    if (typeof row.index !== "number") return [];
+    return [{
+      index: row.index,
+      candidates: Array.isArray(row.candidates) ? row.candidates.filter(isCandidate) : [],
+      relatedIndexes: Array.isArray(row.relatedIndexes)
+        ? row.relatedIndexes.filter((n): n is number => typeof n === "number")
+        : [],
+    }];
+  });
 }

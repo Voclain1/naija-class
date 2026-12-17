@@ -10,6 +10,7 @@ import {
   Plus,
 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -77,6 +78,12 @@ const ACTION_LABELS: Record<PromotionAction, string> = {
 };
 
 export default function PromotePage() {
+  // #627: the dashboard lifecycle banner / register errors link here with
+  // the exact rollover pair pre-filled. Validated against the loaded terms
+  // below — an unknown id is ignored, never trusted blindly.
+  const searchParams = useSearchParams();
+  const querySourceTermId = searchParams.get("sourceTermId") ?? "";
+  const queryTargetTermId = searchParams.get("targetTermId") ?? "";
   const [years, setYears] = useState<AcademicYearDto[]>([]);
   const [termsByYear, setTermsByYear] = useState<Map<string, TermDto[]>>(
     new Map(),
@@ -118,13 +125,37 @@ export default function PromotePage() {
       setTermsByYear(map);
       setArms(armList);
 
-      // Defaults: the current term as the TARGET, and the last term of the
-      // previous year as the SOURCE. Shown in the pickers, never applied
-      // silently — the admin reads both before any row is fetched.
+      // Defaults, in order (#627): explicit ?sourceTermId/?targetTermId;
+      // else, when the current term has ENDED, roll from it into the next
+      // term of the same academic year (the term-to-term rollover the old
+      // defaults could not express); else the current term as TARGET and
+      // the last term of the previous year as SOURCE. Shown in the
+      // pickers, never applied silently — the admin reads both before any
+      // row is fetched, and nothing is previewed or committed for them.
       const flat = yearList.flatMap((y) => map.get(y.id) ?? []);
+      const known = (id: string) => flat.some((t) => t.id === id);
+      const querySource = known(querySourceTermId) ? querySourceTermId : "";
+      const queryTarget = known(queryTargetTermId) ? queryTargetTermId : "";
+      if (querySource) setSourceTermId(querySource);
+      if (queryTarget) setTargetTermId(queryTarget);
+
       const current = flat.find((t) => t.isCurrent);
-      if (current) {
-        setTargetTermId(current.id);
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const currentEnded =
+        current !== undefined &&
+        new Date(current.endDate).toISOString().slice(0, 10) < todayIso;
+      if (current && currentEnded && (!querySource || !queryTarget)) {
+        const nextSameYear = flat
+          .filter(
+            (t) =>
+              t.academicYearId === current.academicYearId &&
+              new Date(t.startDate).getTime() > new Date(current.endDate).getTime(),
+          )
+          .sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime())[0];
+        if (!querySource) setSourceTermId(current.id);
+        if (!queryTarget && nextSameYear) setTargetTermId(nextSameYear.id);
+      } else if (current && (!querySource || !queryTarget)) {
+        if (!queryTarget) setTargetTermId(current.id);
         const currentYearStart = yearList.find(
           (y) => y.id === current.academicYearId,
         )?.startDate;
@@ -144,7 +175,7 @@ export default function PromotePage() {
               (a, b) => b.sequence - a.sequence,
             )
           : [];
-        if (previousTerms[0]) setSourceTermId(previousTerms[0].id);
+        if (!querySource && previousTerms[0]) setSourceTermId(previousTerms[0].id);
       }
     } catch (e) {
       setShellError(
@@ -153,7 +184,7 @@ export default function PromotePage() {
     } finally {
       setLoadingShell(false);
     }
-  }, []);
+  }, [querySourceTermId, queryTargetTermId]);
 
   useEffect(() => {
     void loadShell();
