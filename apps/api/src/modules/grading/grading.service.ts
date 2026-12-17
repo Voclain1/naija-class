@@ -40,6 +40,28 @@ const AUDIT = {
 // A tenant-scoped Prisma handle (the `db` passed into withTenant's callback).
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
+/**
+ * Grading-scheme authority (Sprint 3 defaults, Voclain 2026-12-18): the
+ * Exam Officer, Principal and Head Teacher may CHANGE the grading scheme
+ * (components, weights, grade boundaries, per-cell overrides) alongside
+ * owner/admin. The HOD / Level Coordinator reviews and flags results but
+ * can never change the scheme, and neither can a deputy (Vice Principal /
+ * Assistant Head Teacher) — deputies and the HOD hold read-only scheme
+ * access. A person who ALSO holds owner/admin acts through that role.
+ * The academic-changes pipeline mirrors the write list for grading kinds
+ * (GRADING_CHANGE_WRITE_ROLES there); grading-roles.spec.ts asserts the
+ * two lists stay identical. Defined in this file so the two-gate
+ * conformance spec can resolve the role lists statically.
+ */
+export const GRADING_SCHEME_WRITE_ROLES = [
+  "owner", "admin", "principal", "head_teacher", "exam_officer",
+] as const;
+
+export const GRADING_SCHEME_READ_ROLES = [
+  "owner", "admin", "teacher", "principal", "head_teacher",
+  "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer",
+] as const;
+
 @Injectable()
 export class GradingService {
   // Optional so read-only callers that build the service by hand (the assistant's
@@ -53,12 +75,16 @@ export class GradingService {
   // READS are open to teachers too (Phase 2 / Slice 3): the gradebook grid needs
   // the scheme's components (column labels + weights) to render and validate
   // score entry. Scheme/component/boundary config is non-sensitive school setup,
-  // not student PII. MUTATIONS below stay owner/admin-only (the settings UI).
+  // not student PII. Sprint 3 defaults (Voclain, 2026-12-18): Principal, Head
+  // Teacher, deputies, HOD and Exam Officer also READ the scheme (the HOD
+  // reviews/flags results against it; deputies approve reports against it);
+  // MUTATIONS below are owner/admin/Principal/Head/Exam Officer only — the
+  // HOD and deputies can never change the grading scheme.
   // `termId` resolves the scheme THAT TERM uses (a term can be kept on an earlier
   // scheme when the school changes its grading); without it, the school default
   // is returned, which is what a new term will use.
   async getScheme(authCtx: AuthContext, termId?: string, cell?: { classLevelId?: string | null; subjectId?: string | null }): Promise<GradingSchemeDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_READ_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const scheme = await db.gradingScheme.findFirst({ select: { id: true, name: true, isActive: true, createdAt: true, updatedAt: true, currentRevisionId: true } });
       if (!scheme) throw new NotFoundError("Grading scheme not found.");
@@ -91,7 +117,7 @@ export class GradingService {
 
   // The scheme change history: every revision the school has had, newest first.
   async listRevisions(authCtx: AuthContext): Promise<GradingRevisionDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_READ_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const scheme = await db.gradingScheme.findFirst({ select: { currentRevisionId: true } });
       const rows = await db.gradingSchemeRevision.findMany({ orderBy: { version: "desc" }, select: { id: true, version: true, summary: true, createdAt: true } });
@@ -104,7 +130,7 @@ export class GradingService {
     input: UpdateGradingSchemeInput,
     reqCtx: RequestContext,
   ): Promise<GradingSchemeDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_WRITE_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const scheme = await db.gradingScheme.findFirst({ select: { id: true } });
       if (!scheme) throw new NotFoundError("Grading scheme not found.");
@@ -127,7 +153,7 @@ export class GradingService {
   // =========================================================================
 
   async listComponents(authCtx: AuthContext): Promise<GradingComponentDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_READ_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const { revisionId } = await resolveRevisionForTerm(db, undefined);
       const rows = await db.gradingComponent.findMany({
@@ -146,7 +172,7 @@ export class GradingService {
   // would be affected gets 409 ACADEMIC_CHANGE_REQUIRES_REVIEW instead of a
   // silent edit.
   async createComponent(authCtx: AuthContext, input: CreateGradingComponentInput, reqCtx: RequestContext): Promise<GradingComponentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_WRITE_ROLES);
     const scheme = await this.editSet(authCtx, reqCtx, (current) => [
       ...current,
       { continuesComponentId: undefined, id: "", key: input.key, label: input.label, weight: input.weight, orderIndex: input.orderIndex },
@@ -157,7 +183,7 @@ export class GradingService {
   }
 
   async updateComponent(authCtx: AuthContext, id: string, input: UpdateGradingComponentInput, reqCtx: RequestContext): Promise<GradingComponentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_WRITE_ROLES);
     const scheme = await this.editSet(authCtx, reqCtx, (current) => {
       if (!current.some((c) => c.id === id)) throw new NotFoundError("Grading component not found.");
       return current.map((c) =>
@@ -172,7 +198,7 @@ export class GradingService {
   }
 
   async deleteComponent(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<void> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_WRITE_ROLES);
     await this.editSet(authCtx, reqCtx, (current) => {
       if (!current.some((c) => c.id === id)) throw new NotFoundError("Grading component not found.");
       return current.filter((c) => c.id !== id);
@@ -222,7 +248,7 @@ export class GradingService {
     input: ReplaceGradingComponentsInput,
     reqCtx: RequestContext,
   ): Promise<GradingSchemeDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_WRITE_ROLES);
     const current = await withTenant(authCtx.schoolId, async (db) => {
       const scheme = await db.gradingScheme.findFirst({ select: { currentRevisionId: true } });
       if (!scheme) throw new NotFoundError("Grading scheme not found.");
@@ -250,7 +276,7 @@ export class GradingService {
   // =========================================================================
 
   async listBoundaries(authCtx: AuthContext): Promise<GradeBoundaryDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_READ_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const scheme = await db.gradingScheme.findFirst({ select: { currentBoundarySetId: true } });
       const rows = await db.gradeBoundary.findMany({
@@ -299,7 +325,7 @@ export class GradingService {
     input: UpdateGradeBoundaryInput,
     reqCtx: RequestContext,
   ): Promise<GradeBoundaryDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_WRITE_ROLES);
     let letterAfter = "";
     const list = await this.applyBoundaryDraft(authCtx, reqCtx, (rows) => {
       const target = rows.find((r) => r.id === id);
@@ -321,7 +347,7 @@ export class GradingService {
     input: ReplaceGradeBoundariesInput,
     reqCtx: RequestContext,
   ): Promise<GradeBoundaryDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, GRADING_SCHEME_WRITE_ROLES);
     return this.applyBoundaryDraft(authCtx, reqCtx, () => input.boundaries.map((b) => ({ letter: b.letter, minScore: b.minScore, maxScore: b.maxScore, remark: b.remark ?? null })));
   }
 

@@ -5,6 +5,7 @@ import { MESSAGE_LIMITS, RateLimitError, ValidationError, type MessageFlagReason
 
 import { PRIVATE_FILE_URL_TTL_SECONDS, sniffPrivateFile } from "../../common/storage/private-file.js";
 import type { StorageService } from "../../common/storage/storage.service.js";
+import { holdersOf } from "./messages.shared.js";
 import { hasSafeguardingWord } from "./safeguarding-words.js";
 
 // Phase 9 / CP8.2 — images and flags on private messages
@@ -19,7 +20,10 @@ import { hasSafeguardingWord } from "./safeguarding-words.js";
 //
 // FLAGS. A parent's report, a member of staff's flag, or a safeguarding word
 // opens the conversation to the owner and admins, and keeps it past the
-// two-year deletion until an admin clears it.
+// two-year deletion until an admin clears it. A flag also records whom it
+// is about (reported_user_id) when that person is identifiable — see
+// inferReportedUserId — so a reported leadership user is excluded from the
+// thread while it is flagged (messages.shared.ts visibleTo).
 
 type Db = PrismaClient;
 type ImageExt = "jpg" | "png" | "webp";
@@ -106,17 +110,68 @@ export async function deleteImageFiles(storage: StorageService, schoolId: string
   }
 }
 
+/**
+ * Whom a flag is about, best-effort: the report/flag flow carries only a
+ * note and never asks the reporter to name a person, so this infers only
+ * when exactly one member of staff could be the subject —
+ *   1. the sole distinct staff author (the staff flagger excluded: flagging
+ *      a conversation is not reporting yourself);
+ *   2. else, with no staff author yet, the named recipient
+ *      (recipient_user_id: class teacher / counsellor-own);
+ *   3. else, with no staff author yet, the sole holder of the recipient
+ *      group (e.g. the only Principal, before any reply).
+ * Several staff authors, or several holders and no reply, is ambiguous:
+ * NULL, and no reported-person exclusion applies. Closing that gap needs
+ * the reporter to name the person (DTO/UI follow-up).
+ */
+export async function inferReportedUserId(db: Db, schoolId: string, threadId: string, excludeUserId: string | null): Promise<string | null> {
+  const thread = await db.messageThread.findFirst({
+    where: { id: threadId, schoolId },
+    select: { recipient: true, recipientUserId: true },
+  });
+  if (!thread) return null;
+  const authors = await db.message.findMany({
+    where: { schoolId, threadId, authorKind: "STAFF", userId: { not: null } },
+    select: { userId: true },
+    distinct: ["userId"],
+  });
+  const candidates = [...new Set(authors.map((m) => m.userId!))].filter((id) => id !== excludeUserId);
+  // Any staff author at all settles it here: sole non-flagger author, or
+  // ambiguous (including "only the flagger has written") — never fall
+  // through to the recipient, who may be an uninvolved colleague.
+  if (authors.length > 0) return candidates.length === 1 ? candidates[0]! : null;
+  if (thread.recipientUserId) return thread.recipientUserId === excludeUserId ? null : thread.recipientUserId;
+  if (thread.recipient === "CLASS_TEACHER") return null;
+  const holders = (await holdersOf(db, schoolId, thread.recipient)).filter((id) => id !== excludeUserId);
+  return holders.length === 1 ? holders[0]! : null;
+}
+
 /** Flags a conversation for the owner and admins. True when it was not flagged before. */
 export async function flagThread(
   db: Db,
   schoolId: string,
   threadId: string,
-  flag: { reason: MessageFlagReason; note: string | null; byKind: "GUARDIAN" | "STAFF" | "SYSTEM"; byId: string | null },
+  flag: { reason: MessageFlagReason; note: string | null; byKind: "GUARDIAN" | "STAFF" | "SYSTEM"; byId: string | null; reportedUserId?: string | null },
 ): Promise<boolean> {
   const done = await db.messageThread.updateMany({
     where: { id: threadId, schoolId, flaggedAt: null },
-    data: { flaggedAt: new Date(), flagReason: flag.reason, flagNote: flag.note, flaggedByKind: flag.byKind, flaggedById: flag.byId },
+    data: {
+      flaggedAt: new Date(),
+      flagReason: flag.reason,
+      flagNote: flag.note,
+      flaggedByKind: flag.byKind,
+      flaggedById: flag.byId,
+      reportedUserId: flag.reportedUserId ?? null,
+    },
   });
+  if (done.count !== 1 && flag.reportedUserId) {
+    // Already flagged with nobody recorded as reported: fill the gap, but
+    // never overwrite an earlier identification.
+    await db.messageThread.updateMany({
+      where: { id: threadId, schoolId, flaggedAt: { not: null }, reportedUserId: null },
+      data: { reportedUserId: flag.reportedUserId },
+    });
+  }
   return done.count === 1;
 }
 
@@ -127,5 +182,10 @@ export async function flagThread(
 export async function checkSafeguarding(db: Db, schoolId: string, threadId: string, messageId: string, body: string): Promise<boolean> {
   if (!hasSafeguardingWord(body)) return false;
   await db.message.update({ where: { id: messageId }, data: { safeguardingMatch: true } });
-  return flagThread(db, schoolId, threadId, { reason: "SAFEGUARDING_WORDS", note: null, byKind: "SYSTEM", byId: null });
+  // A staff author of the matched message is the identifiable subject; a
+  // guardian's matched message falls back to the sole-staff inference.
+  const message = await db.message.findFirst({ where: { id: messageId, schoolId }, select: { authorKind: true, userId: true } });
+  const reportedUserId =
+    message?.authorKind === "STAFF" && message.userId ? message.userId : await inferReportedUserId(db, schoolId, threadId, null);
+  return flagThread(db, schoolId, threadId, { reason: "SAFEGUARDING_WORDS", note: null, byKind: "SYSTEM", byId: null, reportedUserId });
 }

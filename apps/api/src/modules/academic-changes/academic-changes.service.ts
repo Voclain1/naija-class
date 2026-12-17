@@ -61,6 +61,29 @@ export function snapshotRetentionDays(): number | undefined {
 }
 const EXECUTE_TIMEOUT_MS = 120_000;
 
+/**
+ * The change kinds that ARE grading-scheme changes (Sprint 3 defaults,
+ * Voclain 2026-12-18): Principal, Head Teacher and Exam Officer may run
+ * these alongside owner/admin. Every other kind (result reopen, enrolment
+ * reassign, structure archive/remove, term set-current, snapshot restore)
+ * stays owner/admin-only, even though all of them share the
+ * grading-scheme.update controller permission.
+ */
+export const GRADING_CHANGE_KINDS = [
+  "GRADING_SCHEME_CHANGE", "GRADE_BOUNDARY_CHANGE", "GRADING_OVERRIDE_CHANGE",
+] as const;
+
+/** Mirror of GRADING_SCHEME_WRITE_ROLES in grading.service.ts (kept in sync by grading-roles.spec.ts; importing it here would cycle). */
+export const GRADING_CHANGE_WRITE_ROLES = [
+  "owner", "admin", "principal", "head_teacher", "exam_officer",
+] as const;
+
+export function canRunAcademicChangeKind(roleKeys: readonly string[], kind: string): boolean {
+  if (roleKeys.includes("owner") || roleKeys.includes("admin")) return true;
+  return (GRADING_CHANGE_KINDS as readonly string[]).includes(kind)
+    && roleKeys.some((k) => (GRADING_CHANGE_WRITE_ROLES as readonly string[]).includes(k));
+}
+
 const NO_CONFIRMATION: ConfirmationRequirements = {
   typedPhrase: null,
   acknowledgementRequired: false,
@@ -122,8 +145,8 @@ export class AcademicChangesService {
   // =========================================================================
 
   async preview(authCtx: AuthContext, raw: unknown): Promise<AcademicChangePreviewResponse> {
-    const role = await this.requireAdminRole(authCtx);
     const { handler, proposal } = this.parseProposal(raw);
+    const role = await this.requireChangeRole(authCtx, handler.kind);
     return withTenant(authCtx.schoolId, async (db) => {
       const prepared = await handler.analyse(db, proposal);
       const operationId = newId();
@@ -225,11 +248,10 @@ export class AcademicChangesService {
   // =========================================================================
 
   async execute(authCtx: AuthContext, operationId: string, input: ExecuteAcademicChangeInput, reqCtx: RequestContext): Promise<AcademicOperationDto> {
-    const role = await this.requireAdminRole(authCtx);
-
     const op = await withTenant(authCtx.schoolId, (db) => db.academicChangeOperation.findUnique({ where: { id: operationId } }));
     // Someone else's preview looks the same as a missing one.
     if (!op || op.actorId !== authCtx.userId) throw new NotFoundError("That preview could not be found. Preview the change again.");
+    const role = await this.requireChangeRole(authCtx, op.kind);
 
     if (op.idempotencyKey === input.idempotencyKey && op.status === "COMPLETED") return toOperationDto(op);
     if (op.status !== "PREVIEWED") {
@@ -405,8 +427,8 @@ export class AcademicChangesService {
   // the caller moves to the reviewed flow. Writes the same operation, snapshot
   // and audit rows as a confirmed change.
   async applyRoutine(authCtx: AuthContext, raw: unknown, reqCtx: RequestContext): Promise<AcademicOperationDto> {
-    const role = await this.requireAdminRole(authCtx);
     const { handler, proposal } = this.parseProposal(raw);
+    const role = await this.requireChangeRole(authCtx, handler.kind);
     const op = await withTenant(
       authCtx.schoolId,
       async (db) => {
@@ -454,10 +476,13 @@ export class AcademicChangesService {
   // =========================================================================
 
   async get(authCtx: AuthContext, id: string): Promise<AcademicOperationDto> {
-    await this.requireAdminRole(authCtx);
+    const roles = await getActiveUserRoleKeys(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const op = await db.academicChangeOperation.findUnique({ where: { id } });
       if (!op) throw new NotFoundError("That change could not be found.");
+      if (!canRunAcademicChangeKind(roles, op.kind)) {
+        throw new ForbiddenError("You do not have permission to change the school's academic configuration.");
+      }
       return toOperationDto(op);
     });
   }
@@ -482,7 +507,7 @@ export class AcademicChangesService {
   }
 
   async listGradingOverrides(authCtx: AuthContext, opts: { includeEnded?: boolean } = {}): Promise<GradingOverrideDto[]> {
-    await this.requireAdminRole(authCtx);
+    await this.requireChangeRole(authCtx, "GRADING_OVERRIDE_CHANGE");
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.gradingOverride.findMany({ where: opts.includeEnded ? {} : { active: true }, orderBy: [{ createdAt: "desc" }] });
       const [years, terms, levels, subjects, revisions] = await Promise.all([
@@ -510,10 +535,14 @@ export class AcademicChangesService {
   }
 
   async list(authCtx: AuthContext, query: AcademicChangeListQuery): Promise<AcademicOperationDto[]> {
-    await this.requireAdminRole(authCtx);
+    const roles = await getActiveUserRoleKeys(authCtx);
+    const isOwnerAdmin = roles.includes("owner") || roles.includes("admin");
+    if (!isOwnerAdmin && !roles.some((k) => (GRADING_CHANGE_WRITE_ROLES as readonly string[]).includes(k))) {
+      throw new ForbiddenError("You do not have permission to change the school's academic configuration.");
+    }
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.academicChangeOperation.findMany({
-        where: { ...(query.status ? { status: query.status } : {}), ...(query.kind ? { kind: query.kind } : {}), NOT: { status: "PREVIEWED" } },
+        where: { ...(query.status ? { status: query.status } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(!isOwnerAdmin ? { kind: { in: [...GRADING_CHANGE_KINDS] } } : {}), NOT: { status: "PREVIEWED" } },
         orderBy: { createdAt: "desc" },
         take: query.limit,
       });
@@ -541,6 +570,15 @@ export class AcademicChangesService {
   // =========================================================================
   // Internals
   // =========================================================================
+
+  /** Kind-aware gate: grading kinds admit Principal/Head/Exam; the rest owner/admin. Returns the acting role key for the audit/operation row. */
+  private async requireChangeRole(authCtx: AuthContext, kind: string): Promise<string> {
+    const roles = await getActiveUserRoleKeys(authCtx);
+    if (!canRunAcademicChangeKind(roles, kind)) {
+      throw new ForbiddenError("You do not have permission to change the school's academic configuration.");
+    }
+    return GRADING_CHANGE_WRITE_ROLES.find((k) => roles.includes(k)) ?? "admin";
+  }
 
   private async requireAdminRole(authCtx: AuthContext): Promise<"owner" | "admin"> {
     const roles = await getActiveUserRoleKeys(authCtx);

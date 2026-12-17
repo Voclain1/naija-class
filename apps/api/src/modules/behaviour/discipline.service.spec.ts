@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { ConflictError, ForbiddenError, createDisciplineActionSchema, decideDisciplineActionSchema } from "@school-kit/types";
+import { ConflictError, ForbiddenError, ValidationError, createDisciplineActionSchema, decideDisciplineActionSchema, passDisciplineActionSchema } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
 import type { NotificationRequest } from "../notifications/notification-dispatch.service";
@@ -473,6 +473,66 @@ describe("DisciplineService (integration)", () => {
       const list = await service.list(ctx(A.schoolId, vice), {}, reqCtx);
       // The deputy can decide proposals still awaiting a decision.
       expect(list.data.filter((d) => d.status === "PROPOSED").every((d) => d.canDecide)).toBe(true);
+    });
+
+    it("counsellor pass-to: only Principal/Head/deputy/class teacher, reason recorded", async () => {
+      const counsellor = await userWithRoles(A.schoolId, ["guidance_counsellor"]);
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const head = await userWithRoles(A.schoolId, ["head_teacher"]);
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      // A.teacherId is the form (class) teacher of A.child's arm.
+      await withTenant(A.schoolId, async (db) => {
+        const enrolment = await db.enrollment.findFirstOrThrow({
+          where: { studentId: A.child, status: "ENROLLED" },
+          select: { classArmId: true },
+        });
+        await db.classArm.update({ where: { id: enrolment.classArmId }, data: { classTeacherId: A.teacherId } });
+      });
+      const action = await propose(counsellor);
+      expect(action.canPass).toBe(true);
+
+      // Each allowed recipient kind, with the reason recorded on the case.
+      for (const [recipientKind, recipientUserId] of [
+        ["PRINCIPAL", principal],
+        ["HEAD_TEACHER", head],
+        ["DEPUTY", vice],
+        ["CLASS_TEACHER", A.teacherId],
+      ] as const) {
+        const passed = await service.passTo(
+          ctx(A.schoolId, counsellor), action.id,
+          { recipientKind, recipientUserId, reason: `Needs ${recipientKind} follow-up.` }, reqCtx,
+        );
+        expect(passed.passedToKind).toBe(recipientKind);
+        expect(passed.passReason).toBe(`Needs ${recipientKind} follow-up.`);
+        expect(passed.passedAt).toBeTruthy();
+        expect(passed.status).toBe("PROPOSED"); // passing neither decides nor withdraws
+      }
+      const audits = await withTenant(A.schoolId, (db) =>
+        db.auditLog.findMany({ where: { action: "discipline.pass", entityId: action.id }, orderBy: { createdAt: "asc" } }),
+      );
+      expect(audits).toHaveLength(4);
+      expect(JSON.stringify(audits.map((a) => a.metadata))).toContain("Needs CLASS_TEACHER follow-up.");
+
+      // A teacher is not a Principal; the other arm's teacher is not this
+      // child's class teacher; the counsellor cannot pass to themselves.
+      await expect(service.passTo(ctx(A.schoolId, counsellor), action.id,
+        { recipientKind: "PRINCIPAL", recipientUserId: A.teacherId, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ValidationError);
+      await expect(service.passTo(ctx(A.schoolId, counsellor), action.id,
+        { recipientKind: "CLASS_TEACHER", recipientUserId: A.otherTeacherId, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ValidationError);
+      await expect(service.passTo(ctx(A.schoolId, counsellor), action.id,
+        { recipientKind: "DEPUTY", recipientUserId: counsellor, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ValidationError);
+      // Only the counsellor passes: a deputy (who may decide) may not.
+      await expect(service.passTo(ctx(A.schoolId, vice), action.id,
+        { recipientKind: "PRINCIPAL", recipientUserId: principal, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ForbiddenError);
+      // The enum + reason are enforced at the DTO boundary too.
+      expect(() => passDisciplineActionSchema.parse(
+        { recipientKind: "BURSAR", recipientUserId: principal, reason: "x" })).toThrow();
+      expect(() => passDisciplineActionSchema.parse(
+        { recipientKind: "PRINCIPAL", recipientUserId: principal, reason: "  " })).toThrow();
     });
   });
 

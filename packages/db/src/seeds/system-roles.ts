@@ -409,49 +409,49 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     key: "principal",
     name: "Principal",
     description:
-      "Leads the school: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, announcements, admissions review (no applicant documents) and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+      "Leads the school: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, promotion status and the principal's note, changing the grading scheme, behaviour decisions, announcements, admissions review (no applicant documents) and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
     permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "head_teacher",
     name: "Head Teacher (Headmistress/Headmaster)",
     description:
-      "Leads nursery/primary: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, announcements, admissions review (no applicant documents) and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+      "Leads the whole school by default (a nursery/primary stage limit applies only if the school explicitly assigns one): whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, announcements, admissions review (no applicant documents), promotion status and the principal's note, changing the grading scheme, and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
     permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "vice_principal",
     name: "Vice Principal",
     description:
-      "Deputises for the Principal/Head Teacher: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements, admissions review (no applicant documents) and parent messages. No mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
+      "Deputises for the Principal/Head Teacher: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements (urgent included, withdraw own only), admissions review (no offer or reject, no applicant documents) and parent messages. No promotion status or principal's note, no grading-scheme changes, mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
     permissions: [...DEPUTY_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "assistant_head_teacher",
     name: "Assistant Head Teacher",
     description:
-      "Deputises for the Head Teacher (Headmistress/Headmaster) in nursery/primary: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements, admissions review (no applicant documents) and parent messages. No mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
+      "Deputises for the Head Teacher (Headmistress/Headmaster), whole-school by default (a stage limit applies only if explicitly assigned): whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements (urgent included, withdraw own only), admissions review (no offer or reject, no applicant documents) and parent messages. No promotion status or principal's note, no grading-scheme changes, mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
     permissions: [...DEPUTY_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "hod_coordinator",
     name: "HOD / Level Coordinator",
     description:
-      "Extra duty alongside a main role (usually Teacher): reviews scores and results completeness for their subject/level. Read/review only; no fees, payroll, staff-access changes or settings. Department scoping is not modelled yet — see HOD_COORDINATOR_PERMISSIONS.",
+      "Extra duty alongside a main role (usually Teacher): reviews and flags scores and results completeness for their subject/level. Read/review only — cannot change the grading scheme; no fees, payroll, staff-access changes or settings. Department scoping is not modelled yet — see HOD_COORDINATOR_PERMISSIONS.",
     permissions: [...HOD_COORDINATOR_PERMISSIONS],
   },
   {
     key: "exam_officer",
     name: "Exam Officer",
     description:
-      "Extra duty alongside a main role: exams, CBT sittings, exam papers, question approval and results collation/completeness. No fees, payroll, result PINs, staff-access changes or settings.",
+      "Extra duty alongside a main role: exams, CBT sittings, exam papers, question approval, results collation/completeness and changing the grading scheme. No fees, payroll, result PINs, staff-access changes or settings.",
     permissions: [...EXAM_OFFICER_PERMISSIONS],
   },
   {
     key: "guidance_counsellor",
     name: "Guidance Counsellor",
     description:
-      "Extra duty alongside a main role: behaviour and welfare cases, parent messages about welfare. No health records, fees, payroll, staff-access changes or settings.",
+      "Extra duty alongside a main role: behaviour and welfare cases (passing a case on only to the Principal, Head Teacher, a deputy or the student's class teacher, with a recorded reason), parent messages about welfare. No health records, fees, payroll, staff-access changes or settings.",
     permissions: [...GUIDANCE_COUNSELLOR_PERMISSIONS],
   },
   {

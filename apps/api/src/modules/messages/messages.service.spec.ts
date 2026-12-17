@@ -626,4 +626,86 @@ describe("Messaging (integration)", () => {
     });
   });
 
+  describe("Sprint 3 reported-person exclusion on flagged threads", () => {
+    const reportedOf = async (threadId: string) =>
+      (await withTenant(A.schoolId, (db) => db.messageThread.findUnique({ where: { id: threadId }, select: { reportedUserId: true } })))?.reportedUserId;
+    const flaggedCount = (userId: string) => withTenant(A.schoolId, (db) => flaggedMessagesFor(db, A.schoolId, userId));
+
+    it("a reported Principal (sole staff author) cannot see the thread, its flagged count or clear it; clearing restores access", async () => {
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const t = await write(A, { recipient: "PRINCIPAL" });
+      await staff.reply(ctx(A.schoolId, principal), t.id, { body: "I have decided.", imageIds: [] }, reqCtx);
+      const principalBefore = await flaggedCount(principal);
+      const adminBefore = await flaggedCount(A.adminId);
+      await portal.report(g(A), t.id, { note: "Not right." }, reqCtx);
+      expect(await reportedOf(t.id)).toBe(principal);
+      expect(await sees(A, principal, t.id)).toBe(false);
+      await expect(staff.get(ctx(A.schoolId, principal), t.id)).rejects.toBeInstanceOf(NotFoundError);
+      expect((await staff.list(ctx(A.schoolId, principal), { box: "FLAGGED" })).items.map((i) => i.id)).not.toContain(t.id);
+      expect(await flaggedCount(principal)).toBe(principalBefore);
+      expect(await flaggedCount(A.adminId)).toBe(adminBefore + 1);
+      await expect(staff.clearFlag(ctx(A.schoolId, principal), t.id, reqCtx)).rejects.toBeInstanceOf(NotFoundError);
+      await expect(staff.reply(ctx(A.schoolId, principal), t.id, { body: "More.", imageIds: [] }, reqCtx)).rejects.toBeInstanceOf(NotFoundError);
+      // Another overseer still sees and clears it; access then returns.
+      expect(await sees(A, A.adminId, t.id)).toBe(true);
+      await staff.clearFlag(ctx(A.schoolId, A.adminId), t.id, reqCtx);
+      expect(await reportedOf(t.id)).toBeNull();
+      expect(await sees(A, principal, t.id)).toBe(true);
+    });
+
+    it("a reported deputy loses even participant access; the Head Teacher oversees and clears", async () => {
+      const assistant = await userWithRoles(A.schoolId, ["assistant_head_teacher"]);
+      const head = await userWithRoles(A.schoolId, ["head_teacher"]);
+      const t = await write(A, { recipient: "HEAD_TEACHER" });
+      await staff.reply(ctx(A.schoolId, assistant), t.id, { body: "Noted.", imageIds: [] }, reqCtx);
+      expect(await sees(A, assistant, t.id)).toBe(true);
+      await portal.report(g(A), t.id, {}, reqCtx);
+      expect(await reportedOf(t.id)).toBe(assistant);
+      expect(await sees(A, assistant, t.id)).toBe(false);
+      await expect(staff.get(ctx(A.schoolId, assistant), t.id)).rejects.toBeInstanceOf(NotFoundError);
+      expect(await sees(A, head, t.id)).toBe(true);
+      await staff.clearFlag(ctx(A.schoolId, head), t.id, reqCtx);
+      expect(await sees(A, assistant, t.id)).toBe(true);
+    });
+
+    it("a staff flag about the sole author excludes that Principal; the flagger is never the reported person", async () => {
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const t = await write(A, { recipient: "PRINCIPAL" });
+      await staff.reply(ctx(A.schoolId, principal), t.id, { body: "As I said.", imageIds: [] }, reqCtx);
+      await staff.pass(ctx(A.schoolId, principal), t.id, { recipient: "BURSAR" }, reqCtx);
+      await staff.flag(ctx(A.schoolId, A.bursarId), t.id, { note: "Please look." }, reqCtx);
+      expect(await reportedOf(t.id)).toBe(principal);
+      expect(await sees(A, principal, t.id)).toBe(false);
+      expect(await sees(A, A.bursarId, t.id)).toBe(true);
+    });
+
+    it("a Principal whose own message matches a safeguarding word is excluded, but the send still returns", async () => {
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const t = await write(A, { recipient: "PRINCIPAL" });
+      const sent = await staff.reply(ctx(A.schoolId, principal), t.id, { body: "Your child was bullied today.", imageIds: [] }, reqCtx);
+      const matchedId = sent.messages.at(-1)!.id;
+      // The send returns the thread with no flag or match shown to them.
+      expect(sent.flag).toBeNull();
+      expect(sent.safeguardingMessageIds).toEqual([]);
+      expect(sent.canClearFlag).toBe(false);
+      expect(await reportedOf(t.id)).toBe(principal);
+      expect(await sees(A, principal, t.id)).toBe(false);
+      await expect(staff.get(ctx(A.schoolId, principal), t.id)).rejects.toBeInstanceOf(NotFoundError);
+      const adminSeen = await staff.get(ctx(A.schoolId, A.adminId), t.id);
+      expect(adminSeen.safeguardingMessageIds).toEqual([matchedId]);
+    });
+
+    it("several staff authors is ambiguous: nobody is recorded as reported and no exclusion applies (reporter cannot name a person yet)", async () => {
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      const t = await write(A, { recipient: "PRINCIPAL" });
+      await staff.reply(ctx(A.schoolId, principal), t.id, { body: "One.", imageIds: [] }, reqCtx);
+      await staff.reply(ctx(A.schoolId, vice), t.id, { body: "Two.", imageIds: [] }, reqCtx);
+      await portal.report(g(A), t.id, {}, reqCtx);
+      expect(await reportedOf(t.id)).toBeNull();
+      expect(await sees(A, principal, t.id)).toBe(true);
+      expect((await staff.get(ctx(A.schoolId, principal), t.id)).flag).toBeNull();
+    });
+  });
+
 });

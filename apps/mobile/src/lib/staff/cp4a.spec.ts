@@ -57,9 +57,10 @@ describe("tab bar by person", () => {
     expect(visibleStaffTabs(TEACHER, ["assessment-score.create"]).has("approvals")).toBe(false);
   });
 
-  it("needs the admin ROLE as well as the permission, as the server does", () => {
+  it("needs an approver ROLE as well as the permission, as the server does", () => {
     // A custom role granted report-card.principal-approve alone would still be
-    // refused by the workflow service's owner/admin check.
+    // refused by the workflow service's approver role list (Sprint 3:
+    // owner/admin + Principal/Head/Vice/Assistant).
     expect(
       visibleStaffTabs([{ key: "deputy" }], ["report-card.principal-approve"]).has("approvals"),
     ).toBe(false);
@@ -171,5 +172,39 @@ describe("school overview binding", () => {
       count: 3,
       href: "/report-cards",
     });
+  });
+});
+
+describe("tab bar for Sprint 3 leadership roles", () => {
+  it("gives Principal/Head/Vice/Assistant the approvals tab with the permission", () => {
+    for (const key of ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
+      expect(
+        visibleStaffTabs([{ key }], ["report-card.principal-approve"]).has("approvals"),
+        key,
+      ).toBe(true);
+    }
+  });
+
+  it("needs the permission as well as the leadership role", () => {
+    expect(visibleStaffTabs([{ key: "vice_principal" }], []).has("approvals")).toBe(false);
+  });
+
+  it("gives a Teacher who is also Vice Principal teaching tabs plus approvals", () => {
+    const visible = visibleStaffTabs(
+      [{ key: "teacher" }, { key: "vice_principal" }],
+      ["report-card.principal-approve"],
+    );
+    expect([...visible].sort()).toEqual(
+      ["approvals", "classes", "gradebook", "index", "lesson-notes"].sort(),
+    );
+  });
+
+  it("does not give HOD, Exam Officer, Counsellor or Secretary the approvals tab", () => {
+    for (const key of ["hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]) {
+      expect(
+        visibleStaffTabs([{ key }], ["report-card.principal-approve"]).has("approvals"),
+        key,
+      ).toBe(false);
+    }
   });
 });

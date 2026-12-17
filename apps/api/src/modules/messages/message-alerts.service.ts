@@ -48,7 +48,7 @@ export class MessageAlertsService {
       const found = await withTenant(schoolId, async (db) => {
         const thread = await db.messageThread.findUnique({
           where: { id: threadId },
-          select: { recipient: true, recipientUserId: true, startedByUserId: true, passes: { select: { recipient: true, recipientUserId: true, passedByUserId: true } } },
+          select: { recipient: true, recipientUserId: true, startedByUserId: true, flaggedAt: true, reportedUserId: true, passes: { select: { recipient: true, recipientUserId: true, passedByUserId: true } } },
         });
         const school = await db.school.findUnique({ where: { id: schoolId }, select: { name: true } });
         return { users: thread ? await recipientsOf(db, schoolId, thread) : [], school };
@@ -136,7 +136,9 @@ export class MessageAlertsService {
   async toAdmins(schoolId: string, threadId: string, reason: MessageFlagReason, exceptUserId: string | null): Promise<void> {
     try {
       const found = await withTenant(schoolId, async (db) => {
-        const ids = (await holdersOf(db, schoolId, "ADMIN")).filter((id) => id !== exceptUserId);
+        // Never alert the reported person that a thread about them was flagged.
+        const thread = await db.messageThread.findUnique({ where: { id: threadId }, select: { reportedUserId: true } });
+        const ids = (await holdersOf(db, schoolId, "ADMIN")).filter((id) => id !== exceptUserId && id !== thread?.reportedUserId);
         const users = await db.user.findMany({ where: { schoolId, id: { in: ids } }, select: { id: true, email: true } });
         const school = await db.school.findUnique({ where: { id: schoolId }, select: { name: true } });
         return { users, school };

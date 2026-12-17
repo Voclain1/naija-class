@@ -23,6 +23,7 @@ import {
   PHASE_4_PERMISSIONS,
   PHASE_5_PERMISSIONS,
   PHASE_5_TEACHER_PERMISSIONS,
+  withImpliedAdmissionReview,
 } from "@school-kit/types";
 import { describe, expect, it } from "vitest";
 
@@ -1494,6 +1495,10 @@ describe("Phase 9 CP2.3 RBAC coverage: discipline", () => {
     expect(perms("decide")).toEqual(["behaviour.decide"]);
   });
 
+  it("counsellor pass-to needs behaviour.decide (service narrows to the counsellor)", () => {
+    expect(perms("passTo")).toEqual(["behaviour.decide"]);
+  });
+
   it("admin holds behaviour.decide; teacher and bursar never do", () => {
     expect(new Set(roleSeed("admin").permissions).has("behaviour.decide")).toBe(true);
     for (const key of ["teacher", "bursar"]) {
@@ -1777,6 +1782,48 @@ describe("Phase 9 CP7.2 RBAC coverage: decisions and Admit", () => {
     expect(new Set(roleSeed("admin").permissions).has("admission.admit")).toBe(true);
     for (const key of ["admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "secretary", "teacher", "bursar", "health_officer", "librarian", "house_master"]) {
       expect(new Set(roleSeed(key).permissions).has("admission.admit"), `${key} must not hold admission.admit`).toBe(false);
+    }
+  });
+});
+
+describe("Sprint 3: admission.manage implies admission.review (custom roles)", () => {
+  it("auto-grants review to a custom role holding manage without it", () => {
+    expect(withImpliedAdmissionReview(["admission.read", "admission.manage"])).toEqual([
+      "admission.read",
+      "admission.manage",
+      "admission.review",
+    ]);
+  });
+
+  it("is idempotent and leaves review-only / neither bundles untouched", () => {
+    const once = withImpliedAdmissionReview(["admission.manage"]);
+    expect(withImpliedAdmissionReview(once)).toEqual(once);
+    expect(withImpliedAdmissionReview(["admission.read", "admission.review"])).toEqual([
+      "admission.read",
+      "admission.review",
+    ]);
+    expect(withImpliedAdmissionReview(["student.read"])).toEqual(["student.read"]);
+    expect(withImpliedAdmissionReview([])).toEqual([]);
+  });
+
+  it("dedupes while normalising", () => {
+    expect(
+      withImpliedAdmissionReview(["admission.manage", "admission.manage", "admission.review"]),
+    ).toEqual(["admission.manage", "admission.review"]);
+  });
+
+  it("every seeded system role already satisfies the invariant", () => {
+    // Custom-role backfill/trigger live in migration
+    // 20270313120000_custom_role_admission_review; system bundles must never
+    // need it.
+    for (const seed of SYSTEM_ROLE_SEEDS) {
+      const held = new Set(seed.permissions);
+      if (held.has("admission.manage")) {
+        expect(held.has("admission.review"), seed.key).toBe(true);
+      }
+      expect(withImpliedAdmissionReview(seed.permissions).sort()).toEqual(
+        [...new Set(seed.permissions)].sort(),
+      );
     }
   });
 });

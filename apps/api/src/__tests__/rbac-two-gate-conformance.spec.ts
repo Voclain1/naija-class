@@ -92,11 +92,28 @@ const I2_DESIGN_EXCEPTIONS = [
     ],
   },
   {
-    name: "principal notes remain leadership actions",
+    name: "principal note and promotion status are Principal/Head-only",
     reason:
-      "Teachers hold report-card.comment for the separate form-teacher-comment path. The arm-wide principal note is a leadership decision (owner/admin/Principal/Head Teacher/deputies, Sprint 3 confirmed deputy scope, Voclain 2026-12-18), and an existing workflow regression test requires even the form teacher to be rejected.",
+      "Teachers hold report-card.comment for the separate form-teacher-comment path, and deputies hold report-card.comment/report-card.principal-approve for approve/release. The arm-wide principal note and promotion status are Principal/Head decisions (owner/admin/Principal/Head Teacher only; deputies gated out — Sprint 3 defaults, Voclain 2026-12-18), so those two service gates are deliberately narrower than the shared permissions.",
     disagreements: [
-      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: teacher holds report-card.comment but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher]",
+      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: teacher holds report-card.comment but is rejected by [owner, admin, principal, head_teacher]",
+      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: vice_principal holds report-card.comment but is rejected by [owner, admin, principal, head_teacher]",
+      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: assistant_head_teacher holds report-card.comment but is rejected by [owner, admin, principal, head_teacher]",
+      "ReportCardsController.setPromotionStatus -> ReportCardWorkflowService.setPromotionStatus: vice_principal holds report-card.principal-approve but is rejected by [owner, admin, principal, head_teacher]",
+      "ReportCardsController.setPromotionStatus -> ReportCardWorkflowService.setPromotionStatus: assistant_head_teacher holds report-card.principal-approve but is rejected by [owner, admin, principal, head_teacher]",
+    ],
+  },
+  {
+    name: "counsellor pass-to is the counsellor's action",
+    reason:
+      "behaviour.decide is shared by everyone who may decide a discipline case, but passing a case on is the Guidance Counsellor's handover (only to Principal/Head/deputy/the student's class teacher, with a recorded reason — Sprint 3 defaults, Voclain 2026-12-18), so the service gate is deliberately narrower than behaviour.decide.",
+    disagreements: [
+      "DisciplineController.passTo -> DisciplineService.passTo: owner holds behaviour.decide but is rejected by [guidance_counsellor]",
+      "DisciplineController.passTo -> DisciplineService.passTo: admin holds behaviour.decide but is rejected by [guidance_counsellor]",
+      "DisciplineController.passTo -> DisciplineService.passTo: principal holds behaviour.decide but is rejected by [guidance_counsellor]",
+      "DisciplineController.passTo -> DisciplineService.passTo: head_teacher holds behaviour.decide but is rejected by [guidance_counsellor]",
+      "DisciplineController.passTo -> DisciplineService.passTo: vice_principal holds behaviour.decide but is rejected by [guidance_counsellor]",
+      "DisciplineController.passTo -> DisciplineService.passTo: assistant_head_teacher holds behaviour.decide but is rejected by [guidance_counsellor]",
     ],
   },
   {

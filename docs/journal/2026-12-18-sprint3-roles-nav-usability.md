@@ -219,9 +219,10 @@ scope wording), this section supersedes them.
 - M2 Head/Assistant whole-school + separation of duties: disclosed in
   guide/matrix (whole-school). Under the confirmed deputy scope an
   Assistant Head Teacher alone can approve+release (incl. accessMode) and
-  set promotion — that is the deputising function Voclain confirmed;
-  stage-scoping remains his call if he wants nursery/primary limits.
-  **Decision remaining (stage scope only).**
+  set promotion — that was the deputising function as then understood;
+  SUPERSEDED by the defaults at the end of this journal (promotion +
+  principal's note are Principal/Head-only; Head whole-school by
+  default, stage limit only if explicitly assigned).
 - M3 Accept silently drops appointments: throw unless granted == keys,
   audit only granted. **Code remaining.**
 - M4 Invite delegability/cardinality/exclusivity + triple list: shared
@@ -308,3 +309,119 @@ and the spec's ordinary questions all correct. No pnpm/CI run here.
    search/index exact regeneration, web TS; per-role service tests (gap 2).
 4. Mobile confirmation (gap 6). No merge/deploy/migration without
    maintainer approval; auth-adjacent review required.
+
+
+### Defaults applied (Voclain, 2026-12-18, slice 1): flagged reported person
+
+- **Reported-person exclusion:** new nullable
+  `message_threads.reported_user_id` (migration
+  20270311120000_message_flag_reported_user, plain id, no FK, indexed).
+  At flag time `inferReportedUserId` (message-safety.ts) records whom the
+  flag is about when identifiable: sole staff author, named/sole-holder
+  recipient, or author of a safeguarding-matched staff message. While
+  flagged, a reported owner/admin/Principal/Head Teacher/deputy cannot
+  see the thread (participant or overseer path), its flagged count or
+  its safeguarding matches, is not alerted about it, and cannot clear
+  the flag; clearing the flag clears reported_user_id. Ordinary
+  participants keep existing access and still never see why it was
+  flagged.
+- **Remaining blocker:** the report/flag flow does not ask the reporter
+  to name a person, so when inference is ambiguous (several staff
+  authors, or several group holders and no reply yet) reported_user_id
+  stays NULL and no exclusion applies. Reporter-names-person in the
+  DTO/UI is the follow-up that closes that gap.
+
+### Defaults applied (Voclain, 2026-12-18, slice 2)
+
+- **HOD vs grading scheme:** HOD reviews/flags results and reads the
+  scheme (grant added — guide/matrix already claimed it), but holds no
+  grading write. Exam Officer, Principal and Head Teacher hold the full
+  grading config permissions; grading service write gate is
+  owner/admin/Principal/Head/Exam, read gate adds teacher/deputies/HOD.
+  The academic-changes pipeline is kind-aware: grading/boundary/override
+  kinds admit Principal/Head/Exam (preview, execute, routine apply,
+  cancel, async commit-time recheck, grading reads); term/structure/
+  enrolment/reopen/snapshot-restore stay owner/admin, so
+  grading-scheme.update does not unlock them.
+- **Head whole-school default:** no narrow default anywhere — seed,
+  migrations, guide and matrix now say whole-school by default, stage
+  restriction only on explicit assignment. No stage-assignment model
+  exists yet, so nothing silently narrows Head/Assistant access; if a
+  school needs a stage limit it must be modelled explicitly first.
+- **Counsellor pass-to:** new `POST /behaviour/discipline/:id/pass`,
+  counsellor-only, recipient-kind enum PRINCIPAL / HEAD_TEACHER / DEPUTY
+  / CLASS_TEACHER, recipient verified against live roles (class teacher
+  = form teacher of the student's current-term arm), reason required and
+  recorded on the case + audit (`discipline.pass`, migration
+  20270312120000_counsellor_pass_to). Passing neither decides nor withdraws; closed cases
+  cannot be passed; re-pass overwrites holder, audit keeps the chain.
+- **Deputy interpretations:** admissions review with no offer/reject
+  (reject test added), attendance mark/correct whole-school (already in
+  service, verified), urgent in-app announcements with withdraw-own and
+  no mass email (already, tested), report approve/release retained but
+  promotion status + principal's note gated to Principal/Head
+  (`REPORT_CARD_PRINCIPAL_ONLY_ROLES`) — a deputy approving a final-term
+  arm may need promotion statuses set first. Deputy bundle is now
+  oversight minus Insights, flagged messages and grading writes.
+- Help index regenerated from the updated guide at integration (exact
+  regeneration verified against the cifix guide/index pair first); web
+  report-card board may still show promotion/note controls to deputies —
+  server now refuses (403), UI gating is a follow-up outside this slice.
+  Counsellor pass-to likewise has no web UI yet — API + recorded reason
+  only; the pass-to UI is a follow-up.
+
+### Slice defaults3: mobile derivation + custom-role admission invariant
+
+Mobile verified paths (head cebb734a): session derives nothing locally —
+`apps/mobile/src/lib/auth/session.tsx` stores the API `staffMe()` response
+(roles + flattened permissions) as-is; route gate `app/index.tsx` sends
+staff to `/staff`; home bands in `app/staff/index.tsx` gate on
+`dashboard.read` (school band, so oversight/deputies land on the oversight
+band like web `/dashboard`), teacher ROLE for `/teacher-scope/*`, and
+`showsMoneyBand` for bursar. Permission checks
+(`src/lib/auth/permissions.ts`) match web (`*` or explicit string).
+
+Divergence found and fixed: mobile still asked owner/admin where the API
+had widened its service role lists for Sprint 3, so Principal/Head/Vice/
+Assistant (and HOD/Exam/Counsellor/Secretary where applicable) were refused
+screens the server would answer. `src/lib/auth/roles.ts` now mirrors the
+named API lists (`isReportCardApprover` = REPORT_CARD_APPROVER_ROLES, also
+announcement create/withdraw; `isDisciplineDecider`;
+`canReadCompleteness` = completeness OVERSIGHT_READ_ROLES incl. HOD/Exam;
+`canReadAnalytics` = analytics OVERSIGHT_READ_ROLES; `canReadStudents` =
+STUDENT_READ_ROLES, writes stay owner/admin) and is applied in tabs,
+destinations, home approve/term-health, reports, students (read vs Add)
+and announcements compose/sent (mass-email choice stays owner/admin
+because the email-preview endpoint is owner/admin only; urgent in-app is
+open to deputies as the API allows). Tests: destinations.spec.ts Sprint 3
+describe + cp4a.spec.ts leadership tab bar.
+
+Known mobile gaps NOT fixed here (no screen exists to gate): Secretary/
+oversight admissions (`admission.read`/`admission.review` have no mobile
+destination; web home is `/admissions`), whole-school timetable read for
+oversight/HOD (mobile timetable is the teacher's own-lessons screen), and
+HOD form-review action surface (approvals list opens on
+`reports.completeness.read`, which HOD holds; the arm detail actions were
+not verified in this slice). Student detail screen gating for the widened
+read roles likewise unverified — list/read endpoints are
+STUDENT_READ_ROLES, writes owner/admin.
+
+Custom roles: `admission.manage` implies `admission.review`.
+`withImpliedAdmissionReview` in packages/types/src/permissions.ts is the
+shared normaliser (pinned in permissions-coverage.spec.ts, incl. every
+seeded system role already satisfying the invariant). There is no
+role-permission create/edit endpoint in the API yet, so migration
+20270313120000_custom_role_admission_review backfills existing custom
+roles (school-scoped, is_system = false) with one `role.permission.auto-grant`
+audit row per role, and a trigger on roles maintains the invariant (with
+the same audit row, same transaction) on any future insert/update. A
+future role CRUD endpoint must normalise through the helper and audit the
+auto-grant so its response shows effective permissions.
+
+Integration (2026-12-18): slices 1–3 combined onto cebb734a; the three
+new migrations are ordered 20270311120000_message_flag_reported_user,
+20270312120000_counsellor_pass_to,
+20270313120000_custom_role_admission_review (renumbered from a shared
+20270311 timestamp; all in-repo references updated). Audit-log RLS for
+the custom-role auto-grant rows (school_id set, user_id NULL) is
+unverified — no migration has been run anywhere.

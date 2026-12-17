@@ -364,10 +364,16 @@ export const ADMIN_DASHBOARD_PERMISSIONS = ["dashboard.read"] as const;
 // approval + release, completeness/analytics/insight read, behaviour
 // decide, announcements, timetable read, admissions read + review (never
 // applicant documents, offer/reject or Admit — see ADMISSION_PERMISSIONS),
-// staff list read, parent messages incl. flagged oversight. Deliberately
-// NOT: finance write/payroll, user/role writes, school settings, health
-// records, reports.teacher-activity/export, timetable.manage, term writes,
-// reopen.
+// staff list read, parent messages incl. flagged oversight, and changing
+// the grading scheme (components/weights/boundaries — Sprint 3 defaults,
+// Voclain 2026-12-18: Exam Officer, Principal and Head Teacher can; the
+// HOD reviews/flags only and deputies are read-only on the scheme).
+// Head Teacher oversight is WHOLE-SCHOOL by default: a stage restriction
+// (nursery/primary only) applies only where a school has explicitly
+// assigned one — there is no narrow default and no stage model silently
+// narrowing this bundle. Deliberately NOT: finance write/payroll,
+// user/role writes, school settings, health records,
+// reports.teacher-activity/export, timetable.manage, term writes, reopen.
 export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "dashboard.read",
   "student.read",
@@ -401,6 +407,14 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "messages.reply",
   "messages.start",
   "messages.oversee",
+  "grading-scheme.read",
+  "grading-scheme.update",
+  "grading-component.read",
+  "grading-component.create",
+  "grading-component.update",
+  "grading-component.delete",
+  "grade-boundary.read",
+  "grade-boundary.update",
 ] as const;
 
 // Deputy oversight (Vice Principal / Assistant Head Teacher), CONFIRMED
@@ -408,11 +422,20 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
 // report-card principal-approve + release, behaviour.decide, in-app
 // announcement.create, attendance oversight/exceptions (attendance.mark),
 // admissions review (admission.review, never applicant documents) and
-// parent-message reply/start. Exactly SCHOOL_OVERSIGHT_PERMISSIONS minus
-// insight.read (AI spend + at-risk lists) and messages.oversee (flagged
-// safeguarding threads stay owner/admin/Principal/Head). The service layer
-// further narrows announcement.create: mass email, the public website and
-// withdrawing someone else's announcement stay Principal/Head (owner/admin).
+// parent-message reply/start, admissions review with no offer/reject,
+// attendance mark/correct whole-school, urgent in-app announcements
+// (withdraw own only, no mass email), and report-card approve/release.
+// Exactly SCHOOL_OVERSIGHT_PERMISSIONS minus insight.read (AI spend +
+// at-risk lists), messages.oversee (flagged safeguarding threads stay
+// owner/admin/Principal/Head) and every grading-scheme WRITE (deputies
+// read the scheme; changing it is Exam Officer/Principal/Head — Sprint 3
+// defaults, Voclain 2026-12-18). Promotion status and the principal's
+// note are likewise Principal/Head-only: deputies hold the shared
+// report-card.principal-approve/comment permissions for approve/release,
+// and the workflow service narrows those two actions by role. The service
+// layer further narrows announcement.create: mass email, the public
+// website and withdrawing someone else's announcement stay
+// Principal/Head (owner/admin).
 // No fees write, payroll, staff-access writes or school settings.
 // Asserted as oversight-minus-exclusions in staff-authority.spec.ts so the
 // two bundles cannot drift apart.
@@ -447,6 +470,9 @@ export const DEPUTY_OVERSIGHT_PERMISSIONS = [
   "messages.read",
   "messages.reply",
   "messages.start",
+  "grading-scheme.read",
+  "grading-component.read",
+  "grade-boundary.read",
 ] as const;
 
 // Sprint 3 role expansion (Voclain, 2026-12-18): Assistant Head Teacher
@@ -454,32 +480,48 @@ export const DEPUTY_OVERSIGHT_PERMISSIONS = [
 // below are appointment/base duties, least-privilege: no finance write,
 // payroll, staff-access writes or school settings in any of them.
 //
-// HOD / Level Coordinator: review scores/results completeness for their
-// area. LIMITATION (honest): there is no department/level assignment model
+// HOD / Level Coordinator: review and flag scores/results completeness
+// for their area. Reviewing/flagging NEVER includes changing the grading
+// scheme: no grading-scheme.update, grading-component writes or
+// grade-boundary.update (those are Exam Officer/Principal/Head — Sprint 3
+// defaults, Voclain 2026-12-18); the scheme itself is read-only here.
+// LIMITATION (honest): there is no department/level assignment model
 // yet, so subject/level scoping cannot be enforced server-side; the grant
 // is read/review only and student lists stay gated to oversight/admin
 // (a teacher main role remains scoped to their own arms/subjects).
 export const HOD_COORDINATOR_PERMISSIONS = [
   "assessment.read", "assessment-score.read", "report-card.read",
   "report-card.form-review", "reports.completeness.read",
+  "grading-scheme.read", "grading-component.read", "grade-boundary.read",
   "subject.read", "class-subject.read", "class-arm.read", "class-level.read",
   "academic-year.read", "term.read", "timetable.read",
   "announcement.read", "calendar-event.read", "export.table",
 ] as const;
 
-// Exam Officer: exams/CBT/results collation. Question generate (AI spend)
-// and result PINs stay owner/admin.
+// Exam Officer: exams/CBT/results collation, including changing the
+// grading scheme (components/weights/boundaries — Sprint 3 defaults,
+// Voclain 2026-12-18; the HOD reviews/flags only). Question generate (AI
+// spend) and result PINs stay owner/admin. The academic-changes service
+// still refuses non-grading academic changes (term/structure/restore)
+// for this role: grading-scheme.update alone does not unlock them.
 export const EXAM_OFFICER_PERMISSIONS = [
   "cbt.read", "cbt.manage", "exam-paper.read", "exam-paper.write",
   "exam-paper.finalise", "question.read", "question.write", "question.approve",
   "assessment.read", "assessment-score.read", "assessment.aggregate",
+  "grading-scheme.read", "grading-scheme.update",
+  "grading-component.read", "grading-component.create",
+  "grading-component.update", "grading-component.delete",
+  "grade-boundary.read", "grade-boundary.update",
   "report-card.read", "reports.completeness.read",
   "subject.read", "class-subject.read", "class-arm.read", "class-level.read",
   "academic-year.read", "term.read", "student.read", "enrollment.read",
   "announcement.read", "calendar-event.read", "export.table",
 ] as const;
 
-// Guidance Counsellor: behaviour/welfare cases. No health records
+// Guidance Counsellor: behaviour/welfare cases. Passing a case on is
+// only to the Principal, Head Teacher, a deputy, or the student's own
+// class teacher, always with a recorded reason (discipline pass-to,
+// Sprint 3 defaults, Voclain 2026-12-18). No health records
 // (health_officer only), no fees.
 export const GUIDANCE_COUNSELLOR_PERMISSIONS = [
   "behaviour.read", "behaviour.create", "behaviour.decide",
@@ -903,6 +945,29 @@ export const ADMISSION_SETTINGS_PERMISSIONS = ["admission.settings"] as const;
 // officer takes an application as far as an accepted offer (§16.8). The same
 // permission reads a student's admission documents from the student page.
 export const ADMISSION_ADMIT_PERMISSIONS = ["admission.admit"] as const;
+
+// Sprint 3 invariant: admission.manage IMPLIES admission.review. Review is
+// the earlier, narrower step (start review, assessment, result); a role
+// trusted to offer/reject/withdraw/record acceptance must never be locked
+// out of the step before it. System bundles already satisfy this (admin,
+// admission_officer); the risk is a CUSTOM role (school-scoped, is_system =
+// false) granted manage without review. There is no role-permission CRUD in
+// the API yet, so the invariant is enforced where custom roles can actually
+// be written: migration 20270313120000_custom_role_admission_review backfills existing custom roles with
+// an audit row per role, and its trigger maintains it on any future
+// insert/update of roles.permissions. Any future role create/edit endpoint
+// MUST also normalise through this helper (and audit the auto-grant) so the
+// API response shows the effective permissions, not just the stored ones.
+export function withImpliedAdmissionReview(
+  permissions: readonly string[],
+): string[] {
+  const held = [...new Set(permissions)];
+  if (held.includes("admission.manage") && !held.includes("admission.review")) {
+    held.push("admission.review");
+  }
+  return held;
+}
+
 // Phase 9 / CP8 — private messaging (docs/modules/phase-9.md §17, §17.8).
 // read/reply: every role a parent can write to (teacher, bursar, the appointed
 // principal, head teacher and Inbox officer, admin); the service narrows each

@@ -464,7 +464,7 @@ describe("Admissions (integration)", () => {
     expect((await staff.documentUrl(ctx(A.schoolId, officer), row.id, documentId, reqCtx)).url).toBeTruthy();
   });
 
-  it("Sprint 3: a deputy reviews an application but cannot offer; the secretary cannot review", async () => {
+  it("Sprint 3: a deputy reviews an application but cannot offer or reject; the secretary cannot review", async () => {
     await saveForm(A, DEFAULT_ADMISSION_FORM);
     const submitted = await pub.submit(A.slug, application(A), {}, reqCtx);
     const row = await withTenant(A.schoolId, (db) =>
@@ -477,6 +477,9 @@ describe("Admissions (integration)", () => {
     await decisions.recordResult(ctx(A.schoolId, vice), row.id, { result: "72/100, recommended" }, reqCtx);
     await expect(
       decisions.offer(ctx(A.schoolId, vice), row.id, { letter: "Welcome" }, reqCtx),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      decisions.reject(ctx(A.schoolId, vice), row.id, { note: "No place." }, reqCtx),
     ).rejects.toBeInstanceOf(ForbiddenError);
     const after = await withTenant(A.schoolId, (db) =>
       db.admissionApplication.findFirstOrThrow({ where: { id: row.id }, select: { status: true, assessmentResult: true } }),

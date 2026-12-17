@@ -42,17 +42,25 @@ interface RequestContext {
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
 /**
- * Sprint 3 CONFIRMED deputy scope (Voclain, 2026-12-18): Vice Principal /
+ * Sprint 3 deputy scope + defaults (Voclain, 2026-12-18): Vice Principal /
  * Assistant Head Teacher carry the leadership functions, so they approve
  * and release report cards (including choosing the FREE/PAID accessMode at
- * release, setting promotion status and writing the principal's note — the
- * prerequisites of the approval step) alongside Principal / Head Teacher
- * and owner/admin. Reopen stays owner-only. Head/Assistant are not
- * stage-scoped: there is no nursery/primary stage model, so their
- * whole-school access is documented in the guide/journal, not faked here.
+ * release) alongside Principal / Head Teacher and owner/admin. Promotion
+ * status and the principal's note are Principal/Head-only (below): a
+ * deputy approving a final-term arm may therefore have to wait for the
+ * Principal/Head to set promotion statuses first — that ordering is the
+ * point of the default, not a bug. Reopen stays owner-only. Head Teacher
+ * oversight is whole-school by default; a stage restriction applies only
+ * where a school has explicitly assigned one (no narrow default, and no
+ * stage model silently narrowing access here).
  */
 export const REPORT_CARD_APPROVER_ROLES = [
   "owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher",
+] as const;
+
+/** Promotion status + principal's note: deputies are gated OUT. */
+export const REPORT_CARD_PRINCIPAL_ONLY_ROLES = [
+  "owner", "admin", "principal", "head_teacher",
 ] as const;
 
 /**
@@ -429,7 +437,8 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // PUT /report-cards/arm/principal-note — owner/admin/Principal/Head Teacher/deputies. The arm-term note,
+  // PUT /report-cards/arm/principal-note — owner/admin/Principal/Head Teacher ONLY
+  // (deputies gated out, Sprint 3 defaults). The arm-term note,
   // fanned out identically onto EVERY card in (term, arm). Editable ONLY in
   // FORM_REVIEWED (Q5 matrix).
   async editPrincipalNote(
@@ -437,7 +446,7 @@ export class ReportCardWorkflowService {
     input: PrincipalNoteUpdateInput,
     reqCtx: RequestContext,
   ): Promise<PrincipalNoteResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_APPROVER_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_PRINCIPAL_ONLY_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
@@ -474,7 +483,8 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // PATCH /report-cards/:id/promotion-status — owner/admin/Principal/Head Teacher/deputies (Phase 8 /
+  // PATCH /report-cards/:id/promotion-status — owner/admin/Principal/Head Teacher ONLY
+  // (deputies gated out, Sprint 3 defaults; Phase 8 /
   // CP6a, §20.3). The end-of-year decision for one student, set at the
   // principal's step: FORM_REVIEWED only, final term only. A reopen keeps it
   // (it is a decision about the student, not about the marks), and RELEASED
@@ -485,7 +495,7 @@ export class ReportCardWorkflowService {
     input: PromotionStatusUpdateInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardDto> {
-    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_APPROVER_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_PRINCIPAL_ONLY_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({

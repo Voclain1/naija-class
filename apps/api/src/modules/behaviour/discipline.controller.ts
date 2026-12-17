@@ -4,8 +4,10 @@ import {
   createDisciplineActionSchema,
   decideDisciplineActionSchema,
   disciplineListQuerySchema,
+  passDisciplineActionSchema,
   type CreateDisciplineActionInput,
   type DecideDisciplineActionInput,
+  type PassDisciplineActionInput,
   type DisciplineActionDto,
   type DisciplineListQuery,
   type DisciplineListResponse,
@@ -21,9 +23,11 @@ import { DisciplineService } from "./discipline.service.js";
 
 // Phase 9 / CP2.3 — discipline actions, staff side (docs/modules/phase-9.md
 // §9 CP2-D3, CP2-D5). Proposing and withdrawing are `behaviour.create`, the
-// same as writing a record; deciding is `behaviour.decide`, owner and admin
-// only. Who may touch which child, and "never your own proposal", are the
-// service's.
+// same as writing a record; deciding and counsellor pass-to are
+// `behaviour.decide` (pass-to is narrowed in the service to the Guidance
+// Counsellor, recipients Principal/Head/deputy/class teacher only, reason
+// required — Sprint 3 defaults, Voclain 2026-12-18). Who may touch which
+// child, and "never your own proposal", are the service's.
 @Controller("behaviour/discipline")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class DisciplineController {
@@ -60,6 +64,18 @@ export class DisciplineController {
     @Ip() ip: string,
   ): Promise<DisciplineActionDto> {
     return this.service.decide(authCtx, id, dto, { ipAddress: ip });
+  }
+
+  @Post(":id/pass")
+  @HttpCode(200)
+  @Permissions("behaviour.decide")
+  async passTo(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(passDisciplineActionSchema)) dto: PassDisciplineActionInput,
+    @Ip() ip: string,
+  ): Promise<DisciplineActionDto> {
+    return this.service.passTo(authCtx, id, dto, { ipAddress: ip });
   }
 
   @Post(":id/withdraw")

@@ -4138,6 +4138,17 @@ model DisciplineAction {
   withdrawnBy    String?   @map("withdrawn_by")
   withdrawnAt    DateTime? @map("withdrawn_at")
 
+  // Counsellor pass-to (Sprint 3 defaults, 2026-12-18): the Guidance
+  // Counsellor passes a case only to the Principal, Head Teacher, a deputy
+  // or the student's class teacher, with the reason recorded. Kind is a
+  // CHECK-constrained text enum (see migration 20270312120000_counsellor_pass_to), verified
+  // against the recipient's live roles in the service.
+  passedToKind   String?   @map("passed_to_kind")
+  passedToUserId String?   @map("passed_to_user_id")
+  passedBy       String?   @map("passed_by")
+  passedAt       DateTime? @map("passed_at")
+  passReason     String?   @map("pass_reason")
+
   notices DisciplineNotice[]
 
   @@index([schoolId, studentId])
@@ -5478,6 +5489,14 @@ model MessageThread {
   flagNote        String?          @map("flag_note")
   flaggedByKind   String?          @map("flagged_by_kind")
   flaggedById     String?          @map("flagged_by_id")
+  /// Sprint 3: the member of staff a flag is about, when identifiable at
+  /// flag time (sole staff author / named or sole-holder recipient /
+  /// safeguarding-word author; NULL when ambiguous — the report flow does
+  /// not ask the reporter to name a person). While flagged, a reported
+  /// owner/admin/Principal/Head/deputy cannot see the thread, its flagged
+  /// count or its safeguarding matches. Cleared with the flag. Plain id,
+  /// no FK, like flagged_by_id.
+  reportedUserId  String?          @map("reported_user_id")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
   guardian        Guardian         @relation(fields: [guardianId], references: [id], onDelete: Cascade)
@@ -5491,6 +5510,7 @@ model MessageThread {
   @@index([schoolId, recipient])
   @@index([recipientUserId])
   @@index([schoolId, flaggedAt])
+  @@index([reportedUserId])
   @@map("message_threads")
 }
 

@@ -333,11 +333,18 @@ describe("invite appointment keys (shared DTO/service/accept rules)", () => {
 });
 
 describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", () => {
-  // CONFIRMED deputy scope (Voclain, 2026-12-18): leadership functions
-  // included; only Insights/AI spend and flagged-message oversight excluded.
-  const excluded = ["insight.read", "messages.oversee"];
+  // CONFIRMED deputy scope + defaults (Voclain, 2026-12-18): leadership
+  // functions included; Insights/AI spend, flagged-message oversight and
+  // grading-scheme writes excluded (deputies read the scheme; changing it
+  // is Exam Officer/Principal/Head, as are promotion/principal-note).
+  const excluded = [
+    "insight.read", "messages.oversee",
+    "grading-scheme.update", "grading-component.create",
+    "grading-component.update", "grading-component.delete",
+    "grade-boundary.update",
+  ];
 
-  it("is exactly oversight minus Insights and flagged-message oversight", () => {
+  it("is exactly oversight minus Insights, flagged messages and grading writes", () => {
     expect([...DEPUTY_OVERSIGHT_PERMISSIONS].sort()).toEqual(
       SCHOOL_OVERSIGHT_PERMISSIONS.filter((p) => !excluded.includes(p)).sort(),
     );
@@ -383,9 +390,16 @@ describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", ()
       "health.read",
       "reports.export",
       "report-card.reopen",
+      "grading-scheme.update",
+      "grading-component.create",
+      "grading-component.update",
+      "grading-component.delete",
+      "grade-boundary.update",
     ]) {
       expect(DEPUTY_OVERSIGHT_PERMISSIONS, p).not.toContain(p);
     }
+    // Read-only scheme access stays, so deputies approve against it.
+    expect(DEPUTY_OVERSIGHT_PERMISSIONS).toContain("grading-scheme.read");
   });
 
   it("seed grants deputy bundle to vice/assistant and full oversight to principal/head", () => {

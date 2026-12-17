@@ -21,7 +21,8 @@ import {
 import { staffClassArms } from "../../../src/lib/api/staff-students";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { useSession } from "../../../src/lib/auth/session";
-import { isSchoolAdmin } from "../../../src/lib/auth/roles";
+import { isReportCardApprover, isSchoolAdmin } from "../../../src/lib/auth/roles";
+import { hasPermission } from "../../../src/lib/auth/permissions";
 import { AnnouncementFeed } from "../../../src/components/announcement-feed";
 import { useTheme } from "../../../src/theme/theme-provider";
 import { spacing } from "../../../src/theme/tokens";
@@ -32,14 +33,16 @@ import { ChoiceChips, TextField } from "../../../src/components/form";
 // Announcements on the phone (docs/modules/announcements.md).
 //
 // One screen, two jobs, because the person doing them is often the same
-// person: everyone who opens it READS what the school has sent them, and an
-// owner or admin also SENDS. Splitting them would mean a head checking
+// person: everyone who opens it READS what the school has sent them, and
+// school leadership also SENDS. Splitting them would mean a head checking
 // whether a message went out has to leave the screen they sent it from.
 //
-// Sending is owner/admin only and the server enforces that twice (the
-// permission grant, and a role re-check in the service). The gate here is the
-// same isSchoolAdmin() every other admin-only phone screen uses — cosmetic,
-// not the boundary.
+// Sprint 3: sending (in-app, urgent allowed) is owner/admin + Principal/Head
+// + Vice/Assistant, enforced server-side by announcement.create and the
+// service role list; mass email stays narrower — the email preview endpoint
+// is owner/admin only, so the "Also email families" choice is only offered
+// there, never a toggle that can only fail for a deputy. The gates here are
+// cosmetic, not the boundary.
 //
 // The confirmation before sending names WHO it is about to reach, and says
 // plainly that an announcement cannot be unsent: withdrawing takes it out of
@@ -81,6 +84,9 @@ export default function StaffAnnouncementsScreen() {
   const userId = staff?.user.id ?? "";
   const ready = authed && schoolId !== "" && userId !== "";
   const admin = isSchoolAdmin(staff?.roles);
+  const sender =
+    isReportCardApprover(staff?.roles) &&
+    hasPermission(staff?.permissions ?? [], "announcement.create");
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -99,7 +105,7 @@ export default function StaffAnnouncementsScreen() {
   const sent = useQuery({
     queryKey: queryKeys.staffAnnouncements(schoolId, userId),
     queryFn: () => staffAnnouncementsSent(),
-    enabled: ready && admin,
+    enabled: ready && sender,
     staleTime: 5 * 60_000,
   });
 
@@ -108,7 +114,7 @@ export default function StaffAnnouncementsScreen() {
     queryFn: () => staffClassArms(),
     // Only fetched once a class announcement is actually being written: the
     // roster of classes is not this screen's subject.
-    enabled: ready && admin && audience === "CLASS",
+    enabled: ready && sender && audience === "CLASS",
     staleTime: 60 * 60_000,
   });
 
@@ -210,7 +216,7 @@ export default function StaffAnnouncementsScreen() {
               refreshing={feed.isRefetching || sent.isRefetching}
               onRefresh={() => {
                 void feed.refetch();
-                if (admin) void sent.refetch();
+                if (sender) void sent.refetch();
               }}
               tintColor={colors.primary}
             />
@@ -218,10 +224,10 @@ export default function StaffAnnouncementsScreen() {
         >
           <ScreenHeader
             title="Announcements"
-            subtitle={admin ? "Send one message to the whole school." : "What the school has sent you."}
+            subtitle={sender ? "Send one message to the whole school." : "What the school has sent you."}
           />
 
-          {admin && (
+          {sender && (
             <Card>
               <Heading>New announcement</Heading>
               <View style={styles.form}>
@@ -276,7 +282,7 @@ export default function StaffAnnouncementsScreen() {
                     Urgent skips quiet hours (9pm–6am) and buzzes phones at any time. It is recorded against your name.
                   </Notice>
                 )}
-                {audience !== "STAFF" && (
+                {admin && audience !== "STAFF" && (
                   <ChoiceChips
                     label="Also email families"
                     options={[
@@ -314,7 +320,7 @@ export default function StaffAnnouncementsScreen() {
             <AnnouncementFeed items={feed.data!.data} onRead={onRead} />
           )}
 
-          {admin && (
+          {sender && (
             <>
               <SectionHeader title="Sent" note="Everything the school has announced." />
               {sent.isPending ? (
