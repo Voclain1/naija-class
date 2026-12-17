@@ -293,8 +293,9 @@ You can run SchoolKit on your own, but teachers need their own accounts before t
    - **Librarian** — keeps the library's books and lends them;
    - **Storekeeper** — runs the school store: stock, uniforms and books, stock takes and the asset register;
    - **House master** — looks after a hostel's boarders (choose their hostel on its page after they join).
-3. If you like, type their **Monthly salary in naira**, for example `150,000`. It is saved to their record when they accept, and filled in for you each month when you **Run payroll** under **Fees & payments → Payroll**. You can change it any time on their staff page, under **Monthly salary**. (Only people who run payroll see this box.)
-4. Press **Send invitation**.
+3. If this person leads the school or the teachers, choose **Head Teacher** or **Principal** under **Extra duty**. They keep their main role as well. To check what each job can and cannot do before you invite, open **Settings → Staff access** and read **Who can do what**.
+4. If you like, type their **Monthly salary in naira**, for example `150,000`. It is saved to their record when they accept, and filled in for you each month when you **Run payroll** under **Fees & payments → Payroll**. You can change it any time on their staff page, under **Monthly salary**. (Only people who run payroll see this box.)
+5. Press **Send invitation**.
 
 **SchoolKit emails the invitation for you.** After you press **Send invitation**, the screen tells you whether the email was sent. It also shows an **Accept link** with a **Copy** button, in case the person cannot find the email (ask them to check their spam folder first) or you would rather send it yourself by WhatsApp or text message. When they open it, they choose their own password.
 
@@ -755,7 +756,8 @@ Parents can reset their own password from **Forgot password?** on the portal sig
 - **Librarian** — the Library only.
 - **Storekeeper** — the Store only: items, stock, packs, handing over orders, stock takes and the asset register. Selling is for the bursar, admins and you.
 - **House master** — Boarding only: their hostel's boarders, visitors and leave‑outs.
-- **Admissions officer, principal, head teacher, Inbox officer** — given to a member of staff on top of their main role, in **Settings → Admissions** and **Settings → Messaging**. They add **Admissions** or **Messages** to that person's menu.
+- **Principal and Head Teacher** — extra duties given on top of a main role. Choose them under **Extra duty** when you invite the person (for example, Teacher + Head Teacher), or later in **Settings → Messaging**. They do not give fees or payroll on their own.
+- **Admissions officer and Inbox officer** — also given on top of a main role, in **Settings → Admissions** and **Settings → Messaging**.
 - **Everyone on the staff** sees **School news** (the school's announcements) and **My profile**, where they add their Bank Verification Number for payroll.
 - **Teacher** — their own classes only: registers (form teachers), scores for the subjects they teach, report card comments (form teachers), homework, lesson plans and their timetable.
 - **Parents** — only their own children, on the parent portal.

@@ -653,6 +653,10 @@ model Invitation {
   // Kobo. A monthly salary typed on the invite form, moved into
   // staff_salaries when the person accepts (migration 20261112120000).
   pendingMonthlyGross Int?      @map("pending_monthly_gross")
+  // Sprint 3 (#626): appointment roles (principal / head_teacher) to grant
+  // alongside roleKey when the invitation is accepted. Empty for ordinary
+  // invitations. Additive; existing rows default to no appointment.
+  appointmentRoleKeys String[]  @default([]) @map("appointment_role_keys")
 
   school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
 

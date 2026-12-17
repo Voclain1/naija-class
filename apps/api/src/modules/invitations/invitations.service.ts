@@ -173,6 +173,31 @@ export class InvitationsService {
         data: { userId: user.id, roleId: role.id },
       });
 
+      // Sprint 3 (#626): appointment roles (Principal / Head Teacher) ride
+      // on the invitation and are granted alongside the main role in this
+      // same transaction — never instead of it. Read by id under the
+      // school GUC, like pendingMonthlyGross below; the token resolver's
+      // return shape is unchanged. Unknown keys are ignored rather than
+      // failing an accept for a role the school no longer seeds.
+      const invitationRow = await db.invitation.findUnique({
+        where: { id: row.invitation_id },
+        select: { appointmentRoleKeys: true },
+      });
+      const appointmentKeys = (invitationRow?.appointmentRoleKeys ?? []).filter(
+        (k) => k === "principal" || k === "head_teacher",
+      );
+      if (appointmentKeys.length > 0) {
+        const appointmentRoles = await basePrisma.role.findMany({
+          where: { schoolId: null, isSystem: true, key: { in: appointmentKeys } },
+          select: { id: true, key: true },
+        });
+        for (const appointmentRole of appointmentRoles) {
+          await db.userRole.create({
+            data: { userId: user.id, roleId: appointmentRole.id },
+          });
+        }
+      }
+
       // 5. Audit row. Same direct-write pattern as auth.service: belongs
       //    inside the tx so either we accepted-and-logged or did neither.
       await db.auditLog.create({
@@ -187,6 +212,7 @@ export class InvitationsService {
             email: row.email ? redactEmail(row.email) : null,
             invitedBy: row.invited_by,
             roleKey: row.role_key,
+            appointmentRoleKeys: appointmentKeys,
           },
         },
       });

@@ -344,6 +344,28 @@ describe("UsersService (Slice 7)", () => {
   // resendInvitation / revokeInvitation (2026-10-08)
   // -----------------------------------------------------------------------
 
+  describe("staff access list (#626)", () => {
+    it("listUsers includes the signed-in owner, marked isSelf", async () => {
+      const { authCtx } = await createActiveSchool("list-self");
+      const users = await usersService.listUsers(authCtx);
+      const self = users.find((u) => u.id === authCtx.userId);
+      expect(self?.isSelf).toBe(true);
+      expect(self?.roles.map((r) => r.key)).toContain("owner");
+    });
+
+    it("invite rejects a non-appointment extra duty", async () => {
+      const { authCtx } = await createActiveSchool("inv-bad-appt");
+      await expect(
+        usersService.invite(
+          authCtx,
+          // Direct service caller bypassing Zod, as in the roleKey guard.
+          { email: `bad-appt-${runId}@example.test`, roleKey: "teacher", appointmentRoleKeys: ["bursar" as never] },
+          ctx,
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_APPOINTMENT_ROLE" });
+    });
+  });
+
   describe("resend and revoke", () => {
     const invitations = new InvitationsService();
 

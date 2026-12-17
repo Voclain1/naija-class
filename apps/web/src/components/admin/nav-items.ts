@@ -107,7 +107,7 @@ export const NAV_ITEMS: NavItem[] = [
   // time. Gated on guardian.read, which owner and admin hold.
   { label: "Parents & guardians", href: "/guardians", icon: Contact, group: "students", module: "parent-communication", keywords: ["guardians", "parents", "families"], enabled: true, requiredPermission: "guardian.read" },
   { label: "Staff", href: "/staff", icon: Users, group: "staff", keywords: ["teachers", "employees", "salary", "invite"], enabled: true, requiredPermission: "user.read" },
-  { label: "Class placement", href: "/enrollments", icon: UserPlus, group: "students", module: "students", keywords: ["enrollments", "classes", "placement", "promote", "term"], enabled: true, requiredPermission: "enrollment.read" },
+  { label: "Students in classes", href: "/enrollments", icon: UserPlus, group: "students", module: "students", keywords: ["enrollments", "classes", "placement", "promote", "term"], enabled: true, requiredPermission: "enrollment.read" },
   {
     id: "attendance",
     label: "Attendance",
@@ -170,7 +170,7 @@ export const NAV_ITEMS: NavItem[] = [
   // Online exams (CBT, docs/modules/cbt.md): a FINAL paper sat on the school's
   // lab computers. Cross-shell, as above.
   { label: "CBT exams", href: "/teacher/cbt", icon: MonitorCheck, group: "results", module: "cbt", keywords: ["online exams", "CBT", "computer exams"], enabled: true, requiredPermission: "cbt.read" },
-  { label: "Report cards", href: "/report-cards", icon: FileText, group: "results", module: "results", keywords: ["results", "terminal report"], enabled: true, requiredPermission: "report-card.read" },
+  { label: "Report cards", href: "/report-cards", icon: FileText, group: "results", module: "results", keywords: ["results", "result", "terminal report"], enabled: true, requiredPermission: "report-card.read" },
   // Phase 8c / CP6b (docs/modules/phase-8.md §21). Promoted from "Coming soon"
   // on 2026-10-05: the feature shipped in #365/#366, but this entry kept saying
   // "Coming soon" for a feature schools already had. It lands on the PIN cards
@@ -203,7 +203,7 @@ export const NAV_ITEMS: NavItem[] = [
   // The school store (2026-10-19, docs/modules/id-cards-and-store.md §4).
   // store.read: owner, admin, the Storekeeper and the bursar.
   { label: "Store", href: "/store", icon: Package, group: "facilities", module: "store", keywords: ["inventory", "stock", "uniforms", "stores", "assets", "asset register"], enabled: true, requiredPermission: "store.read" },
-  { id: "fees-payments", label: "Fees & payments", href: "/finance/dashboard", icon: Wallet, module: "fees", keywords: ["bursary", "finance", "fees", "invoices", "payments", "debtors", "expenses", "payroll", "salary"], enabled: true, requiredPermission: "finance.dashboard.read" },
+  { id: "fees-payments", label: "Fees & payments", href: "/finance/dashboard", icon: Wallet, module: "fees", keywords: ["bursary", "finance", "fees", "bill", "bills", "invoices", "payments", "debtors", "expenses", "payroll", "salary"], enabled: true, requiredPermission: "finance.dashboard.read" },
   // Phase 9 / CP8.1 — private messages from parents (docs/modules/phase-9.md
   // §17.8). messages.read: admin and bursar here (teachers, principals and
   // head teachers reach it from the teacher portal); the service shows each
@@ -248,7 +248,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Sessions & classes", href: "/settings/academic", icon: BarChart3, group: "setup", keywords: ["academics", "sessions", "terms", "classes", "subjects", "arms"], enabled: true, requiredPermission: "academic-year.create" },
   { label: "Grading", href: "/settings/grading", icon: SlidersHorizontal, group: "setup", keywords: ["grades", "grading scheme"], enabled: true, requiredPermission: "grading-scheme.read" },
   { label: "Settings", href: "/settings", icon: Settings, group: "setup", keywords: ["profile", "logo", "SMS", "sign in"], enabled: true, requiredPermission: "school.read" },
-  { label: "Explore modules", href: "/settings/modules", icon: Settings, group: "setup", keywords: ["modules", "features", "hide menu", "show menu"], enabled: true, requiredPermission: "school.read" },
+  { label: "Features your school uses", href: "/settings/modules", icon: Settings, group: "setup", keywords: ["modules", "features", "hide menu", "show menu"], enabled: true, requiredPermission: "school.read" },
   // 2026-10-19 (the role audit). Every member of staff has their own
   // profile (their BVN for payroll), but it was linked only from the Settings
   // page, which a bursar, health officer, librarian or house master cannot

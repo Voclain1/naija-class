@@ -32,6 +32,15 @@ export const inviteAdminSchema = z
     // librarian Phase 9 / CP6.1 (§14 CP6-D8); house_master CP6b.1 (§15.8);
     // storekeeper 2026-10-19 (docs/modules/id-cards-and-store.md §4).
     roleKey: z.enum(["admin", "bursar", "teacher", "health_officer", "librarian", "house_master", "storekeeper"]).default("admin"),
+    // Sprint 3 (#626): Head Teacher / Principal are appointment roles held
+    // ALONGSIDE the main role above, never instead of it (Stage A frozen:
+    // no standalone appointment role). Stored on the invitation and granted
+    // in the same accept transaction as the main role.
+    appointmentRoleKeys: z
+      .array(z.enum(["principal", "head_teacher"]))
+      .max(2)
+      .refine((v) => new Set(v).size === v.length, "Choose each appointment once.")
+      .optional(),
     // 2026-10-19 — the monthly salary, kobo, optional. Held on the invitation
     // and moved to the staff member's saved salary when they accept, which
     // payroll then prefills from (finance/staff-salary.dto.ts). Only someone
@@ -63,6 +72,7 @@ export interface InvitationCreatedDto {
   firstName: string | null;
   lastName: string | null;
   roleKey: string;
+  appointmentRoleKeys?: string[];
   expiresAt: string | Date;
   createdAt: string | Date;
 }

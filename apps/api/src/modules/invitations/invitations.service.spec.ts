@@ -240,6 +240,26 @@ describe("InvitationsService (Slice 7)", () => {
       expect(grant?.role.permissions).not.toContain("student.create");
     });
 
+    it("teacher + Head Teacher invitation — accept grants BOTH roles (#626)", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("acc-head");
+      const created = await usersService.invite(
+        authCtx,
+        { email: `acc-head-${runId}@example.test`, roleKey: "teacher", appointmentRoleKeys: ["head_teacher"] },
+        ctx,
+      );
+      expect(created.invitation.appointmentRoleKeys).toEqual(["head_teacher"]);
+
+      const res = await invitationsService.accept(created.token, acceptInput, ctx);
+
+      const grants = await withTenant(schoolId, (db) =>
+        db.userRole.findMany({
+          where: { userId: res.user.id },
+          select: { role: { select: { key: true } } },
+        }),
+      );
+      expect(grants.map((g) => g.role.key).sort()).toEqual(["head_teacher", "teacher"]);
+    });
+
     it("expired token — GoneError INVITATION_EXPIRED", async () => {
       const { authCtx, schoolId } = await createActiveSchool("acc-expired");
       const created = await usersService.invite(

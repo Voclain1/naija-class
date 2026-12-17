@@ -54,17 +54,17 @@ export class UsersService {
   constructor(@Optional() private readonly email?: EmailService) {}
 
   // GET /users — owner|admin lists active+inactive users in their school,
-  // excluding themselves so the table is "other users" rather than "me + others".
+  // INCLUDING themselves (isSelf): Staff access must show everyone, owner
+  // included, or a proprietor cannot see their own access (#626).
   async listUsers(authCtx: AuthContext): Promise<UserListItemDto[]> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.user.findMany({
-        where: { id: { not: authCtx.userId } },
         select: USER_LIST_SELECT,
         orderBy: { createdAt: "desc" },
       });
-      return rows.map(toUserListItem);
+      return rows.map((row) => toUserListItem(row, authCtx.userId));
     });
   }
 
@@ -102,6 +102,7 @@ export class UsersService {
           firstName: inv.firstName,
           lastName: inv.lastName,
           roleKey: inv.roleKey,
+          appointmentRoleKeys: inv.appointmentRoleKeys ?? [],
           invitedBy: {
             id: inv.invitedBy,
             // If the inviter has been deleted (cascading from a removed user)
@@ -148,6 +149,15 @@ export class UsersService {
     }
 
     const roleKey = input.roleKey ?? "admin";
+    const appointmentRoleKeys = [...new Set(input.appointmentRoleKeys ?? [])];
+    for (const key of appointmentRoleKeys) {
+      if (key !== "principal" && key !== "head_teacher") {
+        throw new ValidationError(
+          "INVALID_APPOINTMENT_ROLE",
+          "Appointment must be Principal or Head Teacher, held alongside the main role.",
+        );
+      }
+    }
     // Only an owner may create another admin — the same rule the staff
     // role-change route enforces. An invitation must not be a side door
     // around it (a compromised admin inviting an alt admin).
@@ -230,6 +240,7 @@ export class UsersService {
           firstName: input.firstName ?? null,
           lastName: input.lastName ?? null,
           roleKey,
+          appointmentRoleKeys,
           tokenHash,
           invitedBy: authCtx.userId,
           expiresAt,
@@ -249,6 +260,7 @@ export class UsersService {
           metadata: {
             email: redactEmail(input.email),
             roleKey,
+            appointmentRoleKeys,
             // firstName / lastName intentionally not in audit metadata —
             // they're on the invitation row directly now. The salary itself
             // is audited as staff-salary.set when the person accepts.
@@ -271,6 +283,7 @@ export class UsersService {
       firstName: input.firstName ?? null,
       schoolName: school.name,
       roleKey,
+      appointmentRoleKeys,
       acceptUrl,
       invitationId: created.id,
     });
@@ -340,6 +353,7 @@ export class UsersService {
           firstName: old.firstName,
           lastName: old.lastName,
           roleKey: old.roleKey,
+          appointmentRoleKeys: old.appointmentRoleKeys ?? [],
           tokenHash,
           invitedBy: authCtx.userId,
           expiresAt,
@@ -357,7 +371,7 @@ export class UsersService {
           entityType: "invitation",
           entityId: invitation.id,
           ipAddress: reqCtx.ipAddress,
-          metadata: { replaces: old.id, email: redactEmail(old.email), roleKey: old.roleKey },
+          metadata: { replaces: old.id, email: redactEmail(old.email), roleKey: old.roleKey, appointmentRoleKeys: old.appointmentRoleKeys ?? [] },
         },
       });
 
@@ -375,6 +389,7 @@ export class UsersService {
       firstName: created.firstName,
       schoolName: school?.name ?? "your school",
       roleKey: created.roleKey,
+      appointmentRoleKeys: created.appointmentRoleKeys ?? [],
       acceptUrl,
       invitationId: created.id,
     });
@@ -424,6 +439,7 @@ export class UsersService {
             firstName: true,
             lastName: true,
             roleKey: true,
+            appointmentRoleKeys: true,
             expiresAt: true,
             acceptedAt: true,
             pendingMonthlyGross: true,
@@ -474,7 +490,7 @@ const USER_LIST_SELECT = {
 
 type UserListRow = Prisma.UserGetPayload<{ select: typeof USER_LIST_SELECT }>;
 
-function toUserListItem(row: UserListRow): UserListItemDto {
+function toUserListItem(row: UserListRow, selfId?: string): UserListItemDto {
   const roles: UserRoleDto[] = row.roles.map((r) => ({
     key: r.role.key,
     name: r.role.name,
@@ -491,6 +507,7 @@ function toUserListItem(row: UserListRow): UserListItemDto {
     lastLoginAt: row.lastLoginAt,
     createdAt: row.createdAt,
     roles,
+    isSelf: row.id === selfId,
     teacherProfileId: row.teacherProfile?.id ?? null,
     hasPhoto: row.photoUploadedAt !== null,
   };
@@ -502,6 +519,7 @@ const INVITATION_CREATED_SELECT = {
   firstName: true,
   lastName: true,
   roleKey: true,
+  appointmentRoleKeys: true,
   expiresAt: true,
   createdAt: true,
 } satisfies Prisma.InvitationSelect;
@@ -517,6 +535,7 @@ function toInvitationCreatedDto(row: InvitationCreatedRow): InvitationCreatedDto
     firstName: row.firstName,
     lastName: row.lastName,
     roleKey: row.roleKey,
+    appointmentRoleKeys: row.appointmentRoleKeys ?? [],
     expiresAt: row.expiresAt,
     createdAt: row.createdAt,
   };
