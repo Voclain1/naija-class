@@ -145,9 +145,26 @@ export default function InviteStaffPage() {
             Invitation created
           </h1>
           <p className="text-sm text-muted-foreground">
-            Email delivery arrives in a later phase. For now, copy this link
-            and send it to <strong>{created.invitation.email}</strong>{" "}
-            yourself. It expires in 7 days and can only be used once.
+            {created.emailDelivery === "ACCEPTED" ? (
+              <>
+                We&apos;ve emailed the invitation to{" "}
+                <strong>{created.invitation.email}</strong>. You can also copy
+                the link below and send it yourself.
+              </>
+            ) : created.emailDelivery === "UNKNOWN" ? (
+              <>
+                We couldn&apos;t confirm the invitation email to{" "}
+                <strong>{created.invitation.email}</strong> was delivered.
+                Copy this link and send it yourself to be sure.
+              </>
+            ) : (
+              <>
+                The invitation email to{" "}
+                <strong>{created.invitation.email}</strong> could not be sent.
+                Copy this link and send it yourself.
+              </>
+            )}{" "}
+            It expires in 7 days and can only be used once.
           </p>
         </header>
 
@@ -172,8 +189,8 @@ export default function InviteStaffPage() {
           </div>
           <p className="text-xs text-muted-foreground">
             We don&apos;t store this link — once you leave this page it
-            can&apos;t be shown again. (Re-issuing a missed invite is on the
-            roadmap.)
+            can&apos;t be shown again. You can issue a new link from the
+            staff list if this one is lost or expires.
           </p>
         </div>
 

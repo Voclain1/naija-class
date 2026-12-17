@@ -50,8 +50,9 @@ export const inviteAdminSchema = z
 export type InviteAdminInput = z.input<typeof inviteAdminSchema>;
 
 // Response shape. Carries the raw token so the admin UI can build a "Copy
-// invite link" affordance immediately after creation — email delivery via
-// Resend is deferred to Phase 4, so the dev story is copy-paste.
+// invite link" affordance immediately after creation. The invitation email
+// is also sent best-effort (#625); the copy link stays as the fallback for
+// every delivery outcome except a confirmed ACCEPTED.
 //
 // The token is a one-time secret. Once this response is consumed and the
 // page navigates away, the raw token is lost — the DB only has the hash.
@@ -66,8 +67,19 @@ export interface InvitationCreatedDto {
   createdAt: string | Date;
 }
 
+// Outcome of the best-effort invitation email (#625). ACCEPTED: the mail
+// provider took it. REJECTED: it refused (or the invitation has no email).
+// UNKNOWN: delivery is uncertain — never auto-retried, copy-link fallback.
+// NOT_CONFIGURED: no mail provider configured on this server.
+export type InvitationEmailDelivery =
+  | "ACCEPTED"
+  | "REJECTED"
+  | "UNKNOWN"
+  | "NOT_CONFIGURED";
+
 export interface InviteAdminResponse {
   invitation: InvitationCreatedDto;
+  emailDelivery: InvitationEmailDelivery;
   token: string;
   acceptUrl: string;
 }

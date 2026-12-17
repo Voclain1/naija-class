@@ -88,14 +88,13 @@ export function StudentsRosterTable({ students }: Props) {
                 )}
               </TableCell>
               <TableCell>
-                {/* Only the EXCEPTIONS are drawn. On a normal roster every
-                    student is active, so a badge on every row is a column of
-                    identical green pills competing with the names beside them.
-                    Silence for the norm makes a withdrawal or a transfer
-                    impossible to miss — which is the only reason to look at
-                    this column at all. */}
+                {/* Exceptions get the badge; the norm gets quiet visible
+                    text. A screen-reader-only "Active" left the Status
+                    column looking broken/blank in live QA (#633), so the
+                    normal state is now readable at a glance without a
+                    column of identical green pills. */}
                 {s.status === "ACTIVE" ? (
-                  <span className="sr-only">Active</span>
+                  <span className="text-xs text-muted-foreground">Active</span>
                 ) : (
                   <StudentStatusBadge status={s.status} />
                 )}
