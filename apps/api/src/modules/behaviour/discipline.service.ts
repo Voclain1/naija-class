@@ -197,7 +197,7 @@ export class DisciplineService {
   ): Promise<DisciplineActionDto> {
     // The guard checked `behaviour.decide`; the role is checked again here,
     // as every other write does (CP2-D5).
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
 
     const status = await withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.disciplineAction.findUnique({ where: { id } });
@@ -295,7 +295,7 @@ export class DisciplineService {
    * and otherwise only the ones they proposed.
    */
   async list(authCtx: AuthContext, query: DisciplineListQuery, reqCtx: RequestContext): Promise<DisciplineListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
     const isAdmin = await this.isAdmin(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       if (!isAdmin && query.studentId) await assertTeachesStudent(db, authCtx.userId, query.studentId);
@@ -542,6 +542,6 @@ export class DisciplineService {
 
   private async isAdmin(authCtx: AuthContext): Promise<boolean> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    return roles.includes("owner") || roles.includes("admin");
+    return roles.includes("owner") || roles.includes("admin") || roles.some((k) => ["principal", "head_teacher", "vice_principal"].includes(k));
   }
 }

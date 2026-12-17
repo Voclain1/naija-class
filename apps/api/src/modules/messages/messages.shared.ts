@@ -18,15 +18,18 @@ import { messageRecipientLabel, sickbayDayOf, type MessageRecipient } from "@sch
 type Db = PrismaClient;
 
 /** Every role that can be written to; the service narrows each to its own conversations. */
-export const MESSAGE_ROLE_KEYS = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "inbox_officer"] as const;
+export const MESSAGE_ROLE_KEYS = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "inbox_officer"] as const;
 
 export interface StaffMessagingIdentity {
   userId: string;
+  /** Owner/admin or school-oversight appointment: may see and clear flagged conversations. */
+  overseer: boolean;
   /** The groups this person answers for, other than CLASS_TEACHER (which is per thread). */
   groups: Set<MessageRecipient>;
 }
 
 const ADMIN_KEYS = ["owner", "admin"];
+const OVERSEER_KEYS = ["owner", "admin", "principal", "head_teacher", "vice_principal"];
 
 /** Whether the school has appointed any Inbox officer. */
 export async function hasInboxOfficers(db: Db, schoolId: string): Promise<boolean> {
@@ -47,7 +50,7 @@ export async function messagingIdentity(db: Db, schoolId: string, userId: string
   if (keys.has("head_teacher")) groups.add("HEAD_TEACHER");
   if (isAdmin) groups.add("ADMIN");
   if (keys.has("inbox_officer") || (isAdmin && !(await hasInboxOfficers(db, schoolId)))) groups.add("OFFICE");
-  return { userId, groups };
+  return { userId, overseer: OVERSEER_KEYS.some((k) => keys.has(k)), groups };
 }
 
 /** The conversations this member of staff may see. */
@@ -60,8 +63,9 @@ export function visibleTo(me: StaffMessagingIdentity, schoolId: string): Prisma.
       { recipient: "CLASS_TEACHER", recipientUserId: me.userId },
       { passes: { some: { OR: [{ recipient: { in: groups } }, { recipient: "CLASS_TEACHER", recipientUserId: me.userId }, { passedByUserId: me.userId }] } } },
       { messages: { some: { userId: me.userId } } },
-      // CP8.2: a flagged conversation is open to the owner and admins.
-      ...(me.groups.has("ADMIN") ? [{ flaggedAt: { not: null } }] : []),
+      // CP8.2: a flagged conversation is open to overseers (owner/admin and
+      // principal/head/vice appointments) so they can act on the flag.
+      ...(me.overseer ? [{ flaggedAt: { not: null } }] : []),
     ],
   };
 }
@@ -160,9 +164,9 @@ export async function unreadMessagesFor(db: Db, schoolId: string, userId: string
   return rows.filter((r) => !r.reads[0] || r.reads[0].lastReadAt < r.lastMessageAt).length;
 }
 
-/** CP8.2: flagged conversations, for the owner and admins; 0 for anyone else. */
+/** CP8.2: flagged conversations, for overseers; 0 for anyone else. */
 export async function flaggedMessagesFor(db: Db, schoolId: string, userId: string): Promise<number> {
   const me = await messagingIdentity(db, schoolId, userId);
-  if (!me.groups.has("ADMIN")) return 0;
+  if (!me.overseer) return 0;
   return db.messageThread.count({ where: { schoolId, flaggedAt: { not: null } } });
 }

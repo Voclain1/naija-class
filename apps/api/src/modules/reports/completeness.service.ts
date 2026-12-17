@@ -47,6 +47,7 @@ interface RequestContext {
 }
 
 const MANAGER_ROLES = ["owner", "admin"] as const;
+const OVERSIGHT_READ_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
 
 // Overrides Prisma's 5000 ms interactive-transaction default — the same value,
 // for the same reason, as DASHBOARD_TRANSACTION_TIMEOUT_MS
@@ -142,7 +143,7 @@ export class CompletenessService {
   // GET /reports/completeness
   // ===========================================================================
   async getCompleteness(authCtx: AuthContext, termId: string | undefined): Promise<CompletenessReportDto> {
-    await assertUserActiveAndHasOneOf(authCtx, MANAGER_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, OVERSIGHT_READ_ROLES);
     const today = this.todayFn();
 
     return withTenant(authCtx.schoolId, async (db) => {

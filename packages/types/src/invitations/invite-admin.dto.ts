@@ -37,7 +37,7 @@ export const inviteAdminSchema = z
     // no standalone appointment role). Stored on the invitation and granted
     // in the same accept transaction as the main role.
     appointmentRoleKeys: z
-      .array(z.enum(["principal", "head_teacher"]))
+      .array(z.enum(["principal", "head_teacher", "vice_principal"]))
       .max(2)
       .refine((v) => new Set(v).size === v.length, "Choose each appointment once.")
       .optional(),

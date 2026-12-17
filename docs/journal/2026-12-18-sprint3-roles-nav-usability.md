@@ -48,7 +48,55 @@ appointment rejected); invitations spec (teacher+Head Teacher accept grants
 both). Local env has no pnpm — CI is the verification. Screenshots not
 captured (no running app).
 
+## Expansion — Vice Principal + role-duty access (Voclain, 18 Dec 2026)
+Direction: add Vice Principal; staff duties differ, access only what each
+role needs but never incomplete for their duties (worst case is missing
+needed access); the principal's dashboard must not be a teacher dashboard.
+
+Inventory finding: Principal/Head Teacher appointments carried ONLY parent
+messages (`messages.read/reply`). Teacher + Principal landed on
+/teacher/dashboard, had no dashboard.read, and could not approve report
+cards (permission named report-card.principal-approve was owner/admin only,
+double-gated in the workflow service). The only working oversight role was
+admin — grossly over-privileged (payroll transfer, refunds, staff access,
+settings, promotion commit).
+
+Change: `SCHOOL_OVERSIGHT_PERMISSIONS` (packages/types/src/permissions.ts)
+granted to principal/head_teacher/vice_principal in seed + migration
+20270309120000_vice_principal_oversight_roles (inserts vice_principal,
+updates existing principal/head rows; existing schools covered, not just
+fresh seeds). Read/approve only: dashboard aggregates incl. fees summary,
+students/guardians/enrolment/classes/subjects/terms read, attendance read
+whole-school (marking stays form-teacher/owner/admin), timetable read,
+report-card read + principal-approve + release, completeness/analytics/
+insight read, behaviour read/decide, announcements, calendar, admissions
+read, staff list read, parent messages read/reply/start/oversee.
+Deliberately NOT: payroll, payment recording, user/role writes, school
+settings, health records, teacher-activity/export reports, timetable/term
+writes, report-card reopen (owner-only stays).
+
+Server gates widened where permission alone would 403: students list/detail,
+attendance register/summary read, report-card approve/release/principal-note/
+promotion-status. Home route: oversight appointments land /dashboard before
+bursar/teacher checks; teacher-only still /teacher/dashboard, bursar finance,
+specialists own area. Teacher shell gains "School overview" link for
+oversight holders. Dashboard page: oversight brief wording, owner/admin
+housekeeping alerts (deletion/data-protection/low-stock) hidden for
+oversight-only viewers; fees summary retained as oversight.
+Overlap: dashboard page also in #623/#636 (heading/alert filter only here,
+no aggregate internals — Sprint A owns those); attendance service in
+#619/#621 (read-gate widening only, no Smart Attendance logic).
+
+Role-duty matrix (duty -> access): owner everything; admin runs school;
+principal/head/vice oversight+approvals above; teacher own classes/subjects
+scoped in service; bursar finance+payroll run (no transfer/refund);
+health/librarian/storekeeper/house-master own area only; admission officer
+applications to accepted offer (admit stays admin); inbox officer parent
+messages. No front-desk/accountant base role exists: front desk = inbox +
+admission appointments on a main role; accountant = bursar. Follow-ups:
+admissions/inbox appointment at invite, plan/headroom in shell, native
+mobile approvals tab gate for oversight, health counts on dashboard.
+
 ## Deferred
-Vice Principal (no such appointment role seeded — needs a product decision,
-not invented here), admissions/inbox appointment at invite, plan/headroom
-in shell (no plan data on auth DTO), teacher-shell nav regrouping.
+Admissions/inbox appointment at invite, plan/headroom in shell (no plan
+data on auth DTO), teacher-shell nav regrouping.

@@ -11,6 +11,10 @@ import type { AuthMeRoleDto } from "@school-kit/types";
 // instead, the one page their role can actually use.
 export function homeRouteForRoles(roles: AuthMeRoleDto[]): string {
   if (roles.some((r) => r.key === "owner" || r.key === "admin")) return "/dashboard";
+  // Sprint 3 expansion: Principal/Head Teacher/Vice Principal oversee the
+  // whole school — their home is the oversight dashboard, not a teacher's
+  // class view, even when their main role is Teacher.
+  if (roles.some((r) => ["principal", "head_teacher", "vice_principal"].includes(r.key))) return "/dashboard";
   if (roles.some((r) => r.key === "bursar")) return "/finance/dashboard";
   // Phase 9 / CP3.1 — the Health officer's only page.
   if (roles.some((r) => r.key === "health_officer")) return "/health";
@@ -26,6 +30,6 @@ export function homeRouteForRoles(roles: AuthMeRoleDto[]): string {
   // only reads parents' messages. Sent to the teacher shell, such a person met
   // a teacher's menu where every page refused them; their own page is here.
   if (roles.some((r) => r.key === "admission_officer")) return "/admissions";
-  if (roles.some((r) => ["principal", "head_teacher", "inbox_officer"].includes(r.key))) return "/messages";
+  if (roles.some((r) => ["inbox_officer"].includes(r.key))) return "/messages";
   return "/teacher/dashboard";
 }

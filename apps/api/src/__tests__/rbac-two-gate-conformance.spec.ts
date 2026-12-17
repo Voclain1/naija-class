@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppModule } from "../app.module.js";
 import { PERMISSIONS_METADATA_KEY } from "../common/auth/permissions.decorator";
 
-type RoleKey = "owner" | "admin" | "teacher" | "bursar" | "health_officer" | "librarian" | "house_master" | "storekeeper" | "admission_officer" | "principal" | "head_teacher" | "inbox_officer";
+type RoleKey = "owner" | "admin" | "teacher" | "bursar" | "health_officer" | "librarian" | "house_master" | "storekeeper" | "admission_officer" | "principal" | "head_teacher" | "vice_principal" | "inbox_officer";
 type NamedFunction = { readonly name: string; toString(): string };
 
 type RouteGate = {
@@ -22,7 +22,7 @@ type RouteGate = {
 
 // health_officer: Phase 9 / CP3.1 (docs/modules/phase-9.md §10 CP3-D1).
 // librarian: Phase 9 / CP6.1 (§14 CP6-D8). house_master: CP6b.1 (§15.8).
-const STAFF_ROLE_KEYS: RoleKey[] = ["owner", "admin", "teacher", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "inbox_officer"];
+const STAFF_ROLE_KEYS: RoleKey[] = ["owner", "admin", "teacher", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "inbox_officer"];
 
 // I2 exceptions are design contracts, not a generic allowlist. Every entry is
 // grouped by the narrower authorization rule that justifies it. The test below
@@ -34,7 +34,7 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "GET /report-cards/:id/versions/:revision/pdf serves a previously issued version of a card after a reopen or correction. Teachers read the current card; reaching earlier issued versions is a records decision for the owner and admins, so the in-service role gate is deliberately narrower than report-card.read (2026-12-10).",
     disagreements: [
-      "ReportCardsController.revisionPdfUrl -> ReportCardService.getRevisionPdfUrl: teacher holds report-card.read but is rejected by [owner, admin]",
+      "ReportCardsController.revisionPdfUrl -> ReportCardService.getRevisionPdfUrl: teacher holds report-card.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
     ],
   },
   {
@@ -51,15 +51,15 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "The general academic-structure routes are operator CRUD. Teachers receive only the arms, levels, subjects, and class-subject relationships in their own assignments through GET /teacher-scope/me; allowing these general routes would bypass that Q3a boundary.",
     disagreements: [
-      "ClassLevelsController.list -> ClassLevelsService.list: teacher holds class-level.read but is rejected by [owner, admin]",
-      "ClassLevelsController.findById -> ClassLevelsService.findById: teacher holds class-level.read but is rejected by [owner, admin]",
-      "ClassArmsController.listForLevel -> ClassArmsService.listForLevel: teacher holds class-arm.read but is rejected by [owner, admin, bursar]",
-      "ClassArmsController.list -> ClassArmsService.list: teacher holds class-arm.read but is rejected by [owner, admin, bursar]",
-      "ClassArmsController.findById -> ClassArmsService.findById: teacher holds class-arm.read but is rejected by [owner, admin, bursar]",
-      "SubjectsController.list -> SubjectsService.list: teacher holds subject.read but is rejected by [owner, admin]",
-      "SubjectsController.findById -> SubjectsService.findById: teacher holds subject.read but is rejected by [owner, admin]",
-      "ClassSubjectsController.listForLevel -> ClassSubjectsService.listForLevel: teacher holds class-subject.read but is rejected by [owner, admin]",
-      "ClassSubjectsController.findById -> ClassSubjectsService.findById: teacher holds class-subject.read but is rejected by [owner, admin]",
+      "ClassLevelsController.list -> ClassLevelsService.list: teacher holds class-level.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "ClassLevelsController.findById -> ClassLevelsService.findById: teacher holds class-level.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "ClassArmsController.listForLevel -> ClassArmsService.listForLevel: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal]",
+      "ClassArmsController.list -> ClassArmsService.list: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal]",
+      "ClassArmsController.findById -> ClassArmsService.findById: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal]",
+      "SubjectsController.list -> SubjectsService.list: teacher holds subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "SubjectsController.findById -> SubjectsService.findById: teacher holds subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "ClassSubjectsController.listForLevel -> ClassSubjectsService.listForLevel: teacher holds class-subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "ClassSubjectsController.findById -> ClassSubjectsService.findById: teacher holds class-subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
     ],
   },
   {
@@ -67,8 +67,8 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "GET /students is the school-wide admin roster, and GET /students/:id includes guardian phone and email. Teachers instead use GET /teacher-scope/me/arms/:armId/students, which verifies the assigned arm and deliberately omits guardian contacts and other unnecessary PII.",
     disagreements: [
-      "StudentsController.list -> StudentsService.list: teacher holds student.read but is rejected by [owner, admin]",
-      "StudentsController.findById -> StudentsService.findById: teacher holds student.read but is rejected by [owner, admin]",
+      "StudentsController.list -> StudentsService.list: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "StudentsController.findById -> StudentsService.findById: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
     ],
   },
   {
@@ -76,8 +76,8 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "The general enrollment list permits school-wide filters and the by-id route accepts any enrollment id; neither verifies the caller's assigned arms. A teacher's roster context is delivered through the scoped teacher surface instead.",
     disagreements: [
-      "EnrollmentsController.list -> EnrollmentsService.list: teacher holds enrollment.read but is rejected by [owner, admin]",
-      "EnrollmentsController.findById -> EnrollmentsService.findById: teacher holds enrollment.read but is rejected by [owner, admin]",
+      "EnrollmentsController.list -> EnrollmentsService.list: teacher holds enrollment.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "EnrollmentsController.findById -> EnrollmentsService.findById: teacher holds enrollment.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
     ],
   },
   {
@@ -94,7 +94,7 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "Teachers hold report-card.comment for the separate form-teacher-comment path. The arm-wide principal note is intentionally owner/admin-only, and an existing workflow regression test requires even the form teacher to be rejected.",
     disagreements: [
-      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: teacher holds report-card.comment but is rejected by [owner, admin]",
+      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: teacher holds report-card.comment but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
     ],
   },
   {
@@ -106,6 +106,9 @@ const I2_DESIGN_EXCEPTIONS = [
       "TeacherScopeController.getMyScope -> TeacherScopeService.getMyScope: admin holds teacher-assignment.read but is rejected by [teacher]",
       "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: owner holds student.read but is rejected by [teacher]",
       "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: admin holds student.read but is rejected by [teacher]",
+      "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: principal holds student.read but is rejected by [teacher]",
+      "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: head_teacher holds student.read but is rejected by [teacher]",
+      "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: vice_principal holds student.read but is rejected by [teacher]",
       // Phase 8 / CP4 (docs/modules/phase-8.md §18 D37/D38): "my timetable" is the
       // caller's own lessons and form classes. The owner holds timetable.own.read
       // only through the wildcard and uses the builder instead; admin does not hold it.

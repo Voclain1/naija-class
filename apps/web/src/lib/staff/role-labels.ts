@@ -6,8 +6,9 @@
 export const STAFF_ROLE_OPTIONS: { key: string; name: string; plain: string }[] = [
   { key: "owner", name: "Owner", plain: "Owns the school account. Can do everything." },
   { key: "admin", name: "Administrator", plain: "Runs the school day to day. Almost everything except owner-only actions." },
-  { key: "principal", name: "Principal", plain: "Appointment held alongside a main role. Oversees results and parent messages." },
-  { key: "head_teacher", name: "Head Teacher", plain: "Appointment held alongside a main role. Oversees classes, teachers and results." },
+  { key: "principal", name: "Principal", plain: "Extra duty alongside a main role. Whole-school oversight dashboard, results approval, parent messages." },
+  { key: "head_teacher", name: "Head Teacher", plain: "Extra duty alongside a main role. Whole-school oversight dashboard, classes/teachers/results, parent messages." },
+  { key: "vice_principal", name: "Vice Principal", plain: "Extra duty alongside a main role. Deputises: whole-school oversight dashboard, approvals, parent messages." },
   { key: "teacher", name: "Teacher", plain: "Their classes and subjects: register, scores, lesson notes." },
   { key: "bursar", name: "Bursar", plain: "Fees, bills (invoices), payments and payroll. No class or student records." },
   { key: "admission_officer", name: "Admissions officer", plain: "Appointment: handles admission applications alongside a main role." },
@@ -32,7 +33,7 @@ export function invitationRoleLabel(roleKey: string, appointmentRoleKeys: string
 export const PERMISSIONS_MATRIX: { job: string; can: string; cannot: string }[] = [
   { job: "Owner", can: "Everything, including inviting administrators and deleting records", cannot: "—" },
   { job: "Administrator", can: "Students, staff, classes, fees, results, settings; invite staff (not administrators)", cannot: "Owner-only deletions and inviting administrators" },
-  { job: "Principal / Head Teacher (appointment)", can: "Everything their main role allows, plus result sign-off and parent-message oversight", cannot: "Anything on its own — always held with a main role like Teacher or Administrator" },
+  { job: "Principal / Head Teacher / Vice Principal (extra duty)", can: "Whole-school oversight dashboard (enrolment, attendance, fees summary), students/classes/staff lists, report-card approval and release, behaviour decisions, announcements, parent messages — plus everything their main role allows", cannot: "Payroll, recording payments, inviting staff or changing access, school settings, health records. Always held with a main role like Teacher" },
   { job: "Teacher", can: "Register and scores for their classes/subjects, lesson notes, homework", cannot: "Fees, payroll, other teachers' classes, school settings" },
   { job: "Bursar", can: "Fees, bills (invoices), payments, debtors, payroll", cannot: "Student/class records, scores, inviting staff" },
   { job: "Health officer / Librarian / House master / Storekeeper", can: "Their own area only (health, library, hostel, store)", cannot: "Fees, scores, staff access, settings" },

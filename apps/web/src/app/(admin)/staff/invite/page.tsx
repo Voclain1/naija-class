@@ -51,7 +51,7 @@ const inviteFormSchema = z.object({
   lastName: z.string().trim().max(60, "Last name is too long."),
   roleKey: z.enum(["admin", "bursar", "teacher", "health_officer", "librarian", "house_master", "storekeeper"]),
   // Extra duty alongside the main role (#626). "" = none.
-  appointment: z.enum(["", "principal", "head_teacher"]),
+  appointment: z.enum(["", "principal", "head_teacher", "vice_principal"]),
   // Monthly salary in naira, optional (2026-10-19). Turned into kobo with
   // string arithmetic (nairaInputToKobo); the field shows only to someone who
   // runs payroll.
@@ -307,10 +307,11 @@ export default function InviteStaffPage() {
             <option value="">None</option>
             <option value="head_teacher">Head Teacher</option>
             <option value="principal">Principal</option>
+            <option value="vice_principal">Vice Principal</option>
           </select>
           <p className="text-xs text-muted-foreground">
             For the person who leads the school or the teachers. They keep the main role above
-            as well — for example, Teacher + Head Teacher. It does not give them fees or payroll.
+            as well — for example, Teacher + Head Teacher. They get a whole-school oversight dashboard and approvals; it does not give them payroll, staff-access changes or school settings.
           </p>
         </div>
 

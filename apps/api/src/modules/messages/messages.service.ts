@@ -45,9 +45,9 @@ import { childPlacement, holdersOf, messagingIdentity, staffAuthorLabel, visible
 // A flagged conversation is open to the owner and admins (visibleTo), and
 // only they see why it was flagged; they alone clear it (messages.oversee).
 
-const MESSAGE_ROLES = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "inbox_officer"] as const;
-const OFFICE_START_ROLES = ["owner", "admin", "inbox_officer"] as const;
-const OVERSEE_ROLES = ["owner", "admin"] as const;
+const MESSAGE_ROLES = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "inbox_officer"] as const;
+const OFFICE_START_ROLES = ["owner", "admin", "inbox_officer", "principal", "head_teacher", "vice_principal"] as const;
+const OVERSEE_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
 
 type Db = PrismaClient;
 
@@ -299,7 +299,7 @@ export class MessagesService {
       select: { id: true, authorKind: true, userId: true, asRecipient: true, body: true, createdAt: true, safeguardingMatch: true },
     });
     const images = await messageImageLinks(db, this.storage, authCtx.schoolId, messages.map((m) => m.id));
-    const overseer = me.groups.has("ADMIN");
+    const overseer = me.overseer;
     const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { name: true } });
     const placement = thread.student ? await childPlacement(db, authCtx.schoolId, thread.student.id) : null;
     const secondary = placement?.secondary ?? false;

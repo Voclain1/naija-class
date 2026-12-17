@@ -33,7 +33,7 @@ export class SubjectsService {
     authCtx: AuthContext,
     options: { includeInactive?: boolean } = {},
   ): Promise<SubjectDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.subject.findMany({
         where: options.includeInactive ? undefined : { isActive: true },
@@ -48,7 +48,7 @@ export class SubjectsService {
   // findById
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<SubjectDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.subject.findUnique({
         where: { id },

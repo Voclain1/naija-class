@@ -338,7 +338,7 @@ export class ReportCardService {
 
   // GET /report-cards?termId=&classArmId=&status= — the workflow board.
   async getBoard(authCtx: AuthContext, query: ReportCardBoardQuery): Promise<ReportCardBoardResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await this.assertCanReadArm(db, authCtx, query.classArmId);
@@ -388,7 +388,7 @@ export class ReportCardService {
 
   // GET /report-cards/:id — single card with the per-subject breakdown.
   async getById(authCtx: AuthContext, id: string): Promise<ReportCardDetailDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({ where: { id }, select: REPORT_CARD_SELECT });
@@ -520,7 +520,7 @@ export class ReportCardService {
 
   // GET /report-cards/:id/pdf — fresh short-lived signed URL once GENERATED.
   async getPdfUrl(authCtx: AuthContext, id: string): Promise<ReportCardPdfUrlDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({
@@ -547,7 +547,7 @@ export class ReportCardService {
   // version is the card's current file. 404 when that revision never had a PDF:
   // nothing is regenerated or made up for a version that no longer exists.
   async getRevisionPdfUrl(authCtx: AuthContext, id: string, revision: number): Promise<ReportCardPdfUrlDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({ where: { id }, select: { studentId: true, termId: true, pdfStatus: true, pdfRevision: true, revisionNumber: true } });
       if (!card) throw new NotFoundError("Report card not found.");
@@ -718,6 +718,7 @@ export class ReportCardService {
     ).map((g) => g.role.key);
 
     if (roleKeys.includes("owner") || roleKeys.includes("admin")) return;
+    if (roleKeys.some((k) => ["principal", "head_teacher", "vice_principal"].includes(k))) return;
     if (roleKeys.includes("teacher") && arm.classTeacherId === authCtx.userId) return;
     throw new NotFoundError("Class arm not found.");
   }

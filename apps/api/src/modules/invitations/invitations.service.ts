@@ -184,7 +184,7 @@ export class InvitationsService {
         select: { appointmentRoleKeys: true },
       });
       const appointmentKeys = (invitationRow?.appointmentRoleKeys ?? []).filter(
-        (k) => k === "principal" || k === "head_teacher",
+        (k) => k === "principal" || k === "head_teacher" || k === "vice_principal",
       );
       if (appointmentKeys.length > 0) {
         const appointmentRoles = await basePrisma.role.findMany({

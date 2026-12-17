@@ -37,6 +37,7 @@ const ROLE_LABELS: Record<string, string> = {
 const APPOINTMENT_LABELS: Record<string, string> = {
   principal: "Principal",
   head_teacher: "Head Teacher",
+  vice_principal: "Vice Principal",
 };
 
 export function invitationRoleLabel(roleKey: string, appointmentRoleKeys: string[] = []): string {

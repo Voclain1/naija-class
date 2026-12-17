@@ -163,7 +163,7 @@ export class BehaviourService {
     query: BehaviourListQuery,
     reqCtx: RequestContext,
   ): Promise<BehaviourListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
     const isAdmin = await this.isAdmin(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
@@ -287,7 +287,7 @@ export class BehaviourService {
 
   /** GET /behaviour/settings — every writer needs the categories to offer them. */
   async getSettings(authCtx: AuthContext): Promise<BehaviourSettingsDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
     return withTenant(authCtx.schoolId, (db) => this.readSettings(db, authCtx.schoolId));
   }
 
@@ -504,7 +504,7 @@ export class BehaviourService {
     query: BehaviourIncidentListQuery,
     reqCtx: RequestContext,
   ): Promise<BehaviourIncidentListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
     const isAdmin = await this.isAdmin(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.behaviourIncident.findMany({
@@ -548,7 +548,7 @@ export class BehaviourService {
     reqCtx: RequestContext,
     opts: { audit: boolean } = { audit: true },
   ): Promise<BehaviourIncidentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
     const isAdmin = await this.isAdmin(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.behaviourIncident.findUnique({
@@ -779,6 +779,6 @@ export class BehaviourService {
 
   private async isAdmin(authCtx: AuthContext): Promise<boolean> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    return roles.includes("owner") || roles.includes("admin");
+    return roles.includes("owner") || roles.includes("admin") || roles.some((k) => ["principal", "head_teacher", "vice_principal"].includes(k));
   }
 }

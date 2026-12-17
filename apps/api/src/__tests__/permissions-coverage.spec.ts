@@ -1782,9 +1782,18 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
     for (const handler of ["staff", "setRoles"]) expect(perms(handler), handler).toEqual(["messages.settings"]);
   });
 
-  it("the appointed roles hold messaging only; teachers and bursars read and reply but never start", () => {
-    expect([...roleSeed("principal").permissions].sort()).toEqual(["messages.read", "messages.reply"]);
-    expect([...roleSeed("head_teacher").permissions].sort()).toEqual(["messages.read", "messages.reply"]);
+  it("oversight appointments hold school oversight; inbox holds messaging; teachers/bursars never start", () => {
+    // Sprint 3 expansion: Principal/Head Teacher/Vice Principal oversee the
+    // whole school (read/approve only), including parent messages.
+    for (const key of ["principal", "head_teacher", "vice_principal"]) {
+      const held = new Set(roleSeed(key).permissions);
+      for (const p of ["dashboard.read", "student.read", "attendance.read", "report-card.principal-approve", "report-card.release", "reports.completeness.read", "behaviour.decide", "announcement.create", "user.read", "messages.read", "messages.reply", "messages.start", "messages.oversee"]) {
+        expect(held.has(p), `${key} must hold ${p}`).toBe(true);
+      }
+      for (const p of ["payroll.process", "payroll.transfer", "payment.record", "user.invite", "role.update", "school.update", "health.read", "reports.teacher-activity.read", "reports.export", "timetable.manage", "term.create", "report-card.reopen"]) {
+        expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
+      }
+    }
     expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["messages.read", "messages.reply", "messages.start"]);
     const admin = new Set(roleSeed("admin").permissions);
     for (const p of ["messages.read", "messages.reply", "messages.start", "messages.settings"]) expect(admin.has(p), p).toBe(true);

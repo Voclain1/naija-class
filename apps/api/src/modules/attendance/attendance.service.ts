@@ -53,10 +53,10 @@ export class AttendanceService {
     authCtx: AuthContext,
     query: AttendanceRegisterQuery,
   ): Promise<AttendanceRegisterResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
-      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId);
+      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId, "read");
 
       const dateObj = parseIsoDate(query.date);
       const term = await resolveTermForDate(db, dateObj);
@@ -99,7 +99,7 @@ export class AttendanceService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
 
     const marked = await withTenant(authCtx.schoolId, async (db) => {
-      await this.assertCanAccessArmAttendance(db, authCtx, input.classArmId);
+      await this.assertCanAccessArmAttendance(db, authCtx, input.classArmId, "write");
 
       const dateObj = parseIsoDate(input.date);
       const term = await resolveTermForDate(db, dateObj);
@@ -197,10 +197,10 @@ export class AttendanceService {
     authCtx: AuthContext,
     query: AttendanceSummaryQuery,
   ): Promise<AttendanceSummaryResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
-      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId);
+      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId, "read");
 
       const term = await db.term.findUnique({ where: { id: query.termId }, select: { id: true } });
       if (!term) throw new NotFoundError("Term not found.");
@@ -277,9 +277,16 @@ export class AttendanceService {
     db: TenantDb,
     authCtx: AuthContext,
     classArmId: string,
+    mode: "read" | "write" = "write",
   ): Promise<void> {
     const roleKeys = await this.resolveRoleKeys(db, authCtx.userId);
     if (roleKeys.includes("owner") || roleKeys.includes("admin")) return;
+    // Sprint 3 expansion: Principal/Head Teacher/Vice Principal read any
+    // class register for oversight; marking stays form-teacher/owner/admin.
+    if (
+      mode === "read" &&
+      roleKeys.some((k) => ["principal", "head_teacher", "vice_principal"].includes(k))
+    ) return;
 
     const scope = await getTeacherScope(db, authCtx.userId);
     if (scope.formTeacherArmIds.includes(classArmId)) return; // form teacher ✓

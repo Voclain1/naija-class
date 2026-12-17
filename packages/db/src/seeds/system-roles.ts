@@ -62,6 +62,7 @@ import {
   PHASE_7_PERMISSIONS,
   PHASE_7_TEACHER_PERMISSIONS,
   SMART_IMPORT_PERMISSIONS,
+  SCHOOL_OVERSIGHT_PERMISSIONS,
 } from "@school-kit/types";
 
 export interface SystemRoleSeed {
@@ -389,19 +390,32 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
   // §17.8). Nobody holds them by default; an admin appoints them in Settings
   // → Messaging, alongside the person's own role. Kept IN SYNC with the INSERT
   // in prisma/migrations/20261108120000_messaging.
+  // Sprint 3 expansion (Voclain, 2026-12-18): Principal / Head Teacher /
+  // Vice Principal oversee the whole school. Previously these appointments
+  // carried only parent messages, so a Teacher + Principal landed on a
+  // teacher dashboard and could not even approve report cards. They now
+  // carry SCHOOL_OVERSIGHT_PERMISSIONS (read/approve only). Kept IN SYNC
+  // with prisma/migrations/20270309120000_vice_principal_oversight_roles.
   {
     key: "principal",
     name: "Principal",
     description:
-      "Receives and answers messages parents send to the principal (JSS and SSS). Appointed by an admin, alongside the person's own role.",
-    permissions: [...MESSAGE_PERMISSIONS],
+      "Leads the school: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "head_teacher",
     name: "Head teacher",
     description:
-      "Receives and answers messages parents send to the head teacher (nursery and primary). Appointed by an admin, alongside the person's own role.",
-    permissions: [...MESSAGE_PERMISSIONS],
+      "Leads nursery/primary: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
+  },
+  {
+    key: "vice_principal",
+    name: "Vice Principal",
+    description:
+      "Deputises for the Principal/Head Teacher: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "inbox_officer",

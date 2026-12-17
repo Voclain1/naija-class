@@ -114,14 +114,14 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // POST /report-cards/arm/approve — owner/admin only.
+  // POST /report-cards/arm/approve — owner/admin/Principal/Head Teacher/Vice Principal.
   // FORM_REVIEWED → PRINCIPAL_APPROVED.
   async approve(
     authCtx: AuthContext,
     input: ReportCardArmActionInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardTransitionResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
@@ -162,7 +162,7 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // POST /report-cards/arm/release — owner/admin only. PRINCIPAL_APPROVED →
+  // POST /report-cards/arm/release — owner/admin/Principal/Head Teacher/Vice Principal. PRINCIPAL_APPROVED →
   // RELEASED + enqueue per-card render jobs, ALL IN ONE TX. If the enqueue throws
   // (Redis down), the whole transition rolls back — no RELEASED-with-no-pending-
   // render window. Render FAILURES after commit do NOT roll back RELEASED:
@@ -174,7 +174,7 @@ export class ReportCardWorkflowService {
     input: ReportCardArmActionInput & { accessMode?: ResultAccessModeDto },
     reqCtx: RequestContext,
   ): Promise<ReportCardTransitionResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
     const accessMode: ResultAccessModeDto = input.accessMode ?? "FREE";
 
     const result: ReportCardTransitionResultDto = await withTenant(authCtx.schoolId, async (db) => {
@@ -385,7 +385,7 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // PUT /report-cards/arm/principal-note — owner/admin only. The arm-term note,
+  // PUT /report-cards/arm/principal-note — owner/admin/Principal/Head Teacher/Vice Principal. The arm-term note,
   // fanned out identically onto EVERY card in (term, arm). Editable ONLY in
   // FORM_REVIEWED (Q5 matrix).
   async editPrincipalNote(
@@ -393,7 +393,7 @@ export class ReportCardWorkflowService {
     input: PrincipalNoteUpdateInput,
     reqCtx: RequestContext,
   ): Promise<PrincipalNoteResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
@@ -430,7 +430,7 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // PATCH /report-cards/:id/promotion-status — owner/admin only (Phase 8 /
+  // PATCH /report-cards/:id/promotion-status — owner/admin/Principal/Head Teacher/Vice Principal (Phase 8 /
   // CP6a, §20.3). The end-of-year decision for one student, set at the
   // principal's step: FORM_REVIEWED only, final term only. A reopen keeps it
   // (it is a decision about the student, not about the marks), and RELEASED
@@ -441,7 +441,7 @@ export class ReportCardWorkflowService {
     input: PromotionStatusUpdateInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({

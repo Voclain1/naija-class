@@ -293,7 +293,7 @@ You can run SchoolKit on your own, but teachers need their own accounts before t
    - **Librarian** — keeps the library's books and lends them;
    - **Storekeeper** — runs the school store: stock, uniforms and books, stock takes and the asset register;
    - **House master** — looks after a hostel's boarders (choose their hostel on its page after they join).
-3. If this person leads the school or the teachers, choose **Head Teacher** or **Principal** under **Extra duty**. They keep their main role as well. To check what each job can and cannot do before you invite, open **Settings → Staff access** and read **Who can do what**.
+3. If this person leads the school or the teachers, choose **Head Teacher**, **Principal** or **Vice Principal** under **Extra duty**. They keep their main role as well. To check what each job can and cannot do before you invite, open **Settings → Staff access** and read **Who can do what**.
 4. If you like, type their **Monthly salary in naira**, for example `150,000`. It is saved to their record when they accept, and filled in for you each month when you **Run payroll** under **Fees & payments → Payroll**. You can change it any time on their staff page, under **Monthly salary**. (Only people who run payroll see this box.)
 5. Press **Send invitation**.
 
@@ -302,7 +302,7 @@ You can run SchoolKit on your own, but teachers need their own accounts before t
 - The link works **once** and lasts **7 days**.
 - The link is shown **only once** on that screen. If it is lost or expires, issue a new link from the person's invitation on the **Staff** page.
 - Until they accept, the person shows on the Staff page as **Invited (pending)**.
-- On the Staff page, the **Role** filter lists every staff role (owner, administrator, principal, head teacher, teacher, bursar, admissions officer, inbox officer, health officer, librarian, house master, storekeeper), so you can see, say, just your bursars.
+- On the Staff page, the **Role** filter lists every staff role (owner, administrator, principal, head teacher, vice principal, teacher, bursar, admissions officer, inbox officer, health officer, librarian, house master, storekeeper), so you can see, say, just your bursars.
 
 **Inviting many teachers at once**
 
@@ -750,13 +750,13 @@ Parents can reset their own password from **Forgot password?** on the portal sig
 # Who does what in your school
 
 - **You (the owner)** — everything, including settings, approving and releasing results, and reopening a class's report cards.
-- **Admin** — almost everything the owner can do. Good for a principal, vice‑principal or school secretary.
+- **Admin** — almost everything the owner can do. Good for a school secretary or office manager.
 - **Bursar** — Finance: fees, invoices, recording payments, receipts, debtors, discounts, expenses and preparing payroll (including staff salaries). They can also look up a class's homework, set transport and hostel fees, sell from the school store to a child's bill, see stock and its value, approve stock takes, read parents' messages to the office, and see the calendar and school news. Bursars do not see student records, staff records, results or settings. Reversing a payment and sending salary transfers are kept for you and your admins.
 - **Health officer** — Health and Sickbay only.
 - **Librarian** — the Library only.
 - **Storekeeper** — the Store only: items, stock, packs, handing over orders, stock takes and the asset register. Selling is for the bursar, admins and you.
 - **House master** — Boarding only: their hostel's boarders, visitors and leave‑outs.
-- **Principal and Head Teacher** — extra duties given on top of a main role. Choose them under **Extra duty** when you invite the person (for example, Teacher + Head Teacher), or later in **Settings → Messaging**. They do not give fees or payroll on their own.
+- **Principal, Head Teacher and Vice Principal** — extra duties given on top of a main role. Choose them under **Extra duty** when you invite the person (for example, Teacher + Head Teacher). They land on a whole-school oversight dashboard — enrolment, attendance, fees summary, results approval, behaviour decisions, announcements and parent messages — not a teacher's class view. They cannot run payroll, record payments, invite staff, change access or change school settings.
 - **Admissions officer and Inbox officer** — also given on top of a main role, in **Settings → Admissions** and **Settings → Messaging**.
 - **Everyone on the staff** sees **School news** (the school's announcements) and **My profile**, where they add their Bank Verification Number for payroll.
 - **Teacher** — their own classes only: registers (form teachers), scores for the subjects they teach, report card comments (form teachers), homework, lesson plans and their timetable.

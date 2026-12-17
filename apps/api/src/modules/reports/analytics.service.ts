@@ -45,6 +45,7 @@ interface RequestContext {
 }
 
 const MANAGER_ROLES = ["owner", "admin"] as const;
+const OVERSIGHT_READ_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
 const AUDIT_TEACHER_ACTIVITY_VIEW = "reports.teacher-activity.view";
 
 interface NameRow {
@@ -93,7 +94,7 @@ export class AnalyticsService {
   // GET /reports/academic
   // ===========================================================================
   async getAcademic(authCtx: AuthContext, termId: string | undefined): Promise<AcademicReportDto> {
-    await assertUserActiveAndHasOneOf(authCtx, MANAGER_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, OVERSIGHT_READ_ROLES);
     const schoolId = authCtx.schoolId;
 
     return withTenant(schoolId, async (db) => {
@@ -200,7 +201,7 @@ export class AnalyticsService {
   // GET /reports/attendance
   // ===========================================================================
   async getAttendance(authCtx: AuthContext, termId: string | undefined): Promise<AttendanceReportDto> {
-    await assertUserActiveAndHasOneOf(authCtx, MANAGER_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, OVERSIGHT_READ_ROLES);
     const schoolId = authCtx.schoolId;
     const today = this.todayFn();
 
@@ -295,7 +296,7 @@ export class AnalyticsService {
   // GET /reports/enrolment
   // ===========================================================================
   async getEnrolment(authCtx: AuthContext, termId: string | undefined): Promise<EnrolmentReportDto> {
-    await assertUserActiveAndHasOneOf(authCtx, MANAGER_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, OVERSIGHT_READ_ROLES);
     const schoolId = authCtx.schoolId;
 
     return withTenant(schoolId, async (db) => {

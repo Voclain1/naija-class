@@ -65,6 +65,9 @@ export interface StaffRequestContext {
 }
 
 const STAFF_ROLES = ["owner", "admin"] as const;
+// Directory read also for school-oversight appointments (principal/head/vice):
+// they need to see who teaches what. Detail/activity/writes stay owner/admin.
+const STAFF_LIST_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
 
 @Injectable()
 export class StaffService {
@@ -80,7 +83,7 @@ export class StaffService {
   // GET /staff — the directory
   // -------------------------------------------------------------------------
   async list(authCtx: AuthContext, query: ListStaffQueryParsed): Promise<StaffListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, STAFF_LIST_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const defs = await loadRoleDefs(db);

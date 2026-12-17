@@ -57,7 +57,7 @@ export class UsersService {
   // INCLUDING themselves (isSelf): Staff access must show everyone, owner
   // included, or a proprietor cannot see their own access (#626).
   async listUsers(authCtx: AuthContext): Promise<UserListItemDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.user.findMany({
@@ -74,7 +74,7 @@ export class UsersService {
   // bare because future invitations may come from system actors that don't
   // have a User row).
   async listPendingInvitations(authCtx: AuthContext): Promise<PendingInvitationDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const invitations = await db.invitation.findMany({
@@ -151,7 +151,7 @@ export class UsersService {
     const roleKey = input.roleKey ?? "admin";
     const appointmentRoleKeys = [...new Set(input.appointmentRoleKeys ?? [])];
     for (const key of appointmentRoleKeys) {
-      if (key !== "principal" && key !== "head_teacher") {
+      if (key !== "principal" && key !== "head_teacher" && key !== "vice_principal") {
         throw new ValidationError(
           "INVALID_APPOINTMENT_ROLE",
           "Appointment must be Principal or Head Teacher, held alongside the main role.",

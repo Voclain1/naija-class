@@ -27,6 +27,7 @@ export const STAFF_ROLE_KEYS = [
   "admission_officer",
   "principal",
   "head_teacher",
+  "vice_principal",
   "inbox_officer",
 ] as const;
 export type StaffRoleKey = (typeof STAFF_ROLE_KEYS)[number];
@@ -39,6 +40,7 @@ export const APPOINTMENT_ROLE_KEYS = [
   "admission_officer",
   "principal",
   "head_teacher",
+  "vice_principal",
   "inbox_officer",
 ] as const;
 

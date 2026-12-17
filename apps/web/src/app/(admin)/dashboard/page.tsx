@@ -172,8 +172,15 @@ export default function DashboardPage() {
       ? null
       : dashboard.enrolled.count - dashboard.enrolled.previousTermCount;
 
+  const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal"].includes(r.key));
+  const isOwnerAdmin = roles.some((r) => r.key === "owner" || r.key === "admin");
+  // Oversight (Principal/Head/Vice) sees school operations, not owner/admin
+  // account housekeeping. Fees summary stays: it is part of oversight.
+  const visibleAlerts = dashboard.needsYouToday.filter(
+    (a) => isOwnerAdmin || !["account_deletion_requests", "data_protection_unconfirmed", "low_stock_items"].includes(a.type),
+  );
   const pendingTransferCount = pendingSummary ?? dashboard.bankTransfers?.pendingCount ?? 0;
-  const actionItemCount = dashboard.needsYouToday.reduce((total, a) => total + a.count, pendingTransferCount);
+  const actionItemCount = visibleAlerts.reduce((total, a) => total + a.count, pendingTransferCount);
 
   return (
     <div className="flex flex-col gap-8">
@@ -216,7 +223,7 @@ export default function DashboardPage() {
         </div>
         {school?.name && (
           <p className="mt-1 text-sm text-muted-foreground">
-            Here is your daily administrative brief for {school.name}.
+            {isOversight && !isOwnerAdmin ? `Here is your whole-school oversight brief for ${school.name} — attendance, classes, results and approvals.` : `Here is your daily administrative brief for ${school.name}.`}
           </p>
         )}
         </div>
@@ -338,8 +345,8 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             <PendingTransfers count={pendingTransferCount} />
-            {(!pendingTransferCount || dashboard.needsYouToday.some((item) => item.count > 0)) && <AlertList
-              items={dashboard.needsYouToday.map((alert) => ({
+            {(!pendingTransferCount || visibleAlerts.some((item) => item.count > 0)) && <AlertList
+              items={visibleAlerts.map((alert) => ({
                 key: alert.type,
                 label: ALERT_LABELS[alert.type],
                 count: alert.count,

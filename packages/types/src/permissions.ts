@@ -167,6 +167,7 @@ export const PHASE_2_SLICE_5_PERMISSIONS = [
   "report-card.build",
   "report-card.render",
   "report-card.release",
+  "report-card.comment",
 ] as const;
 
 // Phase 2 / Slice 7 — daily attendance. REFERENCE-ONLY (slice 9 rollup). Both
@@ -353,6 +354,48 @@ export const PHASE_4_PERMISSIONS = [
 // finance.dashboard.read, so no owner-only carve-out; admin gets it via the
 // ALL_PERMISSIONS-minus-owner-only assembly in packages/db/src/seeds/system-roles.ts.
 export const ADMIN_DASHBOARD_PERMISSIONS = ["dashboard.read"] as const;
+
+// School oversight (Sprint 3 expansion, Voclain 2026-12-18): Principal, Head
+// Teacher and Vice Principal are appointment roles held alongside a main role.
+// Their duty is whole-school oversight and approvals, not running finance,
+// payroll, staff access or settings. This bundle is read/approve only: the
+// dashboard aggregates (including fees summary), students/classes/attendance
+// read whole-school, report-card principal approval + release, completeness/
+// analytics/insight read, behaviour decide, announcements, timetable read,
+// admissions read, staff list read, parent messages. Deliberately NOT:
+// finance write/payroll, user/role writes, school settings, health records,
+// reports.teacher-activity/export, timetable.manage, term writes, reopen.
+export const SCHOOL_OVERSIGHT_PERMISSIONS = [
+  "dashboard.read",
+  "student.read",
+  "guardian.read",
+  "enrollment.read",
+  "class-arm.read",
+  "class-level.read",
+  "subject.read",
+  "class-subject.read",
+  "academic-year.read",
+  "term.read",
+  "attendance.read",
+  "timetable.read",
+  "report-card.read",
+  "report-card.principal-approve",
+  "report-card.release",
+  "reports.completeness.read",
+  "reports.analytics.read",
+  "insight.read",
+  "behaviour.read",
+  "behaviour.decide",
+  "announcement.read",
+  "announcement.create",
+  "calendar-event.read",
+  "admission.read",
+  "user.read",
+  "messages.read",
+  "messages.reply",
+  "messages.start",
+  "messages.oversee",
+] as const;
 
 // Paystack assisted setup (2026-08-15) — cross-cutting initiative, not a
 // numbered Phase, so it gets its own descriptively-named constant per
