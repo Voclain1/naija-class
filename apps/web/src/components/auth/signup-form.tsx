@@ -293,11 +293,25 @@ function AddressPreview({ name }: { name: string }) {
     }, 400);
     return () => clearTimeout(timer);
   }, [trimmed]);
-  if (!host) return null;
+  // Reserve the preview line's height from the first render. Returning null
+  // until the debounced preview request resolves inserted this paragraph
+  // mid-form and shifted every field below it — including the submit
+  // button — while the owner (or an e2e click) was already aiming at it.
+  // The empty placeholder keeps the layout stable; the text fills in place.
   return (
-    <p className="-mt-2 text-xs text-muted-foreground" data-testid="address-preview">
-      Your school&apos;s web address will be <span className="font-medium text-foreground">{host}</span>. You can change it
-      later in Settings.
+    <p
+      className="-mt-2 min-h-8 text-xs text-muted-foreground"
+      data-testid="address-preview"
+      aria-hidden={!host}
+    >
+      {host ? (
+        <>
+          Your school&apos;s web address will be <span className="font-medium text-foreground">{host}</span>. You can
+          change it later in Settings.
+        </>
+      ) : (
+        "\u00a0"
+      )}
     </p>
   );
 }
