@@ -1,12 +1,15 @@
 import * as crypto from "node:crypto";
-import { CanActivate, ExecutionContext, Injectable } from "@nestjs/common";
+import { CanActivate, ExecutionContext, Inject, Injectable, Optional } from "@nestjs/common";
 import type { Request } from "express";
+import type Redis from "ioredis";
 
 import { basePrisma } from "@school-kit/db";
 import { UnauthorizedError } from "@school-kit/types";
 
 import type { GuardianAuthContext } from "./guardian-auth-context";
+import { REDIS_AUTH_CLIENT } from "./redis-auth.provider.js";
 import { schoolSuspendedError } from "./school-suspension";
+import { guardianThrottleIdentity, rememberThrottleIdentity } from "./throttle-identity.js";
 
 // Bearer-token guard for the guardian portal, reading the token the portal's
 // Next.js proxy route forwards from its httpOnly sk_portal_session cookie
@@ -40,6 +43,11 @@ interface ResolveGuardianSessionRow {
 
 @Injectable()
 export class GuardianAuthGuard implements CanActivate {
+  // Optional: only for the rate-limit identity record below; a module graph
+  // without RedisAuthModule (some specs) still authenticates exactly as
+  // before, with address-keyed throttling.
+  constructor(@Optional() @Inject(REDIS_AUTH_CLIENT) private readonly redis?: Redis) {}
+
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<Request & { guardian?: GuardianAuthContext }>();
 
@@ -88,6 +96,8 @@ export class GuardianAuthGuard implements CanActivate {
       guardianId: row.guardian_id,
       schoolId: row.school_id,
     };
+    // Rate-limit bucketing only — see throttle-identity.ts / auth.guard.ts.
+    void rememberThrottleIdentity(this.redis, tokenHash, guardianThrottleIdentity(row.school_id, row.guardian_id));
     return true;
   }
 }

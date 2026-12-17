@@ -31,8 +31,10 @@ If the work touches multi-tenancy, money, or AI, also read the "Hard rules" sect
   `docs/modules/prisma-7-upgrade.md`). npm's `latest` tag is a Prisma 8
   release candidate, so never `pnpm add prisma@latest`. The client talks to
   Postgres through `@prisma/adapter-pg`; every client is built by
-  `createPrismaClient` in `packages/db/src/prisma-client.ts` (pool size 3,
-  10 s acquire timeout — `connection_limit` in a URL is ignored). The CLI's
+  `createPrismaClient` in `packages/db/src/prisma-client.ts` (pool size 10
+  per process by default, `DATABASE_POOL_MAX` clamped to 50, 10 s acquire
+  timeout, session statement/lock/idle-in-transaction timeouts —
+  `connection_limit` in a URL is ignored). The CLI's
   config, including the migration URL (`DIRECT_URL`) and the seed command, is
   `packages/db/prisma.config.ts`.
 - PostgreSQL: 18.x (with `pgvector` extension)
@@ -223,8 +225,17 @@ claim whose answer is lost becomes UNKNOWN and is **never retried
 automatically**. Do not add automatic retries of UNKNOWN sends, and do not
 claim exactly-once delivery: provider idempotency has not been verified. The
 journal stores ids and states only, never contacts, text or amounts.
-`reminder-campaigns` is off by default; `POST /finance/debtors/remind` stays
-as it was.
+`reminder-campaigns` is off by default and gates the reviewed flow only.
+Since 2026-12-18 (owner-approved) `POST /finance/debtors/remind` also queues
+through the same journal as an `origin=LEGACY_REMIND` campaign and answers
+with queued counts and skip reasons, never "sent"; it is not behind the
+switch, keeps `finance.debtors.remind` alone, includes payment plans, has no
+quiet-hours hold or SMS price re-approval, and dedupes a student already
+journalled inside the window (`REMINDER_DEDUPE_WINDOW_MINUTES`) so a second
+click cannot text a family twice. Do not reintroduce a synchronous send path
+for fee reminders, and do not put the legacy endpoint behind the switch
+without the owner's word: that would stop the standing reminder button for
+every school with the switch off.
 ### Reviewed student corrections (2026-11-09)
 
 `docs/modules/student-corrections.md`. Batch corrections to existing students'

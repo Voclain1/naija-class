@@ -12,6 +12,7 @@ import { schoolSuspendedError } from "./school-suspension";
 import { getCachedSession, isCacheEntryRevoked, setCachedSession } from "./session-cache.js";
 import { resolveSchoolCode } from "../slug/school-code.js";
 import { staffSessionToken } from "./staff-session-token.js";
+import { rememberThrottleIdentity, staffThrottleIdentity } from "./throttle-identity.js";
 
 // Staff AuthGuard. The token comes from `Authorization: Bearer` or, for the
 // staff web app only, the sk_session HttpOnly cookie — see
@@ -183,6 +184,11 @@ export class AuthGuard implements CanActivate {
       userId: row.user_id,
       schoolId: row.school_id,
     };
+    // Rate-limit bucketing only (throttle-identity.ts): the global throttler
+    // runs before this guard, so it keys later requests on the identity
+    // recorded here instead of the school's shared NAT address. Fire and
+    // forget — never delay or fail a verified request for it.
+    void rememberThrottleIdentity(this.redis, tokenHash, staffThrottleIdentity(row.school_id, row.user_id));
     return true;
   }
 }

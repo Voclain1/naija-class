@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ConfigService } from "@nestjs/config";
 import { Logger } from "@nestjs/common";
 import { basePrisma, withTenant } from "@school-kit/db";
-import { sendRemindersSchema, type ReminderCampaignProposalDto } from "@school-kit/types";
+import { reminderResultText, sendRemindersSchema, type ReminderCampaignProposalDto } from "@school-kit/types";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthContext } from "../../common/auth/auth-context";
@@ -14,7 +14,7 @@ import type { DeliveryChannel, NotificationRequest } from "../notifications/noti
 import { deleteSchoolRows } from "../platform-admin/school-deletion";
 import { ReminderCampaignRunnerService } from "./reminder-campaign-runner.service";
 import { ReminderCampaignsService, SEND_LEASE_MS } from "./reminder-campaigns.service";
-import { ReminderSendPort, type SendOutcome } from "./reminder-send.port";
+import { ReminderSendPort, type ReminderSmsProducer, type SendOutcome } from "./reminder-send.port";
 
 // Real PostgreSQL, as app_user under RLS, with fake providers: no real family
 // is ever contacted (docs/modules/reminder-campaigns.md).
@@ -23,18 +23,19 @@ class FakePort extends ReminderSendPort {
   channels = { email: true, sms: true, push: false };
   emailReady = true;
   smsReady = true;
-  emails: { to: string; html: string; idempotencyKey: string }[] = [];
-  texts: { to: string; text: string }[] = [];
+  emails: { to: string; html: string; idempotencyKey: string; purpose?: string }[] = [];
+  texts: { to: string; text: string; eventType?: string }[] = [];
+  smsProducersChecked: (ReminderSmsProducer | undefined)[] = [];
   pushes: NotificationRequest[] = [];
   emailOutcome: () => SendOutcome = () => ({ status: "ACCEPTED", providerRef: `em_${this.emails.length}` });
   smsOutcome: () => SendOutcome = () => ({ status: "ACCEPTED", providerRef: `sm_${this.texts.length}` });
   pushAnswer: (req: NotificationRequest) => DeliveryChannel = (req) => (req.smsAvailable ? "SMS" : "NONE");
   emailConfigured() { return this.emailReady; }
-  smsConfigured() { return this.smsReady; }
+  smsConfigured(_schoolId: string, producer?: ReminderSmsProducer) { this.smsProducersChecked.push(producer); return this.smsReady; }
   override async smsPricePerSegmentKobo(): Promise<bigint | null> { return 12n; }
   async enabledChannels() { return { ...this.channels }; }
-  async sendEmail(p: { to: string; html: string; idempotencyKey: string }) { this.emails.push(p); return this.emailOutcome(); }
-  async sendSms(to: string, text: string) { this.texts.push({ to, text }); return this.smsOutcome(); }
+  async sendEmail(p: { to: string; html: string; idempotencyKey: string; purpose?: string }) { this.emails.push(p); return this.emailOutcome(); }
+  async sendSms(to: string, text: string, _sender?: string, attribution?: { eventType: string }) { this.texts.push({ to, text, eventType: attribution?.eventType }); return this.smsOutcome(); }
   async pushOrSms(req: NotificationRequest) {
     const a = this.pushAnswer(req);
     if (a === "PUSH") this.pushes.push(req);
@@ -608,7 +609,150 @@ describe("fee reminder campaigns against PostgreSQL", () => {
     expect((await service.getCampaign(A.bursar.auth, c.id, DAY())).status).toBe("COMPLETED");
   });
 
-  it("leaves POST /finance/debtors/remind's contract and the AI boundary unchanged", () => {
+  // ---------------------------------------------------------------------
+  // Legacy POST /finance/debtors/remind, queued through the journal
+  // (2026-12-18). The switch gates the reviewed flow only.
+  describe("legacy queue (POST /finance/debtors/remind)", () => {
+    const queue = (ids: string[], who = A.bursar.auth, termId = A.termId) =>
+      service.queueLegacyReminders(who, { termId, studentIds: ids }, null);
+    const switchOff = () => basePrisma.school.update({ where: { id: A.schoolId }, data: { featureSwitches: {} } });
+
+    it("queues with the switch off, sends nothing inline, and the worker delivers each slot once", async () => {
+      await switchOff();
+      // Ada (term + supplementary, two guardians), Plan (payment plans are
+      // included, as the endpoint always behaved), Paid, Orphan, a repeat of
+      // Ada, and another school's student.
+      const result = await queue([A.ada.id, A.plan.id, A.paid.id, A.orphan.id, A.ada.id, B.ada.id]);
+      expect(result).toMatchObject({ queued: 2, campaignId: expect.any(String), skipped: 4, noChannel: false });
+      expect(result.skippedBy).toEqual({
+        NO_BALANCE: 1, NO_GUARDIAN: 1, NO_CONTACT: 0, NOT_FOUND: 1, ALREADY_QUEUED: 1, NO_CHANNEL: 0,
+      });
+      expect(result.queuedSends).toBeGreaterThanOrEqual(2);
+      expect(reminderResultText(result)).toMatch(/^Reminders queued for 2 students\. Not queued:/);
+      // Nothing was sent inside the request.
+      expect(port.emails.length + port.texts.length).toBe(0);
+      const campaign = await service.getCampaign(A.bursar.auth, result.campaignId!);
+      expect(campaign).toMatchObject({ origin: "LEGACY_REMIND", proposalId: null, status: "RUNNING" });
+      expect(campaign.counts.PENDING).toBe(result.queuedSends);
+
+      await run(result.campaignId!);
+      const done = await service.getCampaign(A.bursar.auth, result.campaignId!);
+      expect(done.status).toBe("COMPLETED");
+      expect(done.counts.ACCEPTED).toBe(result.queuedSends);
+      // SMS stayed under the producer the legacy endpoint always used.
+      expect(port.texts.every((t) => t.eventType === "FEE_REMINDER")).toBe(true);
+      expect(port.smsProducersChecked).toContain("FEE_REMINDER");
+      expect(port.emails.every((e) => e.purpose === "fee-reminder-legacy")).toBe(true);
+      const audits = await withTenant(A.schoolId, (db) => db.auditLog.findMany({ where: { schoolId: A.schoolId, entityId: result.campaignId! } }));
+      expect(audits.map((a) => a.action)).toContain("reminder-campaign.queue-legacy");
+    });
+
+    it("a second click inside the dedupe window queues nothing again, even concurrently or from another person", async () => {
+      await switchOff();
+      const [first, second] = await Promise.all([queue([A.ada.id, A.bo.id]), queue([A.ada.id, A.bo.id])]);
+      expect(first.queued + second.queued).toBe(2);
+      expect(first.skippedBy.ALREADY_QUEUED + second.skippedBy.ALREADY_QUEUED).toBe(2);
+      const campaignId = (first.campaignId ?? second.campaignId)!;
+      await run(campaignId);
+      const sent = port.emails.length + port.texts.length;
+      expect(sent).toBeGreaterThan(0);
+      // After delivery, still inside the window: no re-queue, no re-send.
+      const again = await queue([A.ada.id, A.bo.id]);
+      expect(again).toMatchObject({ queued: 0, campaignId: null });
+      expect(again.skippedBy.ALREADY_QUEUED).toBe(2);
+      expect(port.emails.length + port.texts.length).toBe(sent);
+    });
+
+    it("an UNKNOWN legacy send is never auto-retried and blocks re-queue inside the window", async () => {
+      await switchOff();
+      port.channels = { email: true, sms: false, push: false };
+      port.emailOutcome = () => ({ status: "UNKNOWN", reason: "PROVIDER_NO_ANSWER" });
+      const result = await queue([A.bo.id]);
+      expect(result.queued).toBe(1);
+      await run(result.campaignId!);
+      const done = await service.getCampaign(A.bursar.auth, result.campaignId!);
+      expect(done.counts.UNKNOWN).toBe(1);
+      // The runner and a second click both leave it alone.
+      expect(await new ReminderCampaignRunnerService(service).runOnce({ now: DAY })).toBeGreaterThanOrEqual(0);
+      const again = await queue([A.bo.id]);
+      expect(again.queued).toBe(0);
+      expect(again.skippedBy.ALREADY_QUEUED).toBe(1);
+      expect(port.emails).toHaveLength(1);
+    });
+
+    it("a FAILED legacy send does not block a fresh queue", async () => {
+      await switchOff();
+      port.channels = { email: true, sms: false, push: false };
+      port.emailOutcome = () => ({ status: "REJECTED", reason: "PROVIDER_REFUSED" });
+      const first = await queue([A.bo.id]);
+      await run(first.campaignId!);
+      expect((await service.getCampaign(A.bursar.auth, first.campaignId!)).counts.FAILED).toBe(1);
+      port.emailOutcome = () => ({ status: "ACCEPTED", providerRef: "em_retry" });
+      const second = await queue([A.bo.id]);
+      expect(second.queued).toBe(1);
+      await run(second.campaignId!);
+      expect(port.emails).toHaveLength(2);
+    });
+
+    it("no channel queues nothing and says so per student, without blaming contacts", async () => {
+      await switchOff();
+      port.channels = { email: false, sms: false, push: false };
+      const result = await queue([A.ada.id, A.paid.id]);
+      expect(result).toMatchObject({ queued: 0, queuedSends: 0, campaignId: null, noChannel: true, skipped: 2 });
+      expect(result.skippedBy.NO_CHANNEL).toBe(1);
+      expect(result.skippedBy.NO_BALANCE).toBe(1);
+      expect(reminderResultText(result)).toMatch(/Settings → Notifications/);
+      const campaigns = await withTenant(A.schoolId, (db) => db.reminderCampaign.count({ where: { schoolId: A.schoolId } }));
+      expect(campaigns).toBe(0);
+    });
+
+    it("an unknown term is a 404, not a page of NO_BALANCE skips", async () => {
+      await expect(queue([A.ada.id], A.bursar.auth, randomUUID())).rejects.toMatchObject({ httpStatus: 404 });
+      await expect(queue([A.ada.id], A.bursar.auth, B.termId)).rejects.toMatchObject({ httpStatus: 404 });
+    });
+
+    it("needs remind alone, not read, and the requester can read and resume their legacy campaign with the switch off", async () => {
+      await switchOff();
+      const remindOnly = await withTenant(A.schoolId, async (db) => {
+        const user = await db.user.create({ data: { schoolId: A.schoolId, firstName: "Remind", lastName: "Only" } });
+        const role = await db.role.create({ data: { schoolId: A.schoolId, key: `remind-only-${randomUUID()}`, name: "Remind only", permissions: ["finance.debtors.remind"] } });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+        return { schoolId: A.schoolId, userId: user.id, sessionId: "t" } as AuthContext;
+      });
+      const result = await queue([A.bo.id], remindOnly);
+      expect(result.queued).toBe(1);
+      expect((await service.getCampaign(remindOnly, result.campaignId!)).origin).toBe("LEGACY_REMIND");
+      await service.halt(remindOnly, result.campaignId!, null);
+      expect((await service.resume(remindOnly, result.campaignId!, null)).status).toBe("RUNNING");
+      await run(result.campaignId!);
+      expect(port.emails.length + port.texts.length).toBeGreaterThan(0);
+      // The reviewed flow still refuses this person and this school.
+      await expect(prepare([A.bo.id], {}, remindOnly)).rejects.toMatchObject({ httpStatus: 403 });
+    });
+
+    it("does not hold legacy sends for quiet hours, and an SMS price rise does not strand them", async () => {
+      await switchOff();
+      const result = await queue([A.bo.id]);
+      vi.spyOn(port, "smsPricePerSegmentKobo").mockResolvedValue(999n);
+      expect(await service.processCampaign(A.schoolId, result.campaignId!, { now: NIGHT })).toBe("DONE");
+      expect(port.emails.length + port.texts.length).toBe(result.queuedSends);
+      expect((await service.getCampaign(A.bursar.auth, result.campaignId!)).status).toBe("COMPLETED");
+    });
+
+    it("the scheduled runner recovers a legacy campaign with the switch off and clears the work flag", async () => {
+      await switchOff();
+      const result = await queue([A.bo.id]);
+      const flagged = await basePrisma.school.findUniqueOrThrow({ where: { id: A.schoolId }, select: { reminderWorkPending: true } });
+      expect(flagged.reminderWorkPending).toBe(true);
+      const runner = new ReminderCampaignRunnerService(service);
+      await runner.runOnce({ now: DAY });
+      expect((await service.getCampaign(A.bursar.auth, result.campaignId!)).status).toBe("COMPLETED");
+      const cleared = await basePrisma.school.findUniqueOrThrow({ where: { id: A.schoolId }, select: { reminderWorkPending: true } });
+      expect(cleared.reminderWorkPending).toBe(false);
+    });
+  });
+
+  it("keeps the legacy request contract (at most 50 ids) and the AI boundary", () => {
     expect(sendRemindersSchema.safeParse({ termId: randomUUID(), studentIds: Array.from({ length: 51 }, () => randomUUID()) }).success).toBe(false);
     expect(sendRemindersSchema.safeParse({ termId: randomUUID(), studentIds: [randomUUID()] }).success).toBe(true);
     for (const f of ["reminder-campaigns.service.ts", "reminder-campaign-preview.ts", "reminder-campaigns.module.ts", "reminder-send.port.ts"]) {

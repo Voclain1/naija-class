@@ -40,8 +40,21 @@ describe("fee reminder audience", () => {
     expect(batches.flat()).toEqual(ids); expect(batches.every((b) => b.length <= 50)).toBe(true);
   });
 });
-const result: SendRemindersResult = { sent: 1, skipped: 2, skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 1, NO_CONTACT: 0, NOT_DELIVERED: 1 }, noChannel: false };
+const result: SendRemindersResult = { queued: 1, queuedSends: 2, campaignId: "campaign-1", skipped: 2, skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 1, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 1, NO_CHANNEL: 0 }, noChannel: false };
 describe("reminder result reconciliation", () => {
   it("accepts the API's complete student count", () => expect(validReminderResult(result, 3)).toBe(true));
-  it.each([{ ...result, sent: 3 }, { ...result, skipped: -1 }, { ...result, sent: 0.5 }, { ...result, skippedBy: { ...result.skippedBy, NO_GUARDIAN: 0 } }])("refuses an unverified result", (r) => expect(validReminderResult(r, 3)).toBe(false));
+  it.each([
+    { ...result, queued: 3 },
+    { ...result, skipped: -1 },
+    { ...result, queued: 0.5 },
+    { ...result, skippedBy: { ...result.skippedBy, NO_GUARDIAN: 0 } },
+    { ...result, campaignId: null },
+    { ...result, queuedSends: 0 },
+    // A pre-2026-12-18 "sent" result must not reconcile as a queue result.
+    { sent: 1, skipped: 2, skippedBy: result.skippedBy, noChannel: false } as unknown as SendRemindersResult,
+  ])("refuses an unverified result", (r) => expect(validReminderResult(r, 3)).toBe(false));
+  it("accepts a classified no-channel result with nothing queued", () => {
+    const noChannel: SendRemindersResult = { queued: 0, queuedSends: 0, campaignId: null, skipped: 3, skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 0, NO_CHANNEL: 3 }, noChannel: true };
+    expect(validReminderResult(noChannel, 3)).toBe(true);
+  });
 });

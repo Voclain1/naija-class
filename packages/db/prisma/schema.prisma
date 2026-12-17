@@ -33,6 +33,12 @@ model School {
   name                      String
   slug                      String       @unique // for subdomains: <slug>.schoolkit.ng
   academicWorkPending       Boolean      @default(false) @map("academic_work_pending") // background academic change queued or running
+  // A reminder campaign is RUNNING for this school (2026-12-18). Set in the
+  // transaction that queues/confirms/resumes a campaign, cleared by the
+  // runner when none is running. Lets the runner find schools with queued
+  // legacy reminders without reading RLS tables cross-tenant and without
+  // the reminder-campaigns switch (which gates only the reviewed flow).
+  reminderWorkPending       Boolean      @default(false) @map("reminder_work_pending")
   motto                     String?
   logoUrl                   String?      @map("logo_url")
   address                   String?
@@ -6144,14 +6150,17 @@ model WorkflowProposal {
 }
 
 // Durable fee reminder campaigns (2026-11-09, docs/modules/reminder-campaigns.md).
-// Created by confirming a reviewed workflow proposal; its sends are an outbox
-// holding ids and states only, never contact details, text or amounts.
+// REVIEWED campaigns are created by confirming a reviewed workflow proposal;
+// LEGACY_REMIND campaigns (2026-12-18) are queued directly by
+// POST /finance/debtors/remind and have no proposal. Either way its sends are
+// an outbox holding ids and states only, never contact details, text or amounts.
 model ReminderCampaign {
   approvedSmsUnitKobo Int? @map("approved_sms_unit_kobo")
   approvedWhatsAppUnitKobo Int? @map("approved_whatsapp_unit_kobo")
   id                  String                 @id @default(uuid())
   schoolId            String                 @map("school_id")
-  proposalId          String                 @unique @map("proposal_id")
+  proposalId          String?                @unique @map("proposal_id")
+  origin              String                 @default("REVIEWED")
   termId              String                 @map("term_id")
   requestedBy         String                 @map("requested_by")
   confirmedBy         String                 @map("confirmed_by")

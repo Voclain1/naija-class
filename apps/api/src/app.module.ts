@@ -10,7 +10,7 @@ import { scheduledJobsModules } from "./common/schedule/scheduled-jobs.js";
 import { TermiiModule } from "./common/termii/termii.module.js";
 import { RedisAuthModule } from "./common/auth/redis-auth.module";
 import { RedisThrottlerStorage } from "./common/auth/redis-throttler-storage";
-import { ClientIpThrottlerGuard } from "./common/auth/client-ip-throttler.guard";
+import { ClientIpThrottlerGuard, schoolKitThrottlers } from "./common/auth/client-ip-throttler.guard";
 import { HealthController } from "./health/health.controller";
 import { HttpExceptionFilter } from "./common/http-exception.filter";
 import { QueueModule } from "./common/queue";
@@ -124,12 +124,13 @@ const isProd = process.env.NODE_ENV === "production";
     // which RedisAuthModule exports. Global modules register before feature
     // modules that consume them.
     RedisAuthModule,
+    // Two throttlers (client-ip-throttler.guard.ts): `default` 200/min keyed
+    // per verified identity / address+account / address, and `ip`, a high
+    // per-address ceiling for a whole school behind one NAT. Shared with
+    // cbt-delivery-app.module.ts via schoolKitThrottlers so they cannot drift.
     ThrottlerModule.forRootAsync({
       inject: [RedisThrottlerStorage],
-      useFactory: (storage: RedisThrottlerStorage) => ({
-        throttlers: [{ name: "default", ttl: 60000, limit: 200 }],
-        storage,
-      }),
+      useFactory: (storage: RedisThrottlerStorage) => schoolKitThrottlers(storage),
     }),
     // Globals first: QueueModule wires BullMQ to Redis; StorageModule
     // picks the storage driver; PaystackModule wraps the Paystack API and
@@ -250,10 +251,12 @@ const isProd = process.env.NODE_ENV === "production";
       provide: APP_FILTER,
       useClass: HttpExceptionFilter,
     },
-    // Global per-CLIENT rate limit: 200 req/min across all routes, keyed on
-    // the address Fly's proxy reports (Fly-Client-IP) rather than the proxy's
-    // own — see client-ip-throttler.guard.ts. Per-endpoint overrides use
-    // @Throttle({ default: { ttl, limit } }).
+    // Global rate limit, keyed per verified identity where there is one and
+    // per client address (Fly-Client-IP / CLIENT_IP_HEADER, never the
+    // proxy's own) otherwise, under a high per-address ceiling — see
+    // client-ip-throttler.guard.ts. Per-endpoint overrides use
+    // @Throttle({ default: { ttl, limit } }); exempt routes must skip BOTH
+    // throttlers: @SkipThrottle({ default: true, ip: true }).
     {
       provide: APP_GUARD,
       useClass: ClientIpThrottlerGuard,

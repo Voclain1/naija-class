@@ -29,12 +29,12 @@ async function reviewAll(page: Page) {
   await expect(dialog.getByRole("checkbox", { name: /I checked the term/ })).toBeVisible(); return dialog;
 }
 
-test("fee reminders are reviewed before sending and show the real API's no-guardian results", async ({ browser }, testInfo) => {
+test("fee reminders are reviewed before queueing and show the real API's no-guardian results", async ({ browser }, testInfo) => {
   const { admin, page } = await setup(browser);
   try {
     // Email is not configured in CI (placeholder Resend key is treated as
     // unconfigured), so enable push — a channel needing no provider key —
-    // or sendReminders correctly short-circuits as noChannel and never
+    // or queueing correctly short-circuits as noChannel and never
     // classifies the no-guardian skips this test exists to verify.
     expect((await admin.api.put("notification-preferences", { data: { emailEnabled: false, smsEnabled: false, pushEnabled: true } })).ok()).toBe(true);
     let sends = 0; page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/finance/debtors/remind")) sends++; });
@@ -47,6 +47,7 @@ test("fee reminders are reviewed before sending and show the real API's no-guard
     await reviewAll(page); await dialog.getByRole("checkbox", { name: /I checked the term/ }).check();
     await dialog.getByRole("button", { name: "Confirm and send reminders" }).click();
     await expect(dialog.getByRole("heading", { name: "Reminder run results" })).toBeVisible();
+    await expect(dialog.getByText(/Reminders queued for 0 students/)).toBeVisible();
     await expect(dialog.getByText(/3 have no parent or guardian linked/)).toBeVisible(); expect(sends).toBe(1);
     await expect(dialog.getByRole("button", { name: "Confirm and send reminders" })).toHaveCount(0);
   } finally { await admin.context.close(); await admin.api.dispose(); }
@@ -66,7 +67,7 @@ test("review rechecks invoices and removes a student whose only invoice was canc
   } finally { await admin.context.close(); await admin.api.dispose(); }
 });
 
-test("an unconfirmed send stops retries, keeps the warning open, and fits a phone", async ({ browser }, testInfo) => {
+test("an unconfirmed queue stops the run, keeps the warning open, and fits a phone", async ({ browser }, testInfo) => {
   const { admin, page } = await setup(browser);
   try {
     await page.setViewportSize({ width: 390, height: 844 });

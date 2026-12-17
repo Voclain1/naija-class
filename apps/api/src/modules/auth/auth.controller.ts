@@ -82,11 +82,15 @@ export class AuthController {
 
   // Public endpoint. 200 (not 201) — no resource is created from the
   // caller's perspective; this is authentication, not registration.
-  // Rate limits: 10 req/min per-IP (ThrottlerGuard global override) +
+  // Rate limits: 10 req/min per address+account (the throttler keys
+  // pre-auth credential routes that way — client-ip-throttler.guard.ts — so
+  // a 150-staff school behind one NAT does not share a single 10/min login
+  // bucket, while guessing one account stays capped), a 600/min per-address
+  // ceiling bounding cross-account guessing from one address, and
   // 20 req/15min per-email (RateLimitByEmailGuard, applied here).
   @Post("login")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @Throttle({ default: { ttl: 60000, limit: 10 }, ip: { ttl: 60000, limit: 600 } })
   @UseGuards(RateLimitByEmailGuard)
   async login(
     @Body(new ZodValidationPipe(loginSchema)) dto: LoginInput,
@@ -101,7 +105,8 @@ export class AuthController {
 
   @Post("mobile/login")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  // Same address+account keying and per-address ceiling as POST /auth/login.
+  @Throttle({ default: { ttl: 60000, limit: 10 }, ip: { ttl: 60000, limit: 600 } })
   @UseGuards(RateLimitByEmailGuard)
   async mobileLogin(
     @Body(new ZodValidationPipe(staffMobileLoginSchema)) dto: StaffMobileLoginInput,
@@ -113,7 +118,9 @@ export class AuthController {
 
   @Post("mobile/2fa/challenge")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 300_000, limit: 5 } })
+  // 5 per 5 minutes per address+challenge-token (see the web challenge
+  // below), under the same per-address ceiling as login.
+  @Throttle({ default: { ttl: 300_000, limit: 5 }, ip: { ttl: 60000, limit: 600 } })
   async mobileTwoFactorChallenge(
     @Body(new ZodValidationPipe(staffMobileChallengeSchema)) dto: StaffMobileChallengeInput,
     @Ip() ip: string,
@@ -132,7 +139,9 @@ export class AuthController {
   // uses, since it reads generically off `body.email`.
   @Post("forgot-password")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  // 5/min per address+account; the lower per-address ceiling (300/min)
+  // bounds inbox-spam volume across accounts from one address.
+  @Throttle({ default: { ttl: 60000, limit: 5 }, ip: { ttl: 60000, limit: 300 } })
   @UseGuards(RateLimitByEmailGuard)
   async forgotPassword(
     @Body(new ZodValidationPipe(forgotPasswordSchema)) dto: ForgotPasswordInput,
@@ -292,12 +301,14 @@ export class AuthController {
   // Public — no AuthGuard. Consumes the one-time challenge token issued by
   // POST /auth/login (when totp_enabled) and a live TOTP code. On success
   // issues a normal session (same response shape as a non-2FA login).
-  // Throttle: 5 req / 5min per-IP — tighter than the login throttle because
-  // the token is already rate-limited by the login endpoint that issued it;
-  // this limit purely caps token-guess attempts.
+  // Throttle: 5 req / 5min per address+challenge-token — tighter than the
+  // login throttle because the token is already rate-limited by the login
+  // endpoint that issued it; this limit purely caps code-guess attempts
+  // against one half-finished sign-in, without making a staff room of 2FA
+  // users share one bucket. The `ip` ceiling bounds invented tokens.
   @Post("2fa/challenge")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 300_000, limit: 5 } })
+  @Throttle({ default: { ttl: 300_000, limit: 5 }, ip: { ttl: 60000, limit: 600 } })
   async twoFactorChallenge(
     @Body(new ZodValidationPipe(totpChallengeSchema)) dto: TotpChallengeInput,
     @Ip() ip: string,

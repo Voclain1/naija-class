@@ -3,7 +3,7 @@ import { ConfigModule } from "@nestjs/config";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { ThrottlerModule } from "@nestjs/throttler";
 
-import { ClientIpThrottlerGuard } from "./common/auth/client-ip-throttler.guard";
+import { ClientIpThrottlerGuard, schoolKitThrottlers } from "./common/auth/client-ip-throttler.guard";
 import { RedisAuthModule } from "./common/auth/redis-auth.module";
 import { RedisThrottlerStorage } from "./common/auth/redis-throttler-storage";
 import { HttpExceptionFilter } from "./common/http-exception.filter";
@@ -26,12 +26,14 @@ import { CbtDeliveryModule } from "./modules/cbt-delivery/cbt-delivery.module";
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ["../../.env"] }),
     RedisAuthModule,
+    // The SAME throttler configuration as the full API, from the same
+    // factory (client-ip-throttler.guard.ts): `default` per identity /
+    // address+account / address, plus the high per-address `ip` ceiling a
+    // 500-machine lab behind one router needs. The delivery routes carry
+    // their own lab-sized @Throttle overrides on `default`.
     ThrottlerModule.forRootAsync({
       inject: [RedisThrottlerStorage],
-      useFactory: (storage: RedisThrottlerStorage) => ({
-        throttlers: [{ name: "default", ttl: 60000, limit: 200 }],
-        storage,
-      }),
+      useFactory: (storage: RedisThrottlerStorage) => schoolKitThrottlers(storage),
     }),
     CbtDeliveryModule,
   ],

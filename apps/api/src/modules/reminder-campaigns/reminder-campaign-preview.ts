@@ -22,7 +22,7 @@ import { hasCheckoutMethod } from "../bank-transfers/checkout-link-issuance.js";
 import { normalizeGuardianWhatsAppPhone, WHATSAPP_CONSENT_VERSION } from "../notifications/messaging/guardian-messaging-consent.service";
 import { countSmsSegments } from "../notifications/messaging/messaging-pricing";
 import { isQuietHour } from "../notifications/quiet-hours";
-import type { ReminderSendPort } from "./reminder-send.port";
+import type { ReminderSendPort, ReminderSmsProducer } from "./reminder-send.port";
 
 // The authoritative preview of a fee reminder campaign
 // (docs/modules/reminder-campaigns.md). Read-only; computed at prepare and
@@ -59,11 +59,11 @@ export interface Channels {
 }
 
 /** What may be attempted now: switched on in Settings and set up on the server. */
-export async function attemptableChannels(port: ReminderSendPort, schoolId: string): Promise<{ state: Omit<ReminderChannelState, "sms"> & { sms: Omit<ReminderChannelState["sms"], "sender"> }; can: Channels }> {
+export async function attemptableChannels(port: ReminderSendPort, schoolId: string, producer: ReminderSmsProducer = "REMINDER_CAMPAIGN"): Promise<{ state: Omit<ReminderChannelState, "sms"> & { sms: Omit<ReminderChannelState["sms"], "sender"> }; can: Channels }> {
   const on = await port.enabledChannels(schoolId);
   const state = {
     email: { enabled: on.email, configured: port.emailConfigured() },
-    sms: { enabled: on.sms, configured: await port.smsConfigured(schoolId) },
+    sms: { enabled: on.sms, configured: await port.smsConfigured(schoolId, producer) },
     push: { enabled: on.push },
   };
   return { state, can: { email: on.email && state.email.configured, sms: on.sms && state.sms.configured, push: on.push } };
@@ -120,6 +120,7 @@ export async function computeReminderPreview(
   schoolId: string,
   input: ReminderInput,
   now: Date = new Date(),
+  producer: ReminderSmsProducer = "REMINDER_CAMPAIGN",
 ): Promise<ReminderPreview> {
   const batchErrors: ReminderProblem<ReminderBatchErrorCode>[] = [];
   const batchWarnings: ReminderProblem<ReminderBatchWarningCode>[] = [];
@@ -135,7 +136,7 @@ export async function computeReminderPreview(
   if (!term) batchErrors.push({ code: "TERM_NOT_FOUND", message: "The chosen term was not found." });
 
   const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { name: true, smsSenderId: true, smsSenderStatus: true } });
-  const { state, can } = await attemptableChannels(port, schoolId);
+  const { state, can } = await attemptableChannels(port, schoolId, producer);
   const wantsWhatsApp = input.options.useWhatsApp === true;
   const whatsappRate = wantsWhatsApp ? await port.whatsappRate(schoolId, input.options.overdueOnly, now) : null;
   const whatsappReady = wantsWhatsApp && whatsappRate !== null && (await hasCheckoutMethod(db, schoolId)) &&
