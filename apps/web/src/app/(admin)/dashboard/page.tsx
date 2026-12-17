@@ -56,7 +56,7 @@ function greeting(): string {
 }
 
 export default function DashboardPage() {
-  const { user, school, roles, permissions } = useAuth();
+  const { school, roles, permissions } = useAuth();
   const canReadTransfers = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read");
   const pendingSummary = useSchoolPendingTransfers(canReadTransfers ? school?.id : undefined);
   // Started here, at mount, so it runs alongside the term lookup and the
@@ -210,13 +210,13 @@ export default function DashboardPage() {
 
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground sm:text-4xl">
-            {greeting()}, <span className="welcome-highlight">{user?.firstName ?? ""}</span>
+            <span className="welcome-highlight break-words">{school?.name?.trim() || "School dashboard"}</span>
           </h1>
           <SetupProgressChip setup={setup} />
         </div>
         {school?.name && (
           <p className="mt-1 text-sm text-muted-foreground">
-            Here is your daily administrative brief for {school.name}.
+            {greeting()}. Here is your daily administrative brief.
           </p>
         )}
         </div>

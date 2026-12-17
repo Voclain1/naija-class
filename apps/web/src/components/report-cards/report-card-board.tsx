@@ -73,6 +73,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
   const [status, setStatus] = useState<Status>({ kind: "loading" });
   const [rows, setRows] = useState<ReportCardBoardRowDto[]>([]);
   const [roster, setRoster] = useState<ReportCardBoardResponse["roster"] | null>(null);
+  const [signOffProgress, setSignOffProgress] = useState<ReportCardBoardResponse["signOffProgress"]>();
   const [building, setBuilding] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [workflowBusy, setWorkflowBusy] = useState(false);
@@ -135,6 +136,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
       const board = await getReportCardBoard(termId, armId);
       setRows(board.data);
       setRoster(board.roster ?? null);
+      setSignOffProgress(board.signOffProgress);
       setIsFinalTerm(board.isFinalTerm);
       setStatus({ kind: "ready", armName, classLevelId, termId, termName });
     } catch (e) {
@@ -161,6 +163,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
         const board = await getReportCardBoard(termId, armId);
         setRows(board.data);
         setRoster(board.roster ?? null);
+        setSignOffProgress(board.signOffProgress);
         setIsFinalTerm(board.isFinalTerm);
       } catch {
         // Transient; the next poll tick (or a manual reload) recovers.
@@ -188,6 +191,13 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
   // (just-released, awaiting the worker → GENERATING → GENERATED). A PENDING card
   // in a non-RELEASED arm is un-rendered-by-design, not pending work.
   const ready = status.kind === "ready" ? status : null;
+  const needsSignOff = armStatus === null || armStatus === "DRAFT" || armStatus === "SUBJECT_REVIEWED";
+  useEffect(() => {
+    if (!ready || !needsSignOff) return;
+    const onFocus = () => void refreshRows(ready.termId);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [ready, needsSignOff, refreshRows]);
   const renderingCount = rows.filter((r) => {
     const p = r.reportCard.pdfStatus;
     return p === "GENERATING" || (p === "PENDING" && r.reportCard.status === "RELEASED");
@@ -288,6 +298,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
         await refreshRows(ready.termId);
       } catch (e) {
         toast.error(e instanceof ApiError ? e.message : "Action failed — try again.");
+        await refreshRows(ready.termId);
       } finally {
         setWorkflowBusy(false);
       }
@@ -427,7 +438,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
                   <Button
                     type="button"
                     onClick={workflowMode === "SIMPLE" && canManage ? onPrepareForRelease : onFormReview}
-                    disabled={workflowBusy || building || shouldPoll}
+                    disabled={workflowBusy || building || shouldPoll || signOffProgress?.ready === false}
                   >
                     {workflowBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                     {workflowMode === "SIMPLE" && canManage
@@ -510,7 +521,39 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
 
           {/* Persistent render-progress feedback — survives fast batches that
               finish before the first poll tick, and slow 40-card batches. */}
-          {armStatus && <WorkflowGuidance status={armStatus} canManage={canManage} isOwner={isOwner} />}
+          {armStatus && <WorkflowGuidance status={armStatus === "SUBJECT_REVIEWED" && signOffProgress?.ready === false ? "DRAFT" : armStatus} canManage={canManage} isOwner={isOwner} />}
+
+          {needsSignOff && (
+            <section aria-labelledby="sign-off-heading" className="space-y-3 rounded-md border bg-background p-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="sign-off-heading" className="font-semibold">Subject sign-off</h2>
+                <Button type="button" variant="outline" size="sm" onClick={() => void refreshRows(status.termId)}>
+                  <RefreshCw className="h-4 w-4" /> Refresh progress
+                </Button>
+              </div>
+              <p className="text-muted-foreground">Sign-off confirms that subject scores have been checked and saved. Open Gradebook, select the class and subject, save the required scores, then select “Sign off column”. No handwritten signature is needed.</p>
+              {signOffProgress ? (
+                <>
+                  <p className="font-medium" role="status">
+                    {signOffProgress.subjects.filter((subject) => subject.signedOff === subject.total).length} of {signOffProgress.subjects.length} subjects with entered scores signed off.
+                    {signOffProgress.ready ? " Ready for report review." : " Sign-off is required before sending reports for approval."}
+                  </p>
+                  {signOffProgress.subjects.length === 0 && <p>No assessment records exist for this class and term yet.</p>}
+                  {signOffProgress.subjects.some((subject) => subject.signedOff < subject.total) && (
+                    <ul className="divide-y rounded-md border">
+                      {signOffProgress.subjects.filter((subject) => subject.signedOff < subject.total).map((subject) => (
+                        <li key={subject.subjectId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                          <span className="min-w-0 break-words">{subject.subjectName} · {subject.signedOff} of {subject.total} records signed off</span>
+                          {canManage ? <Link className="font-medium text-primary underline" href={`/gradebook/${armId}/${subject.subjectId}?termId=${encodeURIComponent(status.termId)}`}>Open gradebook</Link> : <span className="text-muted-foreground">Ask the assigned subject teacher or administrator</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : <p>Sign-off progress is unavailable. Check Gradebook or refresh this page.</p>}
+              {!signOffProgress?.ready && <Link href={canManage ? "/gradebook" : "/teacher/gradebook"} className="inline-block font-medium text-primary underline">Go to Gradebook</Link>}
+            </section>
+          )}
 
           {/* Phase 8c / CP6b — how families reach a released class. Tinted and
               said in words, never an accent border (CLAUDE.md). */}

@@ -378,8 +378,29 @@ export class ReportCardService {
         .filter((s): s is StudentBioRow => s !== undefined)
         .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
         .map(toStudentDto);
+      // Same scope and denominator as isArmFullySignedOff: existing assessments.
+      const assessments = await db.assessment.findMany({
+        where: { termId: query.termId, classArmId: query.classArmId },
+        select: { subjectId: true, subjectSignedOffAt: true },
+      });
+      const bySubject = new Map<string, { total: number; signedOff: number }>();
+      for (const row of assessments) {
+        const counts = bySubject.get(row.subjectId) ?? { total: 0, signedOff: 0 };
+        counts.total += 1;
+        if (row.subjectSignedOffAt !== null) counts.signedOff += 1;
+        bySubject.set(row.subjectId, counts);
+      }
+      const subjectNames = await db.subject.findMany({
+        where: { id: { in: [...bySubject.keys()] } },
+        select: { id: true, name: true },
+      });
+      const names = new Map(subjectNames.map((subject) => [subject.id, subject.name]));
+      const subjects = [...bySubject].map(([subjectId, counts]) => ({
+        subjectId, subjectName: names.get(subjectId) ?? "Unavailable subject", ...counts,
+      })).sort((a, b) => a.subjectName.localeCompare(b.subjectName) || a.subjectId.localeCompare(b.subjectId));
       return {
         data: rows,
+        signOffProgress: { subjects, ready: subjects.length > 0 && subjects.every((subject) => subject.signedOff === subject.total) },
         isFinalTerm: await isFinalTerm(db, query.termId),
         roster: { enrolledCount: enrollments.length, missingStudents },
       };
