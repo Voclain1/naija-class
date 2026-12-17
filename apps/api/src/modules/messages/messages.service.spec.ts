@@ -571,4 +571,59 @@ describe("Messaging (integration)", () => {
       expect(rows.map((r) => r.id)).toEqual([fresh]);
     });
   });
+
+  // Sprint 3 deputy gates: a fresh user holding exactly these role keys.
+  const userWithRoles = async (schoolId: string, keys: string[]) =>
+    withTenant(schoolId, async (db) => {
+      const user = await db.user.create({
+        data: { schoolId, email: `sprint3-${keys.join("-")}-${runId}-${Math.random().toString(36).slice(2, 7)}@example.test`, firstName: "Sprint", lastName: "Three" },
+        select: { id: true },
+      });
+      for (const key of keys) {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+      }
+      return user.id;
+    });
+
+  describe("Sprint 3 secretary, deputies, counsellor", () => {
+    it("secretary starts, parent replies, secretary is alerted and replies; counsellor thread is own-only", async () => {
+      const secretary = await userWithRoles(A.schoolId, ["secretary"]);
+      const counsellor = await userWithRoles(A.schoolId, ["guidance_counsellor"]);
+      const t = await staff.officeStart(ctx(A.schoolId, secretary), { guardianId: A.guardianId, studentId: null, subject: "Fees office", body: "Please visit the office." }, reqCtx);
+      dispatch.calls = [];
+      await portal.reply(g(A), t.id, { body: "On my way.", imageIds: [] }, reqCtx);
+      expect(dispatch.calls.map((c) => (c.principal as { userId: string }).userId)).toContain(secretary);
+      const replied = await staff.reply(ctx(A.schoolId, secretary), t.id, { body: "Thank you.", imageIds: [] }, reqCtx);
+      expect(replied.messages.at(-1)?.body).toBe("Thank you.");
+
+      const own = await staff.officeStart(ctx(A.schoolId, counsellor), { guardianId: A.guardianId, studentId: null, subject: "Welfare", body: "Checking in." }, reqCtx);
+      expect(await sees(A, secretary, own.id)).toBe(false);
+      expect(await sees(A, counsellor, own.id)).toBe(true);
+      dispatch.calls = [];
+      await portal.reply(g(A), own.id, { body: "Thank you.", imageIds: [] }, reqCtx);
+      expect(dispatch.calls.map((c) => (c.principal as { userId: string }).userId)).toEqual([counsellor]);
+      await staff.reply(ctx(A.schoolId, counsellor), own.id, { body: "Any time.", imageIds: [] }, reqCtx);
+    });
+
+    it("vice answers the Principal group, assistant the Head group, and neither sees flagged threads", async () => {
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      const assistant = await userWithRoles(A.schoolId, ["assistant_head_teacher"]);
+      const toPrincipal = await write(A, { recipient: "PRINCIPAL" });
+      expect(await sees(A, vice, toPrincipal.id)).toBe(true);
+      await staff.reply(ctx(A.schoolId, vice), toPrincipal.id, { body: "I will follow up.", imageIds: [] }, reqCtx);
+      const toHead = await write(A, { recipient: "HEAD_TEACHER" });
+      expect(await sees(A, assistant, toHead.id)).toBe(true);
+      await staff.reply(ctx(A.schoolId, assistant), toHead.id, { body: "Noted.", imageIds: [] }, reqCtx);
+
+      const flagged = await write(A, { recipient: "BURSAR" });
+      await staff.flag(ctx(A.schoolId, A.bursarId), flagged.id, {}, reqCtx);
+      expect(await sees(A, vice, flagged.id)).toBe(false);
+      expect(await withTenant(A.schoolId, (db) => flaggedMessagesFor(db, A.schoolId, vice))).toBe(0);
+      await expect(staff.clearFlag(ctx(A.schoolId, vice), flagged.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      expect(await sees(A, principal, flagged.id)).toBe(true);
+    });
+  });
+
 });

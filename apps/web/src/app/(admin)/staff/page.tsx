@@ -184,7 +184,7 @@ export default function StaffRosterPage() {
       for (const r of u.roles) {
         if (!known.has(r.key)) {
           known.add(r.key);
-          options.push({ key: r.key, name: r.name });
+          options.push({ key: r.key, name: r.name, plain: "" });
         }
       }
     }

@@ -346,7 +346,7 @@ describe("UsersService (Slice 7)", () => {
 
   describe("staff access list (#626)", () => {
     it("listUsers includes the signed-in owner, marked isSelf", async () => {
-      const { authCtx } = await createActiveSchool("list-self");
+      const { authCtx } = await createActiveSchool("list-self-owner");
       const users = await usersService.listUsers(authCtx);
       const self = users.find((u) => u.id === authCtx.userId);
       expect(self?.isSelf).toBe(true);
@@ -492,15 +492,15 @@ describe("UsersService (Slice 7)", () => {
   });
 
   describe("listUsers", () => {
-    it("excludes the requester from the returned list", async () => {
-      const { authCtx, schoolId, userId } = await createActiveSchool("list-self");
+    it("includes the requester (isSelf) alongside other users", async () => {
+      const { authCtx, schoolId, userId } = await createActiveSchool("list-others");
 
-      // Create another user so the list isn't empty.
-      await createAdminUser(schoolId, "list-self");
+      // Create another user so the list isn't only the requester.
+      const other = await createAdminUser(schoolId, "list-others");
 
       const users = await usersService.listUsers(authCtx);
-      expect(users.length).toBeGreaterThanOrEqual(1);
-      expect(users.every((u) => u.id !== userId)).toBe(true);
+      expect(users.find((u) => u.id === userId)?.isSelf).toBe(true);
+      expect(users.find((u) => u.id === other.userId)?.isSelf).toBe(false);
     });
 
     // 2026-10-10: has-profile rides on each row, so the staff roster no longer

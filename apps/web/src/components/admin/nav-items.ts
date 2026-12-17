@@ -281,7 +281,12 @@ export const PRIMARY_TASKS: PrimaryTask[] = [
     key: "take-attendance",
     label: "Take attendance",
     href: "/teacher/attendance",
-    permission: "attendance.read",
+    // Marking, not reading: leadership (Principal/Head/Vice/Assistant)
+    // holds attendance.mark for oversight/exceptions, so they are offered
+    // "Take attendance"; a future counsellor/secretary attendance.read
+    // holder who cannot mark must not be. The Attendance nav item above
+    // stays on attendance.read with the honest label "Attendance".
+    permission: "attendance.mark",
     emphasis: "primary",
     aliases: ["attendance", "class register", "register", "roll call", "mark class"],
   },
@@ -310,3 +315,63 @@ export const PRIMARY_TASKS: PrimaryTask[] = [
     aliases: ["results", "marks", "gradebook", "enter results", "report card"],
   },
 ];
+
+/**
+ * Sprint 3 duty entries for the teacher shell (M10). A Teacher+HOD/Exam/
+ * Counsellor otherwise saw only their own classes: the whole-school pages
+ * their duty exists for (results review/collation, school timetable,
+ * welfare cases) live in the admin shell and were unreachable from here.
+ * Gated on BOTH the duty role and the permission the page's API enforces,
+ * so a bundle change cannot strand a dead entry, and deduped by href for
+ * someone holding two duties.
+ */
+export function teacherDutyNavItems(
+  roleKeys: readonly string[],
+  permissions: readonly string[],
+): NavItem[] {
+  const holds = (permission: string) =>
+    permissions.includes("*") || permissions.includes(permission);
+  const items: NavItem[] = [];
+  if (
+    (roleKeys.includes("hod_coordinator") || roleKeys.includes("exam_officer")) &&
+    holds("reports.completeness.read")
+  ) {
+    items.push({
+      label: roleKeys.includes("exam_officer") && !roleKeys.includes("hod_coordinator")
+        ? "Results collation"
+        : "Results review",
+      href: "/reports",
+      icon: FileBarChart,
+      group: "results",
+      keywords: ["completeness", "results", "collation", "review"],
+      enabled: true,
+      requiredPermission: "reports.completeness.read",
+    });
+  }
+  if (roleKeys.includes("hod_coordinator") && holds("timetable.read")) {
+    items.push({
+      label: "School timetable",
+      href: "/timetable",
+      icon: CalendarClock,
+      group: "school",
+      keywords: ["periods", "schedule", "timetable"],
+      enabled: true,
+      requiredPermission: "timetable.read",
+    });
+  }
+  if (roleKeys.includes("guidance_counsellor") && holds("behaviour.read")) {
+    items.push({
+      label: "Welfare cases",
+      href: "/behaviour",
+      icon: ShieldAlert,
+      group: "school",
+      keywords: ["welfare", "counselling", "discipline", "behaviour"],
+      enabled: true,
+      requiredPermission: "behaviour.read",
+    });
+  }
+  // If counsellor/secretary attendance.read is granted (bundle decision),
+  // the admin-shell Attendance item already appears on that permission;
+  // a Teacher+Counsellor already has Attendance in the teacher base items.
+  return [...new Map(items.map((item) => [item.href, item])).values()];
+}

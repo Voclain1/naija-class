@@ -44,7 +44,8 @@ import { buildPackEnvelope, newAccessCode, newUnlockCode } from "./cbt-pack-cryp
 // Online exams (CBT1) — sittings (docs/modules/cbt.md D1–D4).
 //
 // Scope is the exam papers' (D62): a teacher schedules sittings for papers in
-// the (class level, subject) pairs they teach; owner/admin for any. An
+// the (class level, subject) pairs they teach; owner/admin and the Exam
+// Officer (Sprint 3) for any. An
 // out-of-scope sitting is a 404, like a paper.
 //
 // Publishing freezes the candidates and builds the encrypted pack. The answer
@@ -63,7 +64,9 @@ const AUDIT = {
   recoverRefused: "cbt-sitting.recover-answers-refused",
 } as const;
 
-const STAFF_ROLES = ["owner", "admin", "teacher"] as const;
+// Sprint 3: the Exam Officer schedules/runs sittings whole-school.
+export const CBT_STAFF_ROLES = ["owner", "admin", "teacher", "exam_officer"] as const;
+const STAFF_ROLES = CBT_STAFF_ROLES;
 const ACCESS_CODE_ATTEMPTS = 8;
 
 export type Db = Parameters<Parameters<typeof withTenant>[1]>[0];
@@ -152,8 +155,9 @@ export class CbtSittingsService {
   async resolveScope(authCtx: AuthContext): Promise<Scope> {
     await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
     const roles = await getActiveUserRoleKeys(authCtx);
-    if (roles.includes("owner") || roles.includes("admin")) return { all: true };
+    if (roles.includes("owner") || roles.includes("admin") || roles.includes("exam_officer")) return { all: true };
     const scope = await this.questions.getScope(authCtx);
+    if (scope.all) return { all: true };
     return { all: false, pairs: new Set(scope.pairs.map((p) => pairKey(p.classLevelId, p.subjectId))) };
   }
 

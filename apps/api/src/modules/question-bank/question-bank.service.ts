@@ -66,9 +66,28 @@ const AUDIT = {
   generate: "question.generate",
 } as const;
 
-const STAFF_ROLES = ["owner", "admin", "teacher"] as const;
+// Sprint 3: the Exam Officer runs exams whole-school, so they pass the gate
+// and resolve to the unscoped (all-pairs) scope below, like owner/admin.
+export const QUESTION_STAFF_ROLES = ["owner", "admin", "teacher", "exam_officer"] as const;
+const STAFF_ROLES = QUESTION_STAFF_ROLES;
 
-/** The pairs a caller may work on; `all` for owner/admin. */
+/**
+ * Pure scope rule (unit-tested per role): owner/admin always whole-school;
+ * the Exam Officer whole-school except AI generation, where a
+ * Teacher+Exam Officer stays held to the subjects they teach.
+ */
+export function isWholeSchoolQuestionScope(
+  roleKeys: readonly string[],
+  wholeSchoolExamOfficer = true,
+): boolean {
+  return (
+    roleKeys.includes("owner") ||
+    roleKeys.includes("admin") ||
+    (wholeSchoolExamOfficer && roleKeys.includes("exam_officer"))
+  );
+}
+
+/** The pairs a caller may work on; `all` for owner/admin and the Exam Officer. */
 type Scope = { all: true } | { all: false; pairs: Set<string> };
 
 const pairKey = (classLevelId: string, subjectId: string) => `${classLevelId}:${subjectId}`;
@@ -125,9 +144,12 @@ export class QuestionBankService {
     });
   }
 
-  private async resolveScope(authCtx: AuthContext): Promise<Scope> {
+  private async resolveScope(
+    authCtx: AuthContext,
+    options: { wholeSchoolExamOfficer?: boolean } = {},
+  ): Promise<Scope> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    if (roles.includes("owner") || roles.includes("admin")) return { all: true };
+    if (isWholeSchoolQuestionScope(roles, options.wholeSchoolExamOfficer ?? true)) return { all: true };
     const pairs = await withTenant(authCtx.schoolId, (db) => this.teacherPairs(db, authCtx.userId));
     return { all: false, pairs: new Set(pairs.map((p) => pairKey(p.classLevelId, p.subjectId))) };
   }
@@ -392,8 +414,13 @@ export class QuestionBankService {
   // -------------------------------------------------------------------------
 
   async generate(authCtx: AuthContext, input: GenerateQuestionsInput, meta: RequestMeta): Promise<GenerateQuestionsResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, STAFF_ROLES);
-    const scope = await this.resolveScope(authCtx);
+    // Deliberately NOT STAFF_ROLES: AI generation spends the school budget and
+    // the Exam Officer bundle excludes question.generate (owner/admin/teacher).
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    // Teacher+Exam Officer generates only for subjects they teach: the exam
+    // duty is whole-school for the bank/papers/CBT, but question.generate
+    // (AI spend) is not in its bundle and must not ride in on it.
+    const scope = await this.resolveScope(authCtx, { wholeSchoolExamOfficer: false });
     this.assertWriteScope(scope, input.classLevelId, input.subjectId);
 
     const names = await withTenant(authCtx.schoolId, (db) =>

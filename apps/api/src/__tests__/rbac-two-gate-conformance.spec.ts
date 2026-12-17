@@ -30,11 +30,13 @@ const STAFF_ROLE_KEYS: RoleKey[] = ["owner", "admin", "teacher", "bursar", "heal
 // undocumented, while an entry that no longer occurs fails as stale.
 const I2_DESIGN_EXCEPTIONS = [
   {
-    name: "superseded report-card PDFs are an owner and admin recovery view",
+    name: "superseded report-card PDFs are a leadership recovery view",
     reason:
-      "GET /report-cards/:id/versions/:revision/pdf serves a previously issued version of a card after a reopen or correction. Teachers read the current card; reaching earlier issued versions is a records decision for the owner and admins, so the in-service role gate is deliberately narrower than report-card.read (2026-12-10).",
+      "GET /report-cards/:id/versions/:revision/pdf serves a previously issued version of a card after a reopen or correction. Teachers, the HOD/Level Coordinator and the Exam Officer read the current card; reaching earlier issued versions is a records decision for the owner, admins and school-oversight appointments, so the in-service role gate is deliberately narrower than report-card.read (2026-12-10; Sprint 3 roles added 2026-12-18).",
     disagreements: [
-      "ReportCardsController.revisionPdfUrl -> ReportCardService.getRevisionPdfUrl: teacher holds report-card.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "ReportCardsController.revisionPdfUrl -> ReportCardService.getRevisionPdfUrl: teacher holds report-card.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher]",
+      "ReportCardsController.revisionPdfUrl -> ReportCardService.getRevisionPdfUrl: hod_coordinator holds report-card.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher]",
+      "ReportCardsController.revisionPdfUrl -> ReportCardService.getRevisionPdfUrl: exam_officer holds report-card.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher]",
     ],
   },
   {
@@ -51,15 +53,15 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "The general academic-structure routes are operator CRUD. Teachers receive only the arms, levels, subjects, and class-subject relationships in their own assignments through GET /teacher-scope/me; allowing these general routes would bypass that Q3a boundary.",
     disagreements: [
-      "ClassLevelsController.list -> ClassLevelsService.list: teacher holds class-level.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
-      "ClassLevelsController.findById -> ClassLevelsService.findById: teacher holds class-level.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
-      "ClassArmsController.listForLevel -> ClassArmsService.listForLevel: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal]",
-      "ClassArmsController.list -> ClassArmsService.list: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal]",
-      "ClassArmsController.findById -> ClassArmsService.findById: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal]",
-      "SubjectsController.list -> SubjectsService.list: teacher holds subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
-      "SubjectsController.findById -> SubjectsService.findById: teacher holds subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
-      "ClassSubjectsController.listForLevel -> ClassSubjectsService.listForLevel: teacher holds class-subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
-      "ClassSubjectsController.findById -> ClassSubjectsService.findById: teacher holds class-subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "ClassLevelsController.list -> ClassLevelsService.list: teacher holds class-level.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "ClassLevelsController.findById -> ClassLevelsService.findById: teacher holds class-level.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "ClassArmsController.listForLevel -> ClassArmsService.listForLevel: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "ClassArmsController.list -> ClassArmsService.list: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "ClassArmsController.findById -> ClassArmsService.findById: teacher holds class-arm.read but is rejected by [owner, admin, bursar, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "SubjectsController.list -> SubjectsService.list: teacher holds subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "SubjectsController.findById -> SubjectsService.findById: teacher holds subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "ClassSubjectsController.listForLevel -> ClassSubjectsService.listForLevel: teacher holds class-subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
+      "ClassSubjectsController.findById -> ClassSubjectsService.findById: teacher holds class-subject.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, hod_coordinator, exam_officer, guidance_counsellor, secretary]",
     ],
   },
   {
@@ -67,8 +69,8 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "GET /students is the school-wide admin roster, and GET /students/:id includes guardian phone and email. Teachers instead use GET /teacher-scope/me/arms/:armId/students, which verifies the assigned arm and deliberately omits guardian contacts and other unnecessary PII.",
     disagreements: [
-      "StudentsController.list -> StudentsService.list: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
-      "StudentsController.findById -> StudentsService.findById: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "StudentsController.list -> StudentsService.list: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, exam_officer, guidance_counsellor, secretary]",
+      "StudentsController.findById -> StudentsService.findById: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, exam_officer, guidance_counsellor, secretary]",
     ],
   },
   {
@@ -76,8 +78,8 @@ const I2_DESIGN_EXCEPTIONS = [
     reason:
       "The general enrollment list permits school-wide filters and the by-id route accepts any enrollment id; neither verifies the caller's assigned arms. A teacher's roster context is delivered through the scoped teacher surface instead.",
     disagreements: [
-      "EnrollmentsController.list -> EnrollmentsService.list: teacher holds enrollment.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
-      "EnrollmentsController.findById -> EnrollmentsService.findById: teacher holds enrollment.read but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "EnrollmentsController.list -> EnrollmentsService.list: teacher holds enrollment.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, exam_officer, guidance_counsellor, secretary]",
+      "EnrollmentsController.findById -> EnrollmentsService.findById: teacher holds enrollment.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, exam_officer, guidance_counsellor, secretary]",
     ],
   },
   {
@@ -90,11 +92,11 @@ const I2_DESIGN_EXCEPTIONS = [
     ],
   },
   {
-    name: "principal notes remain principal actions",
+    name: "principal notes remain leadership actions",
     reason:
-      "Teachers hold report-card.comment for the separate form-teacher-comment path. The arm-wide principal note is intentionally owner/admin-only, and an existing workflow regression test requires even the form teacher to be rejected.",
+      "Teachers hold report-card.comment for the separate form-teacher-comment path. The arm-wide principal note is a leadership decision (owner/admin/Principal/Head Teacher/deputies, Sprint 3 confirmed deputy scope, Voclain 2026-12-18), and an existing workflow regression test requires even the form teacher to be rejected.",
     disagreements: [
-      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: teacher holds report-card.comment but is rejected by [owner, admin, principal, head_teacher, vice_principal]",
+      "ReportCardsController.principalNote -> ReportCardWorkflowService.editPrincipalNote: teacher holds report-card.comment but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher]",
     ],
   },
   {
@@ -117,6 +119,86 @@ const I2_DESIGN_EXCEPTIONS = [
       // caller's own lessons and form classes. The owner holds timetable.own.read
       // only through the wildcard and uses the builder instead; admin does not hold it.
       "TeacherTimetableController.myTimetable -> TimetableTeacherReader.getMyTimetable: owner holds timetable.own.read but is rejected by [teacher]",
+    ],
+  },
+  {
+    name: "staff detail and activity stay owner and admin",
+    reason:
+      "Sprint 3 oversight appointments and the Secretary hold user.read for the staff directory list (who teaches what), which StaffService.list admits. The per-person detail and audit-activity views expose employment/access history and stay owner/admin by design (staff.service.ts: 'Detail/activity/writes stay owner/admin'), so those two gates are deliberately narrower than user.read (2026-12-18).",
+    disagreements: [
+      "StaffController.detail -> StaffService.detail: principal holds user.read but is rejected by [owner, admin]",
+      "StaffController.detail -> StaffService.detail: head_teacher holds user.read but is rejected by [owner, admin]",
+      "StaffController.detail -> StaffService.detail: vice_principal holds user.read but is rejected by [owner, admin]",
+      "StaffController.detail -> StaffService.detail: assistant_head_teacher holds user.read but is rejected by [owner, admin]",
+      "StaffController.detail -> StaffService.detail: secretary holds user.read but is rejected by [owner, admin]",
+      "StaffController.activity -> StaffService.activity: principal holds user.read but is rejected by [owner, admin]",
+      "StaffController.activity -> StaffService.activity: head_teacher holds user.read but is rejected by [owner, admin]",
+      "StaffController.activity -> StaffService.activity: vice_principal holds user.read but is rejected by [owner, admin]",
+      "StaffController.activity -> StaffService.activity: assistant_head_teacher holds user.read but is rejected by [owner, admin]",
+      "StaffController.activity -> StaffService.activity: secretary holds user.read but is rejected by [owner, admin]",
+    ],
+  },
+  {
+    name: "the form-teacher comment is the form teacher's step",
+    reason:
+      "Oversight appointments hold report-card.comment for the separate principal-note path. Editing the form teacher's comment is the arm's form teacher's attestation (the service also checks ClassArm.classTeacherId), so the gate stays owner/admin/teacher; an oversight appointee who is also the form teacher passes through their teacher role (2026-12-18). Form review itself was widened to the HOD/Level Coordinator, whose duty is reviewing results completeness.",
+    disagreements: [
+      "ReportCardsController.editComment -> ReportCardWorkflowService.editFormTeacherComment: principal holds report-card.comment but is rejected by [owner, admin, teacher]",
+      "ReportCardsController.editComment -> ReportCardWorkflowService.editFormTeacherComment: head_teacher holds report-card.comment but is rejected by [owner, admin, teacher]",
+      "ReportCardsController.editComment -> ReportCardWorkflowService.editFormTeacherComment: vice_principal holds report-card.comment but is rejected by [owner, admin, teacher]",
+      "ReportCardsController.editComment -> ReportCardWorkflowService.editFormTeacherComment: assistant_head_teacher holds report-card.comment but is rejected by [owner, admin, teacher]",
+    ],
+  },
+  {
+    name: "report exports need reports.export, not just the report read",
+    reason:
+      "Completeness/analytics export routes require BOTH the report's read permission and reports.export, because an Excel/PDF copy takes named-student rows out of the system (Phase 9 CP1-D7, audited per export). reports.export is owner/admin only, so oversight, HOD and Exam Officer readers can open the reports but cannot export them; the in-service gate matches reports.export, not the read permission (2026-12-18).",
+    disagreements: [
+      "ReportsController.completenessExport -> ReportExportsService.completenessFile: principal holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessExport -> ReportExportsService.completenessFile: head_teacher holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessExport -> ReportExportsService.completenessFile: vice_principal holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessExport -> ReportExportsService.completenessFile: assistant_head_teacher holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessExport -> ReportExportsService.completenessFile: hod_coordinator holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessExport -> ReportExportsService.completenessFile: exam_officer holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessPdf -> ReportExportsService.requestCompletenessPdf: principal holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessPdf -> ReportExportsService.requestCompletenessPdf: head_teacher holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessPdf -> ReportExportsService.requestCompletenessPdf: vice_principal holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessPdf -> ReportExportsService.requestCompletenessPdf: assistant_head_teacher holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessPdf -> ReportExportsService.requestCompletenessPdf: hod_coordinator holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.completenessPdf -> ReportExportsService.requestCompletenessPdf: exam_officer holds reports.completeness.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsExport -> ReportExportsService.analyticsFile: principal holds reports.analytics.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsExport -> ReportExportsService.analyticsFile: head_teacher holds reports.analytics.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsExport -> ReportExportsService.analyticsFile: vice_principal holds reports.analytics.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsExport -> ReportExportsService.analyticsFile: assistant_head_teacher holds reports.analytics.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsPdf -> ReportExportsService.requestAnalyticsPdf: principal holds reports.analytics.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsPdf -> ReportExportsService.requestAnalyticsPdf: head_teacher holds reports.analytics.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsPdf -> ReportExportsService.requestAnalyticsPdf: vice_principal holds reports.analytics.read but is rejected by [owner, admin]",
+      "ReportsController.analyticsPdf -> ReportExportsService.requestAnalyticsPdf: assistant_head_teacher holds reports.analytics.read but is rejected by [owner, admin]",
+    ],
+  },
+  {
+    name: "admission documents are not oversight reading",
+    reason:
+      "Oversight appointments and the Secretary hold admission.read to see applications and their status. The signed document link (birth certificates and the like) is owner/admin/Admissions-officer only (Sprint 3, Voclain 2026-12-18: no admissions documents for deputies; the same line is drawn for Principal/Head Teacher and Secretary), so the document gate is deliberately narrower than admission.read.",
+    disagreements: [
+      "AdmissionsController.documentUrl -> AdmissionsService.documentUrl: principal holds admission.read but is rejected by [owner, admin, admission_officer]",
+      "AdmissionsController.documentUrl -> AdmissionsService.documentUrl: head_teacher holds admission.read but is rejected by [owner, admin, admission_officer]",
+      "AdmissionsController.documentUrl -> AdmissionsService.documentUrl: vice_principal holds admission.read but is rejected by [owner, admin, admission_officer]",
+      "AdmissionsController.documentUrl -> AdmissionsService.documentUrl: assistant_head_teacher holds admission.read but is rejected by [owner, admin, admission_officer]",
+      "AdmissionsController.documentUrl -> AdmissionsService.documentUrl: secretary holds admission.read but is rejected by [owner, admin, admission_officer]",
+    ],
+  },
+  {
+    name: "mass-reach announcements are not deputy announcements",
+    reason:
+      "Deputies hold announcement.create for in-app announcements (urgent included, withdraw-own only), but emailing families, reading bounced addresses and showing an announcement on the public website stay owner/admin/Principal/Head Teacher (Sprint 3 confirmed deputy scope, Voclain 2026-12-18: no mass email, no website). Those gates are therefore deliberately narrower than announcement.create.",
+    disagreements: [
+      "AnnouncementsController.emailPreview -> AnnouncementEmailService.preview: vice_principal holds announcement.create but is rejected by [owner, admin, principal, head_teacher]",
+      "AnnouncementsController.emailPreview -> AnnouncementEmailService.preview: assistant_head_teacher holds announcement.create but is rejected by [owner, admin, principal, head_teacher]",
+      "AnnouncementsController.bounced -> AnnouncementEmailService.bounced: vice_principal holds announcement.create but is rejected by [owner, admin, principal, head_teacher]",
+      "AnnouncementsController.bounced -> AnnouncementEmailService.bounced: assistant_head_teacher holds announcement.create but is rejected by [owner, admin, principal, head_teacher]",
+      "AnnouncementsController.website -> AnnouncementsService.setShowOnWebsite: vice_principal holds announcement.create but is rejected by [owner, admin, principal, head_teacher]",
+      "AnnouncementsController.website -> AnnouncementsService.setShowOnWebsite: assistant_head_teacher holds announcement.create but is rejected by [owner, admin, principal, head_teacher]",
     ],
   },
 ] as const;
@@ -153,16 +235,25 @@ function indexSourceFiles(directory: string): void {
 
 function stringArray(node: ts.Expression, source: ts.SourceFile): string[] | null {
   let value = node;
-  if (ts.isIdentifier(value)) {
+  // Follow identifier aliases (const STAFF_ROLES = CBT_STAFF_ROLES) until the
+  // array literal, unwrapping as/satisfies/parentheses at each step.
+  for (let hops = 0; hops < 10; hops++) {
+    while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isParenthesizedExpression(value)) {
+      value = value.expression;
+    }
+    if (!ts.isIdentifier(value)) break;
     const identifier = value.text;
+    let resolved: ts.Expression | null = null;
     for (const statement of source.statements) {
       if (!ts.isVariableStatement(statement)) continue;
       for (const declaration of statement.declarationList.declarations) {
         if (ts.isIdentifier(declaration.name) && declaration.name.text === identifier && declaration.initializer) {
-          value = declaration.initializer;
+          resolved = declaration.initializer;
         }
       }
     }
+    if (!resolved) return null;
+    value = resolved;
   }
   while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isParenthesizedExpression(value)) {
     value = value.expression;

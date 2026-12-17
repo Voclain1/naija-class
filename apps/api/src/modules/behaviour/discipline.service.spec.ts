@@ -440,4 +440,40 @@ describe("DisciplineService (integration)", () => {
       expect(JSON.stringify(rows.map((r) => r.metadata))).not.toMatch(/playground|Not enough/);
     });
   });
+
+  // Sprint 3 deputy gates: a fresh user holding exactly these role keys.
+  const userWithRoles = async (schoolId: string, keys: string[]) =>
+    withTenant(schoolId, async (db) => {
+      const user = await db.user.create({
+        data: { schoolId, email: `sprint3-${keys.join("-")}-${runId}-${Math.random().toString(36).slice(2, 7)}@example.test`, firstName: "Sprint", lastName: "Three" },
+        select: { id: true },
+      });
+      for (const key of keys) {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+      }
+      return user.id;
+    });
+
+  describe("Sprint 3 deputies and counsellor", () => {
+    it("a counsellor proposes without teaching; a deputy and the counsellor decide others' proposals", async () => {
+      const counsellor = await userWithRoles(A.schoolId, ["guidance_counsellor"]);
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      const mine = await propose(counsellor);
+      expect(mine.status).toBe("PROPOSED");
+      // Deputy decides (confirmed leadership function), never their own.
+      const deputyDecided = await service.decide(ctx(A.schoolId, vice), mine.id, { decision: "APPROVE" }, reqCtx);
+      expect(deputyDecided.status).toBe("APPROVED");
+      const teachers = await propose(A.teacherId);
+      const decided = await service.decide(ctx(A.schoolId, counsellor), teachers.id, { decision: "REJECT", reason: "Not enough." }, reqCtx);
+      expect(decided.status).toBe("REJECTED");
+      // Withdraw-others is owner/admin only, counsellor included.
+      const another = await propose(A.teacherId);
+      await expect(service.withdraw(ctx(A.schoolId, counsellor), another.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      const list = await service.list(ctx(A.schoolId, vice), {}, reqCtx);
+      // The deputy can decide proposals still awaiting a decision.
+      expect(list.data.filter((d) => d.status === "PROPOSED").every((d) => d.canDecide)).toBe(true);
+    });
+  });
+
 });

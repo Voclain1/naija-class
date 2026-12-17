@@ -63,6 +63,7 @@ import {
   PHASE_7_TEACHER_PERMISSIONS,
   SMART_IMPORT_PERMISSIONS,
   SCHOOL_OVERSIGHT_PERMISSIONS,
+  DEPUTY_OVERSIGHT_PERMISSIONS,
   HOD_COORDINATOR_PERMISSIONS,
   EXAM_OFFICER_PERMISSIONS,
   GUIDANCE_COUNSELLOR_PERMISSIONS,
@@ -398,35 +399,39 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
   // Vice Principal oversee the whole school. Previously these appointments
   // carried only parent messages, so a Teacher + Principal landed on a
   // teacher dashboard and could not even approve report cards. They now
-  // carry SCHOOL_OVERSIGHT_PERMISSIONS (read/approve only). Kept IN SYNC
-  // with prisma/migrations/20270309120000_vice_principal_oversight_roles.
+  // carry SCHOOL_OVERSIGHT_PERMISSIONS; deputies (Vice Principal,
+  // Assistant Head Teacher) carry DEPUTY_OVERSIGHT_PERMISSIONS — the same
+  // leadership functions minus Insights/AI spend and flagged-message
+  // oversight (Voclain confirmed scope, 2026-12-18). Kept IN SYNC with
+  // prisma/migrations/20270309120000_vice_principal_oversight_roles and
+  // 20270310120000_school_staff_roles.
   {
     key: "principal",
     name: "Principal",
     description:
-      "Leads the school: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+      "Leads the school: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, announcements, admissions review (no applicant documents) and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
     permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "head_teacher",
     name: "Head Teacher (Headmistress/Headmaster)",
     description:
-      "Leads nursery/primary: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+      "Leads nursery/primary: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, announcements, admissions review (no applicant documents) and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
     permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "vice_principal",
     name: "Vice Principal",
     description:
-      "Deputises for the Principal/Head Teacher: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
-    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
+      "Deputises for the Principal/Head Teacher: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements, admissions review (no applicant documents) and parent messages. No mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
+    permissions: [...DEPUTY_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "assistant_head_teacher",
     name: "Assistant Head Teacher",
     description:
-      "Deputises for the Head Teacher (Headmistress/Headmaster) in nursery/primary: whole-school oversight dashboard, approvals, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
-    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
+      "Deputises for the Head Teacher (Headmistress/Headmaster) in nursery/primary: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements, admissions review (no applicant documents) and parent messages. No mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
+    permissions: [...DEPUTY_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "hod_coordinator",

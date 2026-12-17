@@ -50,7 +50,6 @@ export const APPOINTMENT_ROLE_KEYS = [
   "hod_coordinator",
   "exam_officer",
   "guidance_counsellor",
-  "secretary",
   "inbox_officer",
 ] as const;
 

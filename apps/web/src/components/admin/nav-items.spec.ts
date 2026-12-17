@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isSchoolModuleVisible, LATER_PHASE_ITEMS, NAV_ITEMS } from "./nav-items";
+import { isSchoolModuleVisible, LATER_PHASE_ITEMS, NAV_ITEMS, PRIMARY_TASKS, teacherDutyNavItems } from "./nav-items";
 
 // Guards on the admin nav.
 //
@@ -192,5 +192,45 @@ describe("admin nav items", () => {
   it("uses unique hrefs across both lists", () => {
     const hrefs = [...NAV_ITEMS, ...LATER_PHASE_ITEMS].map((i) => i.href);
     expect(new Set(hrefs).size).toBe(hrefs.length);
+  });
+});
+
+// Sprint 3 duty entries + attendance honesty (M10), appended as its own
+// describe so the original nav guards above stay untouched.
+
+describe("sprint 3 duty nav", () => {
+  it("take-attendance launcher requires marking, not reading", () => {
+    expect(PRIMARY_TASKS.find((t) => t.key === "take-attendance")?.permission)
+      .toBe("attendance.mark");
+    expect(NAV_ITEMS.find((i) => i.id === "attendance")).toMatchObject({
+      label: "Attendance",
+      requiredPermission: "attendance.read",
+    });
+  });
+
+  it("HOD gets results review + school timetable, permission-gated", () => {
+    const items = teacherDutyNavItems(
+      ["teacher", "hod_coordinator"],
+      ["reports.completeness.read", "timetable.read"],
+    );
+    expect(items.map((i) => i.href)).toEqual(["/reports", "/timetable"]);
+    expect(teacherDutyNavItems(["teacher", "hod_coordinator"], [])).toEqual([]);
+  });
+
+  it("Exam Officer gets results collation; counsellor gets welfare cases", () => {
+    expect(
+      teacherDutyNavItems(["teacher", "exam_officer"], ["reports.completeness.read"])
+        .map((i) => i.label),
+    ).toEqual(["Results collation"]);
+    expect(
+      teacherDutyNavItems(["teacher", "guidance_counsellor"], ["behaviour.read"])
+        .map((i) => i.href),
+    ).toEqual(["/behaviour"]);
+  });
+
+  it("plain teacher and deputies get no duty entries here", () => {
+    expect(teacherDutyNavItems(["teacher"], ["reports.completeness.read", "behaviour.read"]))
+      .toEqual([]);
+    expect(teacherDutyNavItems(["vice_principal"], ["reports.completeness.read"])).toEqual([]);
   });
 });

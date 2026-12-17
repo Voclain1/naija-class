@@ -86,7 +86,12 @@ export class InsightsService {
   constructor(private readonly ai: AiGenerationService) {}
 
   async ask(authCtx: AuthContext, input: AskInsightInput): Promise<AskInsightResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    // AI spend gate (Sprint 3, Voclain 2026-12-18): every question is two LLM
+    // calls on the school's budget, so insights are owner/admin/Principal/Head
+    // only. Deputies never trigger this spend (no insight.read in their bundle),
+    // even though the oversight permission bundle still carries insight.read
+    // (bundle trim is outside this slice; this service gate is authoritative).
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher"]);
 
     if (!this.ai.isConfigured()) {
       // Unlike the narration step below, routing cannot be skipped — without

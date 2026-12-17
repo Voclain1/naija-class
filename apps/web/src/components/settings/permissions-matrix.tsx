@@ -8,8 +8,13 @@ export function PermissionsMatrix() {
       <div>
         <h2 className="text-sm font-medium uppercase tracking-wide text-muted-foreground">Who can do what</h2>
         <p className="text-sm text-muted-foreground">
-          Check this before you invite someone. Principal and Head Teacher are extra duties given
-          alongside a main role — for example, a Teacher who is also Head Teacher.
+          Check this before you invite someone. Principal, Head Teacher, Vice Principal,
+          Assistant Head Teacher, HOD / Level Coordinator, Exam Officer and Guidance
+          Counsellor are extra duties given alongside a main role — for example, a Teacher
+          who is also Head Teacher. Admissions officer and Inbox officer are appointed in
+          Settings, not on the invite form. Secretary / Admin Officer is a main front-office
+          role, not an administrator. &ldquo;Cannot do&rdquo; means that duty alone cannot;
+          another role the same person holds may allow it.
         </p>
       </div>
       <div className="overflow-hidden rounded-md border">

@@ -113,3 +113,198 @@ announcements have no draft state, so Secretary cannot create/send them;
 calendar create/update remains owner/admin-gated, Secretary reads calendar.
 Counsellor has no health records; Exam Officer has no result PINs or
 question generation (AI spend).
+
+## Independent review disposition (18 Dec 2026, head `7bb91268`)
+
+Review verdict was DO NOT MERGE. This section dispositions every blocker,
+major, minor and test gap. Slice D (guide, help index, role labels/matrix,
+this journal) is done below; code items are **not** claimed done here —
+they remain merge blockers until the code slices land in this tree and CI
+proves them. Where earlier sections above conflict with this section
+(filter list, one oversight bundle for all four leadership duties, HOD
+scope wording), this section supersedes them.
+
+### Adjudicated access decisions (guide/matrix now state these)
+- **Deputies carry the leadership functions (CONFIRMED scope, Voclain
+  18 Dec 2026 — supersedes the earlier read-only adjudication in this
+  journal and in slices A–D).** Vice Principal / Assistant Head Teacher:
+  whole-school dashboard incl. fees summary, attendance oversight incl.
+  marking/correcting any register (exceptions), report-card
+  approve/release (incl. promotion status, principal's note and free/PIN
+  access choice at release, disclosed), behaviour decide, in-app
+  announcements (urgent included, withdraw-own only), admissions review
+  (new `admission.review`: start review, book/change assessment, record
+  result), parent-message read/reply/start. NO mass email, website
+  announcements or withdraw-others, NO Insights/AI spend, NO applicant
+  documents, NO offer/reject/admit, NO flagged-message oversight
+  (`messages.oversee` removed from the deputy bundle), and no
+  fees/settings/roles/payroll. Principal / Head Teacher carry the same
+  plus Insights (AI spend disclosed), mass email/website and flagged
+  oversight. Applicant documents are owner/admin/admissions-officer only
+  — no oversight duty opens them. Deputy bundle is exactly
+  SCHOOL_OVERSIGHT minus `insight.read` and `messages.oversee`, asserted
+  in staff-authority.spec; seed and migrations 20270309/20270310 carry
+  identical arrays/descriptions, and 20270310 also grants
+  `admission.review` to existing admin/admissions-officer rows.
+- **Behaviour:** withdraw own record only for everyone except owner/admin;
+  decide = owner/admin/Principal/Head Teacher/Vice Principal/Assistant
+  Head Teacher/Guidance Counsellor;
+  counsellor may record/propose without a teaching assignment.
+- **Secretary is a base role**, front office, explicitly not Admin; guide
+  no longer steers secretaries to Admin. Whole-school student/guardian/
+  enrolment read, admissions-list + staff-list read, office inbox
+  read/reply/start, calendar/announcements read-only,
+  table export of visible lists. No documents/decide/send/invite/fees/
+  settings.
+- **HOD limitation disclosed:** no department/level model, so score/
+  completeness/form-review reads are whole-school; no student/guardian
+  lists, attendance or messages from that duty.
+- **Student/guardian scope:** Exam Officer whole-school student/enrolment
+  list, no guardian contacts/messages; Guidance and Secretary whole-school
+  student+guardian; HOD neither list.
+- **Small reads:** the earlier adjudication (oversight + HOD
+  grading-scheme.read, oversight homework.read, counsellor + secretary
+  attendance.read = yes) is NOT in the bundles in this tree, so
+  guide/matrix no longer claim oversight homework/grading or
+  counsellor/secretary attendance; HOD grading-scheme wording still
+  claims it — grant it or fix the wording before merge. Oversight
+  export.table = no, health.note.read = no (health officer / own-class
+  teacher only); exam guardian/messages = no; HOD student/attendance/
+  messages = no. Table export already in HOD/Exam/Guidance/Secretary
+  bundles is disclosed in guide/matrix.
+- **Head/Assistant scope:** access is whole-school in SchoolKit (not
+  nursery/primary-limited); guide/matrix say so plainly. Stage-scoping
+  remains a Voclain decision, not silently implied.
+- **Cannot columns** are qualified "that duty alone" everywhere (guide
+  intro, matrix intro/component, role-labels header): Admin+Principal
+  invites/settings via Admin; Teacher+Principal health note via Teacher.
+- Invite main-role list now includes Secretary; extra-duty list is the
+  seven invite appointments; Admissions/Inbox officers are Settings
+  appointments, with matrix rows; staff Role filter list is all 18 roles.
+  Filter ≠ assignable: filter includes owner/admissions/inbox, invite
+  main roles exclude them — earlier "filter list = assignable list" was
+  wrong. Invite-email contradiction fixed: SchoolKit emails the invite
+  and shows a one-time copy link; lost-link help says re-issue replaces it.
+
+### Blockers
+- B1 Invite form enum rejects HOD/Exam/Guidance + false helper text:
+  code slice must add the three keys, fix helper text (no dashboard for
+  HOD/Exam/Guidance), add schema↔options parity test. Guide already
+  instructs choosing them. **Remaining blocker.**
+- B2 Secretary in APPOINTMENT_ROLE_KEYS vs base design: code slice must
+  remove it (keep STAFF_ROLE_KEYS) + secretary-only appointment and
+  secretary→teacher role-change tests. Guide/matrix treat it as base.
+  **Remaining blocker until verified in tree.**
+- B3 Dead duties (Exam/HOD service gates not widened): widen each service
+  gate with the scope above (whole-school Exam collation; HOD whole-school
+  read/review incl. form-review + grading-scheme) or trim bundles; guide
+  promises only the adjudicated scope. Per-role service tests required.
+  **Remaining blocker.**
+- B4 Messages start-but-never-reply: recipient groups (secretary→OFFICE,
+  vice/assistant→leadership, counsellor→own), startedBy in recipients,
+  passOptions/actingAs/holdersOf; secretary start→parent reply→alerted+
+  replies test. Guide promises reply/start for those duties.
+  **Remaining blocker.**
+- B5 Stale conformance/users/help tests: help index regenerated in slice D
+  from the guide (exact-regeneration method verified against the parent's
+  password-paragraph index before editing; only stale sections differed).
+  Two-gate exception strings + listUsers contradiction are code-slice
+  items; do not merge on red conformance. **Remaining blocker (code/CI).**
+
+### Major
+- M1 Behaviour withdraw-anyone: split canReadWholeSchool from
+  canWithdrawOthers (owner/admin only); decide per adjudication above;
+  counsellor propose without teaching; remove dead withdraw button.
+  Guide/matrix state this. **Code remaining.**
+- M2 Head/Assistant whole-school + separation of duties: disclosed in
+  guide/matrix (whole-school). Under the confirmed deputy scope an
+  Assistant Head Teacher alone can approve+release (incl. accessMode) and
+  set promotion — that is the deputising function Voclain confirmed;
+  stage-scoping remains his call if he wants nursery/primary limits.
+  **Decision remaining (stage scope only).**
+- M3 Accept silently drops appointments: throw unless granted == keys,
+  audit only granted. **Code remaining.**
+- M4 Invite delegability/cardinality/exclusivity + triple list: shared
+  INVITE_APPOINTMENT_ROLE_KEYS, service max, at most one oversight
+  appointment, coversAll delegability. **Code remaining.**
+- M5 Resend revalidation; revoke owner-only mirror + audit keys.
+  **Code remaining.**
+- M6 Migration 20270309 principal/head insert-if-missing; vice name/
+  description update. **Code remaining.**
+- M7 Dashboard payload leaks owner/admin items to oversight: server-side
+  viewer filter; debtors alert repoint/drop for non-finance. Fees summary
+  for oversight/deputies is intended and disclosed. **Code remaining.**
+- M8 Exam Officer student bio over-broad: minimised roster read (guide
+  promises student/enrolment list, no guardian contacts). **Code remaining.**
+- M9 Admissions documents / announcements mass-email/website/withdraw /
+  Insights AI spend: confirmed scope implemented in this tree (documents
+  owner/admin/officer; in-app send incl. deputies, email/website
+  Principal/Head/owner/admin only, withdraw-own for deputies and
+  withdraw-others Principal/Head/owner/admin; Insights
+  Principal/Head/owner/admin, spend disclosed; admissions review for
+  leadership, offer/reject/admit unchanged). **Done in cifix; CI proof
+  remaining.**
+- M10 Nav/home under-access + small reads: small-read decisions above;
+  teacher-shell duty entries, oversight attendance arm picker (read, not
+  "Take attendance"), secretary admissions buttons must not 403.
+  **Code remaining.**
+- M11 Flagged messages to deputies incl. reported person: deputies no
+  longer hold `messages.oversee` and never see flagged threads by virtue
+  of the appointment (guide/matrix state this). Excluding a
+  named/reported Principal/Head from their own flagged thread still
+  needs a reported-user field. **Decision + code remaining (principal/
+  head reported-person exclusion).**
+- M12 Guide/matrix inaccuracies: **fixed in slice D** — HOD/Exam/Guidance/
+  Secretary/Admissions/Inbox rows, invite/filter lists, secretary base not
+  Admin steer, cannots qualified, HOD whole-school limitation, exam/
+  guidance/secretary student/guardian scope, secretary user.read/messages,
+  bursar messages narrowed to addressed/passed threads, "everyone sees
+  School news" corrected (specialist main roles do not), teacher/bursar
+  major cans/cannots, admin cannots (reopen, 2FA, messaging wallet),
+  invite-email contradiction, empty-screen teacher qualified by extra
+  duty, orphan trailing paragraph replaced with a pointer to the full list.
+
+### Minor
+Guide/matrix minors fixed in slice D: secretary calendar read-only, exam cannots incl.
+approve/release/AI generation, owner cannot hard-delete student records,
+salary-at-invite box effectively owner/admin, journal filter=assignable
+corrected above. Code minors remaining: migration duplicate
+report-card.comment (follow-up UPDATE if applied anywhere, do not edit an
+applied migration), HOD seed/migration description parity, public
+invitation DTO/accept page showing appointments, 20270307 IF NOT EXISTS/
+CHECKs, stale comments (users.controller, seed block, invitations/schema).
+
+### Test gaps
+All eight remain merge-gate evidence, none claimed by slice D: (1) invite/
+accept per role incl. secretary base, multiples/duplicates/exclusivity,
+resend, email labels, form parity; (2) per-role allowed/denied service
+execution appointment-only and Teacher+appointment; (3) negative/
+cross-tenant probes; (4) home-route/nav per role incl. combined;
+(5) migration upgrade/idempotency/seed≡migration/migrate-only≡fresh;
+(6) mobile matrix/nav/dashboard — no mobile code in this PR, confirm the
+app derives the same permissions/home logic; (7) matrix/guide truth test
+(every seeded role present, cans/cannots vs bundles) — role-labels spec
+is outside slice D scope; (8) reverse two-gate checks. Slice D local
+verification: help index regenerated faithfully (45 sections; the
+Who-does-what list is split into main roles + "Extra duties on top of a
+main role" so the longer truthful text does not dilute search) and the
+real searchGuide run locally against the regenerated index: tuned
+paraphrases 44/44 top-3 and 34 top-1, holdout 19/20 top-3 and 16 top-1
+(only the known miss), every searchable section first by its own title,
+and the spec's ordinary questions all correct. No pnpm/CI run here.
+
+### Remaining blockers before merge
+1. Code slices land B1–B5 + M1, M3–M11 code items above, with the
+   confirmed deputy bundle and small-read grants matching the
+   guide/matrix exactly. (Deputy reconciliation done in cifix; the
+   small-read adjudication — oversight homework/grading-scheme,
+   counsellor/secretary attendance, HOD grading-scheme — is NOT in the
+   bundles, so guide/matrix no longer claim the first two; HOD
+   grading-scheme wording still claims it and needs either the grant or
+   a wording fix.)
+2. Voclain decisions: Head/Assistant stage scope (M2), flagged-message
+   safeguarding incl. reported-person exclusion (M11).
+3. CI green incl. two-gate conformance, users/staff-authority, help
+   search/index exact regeneration, web TS; per-role service tests (gap 2).
+4. Mobile confirmation (gap 6). No merge/deploy/migration without
+   maintainer approval; auth-adjacent review required.

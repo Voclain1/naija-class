@@ -4,6 +4,7 @@ import { withTenant } from "@school-kit/db";
 import {
   ANNOUNCEMENT_WEBSITE_AUDIENCES,
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   ValidationError,
   type AnnouncementDto,
@@ -15,7 +16,7 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
-import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
+import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys } from "../../common/auth/role-check.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { AnnouncementEmailService } from "./announcement-email.service.js";
 
@@ -44,8 +45,14 @@ const AUDIT = {
   website: "announcement.website",
 } as const;
 
-// Sending is owner/admin (A1) — a teacher messaging the whole school is a
-// different feature. Written as a literal array at each call site, because
+// Sending gates, split (Sprint 3 CONFIRMED deputy scope, Voclain
+// 2026-12-18): creating an in-app announcement (urgent included) is
+// owner/admin/Principal/Head/deputies; the mass-reach parts — emailing
+// families and showing on the public website — are
+// owner/admin/Principal/Head only, and a deputy may withdraw only their
+// own announcement, never someone else's. A deputy who needs mass email,
+// the website or another person's announcement withdrawn asks the
+// Principal/Head. Written as literal arrays at each call site, because
 // rbac-two-gate-conformance.spec.ts reads the allowed roles from source.
 
 @Injectable()
@@ -63,6 +70,13 @@ export class AnnouncementsService {
     reqCtx: { ipAddress: string | null },
   ): Promise<AnnouncementDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    // Mass-reach parts need Principal/Head (or owner/admin), not a deputy.
+    // Refused loudly, never silently stripped: a deputy who ticked "email
+    // families" must learn it did not happen. Urgent is in-app only, so a
+    // deputy may mark their own announcement urgent.
+    if (input.emailFamilies || input.showOnWebsite) {
+      await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher"]);
+    }
 
     const announcement = await withTenant(authCtx.schoolId, async (db) => {
       if (input.classArmId) {
@@ -144,9 +158,14 @@ export class AnnouncementsService {
     reqCtx: { ipAddress: string | null },
   ): Promise<AnnouncementDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    const roleKeys = await getActiveUserRoleKeys(authCtx);
+    const canWithdrawOthers = roleKeys.some((k) => ["owner", "admin", "principal", "head_teacher"].includes(k));
     return withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.announcement.findUnique({ where: { id } });
       if (!existing || existing.schoolId !== authCtx.schoolId) throw new NotFoundError("Announcement not found.");
+      if (!canWithdrawOthers && existing.createdBy !== authCtx.userId) {
+        throw new ForbiddenError("You can only withdraw an announcement you sent. Ask the Principal or Head Teacher to withdraw someone else's.");
+      }
       if (existing.withdrawnAt) {
         throw new ConflictError("ALREADY_WITHDRAWN", "This announcement has already been withdrawn.");
       }
@@ -180,7 +199,7 @@ export class AnnouncementsService {
     show: boolean,
     reqCtx: { ipAddress: string | null },
   ): Promise<AnnouncementDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.announcement.findUnique({ where: { id } });
       if (!existing || existing.schoolId !== authCtx.schoolId) throw new NotFoundError("Announcement not found.");

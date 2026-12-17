@@ -31,7 +31,12 @@ import { assertTeachesStudent } from "./teaches-student.js";
 // Phase 9 / CP2.3 — discipline actions (docs/modules/phase-9.md §9 CP2-D3,
 // CP2-D4, CP2-D6).
 //
-// A teacher PROPOSES. An owner or admin DECIDES. No one decides their own
+// A teacher (or the Guidance Counsellor, for any student) PROPOSES. Owner,
+// admin, Principal, Head Teacher, Vice Principal, Assistant Head Teacher
+// or counsellor DECIDES (Voclain confirmed deputy scope, 2026-12-18).
+// Withdrawing
+// someone else's action is owner/admin only; everyone else withdraws only
+// their own proposal. No one decides their own
 // proposal: an admin's waits for the owner or another admin, and the owner's
 // own are approved when made, because there is no one above the owner.
 // Withdrawn, never deleted.
@@ -122,12 +127,12 @@ export class DisciplineService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
     const roles = await getActiveUserRoleKeys(authCtx);
     const isOwner = roles.includes("owner");
-    const isAdmin = isOwner || roles.includes("admin");
+    const canProposeWholeSchool = isOwner || roles.includes("admin") || roles.includes("guidance_counsellor");
 
     const created = await withTenant(authCtx.schoolId, async (db) => {
       const student = await db.student.findUnique({ where: { id: dto.studentId }, select: { id: true } });
       if (!student) throw new NotFoundError("That student could not be found.");
-      if (!isAdmin) await assertTeachesStudent(db, authCtx.userId, dto.studentId);
+      if (!canProposeWholeSchool) await assertTeachesStudent(db, authCtx.userId, dto.studentId);
 
       if (dto.recordId) {
         const record = await db.behaviourRecord.findUnique({ where: { id: dto.recordId }, select: { studentId: true } });
@@ -246,12 +251,12 @@ export class DisciplineService {
   // =========================================================================
   async withdraw(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<DisciplineActionDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canWithdrawOthers = await this.canWithdrawOthers(authCtx);
 
     const wasApproved = await withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.disciplineAction.findUnique({ where: { id } });
       if (!existing) throw new NotFoundError("That action could not be found.");
-      if (!isAdmin && existing.proposedBy !== authCtx.userId) {
+      if (!canWithdrawOthers && existing.proposedBy !== authCtx.userId) {
         throw new ForbiddenError("You can only withdraw an action you proposed.");
       }
       if (existing.status === "WITHDRAWN") {
@@ -296,14 +301,15 @@ export class DisciplineService {
    */
   async list(authCtx: AuthContext, query: DisciplineListQuery, reqCtx: RequestContext): Promise<DisciplineListResponse> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canReadWholeSchool = await this.canReadWholeSchool(authCtx);
+    const flags = await this.decideWithdrawFlags(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
-      if (!isAdmin && query.studentId) await assertTeachesStudent(db, authCtx.userId, query.studentId);
+      if (!canReadWholeSchool && query.studentId) await assertTeachesStudent(db, authCtx.userId, query.studentId);
       const rows = await db.disciplineAction.findMany({
         where: {
           ...(query.studentId ? { studentId: query.studentId } : {}),
           ...(query.status ? { status: query.status } : {}),
-          ...(!isAdmin && !query.studentId ? { proposedBy: authCtx.userId } : {}),
+          ...(!canReadWholeSchool && !query.studentId ? { proposedBy: authCtx.userId } : {}),
         },
         orderBy: { proposedAt: "desc" },
         take: 200,
@@ -319,7 +325,7 @@ export class DisciplineService {
           metadata: { count: rows.length, ...(query.status ? { status: query.status } : {}) },
         },
       });
-      return { data: await this.toDtos(db, authCtx, isAdmin, rows) };
+      return { data: await this.toDtos(db, authCtx, flags, rows) };
     });
   }
 
@@ -369,11 +375,11 @@ export class DisciplineService {
   // =========================================================================
 
   private async getOne(authCtx: AuthContext, id: string): Promise<DisciplineActionDto> {
-    const isAdmin = await this.isAdmin(authCtx);
+    const flags = await this.decideWithdrawFlags(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.disciplineAction.findUnique({ where: { id } });
       if (!row) throw new NotFoundError("That action could not be found.");
-      const [dto] = await this.toDtos(db, authCtx, isAdmin, [row]);
+      const [dto] = await this.toDtos(db, authCtx, flags, [row]);
       return dto!;
     });
   }
@@ -491,7 +497,17 @@ export class DisciplineService {
     );
   }
 
-  private async toDtos(db: Db, authCtx: AuthContext, isAdmin: boolean, rows: ActionRow[]): Promise<DisciplineActionDto[]> {
+  // Fetched BEFORE withTenant opens (role-check opens its own transaction).
+  private async decideWithdrawFlags(authCtx: AuthContext): Promise<{ canDecide: boolean; canWithdrawOthers: boolean }> {
+    const roles = await getActiveUserRoleKeys(authCtx);
+    return {
+      canDecide: roles.some((k) => ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"].includes(k)),
+      canWithdrawOthers: roles.includes("owner") || roles.includes("admin"),
+    };
+  }
+
+  private async toDtos(db: Db, authCtx: AuthContext, flags: { canDecide: boolean; canWithdrawOthers: boolean }, rows: ActionRow[]): Promise<DisciplineActionDto[]> {
+    const { canDecide, canWithdrawOthers } = flags;
     if (rows.length === 0) return [];
     const students = await db.student.findMany({
       where: { id: { in: [...new Set(rows.map((r) => r.studentId))] } },
@@ -534,14 +550,21 @@ export class DisciplineService {
       withdrawnAt: r.withdrawnAt,
       approvedOnProposal: r.decidedBy !== null && r.decidedBy === r.proposedBy,
       guardiansNotified: notified.get(r.id) ?? 0,
-      canDecide: isAdmin && r.status === "PROPOSED" && r.proposedBy !== authCtx.userId,
+      canDecide: canDecide && r.status === "PROPOSED" && r.proposedBy !== authCtx.userId,
       canWithdraw:
-        (r.status === "PROPOSED" || r.status === "APPROVED") && (isAdmin || r.proposedBy === authCtx.userId),
+        (r.status === "PROPOSED" || r.status === "APPROVED") && (canWithdrawOthers || r.proposedBy === authCtx.userId),
     }));
   }
 
-  private async isAdmin(authCtx: AuthContext): Promise<boolean> {
+  // Read whole-school and deciding include deputies; withdrawing others'
+  // actions does not — see the header.
+  private async canReadWholeSchool(authCtx: AuthContext): Promise<boolean> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    return roles.includes("owner") || roles.includes("admin") || roles.some((k) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"].includes(k));
+    return roles.some((k) => ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"].includes(k));
+  }
+
+  private async canWithdrawOthers(authCtx: AuthContext): Promise<boolean> {
+    const roles = await getActiveUserRoleKeys(authCtx);
+    return roles.includes("owner") || roles.includes("admin");
   }
 }

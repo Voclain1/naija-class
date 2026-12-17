@@ -48,7 +48,7 @@ export class MessageAlertsService {
       const found = await withTenant(schoolId, async (db) => {
         const thread = await db.messageThread.findUnique({
           where: { id: threadId },
-          select: { recipient: true, recipientUserId: true, passes: { select: { recipient: true, recipientUserId: true, passedByUserId: true } } },
+          select: { recipient: true, recipientUserId: true, startedByUserId: true, passes: { select: { recipient: true, recipientUserId: true, passedByUserId: true } } },
         });
         const school = await db.school.findUnique({ where: { id: schoolId }, select: { name: true } });
         return { users: thread ? await recipientsOf(db, schoolId, thread) : [], school };

@@ -27,7 +27,7 @@ import {
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import type { NavItem } from "@/components/admin/nav-items";
+import { teacherDutyNavItems, type NavItem } from "@/components/admin/nav-items";
 import { NavList } from "@/components/admin/nav-list";
 import { PoweredBySchoolKit, SchoolBrand } from "@/components/school/school-brand";
 import { hasPermission } from "@/lib/auth/has-permission";
@@ -210,6 +210,8 @@ export function useTeacherNavItems(): NavItem[] {
   const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(r.key));
   return [
     ...(isOversight && hasPermission(permissions, "dashboard.read") ? [SCHOOL_OVERVIEW_ITEM] : []),
+    // Sprint 3 duties: HOD/Exam/Counsellor whole-school entries (M10).
+    ...teacherDutyNavItems(roles.map((r) => r.key), permissions),
     ...BASE_ITEMS,
     ...(subjectEnabled ? [SUBJECT_ITEM] : []),
     ...(housesHostels ? [BOARDING_ITEM] : []),

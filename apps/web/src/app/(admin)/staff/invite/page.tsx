@@ -51,7 +51,12 @@ const inviteFormSchema = z.object({
   lastName: z.string().trim().max(60, "Last name is too long."),
   roleKey: z.enum(["admin", "bursar", "teacher", "health_officer", "librarian", "house_master", "storekeeper", "secretary"]),
   // Extra duty alongside the main role (#626). "" = none.
-  appointment: z.enum(["", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]),
+  // Must list every option rendered below and every
+  // INVITE_APPOINTMENT_ROLE_KEYS entry (@school-kit/types) — parity is
+  // asserted in page.spec.ts. HOD / Exam Officer / Guidance Counsellor
+  // were rendered but missing here, so choosing them failed validation
+  // silently (no field error was rendered either).
+  appointment: z.enum(["", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor"]),
   // Monthly salary in naira, optional (2026-10-19). Turned into kobo with
   // string arithmetic (nairaInputToKobo); the field shows only to someone who
   // runs payroll.
@@ -316,9 +321,20 @@ export default function InviteStaffPage() {
             <option value="exam_officer">Exam Officer</option>
             <option value="guidance_counsellor">Guidance Counsellor</option>
           </select>
+          {form.formState.errors.appointment && (
+            <p className="text-sm text-destructive">
+              {form.formState.errors.appointment.message}
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
-            For the person who leads the school or the teachers. They keep the main role above
-            as well — for example, Teacher + Head Teacher. They get a whole-school oversight dashboard and approvals; it does not give them payroll, staff-access changes or school settings.
+            An extra duty on top of the main role above — for example, Teacher + Head Teacher.
+            Principal, Head Teacher, Vice Principal and Assistant Head Teacher get whole-school
+            oversight and leadership approvals (report approval/release, behaviour decisions,
+            in-app announcements, admissions review); deputies get no Insights, mass email,
+            website announcements or applicant documents.
+            HOD / Level Coordinator, Exam Officer and Guidance Counsellor get only their
+            duty&apos;s screens, not the whole-school dashboard. No extra duty gives payroll,
+            staff-access changes or school settings.
           </p>
         </div>
 

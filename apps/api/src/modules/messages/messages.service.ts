@@ -42,12 +42,16 @@ import { childPlacement, holdersOf, messagingIdentity, staffAuthorLabel, visible
 // ids and recipients only.
 //
 // CP8.2 (§17.10): images, a member of staff's flag, and safeguarding words.
-// A flagged conversation is open to the owner and admins (visibleTo), and
-// only they see why it was flagged; they alone clear it (messages.oversee).
+// A flagged conversation is open to owner/admin/Principal/Head Teacher
+// (visibleTo; deputies never), only owner/admins see why it was flagged,
+// and overseers alone clear it (messages.oversee).
 
 const MESSAGE_ROLES = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary", "inbox_officer"] as const;
 const OFFICE_START_ROLES = ["owner", "admin", "inbox_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary"] as const;
-const OVERSEE_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"] as const;
+// Flagged oversight: owner/admin/Principal/Head Teacher only. Deputies
+// reply/start as leadership but get no flagged access and do not hold
+// messages.oversee (Voclain confirmed deputy scope, 2026-12-18).
+const OVERSEE_ROLES = ["owner", "admin", "principal", "head_teacher"] as const;
 
 type Db = PrismaClient;
 
@@ -61,6 +65,7 @@ const THREAD_SELECT = {
   status: true,
   recipient: true,
   recipientUserId: true,
+  startedByUserId: true,
   lastMessageAt: true,
   lastMessageBy: true,
   closedAt: true,
@@ -199,7 +204,7 @@ export class MessagesService {
     return this.get(authCtx, id);
   }
 
-  /** CP8.2: the owner or an admin clears a flag; the conversation goes back to its own recipients. */
+  /** CP8.2: an overseer (owner/admin/Principal/Head, never a deputy) clears a flag. */
   async clearFlag(authCtx: AuthContext, id: string, req: RequestContext): Promise<StaffMessageThreadSummaryDto> {
     await assertUserActiveAndHasOneOf(authCtx, OVERSEE_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
@@ -221,6 +226,12 @@ export class MessagesService {
   async officeStart(authCtx: AuthContext, input: OfficeStartMessageInput, req: RequestContext): Promise<StaffMessageThreadDto> {
     await assertUserActiveAndHasOneOf(authCtx, OFFICE_START_ROLES);
     const created = await withTenant(authCtx.schoolId, async (db) => {
+      // The thread is addressed to the starter's own group so the parent's
+      // reply lands back with them: leadership for Principal/Head/deputies,
+      // OFFICE for Secretary/Inbox/admin, and counsellor-own (OFFICE named
+      // to themselves) for a Guidance Counsellor.
+      const me = await messagingIdentity(db, authCtx.schoolId, authCtx.userId);
+      const start = startRecipient(me);
       const guardian = await db.guardian.findFirst({ where: { id: input.guardianId, schoolId: authCtx.schoolId }, select: { id: true } });
       if (!guardian) throw new NotFoundError("Parent not found.");
       if (input.studentId) {
@@ -233,7 +244,8 @@ export class MessagesService {
           schoolId: authCtx.schoolId,
           guardianId: guardian.id,
           studentId: input.studentId,
-          recipient: "OFFICE",
+          recipient: start.recipient,
+          recipientUserId: start.recipientUserId,
           subject: input.subject,
           startedByUserId: authCtx.userId,
           lastMessageAt: now,
@@ -242,7 +254,7 @@ export class MessagesService {
         select: { id: true },
       });
       const message = await db.message.create({
-        data: { schoolId: authCtx.schoolId, threadId: thread.id, authorKind: "STAFF", userId: authCtx.userId, asRecipient: "OFFICE", body: input.body },
+        data: { schoolId: authCtx.schoolId, threadId: thread.id, authorKind: "STAFF", userId: authCtx.userId, asRecipient: start.recipient, body: input.body },
         select: { id: true },
       });
       const flagged = await checkSafeguarding(db, authCtx.schoolId, thread.id, message.id, input.body);
@@ -349,19 +361,36 @@ async function loadVisible(db: Db, me: StaffMessagingIdentity, schoolId: string,
   return thread;
 }
 
+/** Which recipient a starter's new conversation is addressed to (see officeStart). */
+function startRecipient(me: StaffMessagingIdentity): { recipient: MessageRecipient; recipientUserId: string | null } {
+  const k = me.roleKeys;
+  if (k.has("principal") || k.has("vice_principal")) return { recipient: "PRINCIPAL", recipientUserId: null };
+  if (k.has("head_teacher") || k.has("assistant_head_teacher")) return { recipient: "HEAD_TEACHER", recipientUserId: null };
+  if (k.has("guidance_counsellor") && !k.has("secretary") && !k.has("inbox_officer") && !k.has("owner") && !k.has("admin")) {
+    return { recipient: "OFFICE", recipientUserId: me.userId };
+  }
+  return { recipient: "OFFICE", recipientUserId: null };
+}
+
 /** Which recipient the writer answers as: the first of the conversation's recipients they belong to. */
 function actingAs(me: StaffMessagingIdentity, thread: ThreadRow): MessageRecipient {
   const targets = [{ recipient: thread.recipient, recipientUserId: thread.recipientUserId }, ...thread.passes];
   for (const t of targets) {
-    if (t.recipient === "CLASS_TEACHER" ? t.recipientUserId === me.userId : me.groups.has(t.recipient)) return t.recipient;
+    if (t.recipientUserId ? t.recipientUserId === me.userId : me.groups.has(t.recipient)) return t.recipient;
   }
+  // The person who started it answers again in its own recipient name,
+  // even with no group of their own (counsellor-own, secretary-started).
+  if (thread.startedByUserId === me.userId) return thread.recipient;
   // Someone who passed it on, or wrote in it before, answering again.
   for (const g of ["PRINCIPAL", "HEAD_TEACHER", "BURSAR", "ADMIN", "OFFICE"] as const) if (me.groups.has(g)) return g;
   if (thread.recipient === "CLASS_TEACHER" || thread.passes.some((p) => p.recipientUserId === me.userId)) return "CLASS_TEACHER";
   throw new ForbiddenError("You cannot reply to this conversation.");
 }
 
-/** The recipients a conversation may be passed to: the four group recipients, and the child's class teacher. */
+/** The recipients a conversation may be passed to: the group recipients
+ * (leadership groups include deputies, OFFICE includes the Secretary) and
+ * the child's class teacher. Passing TO a Guidance Counsellor is not
+ * expressible in the recipient enum/DTO yet — see messages.shared.ts. */
 async function passOptions(db: Db, schoolId: string, thread: ThreadRow): Promise<(MessageRecipientOptionDto & { userId: string | null })[]> {
   const already = new Set([thread.recipient, ...thread.passes.map((p) => p.recipient)]);
   const out: (MessageRecipientOptionDto & { userId: string | null })[] = [];

@@ -23,6 +23,89 @@ import { monthlyGrossSchema } from "../finance/staff-salary.dto.js";
 // The invitee can edit them before submitting, so we don't enforce them at
 // invite time — but we do cap length so a paste of a paragraph can't blow
 // up the form rendering.
+/**
+ * Extra duties that may ride on a staff invitation, held ALONGSIDE the main
+ * role. Single source of truth for the invite DTO, UsersService.invite /
+ * resend, InvitationsService.accept and the invite form's options (parity
+ * is asserted in the invite page spec). Deliberately narrower than
+ * APPOINTMENT_ROLE_KEYS (staff.dto.ts): admission_officer / inbox_officer
+ * are appointed from their own settings screens, not at invite time, and
+ * secretary is a BASE role (invited via roleKey), never an appointment.
+ */
+export const INVITE_APPOINTMENT_ROLE_KEYS = [
+  "principal",
+  "head_teacher",
+  "vice_principal",
+  "assistant_head_teacher",
+  "hod_coordinator",
+  "exam_officer",
+  "guidance_counsellor",
+] as const;
+export type InviteAppointmentRoleKey =
+  (typeof INVITE_APPOINTMENT_ROLE_KEYS)[number];
+
+/**
+ * Whole-school oversight duties. A person deputises in ONE of these, never
+ * two at once (Principal + Vice Principal on one invitation is a data
+ * error, not a promotion path), so an invitation carries at most one.
+ */
+export const INVITE_OVERSIGHT_APPOINTMENT_ROLE_KEYS = [
+  "principal",
+  "head_teacher",
+  "vice_principal",
+  "assistant_head_teacher",
+] as const;
+
+export const MAX_INVITE_APPOINTMENT_ROLES = 3;
+
+export type InviteAppointmentValidation =
+  | { ok: true; keys: InviteAppointmentRoleKey[] }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Normalise + validate appointment keys from ANY source (invite input,
+ * a stored invitation being resent, a stored invitation being accepted).
+ * Duplicates are dropped (the same duty twice is one duty); unknown keys,
+ * more than MAX_INVITE_APPOINTMENT_ROLES duties, or more than one
+ * oversight duty are refused. Pure: callers decide which error type the
+ * refusal becomes (validation at invite/resend, internal at accept).
+ */
+export function validateInviteAppointmentRoleKeys(
+  keys: readonly string[] | null | undefined,
+): InviteAppointmentValidation {
+  const deduped = [...new Set(keys ?? [])];
+  const unknown = deduped.filter(
+    (k) => !(INVITE_APPOINTMENT_ROLE_KEYS as readonly string[]).includes(k),
+  );
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      code: "INVALID_APPOINTMENT_ROLE",
+      message:
+        "Appointment must be an extra-duty role, held alongside the main role.",
+    };
+  }
+  if (deduped.length > MAX_INVITE_APPOINTMENT_ROLES) {
+    return {
+      ok: false,
+      code: "TOO_MANY_APPOINTMENT_ROLES",
+      message: `Choose at most ${MAX_INVITE_APPOINTMENT_ROLES} extra duties.`,
+    };
+  }
+  const oversight = deduped.filter((k) =>
+    (INVITE_OVERSIGHT_APPOINTMENT_ROLE_KEYS as readonly string[]).includes(k),
+  );
+  if (oversight.length > 1) {
+    return {
+      ok: false,
+      code: "MULTIPLE_OVERSIGHT_APPOINTMENTS",
+      message:
+        "Choose only one whole-school oversight duty (Principal, Head Teacher, Vice Principal or Assistant Head Teacher).",
+    };
+  }
+  return { ok: true, keys: deduped as InviteAppointmentRoleKey[] };
+}
+
 export const inviteAdminSchema = z
   .object({
     email: z.string().trim().toLowerCase().email(),
@@ -36,10 +119,23 @@ export const inviteAdminSchema = z
     // ALONGSIDE the main role above, never instead of it (Stage A frozen:
     // no standalone appointment role). Stored on the invitation and granted
     // in the same accept transaction as the main role.
+    // Dedupe, cap and oversight-exclusivity mirror
+    // validateInviteAppointmentRoleKeys exactly, so the HTTP boundary and
+    // direct service callers accept/refuse the same invitations.
     appointmentRoleKeys: z
-      .array(z.enum(["principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor"]))
-      .max(3)
-      .refine((v) => new Set(v).size === v.length, "Choose each appointment once.")
+      .array(z.enum(INVITE_APPOINTMENT_ROLE_KEYS))
+      .transform((v) => [...new Set(v)])
+      .refine(
+        (v) => v.length <= MAX_INVITE_APPOINTMENT_ROLES,
+        `Choose at most ${MAX_INVITE_APPOINTMENT_ROLES} extra duties.`,
+      )
+      .refine(
+        (v) =>
+          v.filter((k) =>
+            (INVITE_OVERSIGHT_APPOINTMENT_ROLE_KEYS as readonly string[]).includes(k),
+          ).length <= 1,
+        "Choose only one whole-school oversight duty (Principal, Head Teacher, Vice Principal or Assistant Head Teacher).",
+      )
       .optional(),
     // 2026-10-19 — the monthly salary, kobo, optional. Held on the invitation
     // and moved to the staff member's saved salary when they accept, which

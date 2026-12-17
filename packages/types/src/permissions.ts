@@ -355,16 +355,19 @@ export const PHASE_4_PERMISSIONS = [
 // ALL_PERMISSIONS-minus-owner-only assembly in packages/db/src/seeds/system-roles.ts.
 export const ADMIN_DASHBOARD_PERMISSIONS = ["dashboard.read"] as const;
 
-// School oversight (Sprint 3 expansion, Voclain 2026-12-18): Principal, Head
-// Teacher and Vice Principal are appointment roles held alongside a main role.
-// Their duty is whole-school oversight and approvals, not running finance,
-// payroll, staff access or settings. This bundle is read/approve only: the
-// dashboard aggregates (including fees summary), students/classes/attendance
-// read whole-school, report-card principal approval + release, completeness/
-// analytics/insight read, behaviour decide, announcements, timetable read,
-// admissions read, staff list read, parent messages. Deliberately NOT:
-// finance write/payroll, user/role writes, school settings, health records,
-// reports.teacher-activity/export, timetable.manage, term writes, reopen.
+// School oversight (Sprint 3 expansion, Voclain 2026-12-18): Principal and
+// Head Teacher are appointment roles held alongside a main role. Their duty
+// is whole-school oversight and leadership decisions, not running finance,
+// payroll, staff access or settings: the dashboard aggregates (including
+// fees summary), students/classes read whole-school, attendance oversight
+// incl. marking/correcting any register (exceptions), report-card principal
+// approval + release, completeness/analytics/insight read, behaviour
+// decide, announcements, timetable read, admissions read + review (never
+// applicant documents, offer/reject or Admit — see ADMISSION_PERMISSIONS),
+// staff list read, parent messages incl. flagged oversight. Deliberately
+// NOT: finance write/payroll, user/role writes, school settings, health
+// records, reports.teacher-activity/export, timetable.manage, term writes,
+// reopen.
 export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "dashboard.read",
   "student.read",
@@ -377,6 +380,7 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "academic-year.read",
   "term.read",
   "attendance.read",
+  "attendance.mark",
   "timetable.read",
   "report-card.read",
   "report-card.principal-approve",
@@ -391,6 +395,7 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "announcement.create",
   "calendar-event.read",
   "admission.read",
+  "admission.review",
   "user.read",
   "messages.read",
   "messages.reply",
@@ -398,8 +403,54 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "messages.oversee",
 ] as const;
 
+// Deputy oversight (Vice Principal / Assistant Head Teacher), CONFIRMED
+// scope (Voclain, 2026-12-18): deputies carry the leadership functions —
+// report-card principal-approve + release, behaviour.decide, in-app
+// announcement.create, attendance oversight/exceptions (attendance.mark),
+// admissions review (admission.review, never applicant documents) and
+// parent-message reply/start. Exactly SCHOOL_OVERSIGHT_PERMISSIONS minus
+// insight.read (AI spend + at-risk lists) and messages.oversee (flagged
+// safeguarding threads stay owner/admin/Principal/Head). The service layer
+// further narrows announcement.create: mass email, the public website and
+// withdrawing someone else's announcement stay Principal/Head (owner/admin).
+// No fees write, payroll, staff-access writes or school settings.
+// Asserted as oversight-minus-exclusions in staff-authority.spec.ts so the
+// two bundles cannot drift apart.
+export const DEPUTY_OVERSIGHT_PERMISSIONS = [
+  "dashboard.read",
+  "student.read",
+  "guardian.read",
+  "enrollment.read",
+  "class-arm.read",
+  "class-level.read",
+  "subject.read",
+  "class-subject.read",
+  "academic-year.read",
+  "term.read",
+  "attendance.read",
+  "attendance.mark",
+  "timetable.read",
+  "report-card.read",
+  "report-card.principal-approve",
+  "report-card.release",
+  "report-card.comment",
+  "reports.completeness.read",
+  "reports.analytics.read",
+  "behaviour.read",
+  "behaviour.decide",
+  "announcement.read",
+  "announcement.create",
+  "calendar-event.read",
+  "admission.read",
+  "admission.review",
+  "user.read",
+  "messages.read",
+  "messages.reply",
+  "messages.start",
+] as const;
+
 // Sprint 3 role expansion (Voclain, 2026-12-18): Assistant Head Teacher
-// carries SCHOOL_OVERSIGHT_PERMISSIONS like Vice Principal. The bundles
+// carries DEPUTY_OVERSIGHT_PERMISSIONS like Vice Principal. The bundles
 // below are appointment/base duties, least-privilege: no finance write,
 // payroll, staff-access writes or school settings in any of them.
 //
@@ -839,7 +890,13 @@ export const HOSTEL_PERMISSIONS = ["hostel.read", "hostel.manage"] as const;
 export const HOSTEL_HOUSE_PERMISSIONS = ["hostel.house"] as const;
 // Phase 9 / CP7 — online admission applications (docs/modules/phase-9.md §16):
 // owner, admin and the optional Admissions officer role (§16.8 answer 1).
-export const ADMISSION_PERMISSIONS = ["admission.read", "admission.manage"] as const;
+// Sprint 3 (Voclain, 2026-12-18): admission.review is the leadership review
+// step — start review, book/change the assessment, record the result —
+// held by Principal/Head/Vice/Assistant as well as owner/admin/officer.
+// It never opens applicant documents and never offers, rejects, withdraws,
+// records acceptance or admits: those stay admission.manage /
+// admission.admit (owner/admin/officer, then owner/admin).
+export const ADMISSION_PERMISSIONS = ["admission.read", "admission.review", "admission.manage"] as const;
 // The form, the switch and the officers: owner and admin only, never an officer.
 export const ADMISSION_SETTINGS_PERMISSIONS = ["admission.settings"] as const;
 // CP7.2 — Admit creates the student, so it is the admin's (owner, admin): an

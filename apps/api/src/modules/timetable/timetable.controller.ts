@@ -39,9 +39,10 @@ import { TimetableService } from "./timetable.service.js";
 
 // Phase 8 / CP3 — Timetable builder. docs/modules/phase-8.md §17 D35–D36.
 //
-// Owner/admin only in CP3: timetable.read and timetable.manage are granted to
-// admin (owner is the wildcard) and to no other role. Every mutation re-asserts
-// owner/admin and isActive in the service (two gates).
+// timetable.manage is owner/admin only; timetable.read is also held by
+// whole-school oversight and the HOD/Level Coordinator (Sprint 3, read-only timetable
+// for leadership deputies). Every handler re-asserts its reader/manager role list and
+// isActive in the service (two gates).
 @Controller("timetable")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class TimetableController {

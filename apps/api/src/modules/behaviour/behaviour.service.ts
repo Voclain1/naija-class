@@ -84,7 +84,7 @@ export class BehaviourService {
     reqCtx: RequestContext,
   ): Promise<BehaviourRecordDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canWriteWholeSchool = await this.canWriteWholeSchool(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const student = await db.student.findUnique({
@@ -93,7 +93,7 @@ export class BehaviourService {
       });
       if (!student) throw new NotFoundError("That student could not be found.");
 
-      if (!isAdmin) await assertTeachesStudent(db, authCtx.userId, dto.studentId);
+      if (!canWriteWholeSchool) await assertTeachesStudent(db, authCtx.userId, dto.studentId);
 
       const category = dto.categoryId ? await this.usableCategory(db, authCtx.schoolId, dto.categoryId, dto.kind) : null;
 
@@ -164,10 +164,10 @@ export class BehaviourService {
     reqCtx: RequestContext,
   ): Promise<BehaviourListResponse> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canReadWholeSchool = await this.canReadWholeSchool(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
-      if (!isAdmin) await assertTeachesStudent(db, authCtx.userId, query.studentId);
+      if (!canReadWholeSchool) await assertTeachesStudent(db, authCtx.userId, query.studentId);
 
       const rows = await db.behaviourRecord.findMany({
         where: { studentId: query.studentId },
@@ -230,7 +230,7 @@ export class BehaviourService {
   // =========================================================================
   async withdraw(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<BehaviourRecordDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canWithdrawOthers = await this.canWithdrawOthers(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.behaviourRecord.findUnique({ where: { id } });
@@ -239,7 +239,7 @@ export class BehaviourService {
       // student they both teach: a record is the judgement of the person who
       // wrote it, and a teacher quietly removing someone else's concern is a
       // different act from correcting their own.
-      if (!isAdmin && existing.recordedBy !== authCtx.userId) {
+      if (!canWithdrawOthers && existing.recordedBy !== authCtx.userId) {
         throw new ForbiddenError("You can only withdraw a record you wrote.");
       }
       if (existing.withdrawnAt) throw new ConflictError("BEHAVIOUR_ALREADY_WITHDRAWN", "That record was already withdrawn.");
@@ -412,14 +412,14 @@ export class BehaviourService {
     reqCtx: RequestContext,
   ): Promise<BehaviourIncidentDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canWriteWholeSchool = await this.canWriteWholeSchool(authCtx);
     const witnessIds = dto.witnessIds ?? [];
 
     const incidentId = await withTenant(authCtx.schoolId, async (db) => {
       const studentIds = dto.students.map((s) => s.studentId);
       const found = await db.student.findMany({ where: { id: { in: studentIds } }, select: { id: true } });
       if (found.length !== studentIds.length) throw new NotFoundError("A student could not be found.");
-      if (!isAdmin) {
+      if (!canWriteWholeSchool) {
         for (const id of studentIds) await assertTeachesStudent(db, authCtx.userId, id);
       }
 
@@ -505,7 +505,7 @@ export class BehaviourService {
     reqCtx: RequestContext,
   ): Promise<BehaviourIncidentListResponse> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const { canReadWholeSchool, canWithdrawOthers } = await this.readWithdrawFlags(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.behaviourIncident.findMany({
         where: {
@@ -517,7 +517,7 @@ export class BehaviourService {
                 },
               }
             : {}),
-          ...(isAdmin
+          ...(canReadWholeSchool
             ? {}
             : { OR: [{ recordedBy: authCtx.userId }, { witnesses: { some: { userId: authCtx.userId } } }] }),
         },
@@ -536,7 +536,7 @@ export class BehaviourService {
           metadata: { count: rows.length },
         },
       });
-      const data = await this.incidentDtos(db, authCtx, isAdmin, rows.map((r) => r.id));
+      const data = await this.incidentDtos(db, authCtx, canWithdrawOthers, rows.map((r) => r.id));
       return { data };
     });
   }
@@ -549,7 +549,7 @@ export class BehaviourService {
     opts: { audit: boolean } = { audit: true },
   ): Promise<BehaviourIncidentDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const { canReadWholeSchool, canWithdrawOthers } = await this.readWithdrawFlags(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.behaviourIncident.findUnique({
         where: { id },
@@ -557,7 +557,7 @@ export class BehaviourService {
       });
       const visible =
         row &&
-        (isAdmin || row.recordedBy === authCtx.userId || row.witnesses.some((w) => w.userId === authCtx.userId));
+        (canReadWholeSchool || row.recordedBy === authCtx.userId || row.witnesses.some((w) => w.userId === authCtx.userId));
       // Not found and not yours read the same, so an id cannot be probed.
       if (!visible) throw new NotFoundError("That incident could not be found.");
       if (opts.audit) {
@@ -573,7 +573,7 @@ export class BehaviourService {
           },
         });
       }
-      const [dto] = await this.incidentDtos(db, authCtx, isAdmin, [id]);
+      const [dto] = await this.incidentDtos(db, authCtx, canWithdrawOthers, [id]);
       return dto!;
     });
   }
@@ -584,11 +584,11 @@ export class BehaviourService {
    */
   async withdrawIncident(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<BehaviourIncidentDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canWithdrawOthers = await this.canWithdrawOthers(authCtx);
     await withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.behaviourIncident.findUnique({ where: { id } });
       if (!existing) throw new NotFoundError("That incident could not be found.");
-      if (!isAdmin && existing.recordedBy !== authCtx.userId) {
+      if (!canWithdrawOthers && existing.recordedBy !== authCtx.userId) {
         throw new ForbiddenError("You can only withdraw an incident you recorded.");
       }
       if (existing.withdrawnAt) {
@@ -621,9 +621,9 @@ export class BehaviourService {
    */
   async incidentOptions(authCtx: AuthContext): Promise<BehaviourIncidentOptionsDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canWriteWholeSchool = await this.canWriteWholeSchool(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
-      const arms = isAdmin
+      const arms = canWriteWholeSchool
         ? await db.classArm.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: "asc" } })
         : (await getTeacherScope(db as never, authCtx.userId)).classArms.map((a) => ({ id: a.id, name: a.name }));
       const staff = await db.user.findMany({
@@ -641,9 +641,9 @@ export class BehaviourService {
   /** GET /behaviour/incident-options/arms/:armId/students — one class's roster. */
   async incidentRoster(authCtx: AuthContext, armId: string): Promise<BehaviourIncidentRosterDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
-    const isAdmin = await this.isAdmin(authCtx);
+    const canWriteWholeSchool = await this.canWriteWholeSchool(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
-      if (!isAdmin) {
+      if (!canWriteWholeSchool) {
         const scope = await getTeacherScope(db as never, authCtx.userId);
         if (!scope.classArms.some((a) => a.id === armId)) throw new NotFoundError("That class could not be found.");
       }
@@ -661,7 +661,7 @@ export class BehaviourService {
     });
   }
 
-  private async incidentDtos(db: Db, authCtx: AuthContext, isAdmin: boolean, ids: string[]): Promise<BehaviourIncidentDto[]> {
+  private async incidentDtos(db: Db, authCtx: AuthContext, canWithdrawOthers: boolean, ids: string[]): Promise<BehaviourIncidentDto[]> {
     if (ids.length === 0) return [];
     const rows = await db.behaviourIncident.findMany({
       where: { id: { in: ids } },
@@ -703,7 +703,7 @@ export class BehaviourService {
           note: rec.note,
         })),
         witnesses: r.witnesses.map((w) => ({ userId: w.userId, name: name.get(w.userId) ?? "Staff" })),
-        canWithdraw: r.withdrawnAt === null && (isAdmin || r.recordedBy === authCtx.userId),
+        canWithdraw: r.withdrawnAt === null && (canWithdrawOthers || r.recordedBy === authCtx.userId),
       }));
   }
 
@@ -777,8 +777,35 @@ export class BehaviourService {
 
   // =========================================================================
 
-  private async isAdmin(authCtx: AuthContext): Promise<boolean> {
+  // Sprint 3 (Voclain, 2026-12-18): deputies decide discipline cases (see
+  // discipline.service.ts) but do not write behaviour records whole-school. Three
+  // separate questions, never one "isAdmin" flag:
+  //  - read whole-school: owner/admin/Principal/Head/deputies/counsellor;
+  //  - write for any student: owner/admin, and the counsellor (welfare work
+  //    needs no teaching assignment). An oversight appointment held by a
+  //    teacher does NOT widen their writing beyond the children they teach;
+  //  - withdraw someone else's record/incident: owner/admin only. Everyone
+  //    else, counsellor and deputies included, withdraws only their own.
+  private async canReadWholeSchool(authCtx: AuthContext): Promise<boolean> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    return roles.includes("owner") || roles.includes("admin") || roles.some((k) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"].includes(k));
+    return roles.some((k) => ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"].includes(k));
+  }
+
+  private async canWriteWholeSchool(authCtx: AuthContext): Promise<boolean> {
+    const roles = await getActiveUserRoleKeys(authCtx);
+    return roles.some((k) => ["owner", "admin", "guidance_counsellor"].includes(k));
+  }
+
+  private async canWithdrawOthers(authCtx: AuthContext): Promise<boolean> {
+    const roles = await getActiveUserRoleKeys(authCtx);
+    return roles.includes("owner") || roles.includes("admin");
+  }
+
+  private async readWithdrawFlags(authCtx: AuthContext): Promise<{ canReadWholeSchool: boolean; canWithdrawOthers: boolean }> {
+    const roles = await getActiveUserRoleKeys(authCtx);
+    return {
+      canReadWholeSchool: roles.some((k) => ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"].includes(k)),
+      canWithdrawOthers: roles.includes("owner") || roles.includes("admin"),
+    };
   }
 }

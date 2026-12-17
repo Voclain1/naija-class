@@ -8,6 +8,7 @@ import {
   InternalError,
   NotFoundError,
   STAFF_SALARY_SET_AUDIT_ACTION,
+  validateInviteAppointmentRoleKeys,
   type AcceptInvitationInput,
   type AcceptInvitationResponse,
   type PublicInvitationDto,
@@ -71,10 +72,21 @@ export class InvitationsService {
       ? `${inviter.firstName} ${inviter.lastName}`.trim()
       : "An administrator";
 
+    // Extra duties promised alongside the main role, so the accept page
+    // shows the whole offer ("Teacher + Exam Officer"). Stored keys are
+    // deduped for display; accept revalidates them strictly.
+    const invitationRow = await withTenant(row.school_id, (db) =>
+      db.invitation.findUnique({
+        where: { id: row.invitation_id },
+        select: { appointmentRoleKeys: true },
+      }),
+    );
+
     return {
       schoolName: school.name,
       schoolSlug: school.slug,
       roleKey: row.role_key,
+      appointmentRoleKeys: [...new Set(invitationRow?.appointmentRoleKeys ?? [])],
       email: row.email ?? "",
       firstName: row.first_name,
       lastName: row.last_name,
@@ -173,28 +185,46 @@ export class InvitationsService {
         data: { userId: user.id, roleId: role.id },
       });
 
-      // Sprint 3 (#626): appointment roles (Principal / Head Teacher) ride
-      // on the invitation and are granted alongside the main role in this
-      // same transaction — never instead of it. Read by id under the
-      // school GUC, like pendingMonthlyGross below; the token resolver's
-      // return shape is unchanged. Unknown keys are ignored rather than
-      // failing an accept for a role the school no longer seeds.
+      // Sprint 3 (#626): appointment roles ride on the invitation and are
+      // granted alongside the main role in this same transaction — never
+      // instead of it. Read by id under the school GUC, like
+      // pendingMonthlyGross below; the token resolver's return shape is
+      // unchanged. STRICT: an unknown/corrupt key, or a valid key whose
+      // system role is not seeded, fails the whole accept (tx rolls back,
+      // invitation stays usable once the seed/data is fixed). Silently
+      // dropping a promised duty — while the audit claimed it was
+      // granted — is exactly the failure this replaces.
       const invitationRow = await db.invitation.findUnique({
         where: { id: row.invitation_id },
         select: { appointmentRoleKeys: true },
       });
-      const appointmentKeys = (invitationRow?.appointmentRoleKeys ?? []).filter(
-        (k) => ["principal","head_teacher","vice_principal","assistant_head_teacher","hod_coordinator","exam_officer","guidance_counsellor"].includes(k),
+      const validated = validateInviteAppointmentRoleKeys(
+        invitationRow?.appointmentRoleKeys ?? [],
       );
+      if (!validated.ok) {
+        throw new InternalError(
+          `Invitation appointment roles are invalid (${validated.code}): ${validated.message}`,
+        );
+      }
+      const appointmentKeys = validated.keys;
+      const grantedAppointmentKeys: string[] = [];
       if (appointmentKeys.length > 0) {
         const appointmentRoles = await basePrisma.role.findMany({
           where: { schoolId: null, isSystem: true, key: { in: appointmentKeys } },
           select: { id: true, key: true },
         });
-        for (const appointmentRole of appointmentRoles) {
+        const roleByKey = new Map(appointmentRoles.map((r) => [r.key, r]));
+        const missing = appointmentKeys.filter((k) => !roleByKey.has(k));
+        if (missing.length > 0) {
+          throw new InternalError(
+            `System role(s) ${missing.map((k) => `'${k}'`).join(", ")} are not seeded. Run pnpm db:seed.`,
+          );
+        }
+        for (const key of appointmentKeys) {
           await db.userRole.create({
-            data: { userId: user.id, roleId: appointmentRole.id },
+            data: { userId: user.id, roleId: roleByKey.get(key)!.id },
           });
+          grantedAppointmentKeys.push(key);
         }
       }
 
@@ -212,7 +242,8 @@ export class InvitationsService {
             email: row.email ? redactEmail(row.email) : null,
             invitedBy: row.invited_by,
             roleKey: row.role_key,
-            appointmentRoleKeys: appointmentKeys,
+            // Only what was actually granted, never merely promised.
+            appointmentRoleKeys: grantedAppointmentKeys,
           },
         },
       });

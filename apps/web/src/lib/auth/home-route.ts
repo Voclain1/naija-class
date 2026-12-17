@@ -25,12 +25,17 @@ export function homeRouteForRoles(roles: AuthMeRoleDto[]): string {
   // 2026-10-19 — the Storekeeper's pages.
   if (roles.some((r) => r.key === "storekeeper")) return "/store";
   if (roles.some((r) => r.key === "secretary")) return "/admissions";
-  if (roles.some((r) => r.key === "teacher")) return "/teacher/dashboard";
-  // Appointment-only holders (should normally have a main role): land in
-  // their area, not a teacher menu that refuses them.
+  // Sprint 3 duties (M10): an extra duty held alongside Teacher is the
+  // reason this person was appointed, so it wins the home page over the
+  // teacher dashboard — Teacher+HOD/Exam lands on results review/collation,
+  // Teacher+Counsellor on welfare cases. Their teacher classes stay one
+  // click away in the teacher sidebar's duty entries. Base roles above
+  // (bursar, health, library, boarding, store, secretary) keep their own
+  // home: those are main jobs, not extra duties.
   if (roles.some((r) => r.key === "exam_officer")) return "/reports";
   if (roles.some((r) => r.key === "guidance_counsellor")) return "/behaviour";
   if (roles.some((r) => r.key === "hod_coordinator")) return "/reports";
+  if (roles.some((r) => r.key === "teacher")) return "/teacher/dashboard";
   // 2026-10-19 (the role audit): these four are normally added on top of a
   // main role, but a school can give one on its own — an office clerk who
   // only reads parents' messages. Sent to the teacher shell, such a person met

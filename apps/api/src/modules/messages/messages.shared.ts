@@ -12,8 +12,24 @@ import { messageRecipientLabel, sickbayDayOf, type MessageRecipient } from "@sch
 //   PRINCIPAL      the appointed principal(s);
 //   HEAD_TEACHER   the appointed head teacher(s);
 //   ADMIN          the owner and admins;
-//   OFFICE         the Inbox officers, or the owner and admins when the school
-//                  has appointed none.
+//   OFFICE         the Inbox officers and the Secretary, or the owner and
+//                  admins when the school has neither.
+//
+// Sprint 3 role expansion (Voclain, 2026-12-18): the recipient enum has no
+// deputy/counsellor values, so deputies answer for their leadership group
+// (Vice Principal -> PRINCIPAL, Assistant Head Teacher -> HEAD_TEACHER) and
+// the Secretary answers for OFFICE. A Guidance Counsellor has no group: a
+// conversation they start is OFFICE with recipient_user_id = themselves,
+// which visibleTo/recipientsOf treat as named-person-only ("counsellor
+// own"), never as the whole office. Passing a conversation TO a counsellor
+// cannot be expressed until the recipient enum/DTO gains a counsellor (or
+// named-person) value — types + schema, outside this slice.
+// Flagged conversations are overseen by owner/admin/Principal/Head Teacher
+// only; deputies reply/start as leadership but never see flagged threads
+// by virtue of their appointment and do not hold messages.oversee. The data model records who FLAGGED a thread
+// (flagged_by), not who was REPORTED, so excluding a named/reported
+// principal/head from their own flagged thread needs a reported-user field
+// that does not exist yet — documented blocker, not faked.
 
 type Db = PrismaClient;
 
@@ -22,18 +38,21 @@ export const MESSAGE_ROLE_KEYS = ["owner", "admin", "teacher", "bursar", "princi
 
 export interface StaffMessagingIdentity {
   userId: string;
-  /** Owner/admin or school-oversight appointment: may see and clear flagged conversations. */
+  /** Every role key this person holds (for start-recipient choice). */
+  roleKeys: Set<string>;
+  /** Owner/admin/Principal/Head Teacher: may see and clear flagged conversations. Deputies may not. */
   overseer: boolean;
   /** The groups this person answers for, other than CLASS_TEACHER (which is per thread). */
   groups: Set<MessageRecipient>;
 }
 
 const ADMIN_KEYS = ["owner", "admin"];
-const OVERSEER_KEYS = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"];
+const OVERSEER_KEYS = ["owner", "admin", "principal", "head_teacher"];
+const OFFICE_KEYS = ["inbox_officer", "secretary"];
 
-/** Whether the school has appointed any Inbox officer. */
-export async function hasInboxOfficers(db: Db, schoolId: string): Promise<boolean> {
-  const n = await db.user.count({ where: { schoolId, isActive: true, roles: { some: { role: { key: "inbox_officer" } } } } });
+/** Whether the school has anyone answering the office (Inbox officer or Secretary). */
+export async function hasOfficeHolders(db: Db, schoolId: string): Promise<boolean> {
+  const n = await db.user.count({ where: { schoolId, isActive: true, roles: { some: { role: { key: { in: OFFICE_KEYS } } } } } });
   return n > 0;
 }
 
@@ -46,11 +65,13 @@ export async function messagingIdentity(db: Db, schoolId: string, userId: string
   const groups = new Set<MessageRecipient>();
   const isAdmin = ADMIN_KEYS.some((k) => keys.has(k));
   if (keys.has("bursar")) groups.add("BURSAR");
-  if (keys.has("principal")) groups.add("PRINCIPAL");
-  if (keys.has("head_teacher")) groups.add("HEAD_TEACHER");
+  // Leadership groups: deputies answer alongside the person they deputise for.
+  if (keys.has("principal") || keys.has("vice_principal")) groups.add("PRINCIPAL");
+  if (keys.has("head_teacher") || keys.has("assistant_head_teacher")) groups.add("HEAD_TEACHER");
   if (isAdmin) groups.add("ADMIN");
-  if (keys.has("inbox_officer") || (isAdmin && !(await hasInboxOfficers(db, schoolId)))) groups.add("OFFICE");
-  return { userId, overseer: OVERSEER_KEYS.some((k) => keys.has(k)), groups };
+  if (OFFICE_KEYS.some((k) => keys.has(k)) || (isAdmin && !(await hasOfficeHolders(db, schoolId)))) groups.add("OFFICE");
+  // Guidance Counsellor: deliberately no group — own started/named threads only.
+  return { userId, roleKeys: keys, overseer: OVERSEER_KEYS.some((k) => keys.has(k)), groups };
 }
 
 /** The conversations this member of staff may see. */
@@ -59,12 +80,16 @@ export function visibleTo(me: StaffMessagingIdentity, schoolId: string): Prisma.
   return {
     schoolId,
     OR: [
-      { recipient: { in: groups } },
-      { recipient: "CLASS_TEACHER", recipientUserId: me.userId },
-      { passes: { some: { OR: [{ recipient: { in: groups } }, { recipient: "CLASS_TEACHER", recipientUserId: me.userId }, { passedByUserId: me.userId }] } } },
+      // A group thread with recipient_user_id set is named-person-only
+      // (counsellor-own), not the whole group.
+      { recipient: { in: groups }, recipientUserId: null },
+      { recipientUserId: me.userId },
+      { startedByUserId: me.userId },
+      { passes: { some: { OR: [{ recipient: { in: groups }, recipientUserId: null }, { recipientUserId: me.userId }, { passedByUserId: me.userId }] } } },
       { messages: { some: { userId: me.userId } } },
-      // CP8.2: a flagged conversation is open to overseers (owner/admin and
-      // principal/head/vice appointments) so they can act on the flag.
+      // CP8.2 + Sprint 3: a flagged conversation is open to overseers
+      // (owner/admin/Principal/Head Teacher only — never deputies) so they
+      // can act on the flag.
       ...(me.overseer ? [{ flaggedAt: { not: null } }] : []),
     ],
   };
@@ -74,19 +99,24 @@ export function visibleTo(me: StaffMessagingIdentity, schoolId: string): Prisma.
 export async function recipientsOf(
   db: Db,
   schoolId: string,
-  thread: { recipient: MessageRecipient; recipientUserId: string | null; passes: { recipient: MessageRecipient; recipientUserId: string | null; passedByUserId: string }[] },
+  thread: { recipient: MessageRecipient; recipientUserId: string | null; startedByUserId?: string | null; passes: { recipient: MessageRecipient; recipientUserId: string | null; passedByUserId: string }[] },
 ): Promise<string[]> {
   const ids = new Set<string>();
   const targets = [{ recipient: thread.recipient, recipientUserId: thread.recipientUserId }, ...thread.passes];
-  const officers = await hasInboxOfficers(db, schoolId);
+  const officers = await hasOfficeHolders(db, schoolId);
   for (const t of targets) {
-    if (t.recipient === "CLASS_TEACHER") {
-      if (t.recipientUserId) ids.add(t.recipientUserId);
+    // Named-person target (class teacher, or counsellor-own): that person only.
+    if (t.recipientUserId) {
+      ids.add(t.recipientUserId);
       continue;
     }
+    if (t.recipient === "CLASS_TEACHER") continue;
     for (const id of await holdersOf(db, schoolId, t.recipient, officers)) ids.add(id);
   }
   for (const p of thread.passes) ids.add(p.passedByUserId);
+  // Whoever started it is told of the parent's reply, even when the thread
+  // is addressed to a group they do not belong to (secretary/counsellor).
+  if (thread.startedByUserId) ids.add(thread.startedByUserId);
   const active = await db.user.findMany({ where: { schoolId, isActive: true, id: { in: [...ids] } }, select: { id: true } });
   return active.map((u) => u.id);
 }
@@ -97,13 +127,13 @@ export async function holdersOf(db: Db, schoolId: string, recipient: Exclude<Mes
     recipient === "BURSAR"
       ? ["bursar"]
       : recipient === "PRINCIPAL"
-        ? ["principal"]
+        ? ["principal", "vice_principal"]
         : recipient === "HEAD_TEACHER"
-          ? ["head_teacher"]
+          ? ["head_teacher", "assistant_head_teacher"]
           : recipient === "ADMIN"
             ? ADMIN_KEYS
-            : (officers ?? (await hasInboxOfficers(db, schoolId)))
-              ? ["inbox_officer"]
+            : (officers ?? (await hasOfficeHolders(db, schoolId)))
+              ? OFFICE_KEYS
               : ADMIN_KEYS;
   const users = await db.user.findMany({
     where: { schoolId, isActive: true, roles: { some: { role: { key: { in: keys } } } } },
@@ -164,7 +194,7 @@ export async function unreadMessagesFor(db: Db, schoolId: string, userId: string
   return rows.filter((r) => !r.reads[0] || r.reads[0].lastReadAt < r.lastMessageAt).length;
 }
 
-/** CP8.2: flagged conversations, for overseers; 0 for anyone else. */
+/** CP8.2: flagged conversations, for overseers (owner/admin/Principal/Head); 0 for deputies and anyone else. */
 export async function flaggedMessagesFor(db: Db, schoolId: string, userId: string): Promise<number> {
   const me = await messagingIdentity(db, schoolId, userId);
   if (!me.overseer) return 0;

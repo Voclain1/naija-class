@@ -1737,13 +1737,25 @@ describe("Phase 9 CP7.1 RBAC coverage: admissions", () => {
     for (const handler of ["getSettings", "updateSettings", "officers", "setOfficers"]) expect(perms(handler), handler).toEqual(["admission.settings"]);
   });
 
-  it("the Admissions officer holds the two admission permissions and nothing else; admin holds both; no one else does", () => {
-    expect([...roleSeed("admission_officer").permissions].sort()).toEqual(["admission.manage", "admission.read"]);
+  it("the Admissions officer holds read/review/manage and nothing else; leadership reviews, never manages", () => {
+    expect([...roleSeed("admission_officer").permissions].sort()).toEqual(["admission.manage", "admission.read", "admission.review"]);
     const admin = new Set(roleSeed("admin").permissions);
-    for (const p of ["admission.read", "admission.manage", "admission.settings"]) expect(admin.has(p), p).toBe(true);
+    for (const p of ["admission.read", "admission.review", "admission.manage", "admission.settings"]) expect(admin.has(p), p).toBe(true);
+    // Sprint 3 confirmed deputy scope: Principal/Head/Vice/Assistant review
+    // applications (no documents, no offer/reject/admit); Secretary reads.
+    for (const key of ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
+      const held = new Set(roleSeed(key).permissions);
+      for (const p of ["admission.read", "admission.review"]) expect(held.has(p), `${key} must hold ${p}`).toBe(true);
+      for (const p of ["admission.manage", "admission.admit", "admission.settings"]) expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
+    }
+    const secretary = new Set(roleSeed("secretary").permissions);
+    expect(secretary.has("admission.read")).toBe(true);
+    for (const p of ["admission.review", "admission.manage", "admission.admit", "admission.settings"]) {
+      expect(secretary.has(p), `secretary must not hold ${p}`).toBe(false);
+    }
     for (const key of ["teacher", "bursar", "health_officer", "librarian", "house_master"]) {
       const held = new Set(roleSeed(key).permissions);
-      for (const p of ["admission.read", "admission.manage", "admission.settings"]) expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
+      for (const p of ["admission.read", "admission.review", "admission.manage", "admission.settings"]) expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
     }
   });
 });
@@ -1755,14 +1767,15 @@ describe("Phase 9 CP7.2 RBAC coverage: decisions and Admit", () => {
       (AdmissionsController.prototype as unknown as Record<string, object>)[handler]!,
     ) as string[];
 
-  it("moving an application needs admission.manage; Admit and a student's admission documents need admission.admit", () => {
-    for (const handler of ["review", "assessment", "offer", "reject", "withdraw", "accept"]) expect(perms(handler), handler).toEqual(["admission.manage"]);
+  it("review steps need admission.review; decisions need admission.manage; Admit and documents need admission.admit", () => {
+    for (const handler of ["review", "assessment", "result"]) expect(perms(handler), handler).toEqual(["admission.review"]);
+    for (const handler of ["offer", "reject", "withdraw", "accept"]) expect(perms(handler), handler).toEqual(["admission.manage"]);
     for (const handler of ["admit", "studentDocuments", "studentDocumentUrl"]) expect(perms(handler), handler).toEqual(["admission.admit"]);
   });
 
   it("admission.admit is admin's (owner by wildcard), never the Admissions officer's or anyone else's", () => {
     expect(new Set(roleSeed("admin").permissions).has("admission.admit")).toBe(true);
-    for (const key of ["admission_officer", "teacher", "bursar", "health_officer", "librarian", "house_master"]) {
+    for (const key of ["admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "secretary", "teacher", "bursar", "health_officer", "librarian", "house_master"]) {
       expect(new Set(roleSeed(key).permissions).has("admission.admit"), `${key} must not hold admission.admit`).toBe(false);
     }
   });
@@ -1783,16 +1796,26 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
   });
 
   it("oversight appointments hold school oversight; inbox holds messaging; teachers/bursars never start", () => {
-    // Sprint 3 expansion: Principal/Head Teacher/Vice Principal oversee the
-    // whole school (read/approve only), including parent messages.
+    // Sprint 3 CONFIRMED deputy scope (Voclain, 2026-12-18): Principal,
+    // Head Teacher, Vice Principal and Assistant Head Teacher all carry
+    // the leadership functions; deputies alone lack Insights/AI spend and
+    // flagged-message oversight.
     for (const key of ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
       const held = new Set(roleSeed(key).permissions);
-      for (const p of ["dashboard.read", "student.read", "attendance.read", "report-card.principal-approve", "report-card.release", "reports.completeness.read", "behaviour.decide", "announcement.create", "user.read", "messages.read", "messages.reply", "messages.start", "messages.oversee"]) {
+      for (const p of ["dashboard.read", "student.read", "attendance.read", "attendance.mark", "report-card.principal-approve", "report-card.release", "reports.completeness.read", "behaviour.decide", "announcement.create", "admission.read", "admission.review", "user.read", "messages.read", "messages.reply", "messages.start"]) {
         expect(held.has(p), `${key} must hold ${p}`).toBe(true);
       }
-      for (const p of ["payroll.process", "payroll.transfer", "payment.record", "user.invite", "role.update", "school.update", "health.read", "reports.teacher-activity.read", "reports.export", "timetable.manage", "term.create", "report-card.reopen"]) {
+      for (const p of ["payroll.process", "payroll.transfer", "payment.record", "user.invite", "role.update", "school.update", "health.read", "reports.teacher-activity.read", "reports.export", "timetable.manage", "term.create", "report-card.reopen", "admission.manage", "admission.admit", "admission.settings"]) {
         expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
       }
+    }
+    for (const key of ["principal", "head_teacher"]) {
+      const held = new Set(roleSeed(key).permissions);
+      for (const p of ["insight.read", "messages.oversee"]) expect(held.has(p), `${key} must hold ${p}`).toBe(true);
+    }
+    for (const key of ["vice_principal", "assistant_head_teacher"]) {
+      const held = new Set(roleSeed(key).permissions);
+      for (const p of ["insight.read", "messages.oversee"]) expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
     }
     // Sprint 3 role expansion: least-privilege duties, denied finance/settings.
     const duty: Record<string, { has: string[]; not: string[] }> = {
