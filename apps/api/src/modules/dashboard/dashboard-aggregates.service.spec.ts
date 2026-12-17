@@ -96,13 +96,17 @@ describe("DashboardService SQL aggregates (integration)", () => {
   let studentSeq = 0;
   async function makeStudent(schoolId: string): Promise<string> {
     studentSeq += 1;
+    // Capture before withTenant: its callback runs after an await, so reading
+    // studentSeq inside it makes parallel calls share the final value and
+    // collide on the admission-number unique constraint (P2002).
+    const seq = studentSeq;
     const student = await withTenant(schoolId, async (db) =>
       db.student.create({
         data: {
           schoolId,
-          admissionNumber: `ADM-AGG-${runId}-${studentSeq}`,
+          admissionNumber: `ADM-AGG-${runId}-${seq}`,
           firstName: "Chidi",
-          lastName: `Test${studentSeq}`,
+          lastName: `Test${seq}`,
           dateOfBirth: new Date(Date.UTC(2012, 0, 1)),
           gender: "MALE",
         },

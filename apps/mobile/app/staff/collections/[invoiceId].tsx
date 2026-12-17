@@ -117,9 +117,9 @@ export default function DebtorScreen() {
     },
     onSuccess: (result) =>
       setNotice(
-        result.sent > 0
-          ? "Reminder sent to the family's main contact."
-          : "No reminder went out — the family has no main contact the school can reach, or no message channel is switched on.",
+        result.queued > 0
+          ? "Reminder queued for the family's main contact. It is sent by the server; queueing is not delivery."
+          : "No reminder was queued — the family has no main contact the school can reach, no message channel is switched on, or a reminder was already queued in the last 15 minutes.",
       ),
     onError: (error) => setFailure(describeFailure(error, "reminder")),
   });

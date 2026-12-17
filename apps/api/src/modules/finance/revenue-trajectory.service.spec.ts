@@ -130,13 +130,17 @@ describe("FinanceService.getRevenueTrajectory (integration)", () => {
     },
   ) {
     studentSeq += 1;
+    // Capture before withTenant: its callback runs after an await, so reading
+    // studentSeq inside it makes parallel calls share the final value and
+    // collide on the admission-number unique constraint (P2002).
+    const seq = studentSeq;
     return withTenant(schoolId, async (db) => {
       const student = await db.student.create({
         data: {
           schoolId,
-          admissionNumber: `ADM-TRJ-${runId}-${studentSeq}`,
+          admissionNumber: `ADM-TRJ-${runId}-${seq}`,
           firstName: "Ada",
-          lastName: `Test${studentSeq}`,
+          lastName: `Test${seq}`,
           dateOfBirth: new Date(Date.UTC(2012, 0, 1)),
           gender: "FEMALE",
         },

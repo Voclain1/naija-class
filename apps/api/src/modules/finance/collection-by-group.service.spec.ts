@@ -124,13 +124,17 @@ describe("FinanceService.getCollectionByLevel (integration)", () => {
     opts: { armId?: string; totalDue: number; totalPaid: number },
   ) {
     studentSeq += 1;
+    // Capture before withTenant: its callback runs after an await, so reading
+    // studentSeq inside it makes parallel calls share the final value and
+    // collide on the admission-number unique constraint (P2002).
+    const seq = studentSeq;
     return withTenant(schoolId, async (db) => {
       const st = await db.student.create({
         data: {
           schoolId,
-          admissionNumber: `ADM-CBL-${runId}-${studentSeq}`,
+          admissionNumber: `ADM-CBL-${runId}-${seq}`,
           firstName: "Kemi",
-          lastName: `Test${studentSeq}`,
+          lastName: `Test${seq}`,
           dateOfBirth: new Date(Date.UTC(2012, 0, 1)),
           gender: "FEMALE",
         },
