@@ -365,10 +365,11 @@ export class UsersService {
     });
 
     const acceptUrl = staffSiteUrl(await schoolSlugOf(authCtx.schoolId), `/invitations/${rawToken}`);
-    const school = await basePrisma.school.findUnique({
-      where: { id: authCtx.schoolId },
-      select: { name: true },
-    });
+    // Best-effort like the send itself: a lookup failure must not fail a
+    // resend whose invitation already committed.
+    const school = await basePrisma.school
+      .findUnique({ where: { id: authCtx.schoolId }, select: { name: true } })
+      .catch(() => null);
     const emailDelivery = await deliverStaffInvitationEmail(this.email, {
       to: created.email,
       firstName: created.firstName,
