@@ -49,9 +49,9 @@ const inviteFormSchema = z.object({
     .email("Enter a valid email address."),
   firstName: z.string().trim().max(60, "First name is too long."),
   lastName: z.string().trim().max(60, "Last name is too long."),
-  roleKey: z.enum(["admin", "bursar", "teacher", "health_officer", "librarian", "house_master", "storekeeper"]),
+  roleKey: z.enum(["admin", "bursar", "teacher", "health_officer", "librarian", "house_master", "storekeeper", "secretary"]),
   // Extra duty alongside the main role (#626). "" = none.
-  appointment: z.enum(["", "principal", "head_teacher", "vice_principal"]),
+  appointment: z.enum(["", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]),
   // Monthly salary in naira, optional (2026-10-19). Turned into kobo with
   // string arithmetic (nairaInputToKobo); the field shows only to someone who
   // runs payroll.
@@ -228,8 +228,10 @@ export default function InviteStaffPage() {
                   ? "the librarian, who keeps the library's books and lends them"
                   : roleKey === "house_master"
                     ? "a house master, who keeps a hostel's boarders and visitor log (choose their hostel on its page after they join)"
-                    : roleKey === "storekeeper"
+                     : roleKey === "storekeeper"
                       ? "the storekeeper, who runs the school store and the asset register"
+                      : roleKey === "secretary"
+                        ? "the secretary / admin officer, who keeps front-office records and the parent inbox"
                       : "an admin"}
           .
         </p>
@@ -289,6 +291,7 @@ export default function InviteStaffPage() {
             <option value="librarian">Librarian</option>
             <option value="house_master">House master</option>
             <option value="storekeeper">Storekeeper</option>
+            <option value="secretary">Secretary / Admin Officer</option>
           </select>
           <p className="text-xs text-muted-foreground">
             This is their main job in SchoolKit. A class teacher looks after one class (arm);
@@ -305,9 +308,13 @@ export default function InviteStaffPage() {
             {...form.register("appointment")}
           >
             <option value="">None</option>
-            <option value="head_teacher">Head Teacher</option>
+            <option value="head_teacher">Head Teacher (Headmistress/Headmaster)</option>
             <option value="principal">Principal</option>
             <option value="vice_principal">Vice Principal</option>
+            <option value="assistant_head_teacher">Assistant Head Teacher</option>
+            <option value="hod_coordinator">HOD / Level Coordinator</option>
+            <option value="exam_officer">Exam Officer</option>
+            <option value="guidance_counsellor">Guidance Counsellor</option>
           </select>
           <p className="text-xs text-muted-foreground">
             For the person who leads the school or the teachers. They keep the main role above

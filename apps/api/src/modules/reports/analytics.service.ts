@@ -45,7 +45,7 @@ interface RequestContext {
 }
 
 const MANAGER_ROLES = ["owner", "admin"] as const;
-const OVERSIGHT_READ_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
+const OVERSIGHT_READ_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"] as const;
 const AUDIT_TEACHER_ACTIVITY_VIEW = "reports.teacher-activity.view";
 
 interface NameRow {

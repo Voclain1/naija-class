@@ -34,7 +34,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     // 2026-10-19 for someone holding one of them alone (home-route.ts); the
     // menu still shows only what their permissions allow.
     <RequireAuth
-      roles={["owner", "admin", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "inbox_officer"]}
+      roles={["owner", "admin", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary", "inbox_officer"]}
     >
       <SetupCallGate>
         <TourProvider mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>

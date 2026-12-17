@@ -32,12 +32,17 @@ const ROLE_LABELS: Record<string, string> = {
   librarian: "the librarian",
   house_master: "a house master",
   storekeeper: "the storekeeper",
+  secretary: "the secretary / admin officer",
 };
 
 const APPOINTMENT_LABELS: Record<string, string> = {
   principal: "Principal",
-  head_teacher: "Head Teacher",
+  head_teacher: "Head Teacher (Headmistress/Headmaster)",
   vice_principal: "Vice Principal",
+  assistant_head_teacher: "Assistant Head Teacher",
+  hod_coordinator: "HOD / Level Coordinator",
+  exam_officer: "Exam Officer",
+  guidance_counsellor: "Guidance Counsellor",
 };
 
 export function invitationRoleLabel(roleKey: string, appointmentRoleKeys: string[] = []): string {

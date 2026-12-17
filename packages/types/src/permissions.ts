@@ -381,6 +381,7 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "report-card.read",
   "report-card.principal-approve",
   "report-card.release",
+  "report-card.comment",
   "reports.completeness.read",
   "reports.analytics.read",
   "insight.read",
@@ -395,6 +396,58 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "messages.reply",
   "messages.start",
   "messages.oversee",
+] as const;
+
+// Sprint 3 role expansion (Voclain, 2026-12-18): Assistant Head Teacher
+// carries SCHOOL_OVERSIGHT_PERMISSIONS like Vice Principal. The bundles
+// below are appointment/base duties, least-privilege: no finance write,
+// payroll, staff-access writes or school settings in any of them.
+//
+// HOD / Level Coordinator: review scores/results completeness for their
+// area. LIMITATION (honest): there is no department/level assignment model
+// yet, so subject/level scoping cannot be enforced server-side; the grant
+// is read/review only and student lists stay gated to oversight/admin
+// (a teacher main role remains scoped to their own arms/subjects).
+export const HOD_COORDINATOR_PERMISSIONS = [
+  "assessment.read", "assessment-score.read", "report-card.read",
+  "report-card.form-review", "reports.completeness.read",
+  "subject.read", "class-subject.read", "class-arm.read", "class-level.read",
+  "academic-year.read", "term.read", "timetable.read",
+  "announcement.read", "calendar-event.read", "export.table",
+] as const;
+
+// Exam Officer: exams/CBT/results collation. Question generate (AI spend)
+// and result PINs stay owner/admin.
+export const EXAM_OFFICER_PERMISSIONS = [
+  "cbt.read", "cbt.manage", "exam-paper.read", "exam-paper.write",
+  "exam-paper.finalise", "question.read", "question.write", "question.approve",
+  "assessment.read", "assessment-score.read", "assessment.aggregate",
+  "report-card.read", "reports.completeness.read",
+  "subject.read", "class-subject.read", "class-arm.read", "class-level.read",
+  "academic-year.read", "term.read", "student.read", "enrollment.read",
+  "announcement.read", "calendar-event.read", "export.table",
+] as const;
+
+// Guidance Counsellor: behaviour/welfare cases. No health records
+// (health_officer only), no fees.
+export const GUIDANCE_COUNSELLOR_PERMISSIONS = [
+  "behaviour.read", "behaviour.create", "behaviour.decide",
+  "student.read", "guardian.read", "enrollment.read", "class-arm.read",
+  "class-level.read", "term.read", "academic-year.read",
+  "messages.read", "messages.reply", "messages.start",
+  "announcement.read", "calendar-event.read", "export.table",
+] as const;
+
+// Secretary / Admin Officer (base role): front-office records. Announcement
+// CREATE is deliberately not granted: there is no draft state, creating
+// sends — drafting for leadership is a documented follow-up, not faked.
+export const SECRETARY_PERMISSIONS = [
+  "student.read", "guardian.read", "enrollment.read", "admission.read",
+  "class-arm.read", "class-level.read", "subject.read", "class-subject.read",
+  "academic-year.read", "term.read", "user.read",
+  "messages.read", "messages.reply", "messages.start",
+  "calendar-event.read",
+  "announcement.read", "export.table",
 ] as const;
 
 // Paystack assisted setup (2026-08-15) — cross-cutting initiative, not a

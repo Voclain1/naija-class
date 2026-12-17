@@ -77,7 +77,7 @@ export class StudentsService {
     authCtx: AuthContext,
     query: ListStudentsQuery,
   ): Promise<StudentListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "exam_officer", "guidance_counsellor", "secretary"]);
 
     const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
 
@@ -148,7 +148,7 @@ export class StudentsService {
   // GUARDIAN_HAS_NO_EMAIL.
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<StudentDetailDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "exam_officer", "guidance_counsellor", "secretary"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.student.findUnique({

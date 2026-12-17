@@ -47,7 +47,7 @@ interface RequestContext {
 }
 
 const MANAGER_ROLES = ["owner", "admin"] as const;
-const OVERSIGHT_READ_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
+const OVERSIGHT_READ_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer"] as const;
 
 // Overrides Prisma's 5000 ms interactive-transaction default — the same value,
 // for the same reason, as DASHBOARD_TRANSACTION_TIMEOUT_MS

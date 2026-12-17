@@ -51,6 +51,8 @@ describe("actorTier / classifyRole", () => {
     expect(classifyRole("teacher")).toBe("BASE");
     expect(classifyRole("principal")).toBe("APPOINTMENT");
     expect(classifyRole("vice_principal")).toBe("APPOINTMENT");
+    for (const k of ["assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor"]) expect(classifyRole(k), k).toBe("APPOINTMENT");
+    expect(classifyRole("secretary")).toBe("BASE");
   });
   it("class-teacher status is not a role, so it can never confer one", () => {
     expect(STAFF_ROLE_KEYS).not.toContain("class_teacher");
@@ -102,6 +104,7 @@ describe("resolveRoleChange", () => {
     expect(call(admin, target("t", ["teacher"]), ["principal"], []).denial).toBeNull();
     expect(call(admin, target("t", ["teacher"]), ["head_teacher"], []).denial).toBeNull();
     expect(call(admin, target("t", ["teacher"]), ["vice_principal"], []).denial).toBeNull();
+    for (const k of ["assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor"]) expect(call(admin, target("t", ["teacher"]), [k], []).denial, k).toBeNull();
     expect(call(admin, target("t", ["librarian"]), ["teacher"], []).denial).toBeNull();
   });
   it("an administrator cannot grant admin, to someone else", () => {

@@ -63,6 +63,10 @@ import {
   PHASE_7_TEACHER_PERMISSIONS,
   SMART_IMPORT_PERMISSIONS,
   SCHOOL_OVERSIGHT_PERMISSIONS,
+  HOD_COORDINATOR_PERMISSIONS,
+  EXAM_OFFICER_PERMISSIONS,
+  GUIDANCE_COUNSELLOR_PERMISSIONS,
+  SECRETARY_PERMISSIONS,
 } from "@school-kit/types";
 
 export interface SystemRoleSeed {
@@ -405,7 +409,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
   },
   {
     key: "head_teacher",
-    name: "Head teacher",
+    name: "Head Teacher (Headmistress/Headmaster)",
     description:
       "Leads nursery/primary: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
     permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
@@ -416,6 +420,41 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     description:
       "Deputises for the Principal/Head Teacher: whole-school oversight dashboard, attendance/classes/results oversight, report-card approval and release, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
     permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
+  },
+  {
+    key: "assistant_head_teacher",
+    name: "Assistant Head Teacher",
+    description:
+      "Deputises for the Head Teacher (Headmistress/Headmaster) in nursery/primary: whole-school oversight dashboard, approvals, behaviour decisions, announcements and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
+  },
+  {
+    key: "hod_coordinator",
+    name: "HOD / Level Coordinator",
+    description:
+      "Extra duty alongside a main role (usually Teacher): reviews scores and results completeness for their subject/level. Read/review only; no fees, payroll, staff-access changes or settings. Department scoping is not modelled yet — see HOD_COORDINATOR_PERMISSIONS.",
+    permissions: [...HOD_COORDINATOR_PERMISSIONS],
+  },
+  {
+    key: "exam_officer",
+    name: "Exam Officer",
+    description:
+      "Extra duty alongside a main role: exams, CBT sittings, exam papers, question approval and results collation/completeness. No fees, payroll, result PINs, staff-access changes or settings.",
+    permissions: [...EXAM_OFFICER_PERMISSIONS],
+  },
+  {
+    key: "guidance_counsellor",
+    name: "Guidance Counsellor",
+    description:
+      "Extra duty alongside a main role: behaviour and welfare cases, parent messages about welfare. No health records, fees, payroll, staff-access changes or settings.",
+    permissions: [...GUIDANCE_COUNSELLOR_PERMISSIONS],
+  },
+  {
+    key: "secretary",
+    name: "Secretary / Admin Officer",
+    description:
+      "Front-office records: students/guardians/enrolment read, admissions read, parent inbox, calendar and announcements read. No fees, payroll, staff-access changes or school settings.",
+    permissions: [...SECRETARY_PERMISSIONS],
   },
   {
     key: "inbox_officer",

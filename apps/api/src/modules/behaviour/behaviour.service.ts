@@ -83,7 +83,7 @@ export class BehaviourService {
     dto: CreateBehaviourInput,
     reqCtx: RequestContext,
   ): Promise<BehaviourRecordDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
@@ -163,7 +163,7 @@ export class BehaviourService {
     query: BehaviourListQuery,
     reqCtx: RequestContext,
   ): Promise<BehaviourListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
@@ -229,7 +229,7 @@ export class BehaviourService {
   // POST /behaviour/:id/withdraw
   // =========================================================================
   async withdraw(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<BehaviourRecordDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
@@ -287,7 +287,7 @@ export class BehaviourService {
 
   /** GET /behaviour/settings — every writer needs the categories to offer them. */
   async getSettings(authCtx: AuthContext): Promise<BehaviourSettingsDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
     return withTenant(authCtx.schoolId, (db) => this.readSettings(db, authCtx.schoolId));
   }
 
@@ -411,7 +411,7 @@ export class BehaviourService {
     dto: CreateBehaviourIncidentInput,
     reqCtx: RequestContext,
   ): Promise<BehaviourIncidentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
     const witnessIds = dto.witnessIds ?? [];
 
@@ -504,7 +504,7 @@ export class BehaviourService {
     query: BehaviourIncidentListQuery,
     reqCtx: RequestContext,
   ): Promise<BehaviourIncidentListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.behaviourIncident.findMany({
@@ -548,7 +548,7 @@ export class BehaviourService {
     reqCtx: RequestContext,
     opts: { audit: boolean } = { audit: true },
   ): Promise<BehaviourIncidentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.behaviourIncident.findUnique({
@@ -583,7 +583,7 @@ export class BehaviourService {
    * live record in it. The person who recorded it, or an owner or admin.
    */
   async withdrawIncident(authCtx: AuthContext, id: string, reqCtx: RequestContext): Promise<BehaviourIncidentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
     await withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.behaviourIncident.findUnique({ where: { id } });
@@ -620,7 +620,7 @@ export class BehaviourService {
    * students from, and the staff who may be named as witnesses. Names only.
    */
   async incidentOptions(authCtx: AuthContext): Promise<BehaviourIncidentOptionsDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const arms = isAdmin
@@ -640,7 +640,7 @@ export class BehaviourService {
 
   /** GET /behaviour/incident-options/arms/:armId/students — one class's roster. */
   async incidentRoster(authCtx: AuthContext, armId: string): Promise<BehaviourIncidentRosterDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "guidance_counsellor"]);
     const isAdmin = await this.isAdmin(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       if (!isAdmin) {
@@ -779,6 +779,6 @@ export class BehaviourService {
 
   private async isAdmin(authCtx: AuthContext): Promise<boolean> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    return roles.includes("owner") || roles.includes("admin") || roles.some((k) => ["principal", "head_teacher", "vice_principal"].includes(k));
+    return roles.includes("owner") || roles.includes("admin") || roles.some((k) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"].includes(k));
   }
 }

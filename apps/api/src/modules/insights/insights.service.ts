@@ -86,7 +86,7 @@ export class InsightsService {
   constructor(private readonly ai: AiGenerationService) {}
 
   async ask(authCtx: AuthContext, input: AskInsightInput): Promise<AskInsightResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     if (!this.ai.isConfigured()) {
       // Unlike the narration step below, routing cannot be skipped — without

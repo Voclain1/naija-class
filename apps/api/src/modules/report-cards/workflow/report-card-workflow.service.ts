@@ -121,7 +121,7 @@ export class ReportCardWorkflowService {
     input: ReportCardArmActionInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardTransitionResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
@@ -174,7 +174,7 @@ export class ReportCardWorkflowService {
     input: ReportCardArmActionInput & { accessMode?: ResultAccessModeDto },
     reqCtx: RequestContext,
   ): Promise<ReportCardTransitionResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
     const accessMode: ResultAccessModeDto = input.accessMode ?? "FREE";
 
     const result: ReportCardTransitionResultDto = await withTenant(authCtx.schoolId, async (db) => {
@@ -393,7 +393,7 @@ export class ReportCardWorkflowService {
     input: PrincipalNoteUpdateInput,
     reqCtx: RequestContext,
   ): Promise<PrincipalNoteResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
@@ -441,7 +441,7 @@ export class ReportCardWorkflowService {
     input: PromotionStatusUpdateInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({

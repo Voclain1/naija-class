@@ -37,7 +37,7 @@ type Db = PrismaClient;
 const BATCH = 100;
 /** A row SENDING for longer than this was left by a worker that died mid-batch. */
 const STUCK_SENDING_MS = 15 * 60 * 1000;
-const OWNER_ADMIN = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
+const OWNER_ADMIN = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"] as const;
 
 export interface AnnouncementEmailJobData {
   schoolId: string;

@@ -92,7 +92,7 @@ export class GuardiansService {
     authCtx: AuthContext,
     query: ListGuardiansQuery,
   ): Promise<GuardianListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary"]);
 
     const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
 
@@ -151,7 +151,7 @@ export class GuardiansService {
   // findById — detail with linked students.
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<GuardianDetailDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.guardian.findUnique({

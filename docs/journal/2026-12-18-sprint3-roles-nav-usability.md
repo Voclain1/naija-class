@@ -100,3 +100,16 @@ mobile approvals tab gate for oversight, health counts on dashboard.
 ## Deferred
 Admissions/inbox appointment at invite, plan/headroom in shell (no plan
 data on auth DTO), teacher-shell nav regrouping.
+
+## Role expansion 2 (Voclain, 18 Dec 2026)
+Assistant Head Teacher (oversight appointment), HOD / Level Coordinator,
+Exam Officer, Guidance Counsellor (appointments) and Secretary / Admin
+Officer (base role) added; Head Teacher labelled
+"Head Teacher (Headmistress/Headmaster)". Migration
+20270310120000_school_staff_roles (past Sprint A 20270308 / oversight
+20270309). Limitations documented, not faked: no department/level
+assignment model yet, so HOD subject/level scoping is read/review only;
+announcements have no draft state, so Secretary cannot create/send them;
+calendar create/update remains owner/admin-gated, Secretary reads calendar.
+Counsellor has no health records; Exam Officer has no result PINs or
+question generation (AI spend).

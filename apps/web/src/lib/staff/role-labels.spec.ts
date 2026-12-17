@@ -8,12 +8,15 @@ describe("role labels (#626)", () => {
     expect(keys).toContain("head_teacher");
     expect(keys).toContain("principal");
     expect(keys).toContain("vice_principal");
+    for (const k of ["assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]) expect(keys).toContain(k);
     expect(new Set(keys).size).toBe(keys.length);
   });
   it("appointment is shown alongside the main role, never instead of it", () => {
-    expect(invitationRoleLabel("teacher", ["head_teacher"])).toBe("Teacher + Head Teacher");
+    expect(invitationRoleLabel("teacher", ["head_teacher"])).toBe("Teacher + Head Teacher (Headmistress/Headmaster)");
     expect(invitationRoleLabel("admin", ["principal"])).toBe("Administrator + Principal");
     expect(invitationRoleLabel("teacher", ["vice_principal"])).toBe("Teacher + Vice Principal");
+    expect(invitationRoleLabel("teacher", ["assistant_head_teacher"])).toBe("Teacher + Assistant Head Teacher");
+    expect(invitationRoleLabel("secretary", ["guidance_counsellor"])).toBe("Secretary / Admin Officer + Guidance Counsellor");
     expect(invitationRoleLabel("bursar")).toBe("Bursar");
   });
   it("matrix explains appointments need a main role", () => {

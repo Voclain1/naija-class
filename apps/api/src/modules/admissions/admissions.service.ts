@@ -33,7 +33,7 @@ type Db = PrismaClient;
 // Documents are read through a 5-minute signed link (F1), and each read is
 // audited.
 
-const ADMISSION_ROLES = ["owner", "admin", "admission_officer", "principal", "head_teacher", "vice_principal"] as const;
+const ADMISSION_ROLES = ["owner", "admin", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "secretary"] as const;
 /** CP7.2: the student page's admission documents, with Admit (admission.admit). */
 const ADMIT_ROLES = ["owner", "admin"] as const;
 

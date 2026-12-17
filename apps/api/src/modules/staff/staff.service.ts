@@ -67,7 +67,7 @@ export interface StaffRequestContext {
 const STAFF_ROLES = ["owner", "admin"] as const;
 // Directory read also for school-oversight appointments (principal/head/vice):
 // they need to see who teaches what. Detail/activity/writes stay owner/admin.
-const STAFF_LIST_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
+const STAFF_LIST_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "secretary"] as const;
 
 @Injectable()
 export class StaffService {

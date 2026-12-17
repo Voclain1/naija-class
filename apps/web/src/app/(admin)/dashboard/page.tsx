@@ -172,7 +172,7 @@ export default function DashboardPage() {
       ? null
       : dashboard.enrolled.count - dashboard.enrolled.previousTermCount;
 
-  const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal"].includes(r.key));
+  const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(r.key));
   const isOwnerAdmin = roles.some((r) => r.key === "owner" || r.key === "admin");
   // Oversight (Principal/Head/Vice) sees school operations, not owner/admin
   // account housekeeping. Fees summary stays: it is part of oversight.

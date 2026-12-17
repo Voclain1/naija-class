@@ -207,7 +207,7 @@ export function useTeacherNavItems(): NavItem[] {
   if (isAdmin && !isTeacher) {
     return [BACK_TO_ADMIN_ITEM, ...BASE_ITEMS.filter((i) => ADMIN_VISIBLE_HREFS.has(i.href))];
   }
-  const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal"].includes(r.key));
+  const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(r.key));
   return [
     ...(isOversight && hasPermission(permissions, "dashboard.read") ? [SCHOOL_OVERVIEW_ITEM] : []),
     ...BASE_ITEMS,

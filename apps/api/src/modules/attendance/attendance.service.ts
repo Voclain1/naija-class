@@ -53,7 +53,7 @@ export class AttendanceService {
     authCtx: AuthContext,
     query: AttendanceRegisterQuery,
   ): Promise<AttendanceRegisterResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId, "read");
@@ -197,7 +197,7 @@ export class AttendanceService {
     authCtx: AuthContext,
     query: AttendanceSummaryQuery,
   ): Promise<AttendanceSummaryResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId, "read");
@@ -285,7 +285,7 @@ export class AttendanceService {
     // class register for oversight; marking stays form-teacher/owner/admin.
     if (
       mode === "read" &&
-      roleKeys.some((k) => ["principal", "head_teacher", "vice_principal"].includes(k))
+      roleKeys.some((k) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(k))
     ) return;
 
     const scope = await getTeacherScope(db, authCtx.userId);

@@ -1785,7 +1785,7 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
   it("oversight appointments hold school oversight; inbox holds messaging; teachers/bursars never start", () => {
     // Sprint 3 expansion: Principal/Head Teacher/Vice Principal oversee the
     // whole school (read/approve only), including parent messages.
-    for (const key of ["principal", "head_teacher", "vice_principal"]) {
+    for (const key of ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
       const held = new Set(roleSeed(key).permissions);
       for (const p of ["dashboard.read", "student.read", "attendance.read", "report-card.principal-approve", "report-card.release", "reports.completeness.read", "behaviour.decide", "announcement.create", "user.read", "messages.read", "messages.reply", "messages.start", "messages.oversee"]) {
         expect(held.has(p), `${key} must hold ${p}`).toBe(true);
@@ -1793,6 +1793,18 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
       for (const p of ["payroll.process", "payroll.transfer", "payment.record", "user.invite", "role.update", "school.update", "health.read", "reports.teacher-activity.read", "reports.export", "timetable.manage", "term.create", "report-card.reopen"]) {
         expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
       }
+    }
+    // Sprint 3 role expansion: least-privilege duties, denied finance/settings.
+    const duty: Record<string, { has: string[]; not: string[] }> = {
+      hod_coordinator: { has: ["assessment.read", "report-card.read", "reports.completeness.read"], not: ["dashboard.read", "report-card.principal-approve", "report-card.release", "payment.record", "payroll.process", "user.invite", "school.update", "health.read"] },
+      exam_officer: { has: ["cbt.manage", "exam-paper.finalise", "question.approve", "reports.completeness.read"], not: ["question.generate", "result-pin.manage", "payment.record", "payroll.process", "user.invite", "school.update"] },
+      guidance_counsellor: { has: ["behaviour.read", "behaviour.create", "behaviour.decide", "messages.start"], not: ["health.read", "behaviour.manage", "payment.record", "payroll.process", "user.invite", "school.update"] },
+      secretary: { has: ["student.read", "admission.read", "messages.start", "calendar-event.read"], not: ["admission.manage", "admission.admit", "announcement.create", "payment.record", "payroll.process", "user.invite", "role.update", "school.update"] },
+    };
+    for (const [key, exp] of Object.entries(duty)) {
+      const held = new Set(roleSeed(key).permissions);
+      for (const perm of exp.has) expect(held.has(perm), `${key} must hold ${perm}`).toBe(true);
+      for (const perm of exp.not) expect(held.has(perm), `${key} must not hold ${perm}`).toBe(false);
     }
     expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["messages.read", "messages.reply", "messages.start"]);
     const admin = new Set(roleSeed("admin").permissions);

@@ -54,7 +54,7 @@ export class EnrollmentsService {
     authCtx: AuthContext,
     query: ListEnrollmentsQuery,
   ): Promise<EnrollmentListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "exam_officer", "guidance_counsellor", "secretary"]);
 
     const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
 
@@ -89,7 +89,7 @@ export class EnrollmentsService {
   // findById
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<EnrollmentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "exam_officer", "guidance_counsellor", "secretary"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.enrollment.findUnique({
         where: { id },

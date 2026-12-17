@@ -45,9 +45,9 @@ import { childPlacement, holdersOf, messagingIdentity, staffAuthorLabel, visible
 // A flagged conversation is open to the owner and admins (visibleTo), and
 // only they see why it was flagged; they alone clear it (messages.oversee).
 
-const MESSAGE_ROLES = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "inbox_officer"] as const;
-const OFFICE_START_ROLES = ["owner", "admin", "inbox_officer", "principal", "head_teacher", "vice_principal"] as const;
-const OVERSEE_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal"] as const;
+const MESSAGE_ROLES = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary", "inbox_officer"] as const;
+const OFFICE_START_ROLES = ["owner", "admin", "inbox_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary"] as const;
+const OVERSEE_ROLES = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"] as const;
 
 type Db = PrismaClient;
 

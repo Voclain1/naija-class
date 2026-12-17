@@ -62,7 +62,7 @@ export class AnnouncementsService {
     input: CreateAnnouncementInput,
     reqCtx: { ipAddress: string | null },
   ): Promise<AnnouncementDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     const announcement = await withTenant(authCtx.schoolId, async (db) => {
       if (input.classArmId) {
@@ -143,7 +143,7 @@ export class AnnouncementsService {
     id: string,
     reqCtx: { ipAddress: string | null },
   ): Promise<AnnouncementDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.announcement.findUnique({ where: { id } });
       if (!existing || existing.schoolId !== authCtx.schoolId) throw new NotFoundError("Announcement not found.");
@@ -180,7 +180,7 @@ export class AnnouncementsService {
     show: boolean,
     reqCtx: { ipAddress: string | null },
   ): Promise<AnnouncementDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const existing = await db.announcement.findUnique({ where: { id } });
       if (!existing || existing.schoolId !== authCtx.schoolId) throw new NotFoundError("Announcement not found.");

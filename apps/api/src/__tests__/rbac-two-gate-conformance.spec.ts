@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppModule } from "../app.module.js";
 import { PERMISSIONS_METADATA_KEY } from "../common/auth/permissions.decorator";
 
-type RoleKey = "owner" | "admin" | "teacher" | "bursar" | "health_officer" | "librarian" | "house_master" | "storekeeper" | "admission_officer" | "principal" | "head_teacher" | "vice_principal" | "inbox_officer";
+type RoleKey = "owner" | "admin" | "teacher" | "bursar" | "health_officer" | "librarian" | "house_master" | "storekeeper" | "admission_officer" | "principal" | "head_teacher" | "vice_principal" | "assistant_head_teacher" | "hod_coordinator" | "exam_officer" | "guidance_counsellor" | "secretary" | "inbox_officer";
 type NamedFunction = { readonly name: string; toString(): string };
 
 type RouteGate = {
@@ -22,7 +22,7 @@ type RouteGate = {
 
 // health_officer: Phase 9 / CP3.1 (docs/modules/phase-9.md §10 CP3-D1).
 // librarian: Phase 9 / CP6.1 (§14 CP6-D8). house_master: CP6b.1 (§15.8).
-const STAFF_ROLE_KEYS: RoleKey[] = ["owner", "admin", "teacher", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "inbox_officer"];
+const STAFF_ROLE_KEYS: RoleKey[] = ["owner", "admin", "teacher", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary", "inbox_officer"];
 
 // I2 exceptions are design contracts, not a generic allowlist. Every entry is
 // grouped by the narrower authorization rule that justifies it. The test below
@@ -109,6 +109,10 @@ const I2_DESIGN_EXCEPTIONS = [
       "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: principal holds student.read but is rejected by [teacher]",
       "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: head_teacher holds student.read but is rejected by [teacher]",
       "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: vice_principal holds student.read but is rejected by [teacher]",
+      "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: assistant_head_teacher holds student.read but is rejected by [teacher]",
+      "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: exam_officer holds student.read but is rejected by [teacher]",
+      "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: guidance_counsellor holds student.read but is rejected by [teacher]",
+      "TeacherScopeController.getMyArmRoster -> TeacherScopeService.getMyArmRoster: secretary holds student.read but is rejected by [teacher]",
       // Phase 8 / CP4 (docs/modules/phase-8.md §18 D37/D38): "my timetable" is the
       // caller's own lessons and form classes. The owner holds timetable.own.read
       // only through the wildcard and uses the builder instead; admin does not hold it.

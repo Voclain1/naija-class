@@ -18,7 +18,7 @@ import { messageRecipientLabel, sickbayDayOf, type MessageRecipient } from "@sch
 type Db = PrismaClient;
 
 /** Every role that can be written to; the service narrows each to its own conversations. */
-export const MESSAGE_ROLE_KEYS = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "inbox_officer"] as const;
+export const MESSAGE_ROLE_KEYS = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary", "inbox_officer"] as const;
 
 export interface StaffMessagingIdentity {
   userId: string;
@@ -29,7 +29,7 @@ export interface StaffMessagingIdentity {
 }
 
 const ADMIN_KEYS = ["owner", "admin"];
-const OVERSEER_KEYS = ["owner", "admin", "principal", "head_teacher", "vice_principal"];
+const OVERSEER_KEYS = ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"];
 
 /** Whether the school has appointed any Inbox officer. */
 export async function hasInboxOfficers(db: Db, schoolId: string): Promise<boolean> {
