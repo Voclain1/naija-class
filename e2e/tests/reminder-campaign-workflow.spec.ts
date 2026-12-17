@@ -32,6 +32,11 @@ async function reviewAll(page: Page) {
 test("fee reminders are reviewed before sending and show the real API's no-guardian results", async ({ browser }, testInfo) => {
   const { admin, page } = await setup(browser);
   try {
+    // Email is not configured in CI (placeholder Resend key is treated as
+    // unconfigured), so enable push — a channel needing no provider key —
+    // or sendReminders correctly short-circuits as noChannel and never
+    // classifies the no-guardian skips this test exists to verify.
+    expect((await admin.api.put("notification-preferences", { data: { emailEnabled: false, smsEnabled: false, pushEnabled: true } })).ok()).toBe(true);
     let sends = 0; page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/finance/debtors/remind")) sends++; });
     const dialog = await reviewAll(page);
     await expect(dialog.getByText("Adaeze Okonkwo", { exact: true })).toBeVisible();

@@ -48,3 +48,18 @@ UsersModule directly; app.module.ts untouched.
 Landing-repo plan CTA carry-through; consent-checkbox split (legal);
 phone-validation tightening; arm transfer; date-input parsing; guardian
 delivery outcome in response; email delivery status persistence.
+
+## CI fixes (run 50148587785)
+- Password-policy spec expected old "digit"/"special" wording; plain-language
+  "number"/"symbol" messages now aligned across signup, staff invitation
+  accept, guardian invitation accept and both password-reset schemas, and
+  the spec asserts the new wording.
+- Signup show-password toggle accessible name no longer contains
+  "password" ("Show/Hide characters" + aria-controls), so it cannot collide
+  with the Password field label; phase-0 e2e locator made exact.
+- Reminder e2e: CI placeholder Resend key is now (correctly) unconfigured,
+  so with email/SMS/push all unavailable sendReminders short-circuits as
+  noChannel and never classifies no-guardian skips. The no-guardian test now
+  enables push (no provider key needed) so the skip classification it
+  verifies is genuinely exercised; assertion unchanged, finance logic
+  untouched.

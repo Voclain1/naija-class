@@ -174,7 +174,8 @@ export function SignupForm() {
             trailing={
               <button
                 type="button"
-                aria-label="Toggle password visibility"
+                aria-label={showPassword ? "Hide characters" : "Show characters"}
+                aria-controls="password"
                 aria-pressed={showPassword}
                 className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground"
                 onClick={() => setShowPassword((v) => !v)}
@@ -185,7 +186,7 @@ export function SignupForm() {
             register={form.register("password")}
             error={form.formState.errors.password?.message}
             autoComplete="new-password"
-            description="At least 8 characters, with an uppercase letter, a lowercase letter, a digit, and a symbol (e.g. !)."
+            description="At least 8 characters, with an uppercase letter, a lowercase letter, a number, and a symbol (e.g. !)."
           />
 
           <label className="flex items-start gap-2 text-sm">
