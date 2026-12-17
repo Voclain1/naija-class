@@ -78,3 +78,13 @@ describe("emailFrom — the school's name in the inbox (school-identity slice 1)
     );
   });
 });
+
+describe("EmailService — placeholder CI key is not a credential (#625)", () => {
+  it("reports not configured and never builds a client for a placeholder key", async () => {
+    const svc = new EmailService({ get: () => "re_placeholder_not_used_in_ci" } as never);
+    expect(svc.isConfigured).toBe(false);
+    await expect(
+      svc.sendWithOutcome({ ...MESSAGE, purpose: "staff-invitation" }),
+    ).resolves.toEqual({ status: "REJECTED", reason: "EMAIL_NOT_CONFIGURED" });
+  });
+});

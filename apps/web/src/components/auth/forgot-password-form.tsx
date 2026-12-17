@@ -3,6 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -27,13 +28,14 @@ import { schoolCodeHere } from "@/lib/school-host";
 // the only thing that can actually throw here, so the only UI states are
 // "form" and "sent".
 export function ForgotPasswordForm() {
+  const searchParams = useSearchParams();
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
   const [networkError, setNetworkError] = useState<string | null>(null);
 
   const form = useForm<ForgotPasswordInput>({
     resolver: zodResolver(forgotPasswordSchema),
-    defaultValues: { email: "" },
+    defaultValues: { email: searchParams.get("email") ?? "" },
     mode: "onSubmit",
   });
 
@@ -58,11 +60,27 @@ export function ForgotPasswordForm() {
         <CardHeader>
           <CardTitle>Check your email</CardTitle>
           <CardDescription>
-            If an account exists for that email, we&apos;ve sent instructions to reset your
-            password. The link expires in 1 hour.
+            If an account exists for{" "}
+            <strong>{form.getValues("email")}</strong>, we&apos;ve sent
+            instructions to reset your password. The link expires in 1 hour.
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="flex flex-col gap-3">
+          <p className="text-sm text-muted-foreground">
+            It usually arrives within a few minutes. If you don&apos;t see it,
+            check your spam or junk folder. Still nothing?{" "}
+            <button
+              type="button"
+              className="underline"
+              disabled={submitting}
+              onClick={() => {
+                setSent(false);
+              }}
+            >
+              Send the link again
+            </button>
+            .
+          </p>
           <Link href="/login" className="text-sm text-muted-foreground underline">
             Back to sign in
           </Link>
@@ -82,7 +100,7 @@ export function ForgotPasswordForm() {
       <CardContent>
         <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="email">Email</Label>
+            <Label htmlFor="email">Email <span aria-hidden="true" className="text-destructive">*</span></Label>
             <Input
               id="email"
               type="email"

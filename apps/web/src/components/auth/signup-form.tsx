@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -33,6 +33,8 @@ export function SignupForm() {
   const { signup } = useAuth();
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [emailTaken, setEmailTaken] = useState(false);
 
   const form = useForm<SignupOwnerInput>({
     resolver: zodResolver(signupOwnerSchema),
@@ -50,14 +52,18 @@ export function SignupForm() {
       // we coerce to the literal type and set the value via the checkbox.
       ndprConsent: false as unknown as true,
     },
-    mode: "onSubmit",
+    mode: "onTouched",
   });
 
   const onSubmit = form.handleSubmit(async (values) => {
     setSubmitting(true);
+    setEmailTaken(false);
     try {
       await signup(values);
       router.replace("/onboarding/1");
+      // Keep the button in its loading state until navigation completes;
+      // resetting here made a successful submit look like it failed.
+      return;
     } catch (error) {
       if (error instanceof ApiError) {
         // EMAIL_TAKEN / PHONE_TAKEN — map to the offending field so the
@@ -71,6 +77,7 @@ export function SignupForm() {
         // fires, it falls through to the generic toast below rather than
         // silently doing nothing.
         if (error.code === "EMAIL_TAKEN") {
+          setEmailTaken(true);
           form.setError("ownerEmail", {
             type: "manual",
             message: "An account already exists for this email.",
@@ -136,7 +143,21 @@ export function SignupForm() {
             register={form.register("ownerEmail")}
             error={form.formState.errors.ownerEmail?.message}
             autoComplete="email"
+            description="This will be your sign-in email."
           />
+          {emailTaken && (
+            <p className="text-sm text-muted-foreground">
+              Already registered?{" "}
+              <Link href={`/login?email=${encodeURIComponent(form.getValues("ownerEmail"))}`} className="underline">
+                Sign in
+              </Link>{" "}
+              or{" "}
+              <Link href={`/forgot-password?email=${encodeURIComponent(form.getValues("ownerEmail"))}`} className="underline">
+                reset your password
+              </Link>
+              .
+            </p>
+          )}
           <Field
             label="Phone"
             id="ownerPhone"
@@ -149,11 +170,23 @@ export function SignupForm() {
           <Field
             label="Password"
             id="password"
-            type="password"
+            type={showPassword ? "text" : "password"}
+            trailing={
+              <button
+                type="button"
+                aria-label={showPassword ? "Hide characters" : "Show characters"}
+                aria-controls="password"
+                aria-pressed={showPassword}
+                className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground"
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            }
             register={form.register("password")}
             error={form.formState.errors.password?.message}
             autoComplete="new-password"
-            description="At least 8 characters, with an uppercase letter, a lowercase letter, a digit, and a symbol (e.g. !)."
+            description="At least 8 characters, with an uppercase letter, a lowercase letter, a number, and a symbol (e.g. !)."
           />
 
           <label className="flex items-start gap-2 text-sm">
@@ -197,6 +230,8 @@ function Field({
   description,
   autoComplete,
   autoFocus,
+  required = true,
+  trailing,
 }: {
   label: string;
   id: string;
@@ -206,22 +241,36 @@ function Field({
   description?: string;
   autoComplete?: string;
   autoFocus?: boolean;
+  required?: boolean;
+  trailing?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type={type}
-        autoComplete={autoComplete}
-        autoFocus={autoFocus}
-        {...register}
-        aria-invalid={Boolean(error)}
-      />
+      <Label htmlFor={id}>
+        {label}
+        {required && (
+          <span aria-hidden="true" className="text-destructive"> *</span>
+        )}
+      </Label>
+      <div className="relative">
+        <Input
+          id={id}
+          type={type}
+          autoComplete={autoComplete}
+          autoFocus={autoFocus}
+          required={required}
+          {...register}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? `${id}-error` : description ? `${id}-description` : undefined}
+        />
+        {trailing}
+      </div>
       {description && (
-        <p className="text-xs text-muted-foreground">{description}</p>
+        <p id={`${id}-description`} className="text-xs text-muted-foreground">{description}</p>
       )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && (
+        <p id={`${id}-error`} role="alert" className="text-sm text-destructive">{error}</p>
+      )}
     </div>
   );
 }

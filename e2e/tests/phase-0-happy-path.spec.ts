@@ -73,7 +73,9 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   await ownerPage.getByLabel("Last name").fill(owner.lastName);
   await ownerPage.getByLabel("Email").fill(owner.email);
   await ownerPage.getByLabel("Phone").fill(owner.phone);
-  await ownerPage.getByLabel("Password").fill(owner.password);
+  // Required marker makes the label "Password *"; anchored regex keeps it
+  // distinct from the Show/Hide characters toggle.
+  await ownerPage.getByLabel(/^Password(?: \*)?$/).fill(owner.password);
   await ownerPage
     .getByRole("checkbox", { name: /authorised to set up SchoolKit/i })
     .check();

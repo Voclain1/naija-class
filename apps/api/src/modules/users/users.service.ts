@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 
 import { Prisma, basePrisma, withTenant, type PrismaClient } from "@school-kit/db";
 import {
@@ -22,13 +22,14 @@ import type { AuthContext } from "../../common/auth/auth-context";
 import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys, userHoldsPermission } from "../../common/auth/role-check";
 import { redactEmail } from "../../common/redact";
 import { USER_RESPONSE_SELECT } from "../auth/auth.service";
+import { EmailService } from "../../common/email/email.service.js";
 import { staffSiteUrl } from "../../common/school-site-url";
+import { deliverStaffInvitationEmail } from "./invitation-email";
 import { schoolSlugOf } from "../../common/slug/school-slug-of";
 
 // 7 days. Slice 6's onboarding step 3 uses the same value inline; both copies
 // agree because both copies derive from "1 week of inbox attention is plenty
-// for a small private school's admin chain". When email delivery via Resend
-// lands, this becomes a per-school setting and these two constants merge.
+// for a small private school's admin chain".
 const INVITATION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 
 const INVITE_AUDIT_ACTION = "user.invite";
@@ -45,6 +46,12 @@ interface RequestContext {
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
+
+  // Optional so direct-construction specs (new UsersService()) keep working
+  // without a mail provider; Nest injects the real EmailService via
+  // UsersModule. Absent/unconfigured email reports NOT_CONFIGURED and the
+  // copy-link fallback carries the invitation (#625).
+  constructor(@Optional() private readonly email?: EmailService) {}
 
   // GET /users — owner|admin lists active+inactive users in their school,
   // excluding themselves so the table is "other users" rather than "me + others".
@@ -127,9 +134,9 @@ export class UsersService {
   //   6. the raw token is generated; the hash is stored
   //
   // Atomicity: invitation row + audit row write inside one withTenant
-  // transaction so a failure rolls both back. The console log happens AFTER
-  // the commit — logging a URL for a transaction that rolled back would
-  // confuse the operator.
+  // transaction so a failure rolls both back. The invitation email is sent
+  // AFTER the commit, best-effort — emailing a link for a transaction that
+  // rolled back would send a dead credential.
   async invite(
     authCtx: AuthContext,
     input: InviteAdminInput,
@@ -163,7 +170,7 @@ export class UsersService {
 
     const school = await basePrisma.school.findUnique({
       where: { id: authCtx.schoolId },
-      select: { status: true },
+      select: { status: true, name: true },
     });
     if (!school) {
       // AuthGuard proved this schoolId existed; if it's missing now the
@@ -255,19 +262,24 @@ export class UsersService {
 
     const acceptUrl = staffSiteUrl(await schoolSlugOf(authCtx.schoolId), `/invitations/${rawToken}`);
 
-    // Email delivery via Resend is deferred to Phase 4. For now, log the
-    // accept URL to the server console so the operator can copy it manually
-    // (the admin UI also shows it in a "Copy link" affordance immediately
-    // after creation). The token itself is NOT logged — only the URL, which
-    // contains the token; this is intentional: the URL is the thing an
-    // operator needs to share, and grepping logs for "[INVITATION]" should
-    // surface exactly the same string the admin would copy.
-    this.logger.log(`[INVITATION] ${acceptUrl}`);
+    // Best-effort email after commit (#625): a delivery failure never rolls
+    // back the invitation or fails the request — the response reports the
+    // outcome and still carries the copy-link fallback. The accept URL is a
+    // credential and is never logged.
+    const emailDelivery = await deliverStaffInvitationEmail(this.email, {
+      to: input.email,
+      firstName: input.firstName ?? null,
+      schoolName: school.name,
+      roleKey,
+      acceptUrl,
+      invitationId: created.id,
+    });
 
     return {
       invitation: toInvitationCreatedDto(created),
       token: rawToken,
       acceptUrl,
+      emailDelivery,
     };
   }
 
@@ -353,8 +365,20 @@ export class UsersService {
     });
 
     const acceptUrl = staffSiteUrl(await schoolSlugOf(authCtx.schoolId), `/invitations/${rawToken}`);
-    this.logger.log(`[INVITATION] ${acceptUrl}`);
-    return { invitation: toInvitationCreatedDto(created), token: rawToken, acceptUrl };
+    // Best-effort like the send itself: a lookup failure must not fail a
+    // resend whose invitation already committed.
+    const school = await basePrisma.school
+      .findUnique({ where: { id: authCtx.schoolId }, select: { name: true } })
+      .catch(() => null);
+    const emailDelivery = await deliverStaffInvitationEmail(this.email, {
+      to: created.email,
+      firstName: created.firstName,
+      schoolName: school?.name ?? "your school",
+      roleKey: created.roleKey,
+      acceptUrl,
+      invitationId: created.id,
+    });
+    return { invitation: toInvitationCreatedDto(created), token: rawToken, acceptUrl, emailDelivery };
   }
 
   /** Ends a pending invitation; the link already sent stops working. */

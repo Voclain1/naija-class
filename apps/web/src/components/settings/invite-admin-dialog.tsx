@@ -53,7 +53,11 @@ export function InviteAdminDialog({ open, onClose, onCreated }: Props) {
         lastName: values.lastName ? values.lastName : undefined,
       };
       const res = await inviteAdmin(payload);
-      toast.success("Invitation created.");
+      toast.success(
+        res.emailDelivery === "ACCEPTED"
+          ? "Invitation emailed."
+          : "Invitation created — email could not be confirmed, copy the link to share it.",
+      );
       onCreated(res);
       onClose();
     } catch (error) {

@@ -19,7 +19,7 @@ const acceptBase = {
   ndprConsent: true as const,
 };
 
-// Phase 3 Slice 2 password policy: uppercase + lowercase + digit + special char,
+// Phase 3 Slice 2 password policy: uppercase + lowercase + number + symbol,
 // 8–128 chars. Applies identically to signupOwnerSchema and acceptInvitationSchema.
 // Login schema is intentionally excluded (stays lenient — no 400 vs 401 probing).
 
@@ -40,16 +40,16 @@ const PASSWORD_CASES = [
     errorMatch: "lowercase",
   },
   {
-    desc: "rejects password without a digit",
+    desc: "rejects password without a number",
     pw: "Abcdefg!",
     valid: false,
-    errorMatch: "digit",
+    errorMatch: "number",
   },
   {
-    desc: "rejects password without a special character",
+    desc: "rejects password without a symbol",
     pw: "Abcdef12",
     valid: false,
-    errorMatch: "special",
+    errorMatch: "symbol",
   },
   { desc: "accepts a 128-char max-length password", pw: "Aa1!" + "x".repeat(124), valid: true },
   { desc: "rejects a 129-char over-length password", pw: "Aa1!" + "x".repeat(125), valid: false },

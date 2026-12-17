@@ -296,10 +296,10 @@ You can run SchoolKit on your own, but teachers need their own accounts before t
 3. If you like, type their **Monthly salary in naira**, for example `150,000`. It is saved to their record when they accept, and filled in for you each month when you **Run payroll** under **Fees & payments → Payroll**. You can change it any time on their staff page, under **Monthly salary**. (Only people who run payroll see this box.)
 4. Press **Send invitation**.
 
-**Important — SchoolKit does not email staff invitations for you.** After you press **Send invitation**, the screen shows an **Accept link** with a **Copy** button. Copy it and send it to the person yourself — by WhatsApp, text message or email. When they open it, they choose their own password.
+**SchoolKit emails the invitation for you.** After you press **Send invitation**, the screen tells you whether the email was sent. It also shows an **Accept link** with a **Copy** button, in case the person cannot find the email (ask them to check their spam folder first) or you would rather send it yourself by WhatsApp or text message. When they open it, they choose their own password.
 
 - The link works **once** and lasts **7 days**.
-- The link is shown **only once**. If you leave the page without copying it, you will need to send a new invitation later.
+- The link is shown **only once** on that screen. If it is lost or expires, issue a new link from the person's invitation on the **Staff** page.
 - Until they accept, the person shows on the Staff page as **Invited (pending)**.
 - On the Staff page, the **Role** filter lists every staff role (owner, administrator, principal, head teacher, teacher, bursar, admissions officer, inbox officer, health officer, librarian, house master, storekeeper), so you can see, say, just your bursars.
 

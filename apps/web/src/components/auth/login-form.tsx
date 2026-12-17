@@ -74,7 +74,7 @@ export function LoginForm() {
 
   const credForm = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { email: searchParams.get("email") ?? "", password: "" },
     mode: "onSubmit",
   });
 
@@ -90,12 +90,18 @@ export function LoginForm() {
       const result = await login(schoolHere ? { ...values, schoolCode: schoolHere } : values);
       if (result.requiresTwoFactor) {
         setStep({ kind: "totp", challengeToken: result.challengeToken });
+        setSubmitting(false);
       } else if (result.passwordUpdateRequired) {
         router.replace(`/reset-password/${encodeURIComponent(result.resetToken)}?why=old-rules`);
+        // Stay in the loading state until navigation completes (#631):
+        // reverting to "Sign in" here looked like a failed sign-in.
+        return;
       } else {
         router.replace(destinationFor(result.roles));
+        return;
       }
     } catch (error) {
+      setSubmitting(false);
       if (error instanceof ApiError && error.code === "INVALID_CREDENTIALS") {
         credForm.setError("password", {
           type: "manual",
@@ -106,8 +112,6 @@ export function LoginForm() {
       } else {
         toast.error("Could not reach the server. Try again in a moment.");
       }
-    } finally {
-      setSubmitting(false);
     }
   });
 
@@ -117,7 +121,9 @@ export function LoginForm() {
     try {
       const roles = await loginWithChallenge({ challengeToken: step.challengeToken, code: values.code });
       router.replace(destinationFor(roles));
+      return;
     } catch (error) {
+      setSubmitting(false);
       if (error instanceof ApiError && error.code === "INVALID_2FA_CODE") {
         totpForm.setError("code", {
           type: "manual",
@@ -133,8 +139,6 @@ export function LoginForm() {
       } else {
         toast.error("Could not verify code. Try again in a moment.");
       }
-    } finally {
-      setSubmitting(false);
     }
   });
 
@@ -235,7 +239,10 @@ export function LoginForm() {
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <Label htmlFor="password">Password</Label>
-              <Link href="/forgot-password" className="text-xs text-muted-foreground underline">
+              <Link
+                href={`/forgot-password${credForm.watch("email") ? `?email=${encodeURIComponent(credForm.watch("email"))}` : ""}`}
+                className="text-xs text-muted-foreground underline"
+              >
                 Forgot password?
               </Link>
             </div>

@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 
+import { EmailModule } from "../../common/email/email.module.js";
 import { AuthModule } from "../auth/auth.module";
 import { BvnController } from "./bvn.controller";
 import { BvnService } from "./bvn.service";
@@ -13,7 +14,7 @@ import { UsersService } from "./users.service";
   // (BVN_ENCRYPTION_KEY) — imported here directly (not relying on a global
   // registration existing) so UsersModule resolves standalone in narrow
   // test bootstraps too. Same pattern as PaystackModule/PaymentsModule.
-  imports: [AuthModule, ConfigModule],
+  imports: [AuthModule, ConfigModule, EmailModule],
   controllers: [UsersController, BvnController],
   providers: [UsersService, BvnService],
   exports: [UsersService, BvnService],

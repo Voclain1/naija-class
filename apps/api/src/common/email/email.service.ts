@@ -27,10 +27,16 @@ export class EmailService {
 
   constructor(private readonly config: ConfigService) {
     const key = config.get<string>("RESEND_API_KEY");
-    if (!key) {
+    // CI writes a placeholder key (scripts/ci/write-env.sh) so config
+    // validation passes while no test may call Resend — the same convention
+    // AiGenerationService uses for ANTHROPIC_API_KEY. A placeholder is not a
+    // credential: treat it as unconfigured rather than attempting a real
+    // send that hangs or fails against the provider.
+    const usable = key && !key.includes("placeholder") && !key.includes("not_used_in_ci") ? key : null;
+    if (!usable) {
       this.logger.warn("RESEND_API_KEY is not set — emails will not be sent");
     }
-    this.client = key ? new Resend(key) : null;
+    this.client = usable ? new Resend(usable) : null;
   }
 
   get isConfigured(): boolean {
