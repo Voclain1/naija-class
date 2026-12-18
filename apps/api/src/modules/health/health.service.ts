@@ -69,7 +69,9 @@ const EMPTY_FIELDS: HealthProfileFieldsDto = {
   consentRecordedAt: null,
 };
 
-function fieldsOf(row: HealthProfileFieldsDto | null): HealthProfileFieldsDto {
+function fieldsOf(
+  row: (Omit<HealthProfileFieldsDto, "consentStatus"> & { consentStatus: string }) | null,
+): HealthProfileFieldsDto {
   if (!row) return { ...EMPTY_FIELDS };
   return {
     allergies: row.allergies,
