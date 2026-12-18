@@ -33,8 +33,10 @@ import { DashboardService } from "./dashboard.service.js";
 //   and today's register: none of it may leak into the first school's
 //   figures (the raw aggregates carry explicit school_id on top of RLS; the
 //   Prisma aggregates rely on RLS, as the row loads did)
-// - browsing the prior (non-current) term: selected-term figures move,
-//   current-term alerts/profile figures do not
+// - browsing the prior (non-current) term: selected-term figures move
+//   (attendance included, #627), current-term alerts do not
+// - a register dated inside the trend window but before the selected term
+//   starts: the selected-term bound (#627) excludes it from the trend
 //
 // The pure mapping half is dashboard-aggregates.spec.ts. The one-transaction
 // invariant stays gated by dashboard-transaction.spec.ts.
@@ -53,6 +55,16 @@ const TODAY = startOfDay(new Date());
 const daysFromToday = (n: number) => new Date(TODAY.getTime() + n * MS_PER_DAY);
 const TREND_WEEKS = 8;
 const WINDOW_START = weekStart(new Date(TODAY.getTime() - (TREND_WEEKS - 1) * 7 * MS_PER_DAY));
+// #627: term dates are relative to TODAY so the selected term contains
+// today whenever the suite runs. The old fixed Jan–Apr 2026 term made
+// "marked today" a register filed after the term ended — correctly
+// excluded by the selected-term attendance bound, so every attendance
+// figure read 0 in Dec 2026. TERM_START sits after WINDOW_START (the
+// window opens 49–55 days ago) so the WINDOW_START register below pins
+// the lower term bound; the prior term ends before the window opens, so
+// browsing it must show a blank trend, not today's register.
+const TERM_START = daysFromToday(-45);
+const TERM_END = daysFromToday(30);
 
 describe("DashboardService SQL aggregates (integration)", () => {
   // runId must be collision-proof across parallel shards sharing one DB:
@@ -129,8 +141,8 @@ describe("DashboardService SQL aggregates (integration)", () => {
         data: {
           schoolId,
           label: `Y-${tag}`,
-          startDate: new Date(Date.UTC(2025, 8, 1)),
-          endDate: new Date(Date.UTC(2026, 6, 31)),
+          startDate: daysFromToday(-150),
+          endDate: daysFromToday(60),
           isCurrent: true,
         },
         select: { id: true },
@@ -141,8 +153,8 @@ describe("DashboardService SQL aggregates (integration)", () => {
           academicYearId: year.id,
           sequence: 1,
           name: "First Term",
-          startDate: new Date(Date.UTC(2025, 8, 8)),
-          endDate: new Date(Date.UTC(2025, 11, 12)),
+          startDate: daysFromToday(-140),
+          endDate: daysFromToday(-60),
           isCurrent: false,
         },
         select: { id: true },
@@ -153,8 +165,8 @@ describe("DashboardService SQL aggregates (integration)", () => {
           academicYearId: year.id,
           sequence: 2,
           name: "Second Term",
-          startDate: new Date(Date.UTC(2026, 0, 5)),
-          endDate: new Date(Date.UTC(2026, 3, 2)),
+          startDate: TERM_START,
+          endDate: TERM_END,
           isCurrent: true,
         },
         select: { id: true },
@@ -282,6 +294,9 @@ describe("DashboardService SQL aggregates (integration)", () => {
       await mark(sNone, ids.levels.beta!.armId, daysFromToday(2), "PRESENT");
       await mark(sNone, ids.levels.beta!.armId, daysFromToday(16), "PRESENT");
       await mark(sGamma, ids.levels.gamma!.armId, daysFromToday(-70), "PRESENT");
+      // Inside the trend window but before the selected term starts:
+      // the #627 selected-term bound must keep it out of the trend.
+      await mark(sGamma, ids.levels.gamma!.armId, WINDOW_START, "PRESENT");
     });
 
     // A second tenant whose current-term overdue invoice, enrollment and
@@ -293,8 +308,8 @@ describe("DashboardService SQL aggregates (integration)", () => {
         data: {
           schoolId: other.schoolId,
           label: `Y-${runId}-other`,
-          startDate: new Date(Date.UTC(2025, 8, 1)),
-          endDate: new Date(Date.UTC(2026, 6, 31)),
+          startDate: daysFromToday(-150),
+          endDate: daysFromToday(60),
           isCurrent: true,
         },
         select: { id: true },
@@ -305,8 +320,8 @@ describe("DashboardService SQL aggregates (integration)", () => {
           academicYearId: year.id,
           sequence: 1,
           name: "Other Term",
-          startDate: new Date(Date.UTC(2026, 0, 5)),
-          endDate: new Date(Date.UTC(2026, 3, 2)),
+          startDate: TERM_START,
+          endDate: TERM_END,
           isCurrent: true,
         },
         select: { id: true },
@@ -384,7 +399,11 @@ describe("DashboardService SQL aggregates (integration)", () => {
         select: { studentId: true, status: true, totalDue: true, totalPaid: true },
       });
       const attendance = await db.attendanceRecord.findMany({
-        where: { date: { gte: WINDOW_START } },
+        // #627: the aggregate is bounded to the selected term's dates as
+        // well as the trend window (TERM_START is after WINDOW_START, so
+        // the term bound is the tighter lower bound here); the oracle
+        // applies the same bound, and the bucket map drops the rest.
+        where: { date: { gte: TERM_START, lte: TERM_END } },
         select: { date: true, status: true, classArmId: true },
       });
       return { enrollments, invoices, attendance };
@@ -401,11 +420,17 @@ describe("DashboardService SQL aggregates (integration)", () => {
       absentCount: 1,
       totalMarked: 4,
       percentPresent: 25,
+      inSelectedTerm: true,
+      selectedTermName: "Second Term",
     });
     expect(dto.schoolProfile.completeness.attendanceToday.done).toBe(3);
     // Invoice ROWS billed this term (supplementary included) over enrolled —
     // the pre-aggregate figure, preserved deliberately. See the service.
-    expect(dto.schoolProfile.completeness.studentsInvoiced).toEqual({ done: 7, total: 4 });
+    expect(dto.schoolProfile.completeness.studentsInvoiced).toEqual({
+      done: 7,
+      total: 4,
+      termName: "Second Term",
+    });
     expect(dto.needsYouToday.find((a) => a.type === "overdue_fees")?.count).toBe(2);
 
     // Collection: deterministic order, Unassigned last, sums to the KPI.
@@ -469,9 +494,28 @@ describe("DashboardService SQL aggregates (integration)", () => {
       { groupId: ids.levels.alpha!.id, label: "Alpha", billed: 70_000, collected: 0, percent: 0 },
     ]);
     expect(priorDto.needsYouToday.find((a) => a.type === "overdue_fees")?.count).toBe(2);
-    expect(priorDto.schoolProfile.completeness.studentsInvoiced).toEqual({ done: 7, total: 4 });
-    // Attendance is not term-scoped, whichever term is being browsed.
-    expect(priorDto.attendanceToday).toEqual(dto.attendanceToday);
-    expect(priorDto.attendanceTrend).toEqual(dto.attendanceTrend);
+    // #627: studentsInvoiced describes the SELECTED (prior) term now.
+    expect(priorDto.schoolProfile.completeness.studentsInvoiced).toEqual({
+      done: 1,
+      total: 1,
+      termName: "First Term",
+    });
+    // #627: attendance IS term-scoped — browsing the prior term must not
+    // borrow today's register from the live term. Today falls outside
+    // the prior term, so the counts zero and say so, and every trend
+    // week is blank rather than borrowed.
+    expect(priorDto.attendanceToday).toMatchObject({
+      presentCount: 0,
+      absentCount: 0,
+      totalMarked: 0,
+      percentPresent: 0,
+      inSelectedTerm: false,
+      selectedTermName: "First Term",
+    });
+    expect(priorDto.schoolProfile.completeness.attendanceToday.done).toBe(0);
+    expect(priorDto.attendanceTrend).toHaveLength(TREND_WEEKS);
+    expect(
+      priorDto.attendanceTrend.every((w) => w.totalMarked === 0 && w.percentPresent === null),
+    ).toBe(true);
   });
 });

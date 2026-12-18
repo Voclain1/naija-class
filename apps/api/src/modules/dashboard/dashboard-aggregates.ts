@@ -22,12 +22,14 @@ import { MS_PER_DAY, toIsoDate, weekStart } from "../../common/dates/week.util.j
 //   of the ISO week containing the date, which is exactly weekStart() over
 //   the @db.Date value; week_start arrives as text (YYYY-MM-DD) so no
 //   timezone conversion can shift it on the way in.
-// - The query has NO upper bound, preserving the row code's behaviour for
-//   future-dated records: one later this week counts in this week's trend
-//   bucket, one in a later week produces a row whose week is outside the
-//   trend window and is dropped here, exactly as the old bucket map dropped
-//   it. Today's counts are date-exact FILTERs, so future records never leak
-//   into "today".
+// - Since #627 the query is bounded to the selected term's dates on top of
+//   the trend window, so a register filed outside the term never appears
+//   under its name. Within the term there is no tighter upper bound,
+//   preserving the row code's behaviour for future-dated records: one later
+//   this week counts in this week's trend bucket, one in a later week
+//   produces a row whose week is outside the trend window and is dropped
+//   here, exactly as the old bucket map dropped it. Today's counts are
+//   date-exact FILTERs, so future records never leak into "today".
 // - Only PRESENT counts as present; LATE and EXCUSED count toward
 //   totalMarked only, as before.
 // - A trend week with no register is totalMarked 0 / percentPresent null
