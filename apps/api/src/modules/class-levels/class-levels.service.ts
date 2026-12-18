@@ -43,7 +43,7 @@ export class ClassLevelsService {
     authCtx: AuthContext,
     options: { includeInactive?: boolean } = {},
   ): Promise<ClassLevelDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.classLevel.findMany({
         where: options.includeInactive ? undefined : { isActive: true },
@@ -58,7 +58,7 @@ export class ClassLevelsService {
   // findById
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<ClassLevelDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.classLevel.findUnique({
         where: { id },

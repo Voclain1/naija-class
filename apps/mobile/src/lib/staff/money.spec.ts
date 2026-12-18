@@ -170,9 +170,11 @@ describe("money bindings", () => {
 
   it("sends reminders in valid batches and totals the results", async () => {
     const perBatch: SendRemindersResult = {
-      sent: 2,
+      queued: 2,
+      queuedSends: 3,
+      campaignId: "campaign-1",
       skipped: 1,
-      skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 1, NO_CONTACT: 0, NOT_DELIVERED: 0 },
+      skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 1, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 0, NO_CHANNEL: 0 },
       noChannel: false,
     };
     respond(perBatch);
@@ -185,16 +187,19 @@ describe("money bindings", () => {
       expect(sendRemindersSchema.safeParse(JSON.parse(init.body as string)).success).toBe(true);
     }
     expect(result).toEqual({
-      sent: 4,
+      queued: 4,
+      queuedSends: 6,
+      campaignId: null,
+      campaignIds: ["campaign-1", "campaign-1"],
       skipped: 2,
-      skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 2, NO_CONTACT: 0, NOT_DELIVERED: 0 },
+      skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 2, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 0, NO_CHANNEL: 0 },
       noChannel: false,
       batchesSent: 2,
       batchesTotal: 2,
     });
   });
 
-  it("stops at the first failed batch — a sent reminder cannot be unsent, so nothing is retried", async () => {
+  it("stops at the first failed batch — nothing is retried silently", async () => {
     let call = 0;
     fetchMock.mockImplementation(() => {
       call += 1;

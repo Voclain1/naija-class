@@ -357,7 +357,7 @@ describe("assistant tool conformance gate (FD-3b)", () => {
     const term = { id: "11111111-1111-4111-8111-111111111111", name: "Second Term", year: "2026/2027", academicYearId: "22222222-2222-4222-8222-222222222222", sequence: 2, isCurrent: true, startDate: new Date("2027-01-01") };
     const arm = { id: "33333333-3333-4333-8333-333333333333", name: "JSS 2A", level: "JSS 2" };
     const campaign = {
-      id: "44444444-4444-4444-8444-444444444444", proposalId: "x", termId: term.id, status: "COMPLETED", haltReason: null, templateVersion: "fee-reminder@1",
+      id: "44444444-4444-4444-8444-444444444444", proposalId: "x", origin: "REVIEWED", termId: term.id, status: "COMPLETED", haltReason: null, templateVersion: "fee-reminder@1",
       createdAt: "2027-02-01T10:00:00.000Z", haltedAt: null, completedAt: null, heldForQuietHours: false,
       counts: { PENDING: 0, SENDING: 0, ACCEPTED: 2, SKIPPED: 0, FAILED: 0, UNKNOWN: 1, NOT_REQUESTED: 0 },
       students: [{ studentId: "s", name: named.join(" "), admissionNumber: named[6], sends: [] }], limits: "",

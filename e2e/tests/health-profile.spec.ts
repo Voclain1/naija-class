@@ -11,7 +11,7 @@ import { uniqueSuffix } from "../fixtures/unique.js";
 // real UI: the health officer writes a child's record and a note for
 // teachers; a teacher of the child sees the note and nothing else; the
 // child's parent sees the whole record in the portal.
-test("the health officer records a profile; the teacher sees only the note; the parent sees the record", async ({ browser }) => {
+test("the health officer records a profile; teacher and parent see no health record (#630 tight access)", async ({ browser }) => {
   test.setTimeout(6 * 60 * 1000);
   const suffix = uniqueSuffix();
   const allergy = `Severe peanut allergy ${suffix}`;
@@ -46,22 +46,18 @@ test("the health officer records a profile; the teacher sees only the note; the 
     await page.getByRole("button", { name: "Add health record" }).click();
     await page.getByLabel("Allergies").fill(allergy);
     await page.getByLabel("Blood group").fill("O+");
-    await page.getByLabel("For teachers").fill(note);
+    await page.getByLabel(/Safety note/).fill(note);
     await page.getByRole("button", { name: "Save health record" }).click();
     await expect(page.getByText(allergy)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("Last changed by Halima Officer")).toBeVisible();
 
-    // 2. The teacher sees the note, and not the allergy as recorded.
+    // 2. #630: teacher sees no health note or record.
     const t = teacher.page;
     await t.goto(`/teacher/classes/${classArmId}`);
-    await expect(t.getByText("Health notes (1)")).toBeVisible({ timeout: 60_000 });
-    await expect(t.getByText(note)).toBeVisible();
-    await t.getByRole("link", { name: "Adeleke, Chidinma" }).click();
-    await expect(t.getByText("Health note", { exact: true })).toBeVisible({ timeout: 60_000 });
-    await expect(t.getByText(note)).toBeVisible();
+    await expect(t.getByText(note)).toHaveCount(0);
     await expect(t.getByText(allergy)).toHaveCount(0);
 
-    // 3. The parent sees the whole record.
+    // 3. #630: parent portal shows no health record.
     const parent = await parentContext.newPage();
     await parent.goto(`${PORTAL_BASE_URL}/login`);
     await parent.getByLabel("Email").fill(guardian.email);
@@ -69,9 +65,9 @@ test("the health officer records a profile; the teacher sees only the note; the 
     await parent.getByRole("button", { name: "Log in" }).click();
     await expect(parent.getByRole("heading", { name: "Your children" })).toBeVisible({ timeout: 60_000 });
     await parent.goto(`${PORTAL_BASE_URL}/students/${guardian.studentId}`);
-    await expect(parent.getByRole("heading", { name: "Health record" })).toBeVisible({ timeout: 60_000 });
-    await expect(parent.getByText(allergy)).toBeVisible();
-    await expect(parent.getByText(note)).toBeVisible();
+    await expect(parent.getByRole("heading", { name: "Health record" })).toHaveCount(0);
+    await expect(parent.getByText(allergy)).toHaveCount(0);
+    await expect(parent.getByText(note)).toHaveCount(0);
   } finally {
     await parentContext.close();
     await teacher.context.close();

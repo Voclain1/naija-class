@@ -41,6 +41,7 @@ import {
   updatePromotionStatus,
 } from "@/lib/report-cards/report-card-api";
 import { formatAverage, formatInt, formatOrdinal, formatStamp, fullStudentName } from "@/lib/report-cards/format";
+import { reportCardRoleFlags } from "@/lib/report-cards/report-card-roles";
 import { openInNewTab } from "@/lib/report-cards/open-in-new-tab";
 import { getMyScope } from "@/lib/teacher/teacher-scope-api";
 import { getSchoolMe } from "@/lib/onboarding/schools-api";
@@ -67,7 +68,16 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
   const search = useSearchParams();
   const queryTermId = search.get("termId");
   const { roles } = useAuth();
-  const canManage = useMemo(() => roles.some((r) => r.key === "owner" || r.key === "admin"), [roles]);
+  const roleKeys = useMemo(() => roles.map((r) => r.key), [roles]);
+  // Mirror the API role gates (report-card-roles.ts): deputies/principal/
+  // head approve + release, promotion + principal's note stay principal-
+  // only, build/render stays owner/admin. Never render a 403 control.
+  const [openedAsFormTeacher, setOpenedAsFormTeacher] = useState(false);
+  const flags = useMemo(
+    () => reportCardRoleFlags(roleKeys, { openedAsFormTeacher }),
+    [roleKeys, openedAsFormTeacher],
+  );
+  const canManage = flags.canManage;
   const isOwner = useMemo(() => roles.some((r) => r.key === "owner"), [roles]);
 
   const [status, setStatus] = useState<Status>({ kind: "loading" });
@@ -94,9 +104,14 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
       let termId = queryTermId;
       let termName = "";
 
-      if (canManage) {
-        const school = await getSchoolMe();
-        setWorkflowMode(school.resultWorkflowMode);
+      if (flags.canReadWholeSchool) {
+        // Workflow mode is a manager read; oversight readers keep the
+        // controlled default and use the explicit workflow buttons.
+        if (canManage) {
+          const school = await getSchoolMe();
+          setWorkflowMode(school.resultWorkflowMode);
+        }
+        setOpenedAsFormTeacher(false);
         const arms = await listClassArms();
         const arm = arms.find((a) => a.id === armId);
         armName = arm?.name ?? null;
@@ -111,6 +126,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
         }
       } else {
         const scope = await getMyScope();
+        setOpenedAsFormTeacher(scope.formTeacherArmIds.includes(armId));
         // Flag-B gate: a form teacher may only open arms they form-teach.
         if (!scope.formTeacherArmIds.includes(armId)) {
           setStatus({ kind: "out-of-scope" });
@@ -147,7 +163,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
         message: e instanceof ApiError ? e.message : "Could not load the report-card board.",
       });
     }
-  }, [armId, queryTermId, canManage]);
+  }, [armId, queryTermId, canManage, flags.canReadWholeSchool]);
 
   useEffect(() => {
     void load();
@@ -194,7 +210,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
   }).length;
   const failedCount = rows.filter((r) => r.reportCard.pdfStatus === "FAILED").length;
   const promotionMissing = isFinalTerm ? rows.filter((r) => r.reportCard.promotionStatus === null).length : 0;
-  const promotionEditable = isFinalTerm && canManage && armStatus === "FORM_REVIEWED";
+  const promotionEditable = isFinalTerm && flags.canPrincipalOnly && armStatus === "FORM_REVIEWED";
   const missingAttendance = rows.filter((row) => row.reportCard.attendanceDaysOpened === null).length;
   // Drives the polling loop, the "Rendering…" banner, and the workflow-button
   // disable. True the instant release flips cards to GENERATING (optimistic).
@@ -423,7 +439,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
               <>
                 {/* Form-review — DRAFT / SUBJECT_REVIEWED. owner/admin OR form
                     teacher (anyone who can open this board), gated server-side. */}
-                {(armStatus === "DRAFT" || armStatus === "SUBJECT_REVIEWED") && (
+                {(armStatus === "DRAFT" || armStatus === "SUBJECT_REVIEWED") && flags.canFormReview && (
                   <Button
                     type="button"
                     onClick={workflowMode === "SIMPLE" && canManage ? onPrepareForRelease : onFormReview}
@@ -438,21 +454,21 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
                   </Button>
                 )}
 
-                {/* Approve — FORM_REVIEWED (owner/admin). */}
-                {armStatus === "FORM_REVIEWED" && canManage && (
+                {/* Approve — FORM_REVIEWED (owner/admin, Principal/Head, deputies). */}
+                {armStatus === "FORM_REVIEWED" && flags.canApproveRelease && (
                   <Button
                     type="button"
                     onClick={onApprove}
                     disabled={workflowBusy || building || shouldPoll || promotionMissing > 0}
-                    title={promotionMissing > 0 ? "Set a promotion status for every student first." : undefined}
+                    title={promotionMissing > 0 ? (flags.canPrincipalOnly ? "Set a promotion status for every student first." : "The Principal or Head Teacher must set every promotion status first.") : undefined}
                   >
                     {workflowBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                     Approve report cards
                   </Button>
                 )}
 
-                {/* Release — PRINCIPAL_APPROVED (owner/admin). */}
-                {armStatus === "PRINCIPAL_APPROVED" && canManage && (
+                {/* Release — PRINCIPAL_APPROVED (owner/admin, Principal/Head, deputies). */}
+                {armStatus === "PRINCIPAL_APPROVED" && flags.canApproveRelease && (
                   <Button type="button" onClick={() => setReleaseOpen(true)} disabled={workflowBusy || building || shouldPoll}>
                     {workflowBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                     Release results
@@ -510,7 +526,9 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
 
           {/* Persistent render-progress feedback — survives fast batches that
               finish before the first poll tick, and slow 40-card batches. */}
-          {armStatus && <WorkflowGuidance status={armStatus} canManage={canManage} isOwner={isOwner} />}
+          {armStatus && (
+            <WorkflowGuidance status={armStatus} canManage={canManage} isOwner={isOwner} canApproveRelease={flags.canApproveRelease} canPrincipalOnly={flags.canPrincipalOnly} />
+          )}
 
           {/* Phase 8c / CP6b — how families reach a released class. Tinted and
               said in words, never an accent border (CLAUDE.md). */}
@@ -531,6 +549,12 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
 
           {/* Phase 8 / CP6a — the end-of-year decision. A tinted notice that
               says the count in words; never an accent border (CLAUDE.md). */}
+          {isFinalTerm && armStatus === "FORM_REVIEWED" && flags.canApproveRelease && !flags.canPrincipalOnly && promotionMissing > 0 && rows.length > 0 ? (
+            <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              This is the last term of the year. The Principal or Head Teacher must set a promotion status for every
+              student before this arm can be approved — {promotionMissing} still to set.
+            </p>
+          ) : null}
           {promotionEditable && rows.length > 0 ? (
             <p
               className={
@@ -569,6 +593,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
             </div>
           ) : null}
 
+          {(canManage || openedAsFormTeacher) && (
           <ArmHiddenSubjects
             armId={armId}
             armName={status.armName}
@@ -576,6 +601,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
             termId={status.termId}
             termName={status.termName}
           />
+          )}
 
           {rows.length === 0 ? (
             <EmptyState
@@ -724,7 +750,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
           teacher is already on this screen when comments are due. Accepting
           goes through the same PATCH the board's own workflow uses, so the
           board is refreshed afterwards rather than holding a stale card. */}
-      {ready && rows.length > 0 ? (
+      {ready && rows.length > 0 && (canManage || openedAsFormTeacher) ? (
         <FormComments
           termId={ready.termId}
           classArmId={armId}
@@ -733,7 +759,7 @@ export function ReportCardBoard({ basePath }: { basePath: string }) {
         />
       ) : null}
 
-      {ready && armStatus === "PRINCIPAL_APPROVED" ? (
+      {ready && armStatus === "PRINCIPAL_APPROVED" && flags.canApproveRelease ? (
         <ReleaseReportCardsDialog
           open={releaseOpen}
           armName={ready.armName}

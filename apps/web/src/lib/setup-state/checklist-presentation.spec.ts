@@ -6,6 +6,7 @@ import {
   checklistProgress,
   doneSummary,
   shouldShowChecklist,
+  stepProgressLabel,
 } from "./checklist-presentation";
 
 // Presentation rules only. What "done" means is settled by
@@ -103,7 +104,8 @@ describe("checklistProgress", () => {
   });
 
   it("does not divide by zero on an empty list", () => {
-    expect(checklistProgress([])).toEqual({ done: 0, total: 0, percent: 0 });
+    // Same empty-list answer as the API completion and the chip (#632).
+    expect(checklistProgress([])).toEqual({ done: 0, total: 0, percent: 100 });
   });
 });
 
@@ -144,6 +146,7 @@ describe("doneSummary", () => {
       "staff",
       "form-teachers",
       "teacher-assignments",
+      "school-profile",
       "class-subjects",
       "guardians",
     ];
@@ -152,5 +155,20 @@ describe("doneSummary", () => {
       expect(text.length).toBeGreaterThan(0);
       expect(text).not.toMatch(/\b(record|entity|entities|configur|resource|ID|UUID)\b/i);
     }
+  });
+});
+
+describe("stepProgressLabel", () => {
+  it("words progress inside a step where a denominator exists", () => {
+    const formTeachers = {
+      ...step("form-teachers", "recommended", false, 3),
+      progress: { done: 3, total: 12 },
+    };
+    expect(stepProgressLabel(formTeachers)).toBe("3 of 12 classes have a form teacher.");
+  });
+
+  it("says nothing for a done step or a step with no denominator", () => {
+    expect(stepProgressLabel(step("students", "required", true))).toBeNull();
+    expect(stepProgressLabel(step("staff", "recommended", false))).toBeNull();
   });
 });

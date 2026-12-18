@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { PendingInvitationDto } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
+import { invitationRoleLabel } from "@/lib/staff/role-labels";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 // Map of invitation-id → accept URL for invitations created or re-issued
@@ -64,6 +65,7 @@ export function InvitationsTable({ invitations, copyableUrls, onResend, onRevoke
         <TableHeader>
           <TableRow>
             <TableHead>Email</TableHead>
+            <TableHead>Job</TableHead>
             <TableHead>Invited by</TableHead>
             <TableHead>Sent</TableHead>
             <TableHead>Expires</TableHead>
@@ -78,6 +80,7 @@ export function InvitationsTable({ invitations, copyableUrls, onResend, onRevoke
             return (
               <TableRow key={inv.id}>
                 <TableCell>{inv.email}</TableCell>
+                <TableCell>{invitationRoleLabel(inv.roleKey, inv.appointmentRoleKeys ?? [])}</TableCell>
                 <TableCell className="text-muted-foreground">
                   {inv.invitedBy.firstName} {inv.invitedBy.lastName}
                 </TableCell>

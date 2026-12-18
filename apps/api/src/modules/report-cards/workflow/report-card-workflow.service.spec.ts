@@ -263,12 +263,15 @@ describe("ReportCardWorkflowService (cp1 — state machine + gates)", () => {
       const other = await makeSchool("profile-other");
       await expect(workflow.editFormTeacherComment(ctx(other.schoolId, other.ownerId), id, { reportProfile: profile }, reqCtx)).rejects.toBeInstanceOf(NotFoundError);
       const render = await withTenant(f.schoolId, (db) => reportCards.getRenderData(db, id, "enforce"));
-      expect(render?.profile).toEqual(profile);
+      // #628: level is derived from the pupil's class stage at read/render
+      // (this fixture arm is Nursery), overriding the stored PRIMARY;
+      // the stored profile itself is unchanged (backfill deferred).
+      expect(render?.profile).toEqual({ ...profile, level: "NURSERY" });
       expect(render?.gradeKey?.length).toBeGreaterThan(0);
       expect(render?.classSize).toBe(2);
       await workflow.formReview(ctx(f.schoolId, f.teacherId), { termId: f.termId, classArmId: f.armId }, reqCtx);
       await expect(workflow.editFormTeacherComment(ctx(f.schoolId, f.teacherId), id, { reportProfile: profile }, reqCtx)).rejects.toMatchObject({ code: "COMMENT_NOT_EDITABLE" });
-      expect((await reportCards.getById(ctx(f.schoolId, f.teacherId), id)).reportCard.reportProfile).toEqual(profile);
+      expect((await reportCards.getById(ctx(f.schoolId, f.teacherId), id)).reportCard.reportProfile).toEqual({ ...profile, level: "NURSERY" });
     } finally { if(old === undefined) delete process.env.PLAN_ENFORCEMENT; else process.env.PLAN_ENFORCEMENT = old; }
   }, 60_000);
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatInvoiceDueDate,
+  invoiceDisplayReference,
   invoiceReference,
   studentDisplayName,
   studentIdentityNote,
@@ -65,8 +67,25 @@ describe("studentSecondaryLabel", () => {
 });
 
 describe("invoiceReference", () => {
-  it("produces a short upper-cased reference a bursar can read aloud", () => {
-    expect(invoiceReference("9f2c1b7e-0f21-4a3a-9c88-2b0d51ee77aa")).toBe("9F2C1B7E");
+  it("produces the INV- reference the invoice PDF prints", () => {
+    expect(invoiceReference("9f2c1b7e-0f21-4a3a-9c88-2b0d51ee77aa")).toBe("INV-9F2C1B7E");
+  });
+
+  it("prefers the server reference and derives the same form without one", () => {
+    expect(invoiceDisplayReference({ id: uuid, reference: "INV-3D1B9C40" })).toBe("INV-3D1B9C40");
+    expect(invoiceDisplayReference({ id: uuid })).toBe("INV-3D1B9C40");
+  });
+});
+
+describe("formatInvoiceDueDate", () => {
+  it("shows an unambiguous day-month-year date", () => {
+    expect(formatInvoiceDueDate("2026-12-17")).toBe("17 Dec 2026");
+  });
+
+  it("shows a dash when no due date was set", () => {
+    expect(formatInvoiceDueDate(null)).toBe("—");
+    expect(formatInvoiceDueDate(undefined)).toBe("—");
+    expect(formatInvoiceDueDate("not-a-date")).toBe("—");
   });
 });
 

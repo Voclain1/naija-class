@@ -64,11 +64,41 @@ export function studentSecondaryLabel(invoice: InvoiceIdentityFields): string | 
 }
 
 /**
- * Short, human-quotable invoice reference. The full id remains the machine
- * identifier (it stays in the CSV and the URL); this is only what a person
- * reads aloud. Upper-cased because a bursar transcribing it by hand should
- * not have to distinguish letter case.
+ * Short, human-quotable invoice reference: "INV-9F2C1B7E" (#634). This is
+ * the same form the invoice PDF prints and the API now returns as
+ * `reference` — the list used to show the bare hex segment, so the screen
+ * and the paper disagreed. The full id remains the machine identifier (it
+ * stays in the CSV and the URL); this is only what a person reads aloud.
  */
 export function invoiceReference(invoiceId: string): string {
-  return invoiceId.slice(0, 8).toUpperCase();
+  return `INV-${invoiceId.slice(0, 8).toUpperCase()}`;
+}
+
+/** The server's reference when present, else the same derivation locally
+ *  (rolling deploy: an older API response has no `reference` field). */
+export function invoiceDisplayReference(invoice: {
+  id: string;
+  reference?: string;
+}): string {
+  return invoice.reference?.trim() || invoiceReference(invoice.id);
+}
+
+/**
+ * A due date for a person: "17 Dec 2026", never the raw ISO string and
+ * never a US-order date a Nigerian bursar could misread. The CSV keeps the
+ * ISO form (machines sort it); only the screen gets words. Null/invalid
+ * reads as an em dash, matching the list's other empty cells.
+ */
+export function formatInvoiceDueDate(dueDate: string | null | undefined): string {
+  if (!dueDate) return "—";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueDate.slice(0, 10));
+  if (!match) return "—";
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 }

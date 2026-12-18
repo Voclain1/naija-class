@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 
 const root = resolve(__dirname, "../../../..");
 const dir = join(root, "packages/db/prisma/migrations");
-const target = "20270305120000_presence_extensions";
+const target = "20270318120000_presence_extensions";
 const migration = (name: string) => readFileSync(join(dir, name, "migration.sql"), "utf8");
 
 it("upgrades a populated PostgreSQL 18 baseline without changing card or academic history", async () => {
@@ -30,7 +30,7 @@ it("upgrades a populated PostgreSQL 18 baseline without changing card or academi
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app_user;`);
     const baseline = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name < target)
       .map((entry) => entry.name).sort();
-    expect(baseline.at(-1)).toBe("20270304120000_smart_attendance");
+    expect(baseline.at(-1)).toBe("20270317120000_smart_attendance");
     for (const name of baseline) await db.$executeRawUnsafe(migration(name));
     await db.$executeRawUnsafe(`
       INSERT INTO schools (id, name, slug, status, created_at, updated_at)

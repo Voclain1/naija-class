@@ -35,7 +35,7 @@ export class ClassSubjectsService {
     authCtx: AuthContext,
     classLevelId: string,
   ): Promise<ClassSubjectDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const parent = await db.classLevel.findUnique({
@@ -57,7 +57,7 @@ export class ClassSubjectsService {
   // findById
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<ClassSubjectDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.classSubject.findUnique({
         where: { id },

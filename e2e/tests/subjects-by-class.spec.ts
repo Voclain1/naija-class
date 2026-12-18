@@ -30,8 +30,8 @@ test("subjects by class: standard subjects per stage, add, remove, hide and unhi
 
     // Add a subject of the school's own to JSS.
     const own = `Diction ${uniqueSuffix().slice(-4)}`;
-    await jss.getByRole("button", { name: "Add a subject" }).click();
-    const add = page.getByRole("dialog", { name: /Add a subject to Junior Secondary/ });
+    await jss.getByRole("button", { name: "Add subjects" }).click();
+    const add = page.getByRole("dialog", { name: /Add subjects to Junior Secondary/ });
     await add.getByLabel("Or a new subject").fill(own);
     await add.getByRole("button", { name: "Add subject" }).click();
     await expect(jss.getByText(own, { exact: true })).toBeVisible({ timeout: 30_000 });

@@ -4,6 +4,8 @@ import {
   reportProfileSchema,
   reportCardDesignSchema,
   planFeatureAvailable,
+  reportLevelForClassStage,
+  withDerivedReportLevel,
 } from "@school-kit/types";
 
 describe("complete report card contract", () => {
@@ -70,6 +72,16 @@ describe("complete report card contract", () => {
         })),
       }).success,
     ).toBe(false);
+  });
+  it("derives the report level from the pupil's class stage (#628)", () => {
+    expect(reportLevelForClassStage("NURSERY")).toBe("NURSERY");
+    expect(reportLevelForClassStage("KG")).toBe("NURSERY");
+    expect(reportLevelForClassStage("PRIMARY")).toBe("PRIMARY");
+    expect(reportLevelForClassStage("JSS")).toBe("SECONDARY");
+    expect(reportLevelForClassStage("SSS")).toBe("SECONDARY");
+    // The stored default said Secondary for a Primary 3 pupil.
+    expect(withDerivedReportLevel(readReportProfile(null), "PRIMARY").level).toBe("PRIMARY");
+    expect(withDerivedReportLevel(readReportProfile(null), null).level).toBe("SECONDARY");
   });
   it("includes complete standard academic results on Free under enforcement", () => {
     expect(planFeatureAvailable("FREE", "reportCardPositions", "enforce")).toBe(

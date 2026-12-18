@@ -84,13 +84,21 @@ describe("StudentsService", () => {
     });
   }
 
-  const requiredFields = (suffix: string) => ({
-    admissionNumber: `ADM/${runId}/${suffix}`,
-    firstName: "Ada",
-    lastName: "Okafor",
-    dateOfBirth: new Date("2014-03-15"),
-    gender: "FEMALE" as const,
-  });
+  // The date of birth varies with the suffix: since #629 a second student
+  // with the same first + last name and DOB warns as a possible duplicate,
+  // and most tests here create several "Ada Okafor"s in one school without
+  // meaning to. Tests for the warning itself set the DOB explicitly.
+  const requiredFields = (suffix: string) => {
+    let days = 0;
+    for (const ch of suffix) days = (days * 37 + ch.charCodeAt(0)) % 3650;
+    return {
+      admissionNumber: `ADM/${runId}/${suffix}`,
+      firstName: "Ada",
+      lastName: "Okafor",
+      dateOfBirth: new Date(Date.UTC(2008, 0, 1 + days)),
+      gender: "FEMALE" as const,
+    };
+  };
 
   // -----------------------------------------------------------------------
   // create
@@ -236,6 +244,114 @@ describe("StudentsService", () => {
     });
   });
 
+
+  // -----------------------------------------------------------------------
+  // possible duplicates (#629) — same first + last name and date of birth
+  // warns with a 409 before anything is written; confirming creates.
+  // -----------------------------------------------------------------------
+
+  describe("create — possible duplicate warning", () => {
+    const dob = new Date("2014-03-15T00:00:00.000Z");
+    const ada = (suffix: string) => ({ ...requiredFields(suffix), dateOfBirth: dob });
+
+    it("same name + DOB → 409 POSSIBLE_DUPLICATE_STUDENT naming the candidate, nothing created", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("dup-warn");
+      const existing = await service.create(authCtx, ada("first"), reqCtx);
+
+      // Case and spacing do not dodge the warning.
+      const error = await service
+        .create(authCtx, { ...ada("second"), firstName: "ADA", lastName: " Okafor " }, reqCtx)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictError);
+      expect(error).toMatchObject({
+        code: "POSSIBLE_DUPLICATE_STUDENT",
+        httpStatus: 409,
+        details: {
+          candidates: [
+            {
+              id: existing.id,
+              admissionNumber: existing.admissionNumber,
+              firstName: "Ada",
+              middleName: null,
+              lastName: "Okafor",
+              dateOfBirth: "2014-03-15",
+              status: "ACTIVE",
+            },
+          ],
+        },
+      });
+      expect(await withTenant(schoolId, (db) => db.student.count({ where: { schoolId } }))).toBe(1);
+
+      // Any status counts: withdrawn, the same record still warns.
+      await service.withdraw(authCtx, existing.id, {}, reqCtx);
+      await expect(service.create(authCtx, ada("third"), reqCtx)).rejects.toMatchObject({
+        code: "POSSIBLE_DUPLICATE_STUDENT",
+        details: { candidates: [{ id: existing.id, status: "WITHDRAWN" }] },
+      });
+    });
+
+    it("a taken admission number keeps precedence over the warning", async () => {
+      const { authCtx } = await createActiveSchool("dup-adm-first");
+      await service.create(authCtx, ada("first"), reqCtx);
+      await expect(service.create(authCtx, ada("first"), reqCtx)).rejects.toMatchObject({
+        code: "ADMISSION_NUMBER_TAKEN",
+      });
+    });
+
+    it("twins and siblings do not warn: different first name, or different DOB", async () => {
+      const { authCtx } = await createActiveSchool("dup-twins");
+      await service.create(authCtx, ada("first"), reqCtx);
+      // Twin: same surname and DOB, different first name.
+      await expect(
+        service.create(authCtx, { ...ada("twin"), firstName: "Chioma" }, reqCtx),
+      ).resolves.toMatchObject({ firstName: "Chioma" });
+      // Namesake sibling: same name, different DOB.
+      await expect(
+        service.create(authCtx, { ...ada("sibling"), dateOfBirth: new Date("2016-07-01T00:00:00.000Z") }, reqCtx),
+      ).resolves.toMatchObject({ firstName: "Ada" });
+    });
+
+    it("confirmDuplicate creates, audits the count only, and a retry returns the original", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("dup-confirm");
+      const existing = await service.create(authCtx, ada("first"), reqCtx);
+      const input = { ...ada("second"), creationRequestId: randomUUID() };
+
+      await expect(service.create(authCtx, input, reqCtx)).rejects.toMatchObject({
+        code: "POSSIBLE_DUPLICATE_STUDENT",
+      });
+      const created = await service.create(
+        authCtx,
+        { ...input, confirmDuplicate: true },
+        reqCtx,
+      );
+      expect(created.id).not.toBe(existing.id);
+
+      const audit = await withTenant(schoolId, (db) =>
+        db.auditLog.findFirst({
+          where: { schoolId, action: "student.create", entityId: created.id },
+        }),
+      );
+      const metadata = audit?.metadata as Record<string, unknown>;
+      expect(metadata.duplicateConfirmed).toBe(1);
+      // Count only — no candidate identity in the audit trail.
+      expect(JSON.stringify(metadata)).not.toContain(existing.id);
+      expect(metadata.firstName).toBeUndefined();
+
+      // The idempotent retry (with or without the confirmation) returns the
+      // created record instead of warning against it.
+      await expect(service.create(authCtx, input, reqCtx)).resolves.toMatchObject({ id: created.id });
+      expect(await withTenant(schoolId, (db) => db.student.count({ where: { schoolId } }))).toBe(2);
+    });
+
+    it("another school's student with the same name + DOB does not warn", async () => {
+      const a = await createActiveSchool("dup-tenant-a");
+      const b = await createActiveSchool("dup-tenant-b");
+      await service.create(a.authCtx, ada("first"), reqCtx);
+      await expect(service.create(b.authCtx, ada("second"), reqCtx)).resolves.toBeTruthy();
+    });
+  });
+
   // -----------------------------------------------------------------------
   // bulkCreate — POST /students/bulk
   // -----------------------------------------------------------------------
@@ -313,6 +429,127 @@ describe("StudentsService", () => {
       await expect(
         service.bulkCreate(b.authCtx, { students: [requiredFields("shared")] }, reqCtx),
       ).resolves.toMatchObject({ created: [{ admissionNumber: requiredFields("shared").admissionNumber }] });
+    });
+
+
+    it("possible duplicates on the roll and in the batch → 409 naming each row, nothing added (#629)", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("bulkdupwarn");
+      const dob = new Date("2014-03-15T00:00:00.000Z");
+      const existing = await service.create(
+        authCtx,
+        { ...requiredFields("onroll"), dateOfBirth: dob },
+        reqCtx,
+      );
+      const tunde = (suffix: string) => ({
+        ...requiredFields(suffix),
+        firstName: "Tunde",
+        lastName: "Bello",
+        dateOfBirth: new Date("2013-06-20T00:00:00.000Z"),
+        gender: "MALE" as const,
+      });
+      const students = [
+        { ...requiredFields("row0"), dateOfBirth: dob },
+        tunde("row1"),
+        tunde("row2"),
+        { ...requiredFields("row3"), firstName: "Ngozi", lastName: "Eze", dateOfBirth: dob },
+      ];
+
+      const error = await service.bulkCreate(authCtx, { students }, reqCtx).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictError);
+      expect(error).toMatchObject({
+        code: "POSSIBLE_DUPLICATE_STUDENTS",
+        httpStatus: 409,
+        details: {
+          rows: [
+            {
+              index: 0,
+              candidates: [{ id: existing.id, admissionNumber: existing.admissionNumber, status: "ACTIVE" }],
+              relatedIndexes: [],
+            },
+            { index: 1, candidates: [], relatedIndexes: [2] },
+            { index: 2, candidates: [], relatedIndexes: [1] },
+          ],
+        },
+      });
+      // All or nothing: only the student that was already there.
+      expect(await withTenant(schoolId, (db) => db.student.count({ where: { schoolId } }))).toBe(1);
+    });
+
+    it("confirming only some warned rows still refuses the rest; confirming all creates (#629)", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("bulkdupconfirm");
+      const dob = new Date("2014-03-15T00:00:00.000Z");
+      await service.create(authCtx, { ...requiredFields("onroll"), dateOfBirth: dob }, reqCtx);
+      const tunde = (suffix: string) => ({
+        ...requiredFields(suffix),
+        firstName: "Tunde",
+        lastName: "Bello",
+        dateOfBirth: new Date("2013-06-20T00:00:00.000Z"),
+        gender: "MALE" as const,
+      });
+      const students = [
+        { ...requiredFields("row0"), dateOfBirth: dob },
+        tunde("row1"),
+        tunde("row2"),
+        { ...requiredFields("row3"), firstName: "Ngozi", lastName: "Eze", dateOfBirth: dob },
+      ];
+
+      // Partial confirmation: rows 1 and 2 still warn, nothing is added.
+      await expect(
+        service.bulkCreate(authCtx, { students, confirmDuplicateRows: [0] }, reqCtx),
+      ).rejects.toMatchObject({
+        code: "POSSIBLE_DUPLICATE_STUDENTS",
+        details: { rows: [{ index: 1 }, { index: 2 }] },
+      });
+      expect(await withTenant(schoolId, (db) => db.student.count({ where: { schoolId } }))).toBe(1);
+
+      const { created } = await service.bulkCreate(
+        authCtx,
+        { students, confirmDuplicateRows: [0, 1, 2] },
+        reqCtx,
+      );
+      expect(created).toHaveLength(4);
+
+      const audits = await withTenant(schoolId, (db) =>
+        db.auditLog.findMany({ where: { schoolId, action: "student.create" } }),
+      );
+      const confirmedByStudent = new Map(
+        audits.map((a) => [a.entityId, (a.metadata as Record<string, unknown>).duplicateConfirmed]),
+      );
+      // Each confirmed row audits its count; the unwarned row has none.
+      expect(confirmedByStudent.get(created[0]!.id)).toBe(1);
+      expect(confirmedByStudent.get(created[1]!.id)).toBe(1);
+      expect(confirmedByStudent.get(created[2]!.id)).toBe(1);
+      expect(confirmedByStudent.get(created[3]!.id)).toBeUndefined();
+    });
+
+    it("a taken admission number keeps precedence over the duplicate warning (#629)", async () => {
+      const { authCtx } = await createActiveSchool("bulkdupadm");
+      const dob = new Date("2014-03-15T00:00:00.000Z");
+      await service.create(authCtx, { ...requiredFields("taken"), dateOfBirth: dob }, reqCtx);
+      // Same child AND same admission number: the hard conflict wins.
+      await expect(
+        service.bulkCreate(
+          authCtx,
+          { students: [{ ...requiredFields("taken"), dateOfBirth: dob }] },
+          reqCtx,
+        ),
+      ).rejects.toMatchObject({ code: "ADMISSION_NUMBERS_TAKEN" });
+    });
+
+    it("twins in one batch do not warn, and stray confirm indexes are ignored (#629)", async () => {
+      const { authCtx } = await createActiveSchool("bulkduptwins");
+      const dob = new Date("2014-03-15T00:00:00.000Z");
+      const students = [
+        { ...requiredFields("twin1"), dateOfBirth: dob },
+        { ...requiredFields("twin2"), firstName: "Chioma", dateOfBirth: dob },
+      ];
+      const { created } = await service.bulkCreate(
+        authCtx,
+        { students, confirmDuplicateRows: [99] },
+        reqCtx,
+      );
+      expect(created).toHaveLength(2);
     });
 
     it("non-owner/admin → ForbiddenError", async () => {
@@ -980,6 +1217,56 @@ describe("StudentsService", () => {
       // (Prisma uses a JOIN, not separate fetches, for nested
       // `select` chains).
       expect(enrollmentQueryHits).toHaveLength(1);
+    });
+  });
+  // #630 — guardian + health captured at admission.
+  describe("admission guardian and health (#630)", () => {
+    it("single create links the guardian and stores health off the student row", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("adm-health");
+      const created = await service.create(
+        authCtx,
+        {
+          ...requiredFields("adm1"),
+          guardian: { firstName: "Funmi", lastName: "Okafor", relationship: "MOTHER" as const, phone: "08031110000" },
+          health: { allergies: "Peanuts", bloodGroup: "O+", emergencyContactPhone: "08031110000", consentStatus: "GIVEN" as const },
+        },
+        reqCtx,
+      );
+      const { links, profile, audits } = await withTenant(schoolId, async (db) => ({
+        links: await db.studentGuardian.findMany({ where: { studentId: created.id }, include: { guardian: true } }),
+        profile: await db.healthProfile.findUnique({ where: { studentId: created.id } }),
+        audits: await db.auditLog.findMany({ where: { entityId: created.id } }),
+      }));
+      expect(links).toHaveLength(1);
+      expect(links[0]?.isPrimary).toBe(true);
+      expect(links[0]?.guardian.phone).toBe("08031110000");
+      expect(profile?.allergies).toBe("Peanuts");
+      expect(profile?.consentStatus).toBe("GIVEN");
+      expect(profile?.consentRecordedAt).not.toBeNull();
+      // Audit carries field names only — never health values or phone numbers.
+      expect(JSON.stringify(audits.map((a) => a.metadata))).not.toMatch(/Peanuts|08031110000/);
+    });
+
+    it("bulk create captures guardian + health per row and reuses a sibling guardian", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("adm-bulk");
+      const guardian = { firstName: "Tunde", lastName: "Bello", relationship: "FATHER" as const, phone: "08032220000" };
+      const { created } = await service.bulkCreate(
+        authCtx,
+        {
+          students: [
+            { ...requiredFields("b1"), guardian, health: { allergies: "Dust" } },
+            { ...requiredFields("b2"), firstName: "Bola", guardian },
+          ],
+        },
+        reqCtx,
+      );
+      const { guardians, profiles } = await withTenant(schoolId, async (db) => ({
+        guardians: await db.guardian.findMany({ where: { phone: "08032220000" } }),
+        profiles: await db.healthProfile.findMany({ where: { studentId: { in: created.map((c) => c.id) } } }),
+      }));
+      expect(guardians).toHaveLength(1);
+      expect(profiles).toHaveLength(1);
+      expect(profiles[0]?.allergies).toBe("Dust");
     });
   });
 });

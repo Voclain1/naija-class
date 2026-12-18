@@ -3,10 +3,6 @@ import { afterAll, describe, expect, it } from "vitest";
 import { basePrisma, withTenant } from "@school-kit/db";
 import type { InvoiceStatus } from "@school-kit/db";
 
-import type { EmailService } from "../../common/email/email.service.js";
-import type { TermiiService } from "../../common/termii/termii.service.js";
-import type { NotificationPreferencesService } from "../notifications/notification-preferences.service.js";
-import type { NotificationDispatchService } from "../notifications/notification-dispatch.service.js";
 import { AuthService } from "../auth/auth.service.js";
 import { DashboardService } from "../dashboard/dashboard.service.js";
 import { FinanceService } from "./finance.service.js";
@@ -17,11 +13,14 @@ import { buildFinanceTotalsFromRows } from "./finance-totals.js";
 //
 // GET /finance/dashboard computes billed / collected / outstanding / debtor
 // count with DB-side SUM aggregates. GET /dashboard derives the same five
-// figures in JS from invoice rows it already holds. Two execution strategies
-// over ONE definition is a real risk, and it was accepted deliberately: the
-// alternative was either the nested transaction that deadlocked production
-// (2026-09-11) or making the finance KPI read scan every invoice row, which
-// D5 of docs/modules/revenue-trajectory.md decided against.
+// figures from its own DB-side aggregates (GROUP BY status plus a distinct
+// debtor count) inside its single transaction. Two execution strategies over
+// ONE definition is a real risk: the alternative was either the nested
+// transaction that deadlocked production (2026-09-11) or making the finance
+// KPI read scan every invoice row, which D5 of
+// docs/modules/revenue-trajectory.md decided against. (The dashboard once
+// summed invoice rows in JS; buildFinanceTotalsFromRows below is retained as
+// this spec's independent row-level oracle.)
 //
 // So the mitigation is this spec rather than a comment. It runs BOTH paths
 // against the SAME real school and asserts field-by-field equality, over a
@@ -39,14 +38,7 @@ import { buildFinanceTotalsFromRows } from "./finance-totals.js";
 // ---------------------------------------------------------------------------
 
 function makeFinanceService(): FinanceService {
-  return new FinanceService(
-    { isConfigured: false, send: async () => undefined } as unknown as EmailService,
-    { isConfigured: false, sendSms: async () => undefined } as unknown as TermiiService,
-    {
-      getEnabledChannels: async () => ({ email: true, sms: false, push: false }),
-    } as unknown as NotificationPreferencesService,
-    { notifyGuardian: async () => "SMS" as const } as unknown as NotificationDispatchService,
-  );
+  return new FinanceService();
 }
 
 let phoneCounter = 0;
@@ -222,11 +214,11 @@ describe("finance totals parity: DB aggregates vs row derivation", () => {
     expect(direct.debtorCount).toBe(5);
 
     // The parity assertions themselves.
-    expect(viaDashboard.fees.billed).toBe(viaAggregates.totalInvoiced);
-    expect(viaDashboard.fees.collected).toBe(viaAggregates.totalCollected);
-    expect(viaDashboard.fees.percent).toBe(viaAggregates.collectionRatePercent);
-    expect(viaDashboard.outstanding.amount).toBe(viaAggregates.outstandingBalance);
-    expect(viaDashboard.outstanding.debtorCount).toBe(viaAggregates.debtorCount);
+    expect(viaDashboard.fees?.billed).toBe(viaAggregates.totalInvoiced);
+    expect(viaDashboard.fees?.collected).toBe(viaAggregates.totalCollected);
+    expect(viaDashboard.fees?.percent).toBe(viaAggregates.collectionRatePercent);
+    expect(viaDashboard.outstanding?.amount).toBe(viaAggregates.outstandingBalance);
+    expect(viaDashboard.outstanding?.debtorCount).toBe(viaAggregates.debtorCount);
 
     // And both agree with the independent computation.
     expect(viaAggregates.totalInvoiced).toBe(direct.totalInvoiced);

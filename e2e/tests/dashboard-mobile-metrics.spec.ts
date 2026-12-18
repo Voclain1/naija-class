@@ -31,8 +31,10 @@ test("dashboard metrics stay on one line and inside their cards while resizing a
   await admin.page.route("**/api/v1/dashboard?*", async (route) => {
     const response = await route.fetch();
     const data = await response.json() as AdminDashboardDto;
-    data.fees.collected = 47500;
-    data.outstanding.amount = 92500;
+    // Admin viewer: fees/outstanding are present (nullable only for
+    // viewers finance visibility hides amounts from).
+    data.fees!.collected = 47500;
+    data.outstanding!.amount = 92500;
     await route.fulfill({ response, json: data });
   });
   await admin.page.goto(`/dashboard?termId=${structure.termId}`);

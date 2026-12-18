@@ -10,7 +10,7 @@ const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
 const PHONE_RE = /^\+?[0-9]{10,15}$/;
 
 export const signupOwnerSchema = z.object({
-  schoolName: z.string().trim().min(2).max(120),
+  schoolName: z.string().trim().min(2, "Enter your school name (at least 2 characters).").max(120, "School name is too long."),
   // OPTIONAL since 2026-08-12. The signup form no longer asks for it at all
   // — "slug" was the field owners most often got stuck on, and it's an
   // implementation detail they have no way to reason about at that moment.
@@ -34,20 +34,20 @@ export const signupOwnerSchema = z.object({
     .regex(SLUG_RE, "lowercase letters, digits, hyphens; 3–40 chars; cannot start or end with a hyphen")
     .refine((s: string) => !RESERVED_SLUGS.has(s), { message: "slug is reserved" })
     .optional(),
-  ownerFirstName: z.string().trim().min(1).max(60),
-  ownerLastName: z.string().trim().min(1).max(60),
-  ownerEmail: z.string().trim().toLowerCase().email(),
-  ownerPhone: z.string().trim().regex(PHONE_RE, "phone must be 10–15 digits, optionally prefixed with +"),
+  ownerFirstName: z.string().trim().min(1, "Enter your first name.").max(60, "First name is too long."),
+  ownerLastName: z.string().trim().min(1, "Enter your last name.").max(60, "Last name is too long."),
+  ownerEmail: z.string().trim().toLowerCase().email("Enter a valid email address — it will be your sign-in email."),
+  ownerPhone: z.string().trim().regex(PHONE_RE, "Enter a valid phone number, e.g. 08012345678 or +2348012345678."),
   password: z
     .string()
-    .min(8, "password must be at least 8 characters")
-    .max(128, "password must be at most 128 characters")
-    .regex(/[A-Z]/, "password must contain at least one uppercase letter")
-    .regex(/[a-z]/, "password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "password must contain at least one digit")
-    .regex(/[^A-Za-z0-9]/, "password must contain at least one special character"),
+    .min(8, "Password must be at least 8 characters.")
+    .max(128, "Password must be at most 128 characters.")
+    .regex(/[A-Z]/, "Password needs an uppercase letter (A–Z).")
+    .regex(/[a-z]/, "Password needs a lowercase letter (a–z).")
+    .regex(/[0-9]/, "Password needs a number (0–9).")
+    .regex(/[^A-Za-z0-9]/, "Password needs a symbol, e.g. !"),
   ndprConsent: z.literal(true, {
-    errorMap: () => ({ message: "NDPR consent is required to create an account" }),
+    errorMap: () => ({ message: "Please tick the box to agree before creating your school." }),
   }),
 });
 

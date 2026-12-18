@@ -73,10 +73,21 @@ interface RequestContext {
   ipAddress: string | null;
 }
 
-// Owner/admin only at the service gate (D35). Kept as one constant so the
-// role assertion and the seeded timetable.manage grant cannot drift —
+// Owner/admin only at the service gate for MANAGE (D35). Kept as constants
+// so the role assertions and the seeded timetable grants cannot drift —
 // rbac-two-gate-conformance.spec.ts checks they agree.
-const TIMETABLE_MANAGER_ROLES = ["owner", "admin"] as const;
+//
+// Sprint 3: timetable.read is also held by whole-school oversight
+// (Principal/Head/Vice/Assistant — timetable read-only for leadership) and the HOD/Level
+// Coordinator, so the builder READS assert the reader list explicitly
+// instead of relying on the controller permission alone. Managing the
+// timetable (bell schedule, lessons, publish) stays owner/admin: no
+// oversight/HOD bundle carries timetable.manage.
+export const TIMETABLE_MANAGER_ROLES = ["owner", "admin"] as const;
+export const TIMETABLE_READER_ROLES = [
+  "owner", "admin", "principal", "head_teacher",
+  "vice_principal", "assistant_head_teacher", "hod_coordinator",
+] as const;
 
 /** Mutations serialise behind the lock; give them the dashboard's proven budget rather than 5 s. */
 export const TIMETABLE_TRANSACTION_TIMEOUT_MS = 15_000;
@@ -224,6 +235,7 @@ export class TimetableService {
   // =========================================================================
 
   async getBellSchedule(authCtx: AuthContext): Promise<BellScheduleDto> {
+    await assertUserActiveAndHasOneOf(authCtx, TIMETABLE_READER_ROLES);
     return withTenant(authCtx.schoolId, (db) => this.loadBellSchedule(db, authCtx.schoolId));
   }
 
@@ -351,6 +363,7 @@ export class TimetableService {
   // =========================================================================
 
   async getOptions(authCtx: AuthContext): Promise<TimetableOptionsDto> {
+    await assertUserActiveAndHasOneOf(authCtx, TIMETABLE_READER_ROLES);
     const schoolId = authCtx.schoolId;
     return withTenant(schoolId, async (db) => {
       const [years, arms] = await Promise.all([
@@ -370,14 +383,18 @@ export class TimetableService {
         db.classArm.findMany({
           where: { schoolId, isActive: true },
           orderBy: [{ classLevel: { orderIndex: "asc" } }, { name: "asc" }],
-          select: { id: true, name: true },
+          select: { id: true, name: true, classLevel: { select: { stage: true } } },
         }),
       ]);
-      return { academicYears: years, classArms: arms };
+      return {
+        academicYears: years,
+        classArms: arms.map((arm) => ({ id: arm.id, name: arm.name, stage: arm.classLevel.stage })),
+      };
     });
   }
 
   async getView(authCtx: AuthContext, query: TimetableQuery): Promise<TimetableViewDto> {
+    await assertUserActiveAndHasOneOf(authCtx, TIMETABLE_READER_ROLES);
     const schoolId = authCtx.schoolId;
     return withTenant(schoolId, async (db) => {
       const [term, arm] = await Promise.all([
@@ -878,6 +895,7 @@ export class TimetableService {
 
   /** Every clash in force in a year — the builder's standing banner. Same query as every check. */
   async getYearClashes(authCtx: AuthContext, academicYearId: string): Promise<TimetableClashDto[]> {
+    await assertUserActiveAndHasOneOf(authCtx, TIMETABLE_READER_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const year = await db.academicYear.findFirst({ where: { id: academicYearId, schoolId: authCtx.schoolId }, select: { id: true } });
       if (!year) throw new NotFoundError("Academic year not found.");

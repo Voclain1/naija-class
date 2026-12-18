@@ -39,6 +39,8 @@ import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
 import { formatKobo } from "@/lib/finance/format";
 import { canCancelInvoice } from "@/lib/finance/invoice-cancel";
 import {
+  formatInvoiceDueDate,
+  invoiceDisplayReference,
   invoiceReference,
   studentDisplayName,
   studentIdentityNote,
@@ -60,7 +62,7 @@ import { downloadInvoicePdf, downloadInvoicesZip, listInvoices, manageInvoiceLif
 const INVOICE_EXPORT_COLUMNS: CsvColumn<InvoiceDto>[] = [
   { header: "Student", accessor: (i) => studentDisplayName(i) },
   { header: "Admission number", accessor: (i) => i.admissionNumber ?? "" },
-  { header: "Invoice reference", accessor: (i) => invoiceReference(i.id) },
+  { header: "Invoice reference", accessor: (i) => invoiceDisplayReference(i) },
   { header: "Kind", accessor: (i) => (i.kind === "SUPPLEMENTARY" ? "Supplementary" : i.kind === "HISTORY" ? "Cancelled history" : "Term") },
   { header: "Status", accessor: (i) => invoiceStatusLabel[i.status] },
   { header: "Total due", accessor: (i) => formatKobo(i.totalDue) },
@@ -766,17 +768,18 @@ export default function InvoicesPage() {
               </select>
             </div>
             <div className="flex gap-2">
-              <ListExportMenu
+              {hasPermission(permissions, "export.table") && <ListExportMenu
                 title="Invoices"
                 csvFilename="invoices.csv"
                 columns={INVOICE_EXPORT_COLUMNS}
                 getRows={fetchExportRows}
                 disabled={invoices.length === 0}
-              />
+              />}
               <PrintButton disabled={invoices.length === 0} />
             </div>
           </div>
 
+          {hasPermission(permissions, "export.table") && (
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Button
               type="button"
@@ -798,6 +801,7 @@ export default function InvoicesPage() {
             </Button>
             <span className="text-xs text-muted-foreground">One PDF per invoice, at most {MAX_BULK_INVOICE_DOWNLOAD} per zip.</span>
           </div>
+          )}
           {hasPermission(permissions, "invoice.cancel") && (
             <div className="flex flex-wrap items-end gap-2 print:hidden">
               <label className="grid gap-1 text-sm">Manage selected invoices
@@ -942,7 +946,7 @@ export default function InvoicesPage() {
                       <TableCell className="w-8 print:hidden">
                         <input
                           type="checkbox"
-                          aria-label={`Select invoice ${invoiceReference(inv.id)}`}
+                          aria-label={`Select invoice ${invoiceDisplayReference(inv)}`}
                           checked={selected.has(inv.id)}
                           onChange={() => toggleOne(inv.id)}
                         />
@@ -968,7 +972,7 @@ export default function InvoicesPage() {
                         )}
                       </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
-                        {invoiceReference(inv.id)}
+                        {invoiceDisplayReference(inv)}
                         {inv.kind === "SUPPLEMENTARY" && (
                           <span className="mt-0.5 block font-sans text-foreground">Supplementary</span>
                         )}
@@ -986,7 +990,7 @@ export default function InvoicesPage() {
                         inv.status === "OVERDUE" ? "overdue" : inv.status === "PAID" ? "paid" :
                           ["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && inv.totalDue > inv.totalPaid ? "outstanding" : undefined
                       }>{formatKobo(invoicePayableBalance(inv))}</TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">{inv.dueDate ?? "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">{formatInvoiceDueDate(inv.dueDate)}</TableCell>
                       <TableCell className="text-right print:hidden">
                         <div className="flex justify-end gap-3">
                           {/* Client navigation (F-32): a raw <a href> here forced a

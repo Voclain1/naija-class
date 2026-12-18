@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { Redirect, Stack } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import type { StudentAttendanceTermDto } from "@school-kit/types";
@@ -19,6 +19,7 @@ import {
   Screen,
 } from "../../src/components/ui";
 import { FreshnessLabel } from "../../src/components/freshness-label";
+import { useTheme } from "../../src/theme/theme-provider";
 
 // A student's own attendance, by term.
 //
@@ -30,6 +31,7 @@ const ONE_HOUR_MS = 1000 * 60 * 60;
 
 export default function MyAttendanceScreen() {
   const { status, principal } = useSession();
+  const { colors } = useTheme();
 
   const query = useQuery({
     queryKey: queryKeys.myAttendance,
@@ -48,7 +50,12 @@ export default function MyAttendanceScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: true, title: "My attendance" }} />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={colors.primary} />
+        }
+      >
         {query.isPending && (
           <CenteredMessage>
             <Body muted>Loading your attendance…</Body>
@@ -57,7 +64,7 @@ export default function MyAttendanceScreen() {
 
         {query.isError && !query.data && (
           <CenteredMessage>
-            <LoadError error={query.error} what="your attendance" />
+            <LoadError error={query.error} what="your attendance" onRetry={() => void query.refetch()} />
           </CenteredMessage>
         )}
 

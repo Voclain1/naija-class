@@ -233,7 +233,7 @@ export default function LoginScreen() {
             <Text style={[styles.welcome, { color: colors.foreground }]}>Welcome <Text style={{ backgroundColor: colors.heroGold }}>back</Text></Text>
             <Body muted>
               {isStudent
-                ? "Sign in to see your results."
+                ? "Sign in for your timetable, homework, results and school messages."
                 : isStaff
                   ? "Secure access for school staff."
                   : "Sign in to follow your child's progress."}
@@ -320,6 +320,7 @@ export default function LoginScreen() {
                   value={schoolSlug}
                   onChangeText={setSchoolSlug}
                   placeholder="School code"
+                  accessibilityLabel="School code"
                   placeholderTextColor={colors.mutedForeground}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -331,6 +332,7 @@ export default function LoginScreen() {
                 value={admissionNumber}
                 onChangeText={setAdmissionNumber}
                 placeholder="Admission number"
+                accessibilityLabel="Admission number"
                 placeholderTextColor={colors.mutedForeground}
                 // Case is NOT folded here, matching the server: a school may
                 // legitimately have issued both "abc/1" and "ABC/1".
@@ -363,6 +365,7 @@ export default function LoginScreen() {
             value={password}
             onChangeText={setPassword}
             placeholder="Password"
+            accessibilityLabel="Password"
             placeholderTextColor={colors.mutedForeground}
             secureTextEntry
             autoCapitalize="none"
@@ -418,7 +421,11 @@ export default function LoginScreen() {
             </Pressable>
           ) : null}
           {isStudent ? (
-            <Body muted>Forgot your password? Ask your parent to reset it from their SchoolKit app.</Body>
+            <Body muted>
+              Forgot your password? Ask your parent or guardian to send you a
+              new SchoolKit link from their account — or ask the school office
+              for help. Nobody from SchoolKit will ask for your password.
+            </Body>
           ) : null}
         </View>
         )}

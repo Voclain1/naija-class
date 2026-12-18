@@ -75,6 +75,28 @@ The owner added that schools delete classes they do not run, so a class's subjec
 
 **Setup checklist:** "Check your subjects by class" is done once any active subject has a stage, which the seed makes true from sign-up.
 
+## Guided subject setup (#632, 2026-12-18)
+
+- **Either/or first.** Settings → Subjects asks the two choices the
+  standard list used to make for every school — Christian Religious
+  Studies, Islamic Religious Studies, both or neither; and which Nigerian
+  language(s) (Yoruba, Igbo, Hausa). Unchosen subjects are deactivated,
+  never deleted, and restore from the same screen.
+- **Bulk add/remove.** Subjects (search, select/clear shown) and Subjects
+  by class (tick several in a stage to remove; tick several to add) save
+  through `POST /subjects/bulk`: one tenant transaction, all or nothing,
+  one audit row, at least one subject must stay active. No migration.
+- **Filtered pickers.** The timetable lesson editor and the hide-subject
+  dialog list the class stage's subjects by default (plus teacher-assigned
+  and already-chosen subjects), with a show-all escape and an
+  untagged-stage fallback to every active subject. The gradebook picker
+  was filtered in #628.
+- **Near-duplicates rationalised, not merged.** Basic Science vs Basic
+  Science and Technology, Creative Arts vs Cultural and Creative Arts,
+  Rhymes and Songs vs Rhymes and Poems are stage-disjoint name pairs; no
+  class sees both. The Subjects screen explains each pair instead of
+  asking the owner to delete one.
+
 ## Not done
 
 - Insights and AI report-comment drafts still see hidden subjects. They are staff tools, and a teacher writing a comment may want the whole picture.

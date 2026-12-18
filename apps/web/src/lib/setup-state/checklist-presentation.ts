@@ -43,7 +43,10 @@ export function checklistProgress(steps: SetupStepDto[]): {
   return {
     done,
     total,
-    percent: total === 0 ? 0 : Math.round((done / total) * 100),
+    // Floored, never rounded up: 7 of 8 is 87%, not 88%, and nothing
+    // reads 100% while a step is outstanding. Same rule the API's
+    // `completion` and the dashboard chip use — one measure (#632).
+    percent: total === 0 ? 100 : Math.floor((done / total) * 100),
   };
 }
 
@@ -79,11 +82,34 @@ export function doneSummary(step: SetupStepDto): string {
       return `${n} ${is ? "class has" : "classes have"} a form teacher.`;
     case "teacher-assignments":
       return `${n} teaching ${is ? "assignment" : "assignments"} recorded.`;
+    case "school-profile":
+      return "Your logo, address, phone number and email are on file.";
     case "class-subjects":
       return `${n} ${is ? "subject is" : "subjects are"} set for your classes.`;
     case "guardians":
       return `${n} ${is ? "parent or guardian" : "parents and guardians"} on file.`;
     default:
       return "Done.";
+  }
+}
+
+/**
+ * "3 of 12 classes have a form teacher" — progress inside one step (#632),
+ * or null where the step has no real denominator. The API supplies the
+ * numbers; this only words them, in plain school language.
+ */
+export function stepProgressLabel(step: SetupStepDto): string | null {
+  const progress = step.progress;
+  if (!progress || progress.total <= 0 || step.done) return null;
+  const { done, total } = progress;
+  switch (step.key) {
+    case "enrollments":
+      return `${done} of ${total} ${total === 1 ? "student is" : "students are"} in a class this term.`;
+    case "form-teachers":
+      return `${done} of ${total} ${total === 1 ? "class has" : "classes have"} a form teacher.`;
+    case "school-profile":
+      return `${done} of ${total} details added (logo, address, phone, email).`;
+    default:
+      return `${done} of ${total} done.`;
   }
 }

@@ -13,7 +13,7 @@ import { useTheme } from "../../src/theme/theme-provider";
 import { spacing } from "../../src/theme/tokens";
 import { Body, Button, CenteredMessage, Notice, Screen } from "../../src/components/ui";
 import { EmptyState } from "../../src/components/layout";
-import { FreshnessLabel } from "../../src/components/freshness-label";
+import { FreshnessLabel, useIsOnline } from "../../src/components/freshness-label";
 
 // A student's own homework (docs/modules/the-school-day.md Part B).
 //
@@ -32,6 +32,7 @@ const ONE_HOUR_MS = 1000 * 60 * 60;
 export default function MyHomeworkScreen() {
   const { status, principal } = useSession();
   const { colors } = useTheme();
+  const online = useIsOnline();
 
   // The school's day where we know it. This drives the GROUP HEADINGS only —
   // whether a piece of work is overdue is the server's judgement, sent per
@@ -86,7 +87,9 @@ export default function MyHomeworkScreen() {
 
         {query.isError && !data && (
           <CenteredMessage>
-            <Notice tone="danger">We couldn&apos;t load your homework.</Notice>
+            <Notice tone="danger">
+              {online ? "We couldn't load your homework." : "You're offline and there's no saved copy yet."}
+            </Notice>
             <Button title="Try again" variant="secondary" onPress={() => void query.refetch()} />
           </CenteredMessage>
         )}
@@ -103,6 +106,12 @@ export default function MyHomeworkScreen() {
             ) : (
               <HomeworkList items={data.data} today={today} tomorrow={tomorrow} work={workById} onOpenWork={open} fileUrl={studentFileUrl} />
             )}
+            {work.isError && !work.data ? (
+              <Notice tone="warning">
+                Handed-in work could not be loaded just now. Your homework
+                list above is still up to date.
+              </Notice>
+            ) : null}
             <PastWorkList items={earlier} onOpen={open} fileUrl={studentFileUrl} />
           </>
         )}

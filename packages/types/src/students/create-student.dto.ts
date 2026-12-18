@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import { guardianFieldsSchema } from "../guardians/create-guardian.dto.js";
+import { admissionHealthSchema } from "../health/health.dto.js";
+import type { StudentStatusDto } from "./student.dto.js";
+
 // POST /students — single-create. Flat body; nested guardians arrive in
 // slice 5. Required fields per phase-1.md: admissionNumber, firstName,
 // lastName, dateOfBirth, gender. Every other field is optional.
@@ -34,6 +38,22 @@ export const createStudentSchema = z
     // One key per single-student form. Reused when the browser retries after
     // a lost response so the server can return the original record.
     creationRequestId: z.string().uuid().optional(),
+    // #629: set only when resubmitting after a POSSIBLE_DUPLICATE_STUDENT
+    // warning, to say "a different child — create anyway". Absent/false
+    // means warn. Single-create only: bulk rows and intake rows omit it
+    // (bulk confirms per row via `confirmDuplicateRows` instead).
+    confirmDuplicate: z.boolean().optional(),
+    // #630: guardian captured at admission (optional, so admission is never
+    // blocked). Created/linked as the primary guardian in the same
+    // transaction as the student. Bulk rows carry the same shape.
+    guardian: guardianFieldsSchema
+      .extend({ isPrimary: z.boolean().optional() })
+      .strict()
+      .optional(),
+    // #630: optional health section at admission. Stored on the tenant
+    // health_profiles record (owner/admin/health-officer only), never on
+    // the student row, and audited by field name only.
+    health: admissionHealthSchema.optional(),
 
     /**
      * Place the student in a class in the same breath as creating them.
@@ -62,3 +82,29 @@ export const createStudentSchema = z
   .strict();
 
 export type CreateStudentInput = z.infer<typeof createStudentSchema>;
+
+/** 409 code when a create matches a student already on the roll (#629). */
+export const POSSIBLE_DUPLICATE_STUDENT_CODE = "POSSIBLE_DUPLICATE_STUDENT";
+
+/**
+ * One existing student a create might be duplicating: same first name, last
+ * name (case/accents/spacing ignored) and date of birth. Deliberately
+ * minimal — enough to recognise the child and open their record, nothing
+ * else. Any status counts: a withdrawn or graduated namesake is still the
+ * record the admin may be re-adding by mistake.
+ */
+export interface PossibleDuplicateStudent {
+  id: string;
+  admissionNumber: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  /** Calendar date, YYYY-MM-DD. */
+  dateOfBirth: string;
+  status: StudentStatusDto;
+}
+
+/** `details` of the POSSIBLE_DUPLICATE_STUDENT 409. Nothing was created. */
+export interface PossibleDuplicateStudentDetails {
+  candidates: PossibleDuplicateStudent[];
+}

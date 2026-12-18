@@ -59,12 +59,12 @@ export const guardianResetPasswordSchema = z
     token: z.string().trim().min(1, "token is required"),
     password: z
       .string()
-      .min(8, "password must be at least 8 characters")
-      .max(128, "password must be at most 128 characters")
-      .regex(/[A-Z]/, "password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "password must contain at least one digit")
-      .regex(/[^A-Za-z0-9]/, "password must contain at least one special character"),
+      .min(8, "Password must be at least 8 characters.")
+      .max(128, "Password must be at most 128 characters.")
+      .regex(/[A-Z]/, "Password needs an uppercase letter (A–Z).")
+      .regex(/[a-z]/, "Password needs a lowercase letter (a–z).")
+      .regex(/[0-9]/, "Password needs a number (0–9).")
+      .regex(/[^A-Za-z0-9]/, "Password needs a symbol, e.g. !"),
   })
   .strict();
 

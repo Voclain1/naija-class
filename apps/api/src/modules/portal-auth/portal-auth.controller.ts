@@ -68,7 +68,10 @@ export class PortalAuthController {
   // a second time).
   @Post("login")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  // 10/min per address+account (client-ip-throttler.guard.ts), under a
+  // 600/min per-address ceiling — mirrors staff login's rekeying so parents
+  // sharing an address (a school gate, a carrier NAT) are not one bucket.
+  @Throttle({ default: { ttl: 60000, limit: 10 }, ip: { ttl: 60000, limit: 600 } })
   // Per-email limiter added 2026-08-27. Staff POST /auth/login has carried
   // RateLimitByEmailGuard since Phase 0; guardian login had only the
   // per-IP throttle, so credential-stuffing one parent's address from a
@@ -131,13 +134,14 @@ export class PortalAuthController {
 
   // POST /portal/forgot-password — PUBLIC.
   //
-  // Throttles mirror staff /auth/forgot-password exactly: 5/min per IP, plus
+  // Throttles mirror staff /auth/forgot-password exactly: 5/min per
+  // address+account under a 300/min per-address ceiling, plus
   // the per-email limiter. Tighter than login's 10/min because this endpoint
   // SENDS EMAIL — an unthrottled version is a spam cannon pointed at a
   // parent's inbox as much as it is an enumeration surface.
   @Post("forgot-password")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  @Throttle({ default: { ttl: 60000, limit: 5 }, ip: { ttl: 60000, limit: 300 } })
   @UseGuards(RateLimitByEmailGuard)
   async forgotPassword(
     @Body(new ZodValidationPipe(guardianForgotPasswordSchema)) dto: GuardianForgotPasswordInput,

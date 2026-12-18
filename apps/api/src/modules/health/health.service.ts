@@ -1,59 +1,49 @@
 import { Injectable } from "@nestjs/common";
 
-import { withGuardian, withTenant } from "@school-kit/db";
+import { withTenant } from "@school-kit/db";
 import {
   ConflictError,
   NotFoundError,
-  ValidationError,
   HEALTH_PROFILE_FIELDS,
   type CreateVaccinationInput,
   type HealthDocumentUrlDto,
   type HealthVaccinationDto,
-  type PortalVaccinationDto,
   type HealthProfileDto,
   type HealthProfileFieldsDto,
   type HealthStudentListQuery,
   type HealthStudentListResponse,
-  type PortalHealthProfileDto,
-  type TeacherHealthNoteForStudentDto,
-  type TeacherHealthNotesResponse,
   type UpdateHealthProfileInput,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
-import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context.js";
-import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys } from "../../common/auth/role-check.js";
+import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { assertPrivateFile, PRIVATE_FILE_URL_TTL_SECONDS } from "../../common/storage/private-file.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import type { PrivateFileExt } from "../../common/storage/storage.types.js";
-import { assertTeachesStudent } from "../behaviour/teaches-student.js";
-import { getTeacherScope } from "../teacher-scope/teacher-scope.helper.js";
 
-// Phase 9 / CP3.1 — health profiles (docs/modules/phase-9.md §10).
+// Phase 9 / CP3.1 + #630 — health profiles.
 //
 //   - owner, admin and the Health officer read and keep the whole profile;
-//   - a teacher of the child reads the "For teachers" note and nothing else;
-//   - the child's guardians read the whole profile, read-only;
-//   - the student's own portal has no route.
+//   - nobody else: not teachers, deputies, counsellor, principal (unless
+//     they also hold owner/admin/health_officer), not guardians/portal.
+//     The service role-checks every method (RECORD_ROLES) on top of the
+//     controller's permission gate — two independent gates.
 //
-// Every read is audited, including the teacher's and the parent's, and the
-// health text never goes into the audit log: field NAMES and counts only.
-// No AI anywhere near it.
+// Every read and write is audited, including the student list (count only),
+// and health text never goes into the audit log: field NAMES, ids and
+// counts only. No AI, exports, report cards, search or analytics.
 
 const AUDIT = {
   read: "health.read",
   update: "health.update",
-  noteRead: "health.note.read",
-  portalRead: "health.portal.read",
+  listRead: "health.list.read",
   vaccinationCreate: "health.vaccination.create",
   vaccinationWithdraw: "health.vaccination.withdraw",
   documentUpload: "health.document.upload",
   documentRead: "health.document.read",
-  portalDocumentRead: "health.portal.document.read",
 } as const;
 
 const RECORD_ROLES = ["owner", "admin", "health_officer"];
-const NOTE_TEACH_MESSAGE = "You can only see this for a student you teach.";
 
 type Db = Parameters<Parameters<typeof withTenant>[1]>[0];
 
@@ -70,10 +60,18 @@ const EMPTY_FIELDS: HealthProfileFieldsDto = {
   gpClinic: null,
   emergencyNotes: null,
   bloodGroup: null,
+  emergencyContactName: null,
+  emergencyContactPhone: null,
+  emergencyContactRelationship: null,
+  doctorNotes: null,
   teacherNote: null,
+  consentStatus: "NOT_ASKED",
+  consentRecordedAt: null,
 };
 
-function fieldsOf(row: HealthProfileFieldsDto | null): HealthProfileFieldsDto {
+function fieldsOf(
+  row: (Omit<HealthProfileFieldsDto, "consentStatus"> & { consentStatus: string }) | null,
+): HealthProfileFieldsDto {
   if (!row) return { ...EMPTY_FIELDS };
   return {
     allergies: row.allergies,
@@ -82,7 +80,13 @@ function fieldsOf(row: HealthProfileFieldsDto | null): HealthProfileFieldsDto {
     gpClinic: row.gpClinic,
     emergencyNotes: row.emergencyNotes,
     bloodGroup: row.bloodGroup,
+    emergencyContactName: row.emergencyContactName,
+    emergencyContactPhone: row.emergencyContactPhone,
+    emergencyContactRelationship: row.emergencyContactRelationship,
+    doctorNotes: row.doctorNotes,
     teacherNote: row.teacherNote,
+    consentStatus: (row.consentStatus as HealthProfileFieldsDto["consentStatus"]) ?? "NOT_ASKED",
+    consentRecordedAt: row.consentRecordedAt ?? null,
   };
 }
 
@@ -96,7 +100,7 @@ export class HealthService {
   // =========================================================================
   // GET /health/students — the Health page's list: names and flags only
   // =========================================================================
-  async listStudents(authCtx: AuthContext, query: HealthStudentListQuery): Promise<HealthStudentListResponse> {
+  async listStudents(authCtx: AuthContext, query: HealthStudentListQuery, reqCtx: RequestContext = { ipAddress: null }): Promise<HealthStudentListResponse> {
     await assertUserActiveAndHasOneOf(authCtx, RECORD_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const term = await db.term.findFirst({ where: { isCurrent: true }, select: { id: true } });
@@ -136,6 +140,18 @@ export class HealthService {
         },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
         take: 100,
+      });
+      // Every read is audited (#630): count and ids of the filter only.
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: AUDIT.listRead,
+          entityType: "health_profile",
+          entityId: query.armId ?? authCtx.schoolId,
+          ipAddress: reqCtx.ipAddress,
+          metadata: { count: students.length, armId: query.armId ?? null, searched: !!q },
+        },
       });
       return {
         data: students.map((s) => ({
@@ -196,13 +212,22 @@ export class HealthService {
         const next = value === "" ? null : value;
         if ((existing?.[field] ?? null) !== next) data[field] = next;
       }
-      const changed = Object.keys(data);
+      const consentChanged =
+        input.consentStatus !== undefined && input.consentStatus !== (existing?.consentStatus ?? "NOT_ASKED");
+      const changed = [...Object.keys(data), ...(consentChanged ? ["consentStatus"] : [])];
+      const consentData = consentChanged
+        ? {
+            consentStatus: input.consentStatus!,
+            consentRecordedAt: input.consentStatus === "NOT_ASKED" ? null : new Date(),
+            consentRecordedBy: input.consentStatus === "NOT_ASKED" ? null : authCtx.userId,
+          }
+        : {};
 
       if (changed.length > 0 || !existing) {
         await db.healthProfile.upsert({
           where: { studentId },
-          create: { schoolId: authCtx.schoolId, studentId, ...data, updatedBy: authCtx.userId },
-          update: { ...data, updatedBy: authCtx.userId },
+          create: { schoolId: authCtx.schoolId, studentId, ...data, ...consentData, updatedBy: authCtx.userId },
+          update: { ...data, ...consentData, updatedBy: authCtx.userId },
         });
         // Field NAMES only. The text is special-category health data and has
         // no business in a second place with a different retention.
@@ -220,114 +245,6 @@ export class HealthService {
       }
       return this.readProfile(db, studentId);
     });
-  }
-
-  // =========================================================================
-  // GET /health/teacher-notes?armId= — the notes for one class
-  // =========================================================================
-  /**
-   * The "For teachers" notes of the children in one class, for a teacher of
-   * that class (or an owner or admin). Only children with a note are listed,
-   * and only the note: nothing else from the record leaves this method.
-   */
-  async teacherNotesForArm(authCtx: AuthContext, armId: string, reqCtx: RequestContext): Promise<TeacherHealthNotesResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
-    if (!armId || !/^[0-9a-f-]{36}$/i.test(armId)) throw new ValidationError("Choose a class.");
-    const isAdmin = await this.isAdmin(authCtx);
-    return withTenant(authCtx.schoolId, async (db) => {
-      if (!isAdmin) {
-        const scope = await getTeacherScope(db as never, authCtx.userId);
-        if (!scope.classArms.some((a) => a.id === armId)) throw new NotFoundError("That class could not be found.");
-      }
-      const term = await db.term.findFirst({ where: { isCurrent: true }, select: { id: true } });
-      const rows = await db.healthProfile.findMany({
-        where: {
-          teacherNote: { not: null },
-          student: {
-            status: "ACTIVE",
-            enrollments: { some: { classArmId: armId, status: "ENROLLED", ...(term ? { termId: term.id } : {}) } },
-          },
-        },
-        select: { studentId: true, teacherNote: true, student: { select: { firstName: true, lastName: true } } },
-      });
-      await db.auditLog.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          userId: authCtx.userId,
-          action: AUDIT.noteRead,
-          entityType: "class_arm",
-          entityId: armId,
-          ipAddress: reqCtx.ipAddress,
-          metadata: { armId, count: rows.length },
-        },
-      });
-      return {
-        data: rows
-          .filter((r) => r.teacherNote)
-          .map((r) => ({ studentId: r.studentId, name: fullName(r.student), note: r.teacherNote! }))
-          .sort((a, b) => a.name.localeCompare(b.name)),
-      };
-    });
-  }
-
-  // =========================================================================
-  // GET /health/teacher-notes/students/:id — one child's note
-  // =========================================================================
-  async teacherNoteForStudent(
-    authCtx: AuthContext,
-    studentId: string,
-    reqCtx: RequestContext,
-  ): Promise<TeacherHealthNoteForStudentDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
-    const isAdmin = await this.isAdmin(authCtx);
-    return withTenant(authCtx.schoolId, async (db) => {
-      if (!isAdmin) await assertTeachesStudent(db, authCtx.userId, studentId, NOTE_TEACH_MESSAGE);
-      const row = await db.healthProfile.findUnique({ where: { studentId }, select: { teacherNote: true } });
-      await db.auditLog.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          userId: authCtx.userId,
-          action: AUDIT.noteRead,
-          entityType: "health_profile",
-          entityId: studentId,
-          ipAddress: reqCtx.ipAddress,
-          metadata: { studentId, shared: !!row?.teacherNote },
-        },
-      });
-      return { studentId, note: row?.teacherNote ?? null };
-    });
-  }
-
-  // =========================================================================
-  // GET /portal/students/:id/health — the parent's read
-  // =========================================================================
-  async profileForGuardian(guardianCtx: GuardianAuthContext, studentId: string): Promise<PortalHealthProfileDto> {
-    return withTenant(guardianCtx.schoolId, (db) =>
-      withGuardian(guardianCtx.guardianId, studentId, db, async (db2) => {
-        const row = await db2.healthProfile.findUnique({ where: { studentId } });
-        await db2.auditLog.create({
-          data: {
-            schoolId: guardianCtx.schoolId,
-            userId: guardianCtx.guardianId,
-            action: AUDIT.portalRead,
-            entityType: "health_profile",
-            entityId: studentId,
-            metadata: { studentId, principal: "guardian" },
-          },
-        });
-        const vaccinations = await db2.healthVaccination.findMany({
-          where: { studentId, withdrawnAt: null },
-          orderBy: [{ givenOn: "desc" }, { createdAt: "desc" }],
-        });
-        return {
-          ...fieldsOf(row),
-          updatedAt: row?.updatedAt ?? null,
-          vaccinations: vaccinations.map(
-            (v): PortalVaccinationDto => ({ id: v.id, name: v.name, givenOn: asIsoDate(v.givenOn), documentType: docType(v.documentExt) }),
-          ),
-        };
-      }),
-    );
   }
 
   // =========================================================================
@@ -460,35 +377,6 @@ export class HealthService {
     });
   }
 
-  /** GET /portal/students/:studentId/vaccinations/:id/document — the parent's link. */
-  async documentUrlForGuardian(
-    guardianCtx: GuardianAuthContext,
-    studentId: string,
-    id: string,
-  ): Promise<HealthDocumentUrlDto> {
-    return withTenant(guardianCtx.schoolId, (db) =>
-      withGuardian(guardianCtx.guardianId, studentId, db, async (db2) => {
-        const row = await db2.healthVaccination.findUnique({ where: { id } });
-        // The vaccination must be this child's, live, and have a document;
-        // anything else reads as not found.
-        if (!row || row.studentId !== studentId || row.withdrawnAt || !row.documentExt) {
-          throw new NotFoundError("There is no document for that vaccination.");
-        }
-        await db2.auditLog.create({
-          data: {
-            schoolId: guardianCtx.schoolId,
-            userId: guardianCtx.guardianId,
-            action: AUDIT.portalDocumentRead,
-            entityType: "health_vaccination",
-            entityId: id,
-            metadata: { studentId, principal: "guardian" },
-          },
-        });
-        return { url: await this.signDocument(guardianCtx.schoolId, id, row.documentExt) };
-      }),
-    );
-  }
-
   private signDocument(schoolId: string, id: string, ext: string): Promise<string> {
     return this.storage.signUrl(
       schoolId,
@@ -551,9 +439,4 @@ export class HealthService {
     };
   }
 
-  private async isAdmin(authCtx: AuthContext): Promise<boolean> {
-    const roles = await getActiveUserRoleKeys(authCtx);
-    return roles.includes("owner") || roles.includes("admin");
-  }
 }
-

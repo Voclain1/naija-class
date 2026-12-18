@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -11,8 +12,10 @@ import { PlacementPicker, type PlacementValue } from "./placement-picker";
 import { z } from "zod";
 
 import {
+  POSSIBLE_DUPLICATE_STUDENT_CODE,
   type AdmissionNumberSettingsDto,
   type CreateStudentInput,
+  type PossibleDuplicateStudent,
   type StudentDto,
   type UpdateStudentInput,
 } from "@school-kit/types";
@@ -151,6 +154,21 @@ function hasExtraDetails(values: FormValues): boolean {
   return EXTRA_DETAIL_FIELDS.some((f) => values[f].trim() !== "");
 }
 
+/** The candidates a POSSIBLE_DUPLICATE_STUDENT 409 names, or null. */
+function duplicateCandidates(error: ApiError): PossibleDuplicateStudent[] | null {
+  if (error.status !== 409 || error.code !== POSSIBLE_DUPLICATE_STUDENT_CODE) return null;
+  const candidates = (error.details as { candidates?: unknown } | undefined)?.candidates;
+  if (!Array.isArray(candidates)) return null;
+  return candidates.filter(
+    (c): c is PossibleDuplicateStudent =>
+      typeof c === "object" && c !== null &&
+      typeof (c as PossibleDuplicateStudent).id === "string" &&
+      typeof (c as PossibleDuplicateStudent).admissionNumber === "string" &&
+      typeof (c as PossibleDuplicateStudent).firstName === "string" &&
+      typeof (c as PossibleDuplicateStudent).lastName === "string",
+  );
+}
+
 export function StudentForm({ existing, admissionNumbering }: Props) {
   const numberHint = existing ? null : admissionNumberHint(admissionNumbering ?? null);
   const router = useRouter();
@@ -167,6 +185,22 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
   // anything, which reads as an error they caused rather than a question.
   const [placementBlocked, setPlacementBlocked] = useState(false);
   const [creationRequestId] = useState(() => crypto.randomUUID());
+  // #629: set when the server warns this may already be on the roll. Holds
+  // the exact payload that warned (same creationRequestId), so "Create
+  // anyway" resubmits that request with confirmDuplicate. Editing the form
+  // clears it — a changed record must warn (or not) on its own merits.
+  const [duplicateWarning, setDuplicateWarning] = useState<{
+    candidates: PossibleDuplicateStudent[];
+    payload: CreateStudentInput;
+  } | null>(null);
+  const [confirmingDuplicate, setConfirmingDuplicate] = useState(false);
+  // #630: guardian + health at admission (create only, both optional).
+  const [guardian, setGuardian] = useState({ firstName: "", lastName: "", relationship: "GUARDIAN", phone: "", email: "" });
+  const [health, setHealth] = useState({
+    allergies: "", conditions: "", medication: "", bloodGroup: "",
+    emergencyContactName: "", emergencyContactPhone: "", emergencyContactRelationship: "",
+    doctorNotes: "", consentStatus: "NOT_ASKED",
+  });
   const form = useForm<FormValues>({
     resolver: zodResolver(studentFormSchema),
     defaultValues: defaultValues(existing),
@@ -191,6 +225,64 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
   // a state the CSV import still permits.
   const placementUnanswered = !existing && placement === undefined;
 
+  const handleSaveError = (error: unknown) => {
+    if (error instanceof ApiError) {
+      if (error.code === "ADMISSION_NUMBER_TAKEN") {
+        form.setError("admissionNumber", {
+          type: "manual",
+          message: "A student with that admission number already exists.",
+        });
+      } else if (
+        error.code === "ADMISSION_NUMBER_REQUIRED" ||
+        error.code === "ADMISSION_NUMBER_NEEDS_CLASS" ||
+        error.code === "ADMISSION_NUMBERS_EXHAUSTED" ||
+        error.code === "ADMISSION_FORMAT_INVALID"
+      ) {
+        form.setError("admissionNumber", { type: "manual", message: error.message });
+      } else {
+        form.setError("root", { type: "manual", message: error.message });
+      }
+    } else {
+      form.setError("root", {
+        type: "manual",
+        message: "Could not reach the server. Try again.",
+      });
+    }
+  };
+
+  const submitCreate = async (payload: CreateStudentInput) => {
+    try {
+      const created = await createStudent(payload);
+      setDuplicateWarning(null);
+      toast.success(
+        payload.enrollment
+          ? "Student created and added to their class."
+          : "Student created. They are not in a class yet — you can add them to one from their student page.",
+      );
+      router.push(`/students/${created.id}`);
+      router.refresh();
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const candidates = duplicateCandidates(error);
+        if (candidates && candidates.length > 0) {
+          setDuplicateWarning({ candidates, payload });
+          return;
+        }
+      }
+      handleSaveError(error);
+    }
+  };
+
+  const createAnyway = async () => {
+    if (!duplicateWarning || confirmingDuplicate) return;
+    setConfirmingDuplicate(true);
+    try {
+      await submitCreate({ ...duplicateWarning.payload, confirmDuplicate: true });
+    } finally {
+      setConfirmingDuplicate(false);
+    }
+  };
+
   const onSubmit = form.handleSubmit(async (values) => {
     if (values.admissionNumber.trim() === "" && !numberHint) {
       form.setError("admissionNumber", { type: "manual", message: "Admission number is required." });
@@ -207,6 +299,17 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
     // Optional blanks map to `undefined` (absent from the JSON body) rather
     // than null — matches the existing slice patterns. The local schema has
     // already guaranteed required fields are present and formats are valid.
+    // #630: guardian is all-or-nothing; a half-filled guardian is a typo,
+    // not a choice to skip. Health fields are each optional.
+    const guardianFilled = [guardian.firstName, guardian.lastName, guardian.phone].some((v) => v.trim() !== "");
+    if (!existing && guardianFilled && [guardian.firstName, guardian.lastName, guardian.phone].some((v) => v.trim() === "")) {
+      form.setError("root", {
+        type: "manual",
+        message: "For the guardian, fill in first name, last name and phone — or leave the guardian section empty.",
+      });
+      return;
+    }
+    const healthEntries = Object.entries(health).filter(([k, v]) => k !== "consentStatus" && v.trim() !== "");
     const payload: CreateStudentInput = {
       admissionNumber: emptyToUndefined(values.admissionNumber),
       firstName: values.firstName.trim(),
@@ -223,55 +326,49 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
       nationality: emptyToUndefined(values.nationality) ?? "Nigerian",
       notes: emptyToUndefined(values.notes),
       ...(!existing ? { creationRequestId } : {}),
+      ...(!existing && guardianFilled
+        ? {
+            guardian: {
+              firstName: guardian.firstName.trim(),
+              lastName: guardian.lastName.trim(),
+              relationship: guardian.relationship as NonNullable<CreateStudentInput["guardian"]>["relationship"],
+              phone: guardian.phone.trim(),
+              email: emptyToUndefined(guardian.email),
+              isPrimary: true,
+            },
+          }
+        : {}),
+      ...(!existing && (healthEntries.length > 0 || health.consentStatus !== "NOT_ASKED")
+        ? {
+            health: {
+              ...(Object.fromEntries(healthEntries.map(([k, v]) => [k, v.trim()])) as NonNullable<
+                CreateStudentInput["health"]
+              >),
+              consentStatus: health.consentStatus as NonNullable<CreateStudentInput["health"]>["consentStatus"],
+            },
+          }
+        : {}),
       ...(existing || !placement ? {} : { enrollment: placement }),
     };
 
-    try {
-      if (existing) {
+    if (existing) {
+      try {
         // PATCH accepts the same field shape; UpdateStudentInput is a
         // structural subset of CreateStudentInput.
         const saved = await updateStudent(existing.id, payload as UpdateStudentInput);
         toast.success("Student updated.");
         router.push(`/students/${saved.id}`);
         router.refresh();
-      } else {
-        const created = await createStudent(payload);
-        toast.success(
-          placement
-            ? "Student created and added to their class."
-            : "Student created. They are not in a class yet — you can add them to one from their student page.",
-        );
-        router.push(`/students/${created.id}`);
-        router.refresh();
+      } catch (error) {
+        handleSaveError(error);
       }
-    } catch (error) {
-      if (error instanceof ApiError) {
-        if (error.code === "ADMISSION_NUMBER_TAKEN") {
-          form.setError("admissionNumber", {
-            type: "manual",
-            message: "A student with that admission number already exists.",
-          });
-        } else if (
-          error.code === "ADMISSION_NUMBER_REQUIRED" ||
-          error.code === "ADMISSION_NUMBER_NEEDS_CLASS" ||
-          error.code === "ADMISSION_NUMBERS_EXHAUSTED" ||
-          error.code === "ADMISSION_FORMAT_INVALID"
-        ) {
-          form.setError("admissionNumber", { type: "manual", message: error.message });
-        } else {
-          form.setError("root", { type: "manual", message: error.message });
-        }
-      } else {
-        form.setError("root", {
-          type: "manual",
-          message: "Could not reach the server. Try again.",
-        });
-      }
+    } else {
+      await submitCreate(payload);
     }
   }, onInvalid);
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
+    <form onSubmit={onSubmit} onChange={() => setDuplicateWarning(null)} className="flex flex-col gap-6" noValidate>
       {form.formState.errors.root && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
           {form.formState.errors.root.message}
@@ -438,6 +535,7 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
           <PlacementPicker
             value={placement}
             onChange={(next) => {
+              setDuplicateWarning(null);
               setPlacement(next);
               setPlacementBlocked(false);
             }}
@@ -591,6 +689,155 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
           </div>
         </div>
       </section>
+
+
+      {!existing && (
+        <section className="flex flex-col gap-4 rounded-md border p-4">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Guardian (optional)</h2>
+            <p className="text-xs text-muted-foreground">
+              Add the parent or guardian now, or leave this empty and add them later from the student page.
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {(
+              [
+                ["firstName", "Guardian first name"],
+                ["lastName", "Guardian last name"],
+                ["phone", "Guardian phone"],
+                ["email", "Guardian email (optional)"],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key} className="flex flex-col gap-1">
+                <Label htmlFor={`guardian-${key}`}>{label}</Label>
+                <Input
+                  id={`guardian-${key}`}
+                  value={guardian[key]}
+                  onChange={(e) => setGuardian({ ...guardian, [key]: e.target.value })}
+                />
+              </div>
+            ))}
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="guardian-relationship">Relationship to the student</Label>
+              <select
+                id="guardian-relationship"
+                value={guardian.relationship}
+                onChange={(e) => setGuardian({ ...guardian, relationship: e.target.value })}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                {["FATHER", "MOTHER", "GUARDIAN", "UNCLE", "AUNT", "GRANDPARENT", "SIBLING", "OTHER"].map((r) => (
+                  <option key={r} value={r}>
+                    {r.charAt(0) + r.slice(1).toLowerCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {!existing && (
+        <section className="flex flex-col gap-4 rounded-md border p-4">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+              Health information (optional)
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Only the owner, admins and the health officer can see this. Teachers and parents cannot. Leave anything
+              you do not know empty — it can be added later.
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {(
+              [
+                ["allergies", "Allergies", "For example: peanuts, penicillin"],
+                ["conditions", "Health conditions", "For example: asthma"],
+                ["medication", "Medication", "What they take, and when"],
+                ["bloodGroup", "Blood group", "For example: O+"],
+                ["emergencyContactName", "Emergency contact name", "Who to call first in an emergency"],
+                ["emergencyContactPhone", "Emergency contact phone", ""],
+                ["emergencyContactRelationship", "Emergency contact relationship", "For example: mother"],
+                ["doctorNotes", "Doctor's notes", "Notes from the child's doctor, if any"],
+              ] as const
+            ).map(([key, label, hint]) => (
+              <div key={key} className="flex flex-col gap-1">
+                <Label htmlFor={`health-${key}`}>{label}</Label>
+                <Input
+                  id={`health-${key}`}
+                  placeholder={hint || undefined}
+                  value={health[key]}
+                  onChange={(e) => setHealth({ ...health, [key]: e.target.value })}
+                />
+              </div>
+            ))}
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="health-consent">Guardian agreed to the school keeping this health information?</Label>
+              <select
+                id="health-consent"
+                value={health.consentStatus}
+                onChange={(e) => setHealth({ ...health, consentStatus: e.target.value })}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="NOT_ASKED">Not asked yet</option>
+                <option value="GIVEN">Yes, guardian agreed</option>
+                <option value="DECLINED">No, guardian did not agree</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {duplicateWarning && (
+        <section
+          role="alertdialog"
+          aria-label="Possible duplicate student"
+          className="flex flex-col gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+        >
+          <div className="flex flex-col gap-1">
+            <h2 className="font-medium">This student may already be on the roll</h2>
+            <p className="text-sm">
+              {duplicateWarning.candidates.length === 1
+                ? "A student with the same name and date of birth already exists. Nothing was added yet."
+                : `${duplicateWarning.candidates.length} students with the same name and date of birth already exist. Nothing was added yet.`}
+            </p>
+          </div>
+          <ul className="flex flex-col gap-2">
+            {duplicateWarning.candidates.map((c) => (
+              <li
+                key={c.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-background px-3 py-2 text-sm text-foreground dark:border-amber-900"
+              >
+                <span>
+                  <span className="font-medium">
+                    {[c.firstName, c.middleName, c.lastName].filter(Boolean).join(" ")}
+                  </span>{" "}
+                  · {c.admissionNumber} · born {String(c.dateOfBirth).slice(0, 10)} ·{" "}
+                  {c.status.charAt(0) + c.status.slice(1).toLowerCase()}
+                </span>
+                <Link
+                  href={`/students/${c.id}`}
+                  className="font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  Open existing
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm">
+            If this is the same child, open their record instead of adding them again.
+            If it is a different child with the same name and date of birth, create anyway.
+          </p>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" onClick={() => setDuplicateWarning(null)} disabled={confirmingDuplicate}>
+              Keep editing
+            </Button>
+            <Button type="button" onClick={createAnyway} disabled={confirmingDuplicate}>
+              {confirmingDuplicate && <Loader2 className="h-4 w-4 animate-spin" />}
+              Create anyway
+            </Button>
+          </div>
+        </section>
+      )}
 
       <div className="flex gap-2">
         <Button

@@ -3,11 +3,17 @@ import { Injectable } from "@nestjs/common";
 import { Prisma, withTenant, type PrismaClient } from "@school-kit/db";
 import {
   BULK_STUDENT_CONFLICT_CODE,
+  POSSIBLE_DUPLICATE_STUDENT_CODE,
+  POSSIBLE_DUPLICATE_STUDENTS_CODE,
   deriveGuardianPortalStatus,
+  hasAdmissionHealth,
+  HEALTH_PROFILE_FIELDS,
   ConflictError,
   type BulkCreateStudentsInput,
   type BulkCreateStudentsResponse,
+  type BulkPossibleDuplicateDetails,
   type BulkStudentConflictDetails,
+  type PossibleDuplicateStudentDetails,
   NotFoundError,
   ValidationError,
   type CreateStudentInput,
@@ -33,6 +39,12 @@ import {
   loadNumbering,
 } from "./admission-numbers";
 import {
+  dateOnlyKey,
+  findPossibleDuplicates,
+  POSSIBLE_DUPLICATE_SELECT,
+  type PossibleDuplicateRowMatch,
+} from "./possible-duplicates";
+import {
   insertEnrollmentInTx,
   loadCurrentEnrollmentForStudent,
   loadCurrentEnrollmentsForStudents,
@@ -54,6 +66,68 @@ const AUDIT = {
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
+
+export const STUDENT_READ_ROLES = [
+  "owner", "admin", "principal", "head_teacher", "vice_principal",
+  "assistant_head_teacher", "exam_officer", "guidance_counsellor", "secretary",
+] as const;
+
+/** Roles whose student read is the full record (front office / welfare / oversight). */
+const STUDENT_FULL_READ_ROLES = [
+  "owner", "admin", "principal", "head_teacher", "vice_principal",
+  "assistant_head_teacher", "guidance_counsellor", "secretary",
+] as const;
+
+/**
+ * Sprint 3 (M8): the Exam Officer needs a roster — name, admission number,
+ * class, status, photo for identification — not a child's full bio or
+ * guardian contacts. Minimised applies when exam_officer is the caller's
+ * only student-read duty (a Teacher+Exam Officer included: the teacher
+ * roster is a separate scoped surface, not this whole-school list).
+ * Holding any full-read role alongside it keeps the full record.
+ */
+export function isExamOfficerOnlyStudentRead(roleKeys: readonly string[]): boolean {
+  return (
+    roleKeys.includes("exam_officer") &&
+    !STUDENT_FULL_READ_ROLES.some((role) => roleKeys.includes(role))
+  );
+}
+
+/**
+ * Field filtering for the minimised roster. Sensitive fields are nulled
+ * rather than faked; StudentDto still types dateOfBirth/admittedAt/
+ * nationality as non-null, so widening those DTO fields (or a dedicated
+ * roster DTO) is a follow-up for the types owner — the wire must not carry
+ * the real values in the meantime.
+ */
+export function minimiseStudentDtoForExamOfficer<T extends StudentDto>(dto: T): T {
+  return {
+    ...dto,
+    dateOfBirth: null,
+    address: null,
+    phone: null,
+    email: null,
+    religion: null,
+    stateOfOrigin: null,
+    nationality: null,
+    admittedAt: null,
+    withdrawnAt: null,
+    graduatedAt: null,
+    notes: null,
+    createdAt: null,
+    updatedAt: null,
+  } as unknown as T;
+}
+
+type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
+
+async function resolveRoleKeysInTx(db: TenantDb, userId: string): Promise<string[]> {
+  const grants = await db.userRole.findMany({
+    where: { userId },
+    select: { role: { select: { key: true } } },
+  });
+  return grants.map((g) => g.role.key);
+}
 
 @Injectable()
 export class StudentsService {
@@ -77,7 +151,7 @@ export class StudentsService {
     authCtx: AuthContext,
     query: ListStudentsQuery,
   ): Promise<StudentListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_READ_ROLES);
 
     const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
 
@@ -126,11 +200,17 @@ export class StudentsService {
         studentIds,
       );
 
+      const minimised = isExamOfficerOnlyStudentRead(
+        await resolveRoleKeysInTx(db, authCtx.userId),
+      );
       return {
-        data: page.map((row) => ({
-          ...toStudentDto(row),
-          currentEnrollment: currentEnrollments.get(row.id) ?? null,
-        })),
+        data: page.map((row) => {
+          const dto = {
+            ...toStudentDto(row),
+            currentEnrollment: currentEnrollments.get(row.id) ?? null,
+          };
+          return minimised ? minimiseStudentDtoForExamOfficer(dto) : dto;
+        }),
         meta: cursor === undefined ? {} : { cursor },
       };
     });
@@ -148,7 +228,7 @@ export class StudentsService {
   // GUARDIAN_HAS_NO_EMAIL.
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<StudentDetailDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_READ_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.student.findUnique({
@@ -182,15 +262,19 @@ export class StudentsService {
         },
       });
       if (!row) throw new NotFoundError("Student not found.");
+      const minimised = isExamOfficerOnlyStudentRead(
+        await resolveRoleKeysInTx(db, authCtx.userId),
+      );
       // Slice 9: include currentEnrollment in the detail response.
       // One additional query (the join shape is non-trivial enough that
       // a Prisma `include` on the student.findUnique would also be one
       // round-trip; we use the shared helper for parity with the list path).
       const currentEnrollment = await loadCurrentEnrollmentForStudent(db, id);
-      return {
+      const detail = {
         ...toStudentDto(row),
         currentEnrollment,
-        guardians: row.guardians.map((link) => ({
+        // Exam Officer roster read: no guardian contacts at all.
+        guardians: minimised ? [] : row.guardians.map((link) => ({
           id: link.guardian.id,
           linkId: link.id,
           firstName: link.guardian.firstName,
@@ -208,6 +292,7 @@ export class StudentsService {
           canPickup: link.canPickup,
         })),
       };
+      return minimised ? minimiseStudentDtoForExamOfficer(detail) : detail;
     });
   }
 
@@ -230,7 +315,44 @@ export class StudentsService {
     }
 
     try {
-      return await withTenant(authCtx.schoolId, (db) => createStudentInTx(db, authCtx, input, reqCtx));
+      return await withTenant(authCtx.schoolId, async (db) => {
+        // A typed admission number already in use is a hard refusal and
+        // keeps precedence over the soft duplicate warning below (#629),
+        // as it does in bulkCreate. The unique constraint still has the
+        // last word if another request lands between here and the insert.
+        if (input.admissionNumber) {
+          const taken = await db.student.findFirst({
+            where: { schoolId: authCtx.schoolId, admissionNumber: input.admissionNumber },
+            select: { id: true },
+          });
+          if (taken) {
+            throw new ConflictError(
+              "ADMISSION_NUMBER_TAKEN",
+              "A student with that admission number already exists.",
+            );
+          }
+        }
+        // #629: same first + last name and date of birth as a student
+        // already on the roll (any status) warns before anything is
+        // written. The idempotent-retry return above runs first, so a
+        // retried create never warns against its own record. Confirming
+        // resubmits with confirmDuplicate and the same creationRequestId.
+        const [match] = await loadPossibleDuplicateMatches(db, authCtx.schoolId, [input]);
+        const candidates = match?.candidates ?? [];
+        if (candidates.length > 0 && input.confirmDuplicate !== true) {
+          throw new ConflictError(
+            POSSIBLE_DUPLICATE_STUDENT_CODE,
+            candidates.length === 1
+              ? "A student with the same name and date of birth is already on the roll. Nothing was added."
+              : `${candidates.length} students with the same name and date of birth are already on the roll. Nothing was added.`,
+            { candidates } satisfies PossibleDuplicateStudentDetails,
+          );
+        }
+        return createStudentInTx(db, authCtx, input, reqCtx, {
+          duplicateConfirmed:
+            input.confirmDuplicate === true && candidates.length > 0 ? candidates.length : undefined,
+        });
+      });
     } catch (error) {
       // Two copies of the same request may race. The unique key chooses the
       // winner; after the losing transaction rolls back, return that winner.
@@ -292,6 +414,31 @@ export class StudentsService {
         );
       }
 
+      // #629: possible duplicates, checked only after the admission
+      // numbers above (a hard conflict wins over a warning) and before
+      // anything is written, so the batch stays all-or-nothing. A row
+      // matches a student on the roll (any status) or another row in
+      // this request; rows the admin already confirmed are let through.
+      const confirmedRows = new Set(input.confirmDuplicateRows ?? []);
+      const duplicateMatches = await loadPossibleDuplicateMatches(db, authCtx.schoolId, input.students);
+      const unconfirmed = duplicateMatches.filter((m) => !confirmedRows.has(m.index));
+      if (unconfirmed.length > 0) {
+        throw new ConflictError(
+          POSSIBLE_DUPLICATE_STUDENTS_CODE,
+          unconfirmed.length === 1
+            ? "One row may already be on the roll. Nothing was added."
+            : `${unconfirmed.length} rows may already be on the roll. Nothing was added.`,
+          { rows: unconfirmed } satisfies BulkPossibleDuplicateDetails,
+        );
+      }
+      // Per-row confirmed counts for the audit metadata, by row index.
+      const duplicateConfirmedCounts = input.students.map((_, index) => {
+        const match = duplicateMatches.find((m) => m.index === index);
+        return match && confirmedRows.has(index)
+          ? match.candidates.length + match.relatedIndexes.length
+          : undefined;
+      });
+
       await assertRoomForStudents(db, authCtx.schoolId, input.students.length);
 
       // The batch's class: checked once, then placed with one insert below.
@@ -327,7 +474,7 @@ export class StudentsService {
         const inserted = await insertStudentBatchInTx(db, authCtx, input.students, numbers as string[], placement, reqCtx, {
           student: { via: "bulk" },
           enrollment: { via: "student-bulk-create" },
-        });
+        }, duplicateConfirmedCounts);
         return { created: inserted.map((r) => r.student) };
       } catch (e) {
         // A row added between the check above and this insert.
@@ -700,6 +847,10 @@ export async function createStudentInTx(
   authCtx: Pick<AuthContext, "schoolId" | "userId">,
   input: CreateStudentInput,
   reqCtx: RequestContext,
+  // #629: how many possible duplicates the admin confirmed past, when the
+  // caller ran the warning check. Count only in the audit metadata — never
+  // the candidates themselves.
+  opts?: { duplicateConfirmed?: number },
 ): Promise<StudentDto> {
   // The plan's student cap: blocks only under PLAN_ENFORCEMENT=enforce
   // (docs/modules/plans.md D3).
@@ -758,9 +909,13 @@ export async function createStudentInTx(
         metadata: {
           admissionNumber: created.admissionNumber,
           gender: created.gender,
+          ...(opts?.duplicateConfirmed ? { duplicateConfirmed: opts.duplicateConfirmed } : {}),
         },
       },
     });
+
+    // #630: guardian + health captured at admission, same transaction.
+    await createAdmissionGuardianAndHealth(db, authCtx, created.id, input, reqCtx, "admission");
 
     // ---- optional placement, in the SAME transaction ----------------
     //
@@ -826,6 +981,26 @@ export function mapAdmissionNumberUniqueViolation(e: unknown): unknown {
   return e;
 }
 
+// #629: fetch the on-roll students these rows could duplicate — narrowed
+// by date of birth, tenant-scoped explicitly (RLS also applies), any
+// status — and match them with the shared rule.
+async function loadPossibleDuplicateMatches(
+  db: Prisma.TransactionClient,
+  schoolId: string,
+  rows: { firstName: string; lastName: string; dateOfBirth: Date }[],
+): Promise<PossibleDuplicateRowMatch[]> {
+  const dobs = [...new Set(rows.map((r) => dateOnlyKey(r.dateOfBirth)))];
+  const existing = await db.student.findMany({
+    where: {
+      schoolId,
+      dateOfBirth: { in: dobs.map((d) => new Date(`${d}T00:00:00.000Z`)) },
+    },
+    select: POSSIBLE_DUPLICATE_SELECT,
+    orderBy: { id: "asc" },
+  });
+  return findPossibleDuplicates(rows, existing);
+}
+
 // The bulk add's one class (POST /students/bulk `enrollment`), checked once:
 // the same checks insertEnrollmentInTx makes per student.
 export async function loadPlacement(
@@ -845,7 +1020,7 @@ export async function loadPlacement(
   return { termId: input.termId, academicYearId: term.academicYearId, classArmId: input.classArmId, classCode: arm.classLevel.code };
 }
 
-export type StudentBatchRow = Omit<CreateStudentInput, "enrollment">;
+export type StudentBatchRow = Omit<CreateStudentInput, "enrollment" | "creationRequestId" | "confirmDuplicate">;
 export type StudentPlacement = Awaited<ReturnType<typeof loadPlacement>>;
 
 /**
@@ -866,6 +1041,9 @@ export async function insertStudentBatchInTx(
   placement: StudentPlacement | null,
   reqCtx: RequestContext,
   attribution: { student: Record<string, string>; enrollment: Record<string, string> },
+  // #629: per-row confirmed-duplicate counts, aligned with `students`.
+  // Only the count lands in audit metadata.
+  duplicateConfirmedCounts?: (number | undefined)[],
 ): Promise<{ student: StudentDto; enrollmentId: string | null }[]> {
   const now = new Date();
   const rows = await db.student.createManyAndReturn({
@@ -891,7 +1069,14 @@ export async function insertStudentBatchInTx(
   });
 
   // One audit row per student, as the single add writes: the same action
-  // and the same PII-free metadata, plus how it was added.
+  // and the same PII-free metadata, plus how it was added. The confirmed
+  // count is keyed by admission number because RETURNING order is not
+  // promised (see below).
+  const confirmedByNumber = new Map<string, number>();
+  numbers.forEach((n, index) => {
+    const count = duplicateConfirmedCounts?.[index];
+    if (count) confirmedByNumber.set(n, count);
+  });
   await db.auditLog.createMany({
     data: rows.map((created) => ({
       schoolId: authCtx.schoolId,
@@ -904,9 +1089,21 @@ export async function insertStudentBatchInTx(
         admissionNumber: created.admissionNumber,
         gender: created.gender,
         ...attribution.student,
+        ...(confirmedByNumber.has(created.admissionNumber)
+          ? { duplicateConfirmed: confirmedByNumber.get(created.admissionNumber) }
+          : {}),
       },
     })),
   });
+
+  // #630: per-row guardian + health at admission (bulk). Only rows that
+  // carry them do extra writes; all inside this transaction, so the batch
+  // stays all-or-nothing. Rows are matched back by admission number.
+  const inputByNumber = new Map(numbers.map((n, index) => [n, students[index]!]));
+  for (const created of rows) {
+    const row = inputByNumber.get(created.admissionNumber);
+    if (row) await createAdmissionGuardianAndHealth(db, authCtx, created.id, row, reqCtx, "admission-bulk");
+  }
 
   const enrollmentByStudent = new Map<string, string>();
   if (placement) {
@@ -949,4 +1146,124 @@ export async function insertStudentBatchInTx(
     const row = byNumber.get(n)!;
     return { student: toStudentDto(row), enrollmentId: enrollmentByStudent.get(row.id) ?? null };
   });
+}
+
+// ----------------------------------------------------------------------
+// #630 — guardian + health captured at admission.
+//
+// Runs inside the caller's tenant transaction. The guardian is matched to
+// an existing guardian in the same school by phone + name (so siblings
+// share one guardian record) or created, then linked as primary unless
+// told otherwise. Health goes to health_profiles (owner/admin/health
+// officer only), never onto the student row. Audit metadata carries ids
+// and field NAMES only — no guardian contact details, no health values.
+// ----------------------------------------------------------------------
+export async function createAdmissionGuardianAndHealth(
+  db: Prisma.TransactionClient | PrismaClient,
+  authCtx: Pick<AuthContext, "schoolId" | "userId">,
+  studentId: string,
+  input: Pick<CreateStudentInput, "guardian" | "health">,
+  reqCtx: RequestContext,
+  via: string,
+): Promise<void> {
+  if (input.guardian) {
+    const g = input.guardian;
+    const existing = await db.guardian.findFirst({
+      where: {
+        schoolId: authCtx.schoolId,
+        phone: g.phone,
+        firstName: { equals: g.firstName, mode: "insensitive" },
+        lastName: { equals: g.lastName, mode: "insensitive" },
+      },
+      select: { id: true },
+    });
+    const guardianId =
+      existing?.id ??
+      (
+        await db.guardian.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            firstName: g.firstName,
+            lastName: g.lastName,
+            relationship: g.relationship,
+            phone: g.phone,
+            email: g.email ?? null,
+            occupation: g.occupation ?? null,
+            employer: g.employer ?? null,
+            address: g.address ?? null,
+            notes: g.notes ?? null,
+          },
+          select: { id: true },
+        })
+      ).id;
+    if (!existing) {
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: "guardian.create",
+          entityType: "guardian",
+          entityId: guardianId,
+          ipAddress: reqCtx.ipAddress,
+          metadata: { studentId, via },
+        },
+      });
+    }
+    await db.studentGuardian.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        studentId,
+        guardianId,
+        isPrimary: g.isPrimary ?? true,
+      },
+    });
+    await db.auditLog.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        userId: authCtx.userId,
+        action: "guardian.link",
+        entityType: "student_guardian",
+        entityId: studentId,
+        ipAddress: reqCtx.ipAddress,
+        metadata: { studentId, guardianId, via },
+      },
+    });
+  }
+
+  if (hasAdmissionHealth(input.health)) {
+    const health = input.health!;
+    const data: Record<string, string | null> = {};
+    for (const field of HEALTH_PROFILE_FIELDS) {
+      const value = health[field];
+      if (value !== undefined && value !== null && value !== "") data[field] = value;
+    }
+    const consentStatus = health.consentStatus ?? "NOT_ASKED";
+    await db.healthProfile.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        studentId,
+        ...data,
+        consentStatus,
+        consentRecordedAt: consentStatus === "NOT_ASKED" ? null : new Date(),
+        consentRecordedBy: consentStatus === "NOT_ASKED" ? null : authCtx.userId,
+        updatedBy: authCtx.userId,
+      },
+    });
+    await db.auditLog.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        userId: authCtx.userId,
+        action: "health.update",
+        entityType: "health_profile",
+        entityId: studentId,
+        ipAddress: reqCtx.ipAddress,
+        // Field names only. Health values never enter the audit log.
+        metadata: {
+          studentId,
+          changed: [...Object.keys(data), ...(health.consentStatus ? ["consentStatus"] : [])],
+          via,
+        },
+      },
+    });
+  }
 }

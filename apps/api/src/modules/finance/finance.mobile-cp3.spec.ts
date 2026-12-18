@@ -1,12 +1,8 @@
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
 import { PHASE_3_BURSAR_PERMISSIONS } from "@school-kit/types";
 
-import type { EmailService } from "../../common/email/email.service.js";
-import type { TermiiService } from "../../common/termii/termii.service.js";
-import type { NotificationPreferencesService } from "../notifications/notification-preferences.service.js";
-import type { NotificationDispatchService } from "../notifications/notification-dispatch.service.js";
 import { AuthService } from "../auth/auth.service.js";
 import { FinanceService } from "./finance.service.js";
 
@@ -44,17 +40,8 @@ function ctx(schoolId: string, userId: string) {
   return { sessionId: "sess", userId, schoolId };
 }
 
-function stub<T>(value: object): T {
-  return value as T;
-}
-
 function makeFinanceService(): FinanceService {
-  return new FinanceService(
-    stub<EmailService>({ isConfigured: false, send: vi.fn(async () => undefined) }),
-    stub<TermiiService>({ isConfigured: false, sendSms: vi.fn(async () => undefined) }),
-    stub<NotificationPreferencesService>({}),
-    stub<NotificationDispatchService>({}),
-  );
+  return new FinanceService();
 }
 
 // The exact key sets the mobile screens are allowed to receive. These are

@@ -41,6 +41,7 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
+import { FinanceOption } from "../../common/auth/finance-visibility.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { InvoiceGenerationService } from "./invoice-generation.service.js";
@@ -155,6 +156,7 @@ export class InvoicesController {
   @Post("bulk-pdf")
   @HttpCode(200)
   @Permissions("invoice.read")
+  @FinanceOption("reports_export")
   async bulkPdf(
     @CurrentUser() authCtx: AuthContext,
     @Body(new ZodValidationPipe(bulkInvoicePdfSchema)) dto: BulkInvoicePdfInput,
@@ -169,6 +171,7 @@ export class InvoicesController {
 
   @Get()
   @Permissions("invoice.read")
+  @FinanceOption("invoices")
   async list(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(listInvoicesSchema)) query: ListInvoicesInput,
@@ -178,6 +181,7 @@ export class InvoicesController {
 
   @Get(":id")
   @Permissions("invoice.read")
+  @FinanceOption("invoices")
   async findById(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
@@ -187,6 +191,7 @@ export class InvoicesController {
 
   @Get(":id/pdf")
   @Permissions("invoice.read")
+  @FinanceOption("invoices")
   async downloadPdf(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
@@ -198,6 +203,7 @@ export class InvoicesController {
 
   @Get(":id/payment-link")
   @Permissions("payment.read")
+  @FinanceOption("payments")
   async getPaymentLink(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
@@ -239,6 +245,7 @@ export class InvoicesController {
 
   @Get(":id/installments/:installmentId/payment-link")
   @Permissions("payment.read")
+  @FinanceOption("payments")
   async getInstallmentPaymentLink(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,

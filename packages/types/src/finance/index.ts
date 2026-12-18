@@ -4,6 +4,7 @@ export * from "./collection-by-level.dto.js";
 export * from "./dashboard.dto.js";
 export * from "./debtor.dto.js";
 export * from "./fee-risk.dto.js";
+export * from "./finance-visibility.dto.js";
 export * from "./discount-rule.dto.js";
 export * from "./expense-category.dto.js";
 export * from "./expense.dto.js";

@@ -4,7 +4,7 @@ import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
 
 import { Images, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   ClassArmDto,
@@ -27,6 +27,7 @@ import { ApiError } from "@/lib/api-client";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { listStudents } from "@/lib/students/students-api";
 import type { CsvColumn } from "@/lib/csv-export";
+import { classLabel } from "@/lib/students/class-label";
 
 // Export reuses the same GET /students query the page already runs (same
 // filters, same permission) — it just loops the cursor at the endpoint's max
@@ -44,7 +45,10 @@ const STUDENT_EXPORT_COLUMNS: CsvColumn<StudentDto>[] = [
     header: "Class",
     accessor: (s) =>
       s.currentEnrollment
-        ? `${s.currentEnrollment.classArm.classLevel.name} ${s.currentEnrollment.classArm.name}`
+        ? classLabel(
+            s.currentEnrollment.classArm.classLevel.name,
+            s.currentEnrollment.classArm.name,
+          )
         : "",
   },
   { header: "Status", accessor: (s) => s.status },
@@ -73,6 +77,16 @@ export default function StudentsRosterPage() {
   const [students, setStudents] = useState<StudentDto[]>([]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [search, setSearch] = useState("");
+  // Debounced copy actually sent to the API: typing fires one request per
+  // pause, not one per keystroke (#633).
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+  // Monotonic request id: only the newest load may write state, so a slow
+  // earlier response can never overwrite fresher results (stale roster).
+  const loadSeq = useRef(0);
   const [status, setStatus] = useState<StudentStatusDto | "">("");
   const [classArmId, setClassArmId] = useState("");
   const [arms, setArms] = useState<ClassArmDto[]>([]);
@@ -93,22 +107,25 @@ export default function StudentsRosterPage() {
   }, []);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
     try {
       const res = await listStudents({
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         status: status || undefined,
         classArmId: classArmId || undefined,
       });
+      if (seq !== loadSeq.current) return;
       setStudents(res.data);
       setCursor(res.meta.cursor);
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       setError(e instanceof ApiError ? e.message : "Could not load students.");
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, [search, status, classArmId]);
+  }, [debouncedSearch, status, classArmId]);
 
   useEffect(() => {
     void load();
@@ -119,7 +136,7 @@ export default function StudentsRosterPage() {
     setLoadingMore(true);
     try {
       const res = await listStudents({
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         status: status || undefined,
         classArmId: classArmId || undefined,
         cursor,
@@ -133,7 +150,7 @@ export default function StudentsRosterPage() {
     } finally {
       setLoadingMore(false);
     }
-  }, [cursor, search, status, classArmId]);
+  }, [cursor, debouncedSearch, status, classArmId]);
 
   const fetchExportRows = useCallback(async (): Promise<StudentDto[]> => {
     const rows: StudentDto[] = [];
@@ -141,7 +158,7 @@ export default function StudentsRosterPage() {
     let pages = 0;
     do {
       const res = await listStudents({
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         status: status || undefined,
         classArmId: classArmId || undefined,
         cursor: exportCursor,
@@ -152,7 +169,7 @@ export default function StudentsRosterPage() {
       pages += 1;
     } while (exportCursor && pages < 100);
     return rows;
-  }, [search, status, classArmId]);
+  }, [debouncedSearch, status, classArmId]);
 
   // max-w-7xl, wider than the 5xl reading pages use: this one is a TABLE, and
   // at a real roster size the old cap left a third of a 1440px screen empty

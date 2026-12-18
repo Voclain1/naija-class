@@ -11,7 +11,7 @@
 import Link from "@/components/portal-link";
 import { useEffect, useState } from "react";
 
-import { callSchoolHref, type AnnouncementFeedResponse, type PortalMessageListDto, type PortalStudentDto, type SchoolContactResponse } from "@school-kit/types";
+import { callSchoolHref, type AnnouncementFeedResponse, type HomeworkFeedResponse, type PortalInvoiceListResponse, type PortalMessageListDto, type PortalStudentDto, type SchoolContactResponse } from "@school-kit/types";
 
 import {
   buildLoginUrl,
@@ -22,6 +22,17 @@ import {
 import { Appear, EmptyState, PageHeader, PageSkeleton } from "@school-kit/ui";
 
 import { SignOutButton } from "@/components/sign-out-button";
+import { PortalNav } from "@/components/portal-nav";
+import {
+  attendanceTodayLabel,
+  dueDateLabel,
+  familyBalanceKobo,
+  formatNaira,
+  homeworkDueLabel,
+  lagosTodayIso,
+  nextDueDate,
+  type HomeInvoice,
+} from "@/lib/parent-home";
 import { SchoolBanner } from "@/components/school-banner";
 import { usePortalRouter } from "@/lib/portal-router";
 
@@ -42,6 +53,15 @@ export default function DashboardPage() {
   // Same treatment as the unread count: fetched on its own, silent on failure,
   // and no button at all when the school has set no number (D12).
   const [callHref, setCallHref] = useState<string | null>(null);
+  const [callNumber, setCallNumber] = useState<string | null>(null);
+  // Home summary (2026-12-19 audit): family balance + next due date,
+  // homework due, latest notice. Each degrades silently on its own — a
+  // failed summary read must never hide the children list, and shows
+  // nothing rather than a made-up zero.
+  const [family, setFamily] = useState<{ balanceKobo: number; due: string | null } | null>(null);
+  const [childBalance, setChildBalance] = useState<Map<string, number>>(new Map());
+  const [homework, setHomework] = useState<{ due: number; overdue: number } | null>(null);
+  const [latestNotice, setLatestNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,6 +98,7 @@ export default function DashboardPage() {
         }
         const students = (body as { data: PortalStudentDto[] }).data;
         if (!cancelled) setState({ kind: "loaded", students });
+        void loadSummary(students);
       } catch {
         if (!cancelled) {
           setState({
@@ -93,7 +114,10 @@ export default function DashboardPage() {
         const res = await fetch("/api/portal/announcements");
         if (!res.ok) return;
         const body = (await res.json()) as AnnouncementFeedResponse;
-        if (!cancelled) setUnread(body.unreadCount);
+        if (!cancelled) {
+          setUnread(body.unreadCount);
+          setLatestNotice(body.data[0]?.title ?? null);
+        }
       } catch {
         // Silent by design — see the note on `unread` above.
       }
@@ -115,9 +139,50 @@ export default function DashboardPage() {
         const res = await fetch("/api/portal/school");
         if (!res.ok) return;
         const body = (await res.json()) as SchoolContactResponse;
-        if (!cancelled) setCallHref(callSchoolHref(body.phone));
+        if (!cancelled) {
+          setCallHref(callSchoolHref(body.phone));
+          setCallNumber(body.phone?.trim() ? body.phone.trim() : null);
+        }
       } catch {
         // Silent by design — see the note on callHref above.
+      }
+    }
+
+    async function loadSummary(students: PortalStudentDto[]) {
+      try {
+        const perChild = await Promise.all(
+          students.map(async (student) => {
+            const id = encodeURIComponent(student.id);
+            const [invoicesRes, homeworkRes] = await Promise.all([
+              fetch(`/api/portal/students/${id}/invoices`).catch(() => null),
+              fetch(`/api/portal/students/${id}/homework`).catch(() => null),
+            ]);
+            const invoices: HomeInvoice[] =
+              invoicesRes?.ok
+                ? ((await invoicesRes.json()) as PortalInvoiceListResponse).data
+                : [];
+            const homeworkItems =
+              homeworkRes?.ok
+                ? ((await homeworkRes.json()) as HomeworkFeedResponse).data
+                : null;
+            return { student, invoices, homeworkItems };
+          }),
+        );
+        if (cancelled) return;
+        const allInvoices = perChild.flatMap((child) => child.invoices);
+        setFamily({
+          balanceKobo: familyBalanceKobo(allInvoices),
+          due: nextDueDate(allInvoices),
+        });
+        setChildBalance(
+          new Map(perChild.map((child) => [child.student.id, familyBalanceKobo(child.invoices)])),
+        );
+        const feeds = perChild.flatMap((child) => child.homeworkItems ?? []);
+        if (perChild.some((child) => child.homeworkItems !== null)) {
+          setHomework({ due: feeds.length, overdue: feeds.filter((h) => h.overdue).length });
+        }
+      } catch {
+        // Silent by design, like the unread counts above.
       }
     }
 
@@ -131,35 +196,64 @@ export default function DashboardPage() {
   }, [router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
       <SchoolBanner />
+      <PortalNav />
       {/* Sign out lives in the header of every authenticated surface (F-06) —
           PageHeader's actions slot, which wraps below the title on a narrow
           phone rather than crushing both onto one line. */}
       <PageHeader
         title="Your children"
-        subtitle="Select a child to see their fees and invoices."
+        subtitle="Fees, attendance, homework and messages for your children, in one place."
         actions={<SignOutButton />}
       />
       {/* School-wide, not per child, so they sit above the list rather than
           inside any one child's page. Announcements carry the one number on
           this page that decays: an unread count a parent has not seen. */}
-      <nav className="-mt-3 flex flex-wrap gap-x-4 gap-y-1" aria-label="School">
-        <Link href="/calendar" className="text-sm font-medium text-primary hover:underline">
+      {(family || homework || latestNotice || unreadMessages > 0) && (
+        <section aria-label="Family summary" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {family && (
+            <div className="rounded-lg border bg-card p-4 shadow-sm">
+              <h2 className="text-sm font-medium text-muted-foreground">Family balance</h2>
+              <p className="mt-1 text-2xl font-semibold">{formatNaira(family.balanceKobo)}</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {family.balanceKobo === 0
+                  ? "Nothing outstanding. Thank you."
+                  : (dueDateLabel(family.due, lagosTodayIso()) ?? "Across all your children.")}
+              </p>
+            </div>
+          )}
+          {homework && (
+            <div className="rounded-lg border bg-card p-4 shadow-sm">
+              <h2 className="text-sm font-medium text-muted-foreground">Homework</h2>
+              <p className="mt-1 text-lg font-semibold">{homeworkDueLabel(homework.due, homework.overdue)}</p>
+              <p className="mt-1 text-sm text-muted-foreground">Open a child below to see what is due.</p>
+            </div>
+          )}
+          <Link href="/messages" aria-label="Open your messages" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
+            <h2 className="text-sm font-medium text-muted-foreground">Messages</h2>
+            <p className="mt-1 text-lg font-semibold">
+              {unreadMessages > 0 ? `${unreadMessages} unread` : "No unread messages"}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">Private conversations with the school.</p>
+          </Link>
+          <Link href="/announcements" aria-label="Open notices from the school" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
+            <h2 className="text-sm font-medium text-muted-foreground">From the school</h2>
+            <p className="mt-1 text-lg font-semibold">
+              {unread > 0 ? `${unread} new` : "No new notices"}
+            </p>
+            {latestNotice && <p className="mt-1 break-words text-sm text-muted-foreground">Latest: {latestNotice}</p>}
+          </Link>
+        </section>
+      )}
+      <nav className="-mt-3 flex flex-wrap gap-x-4 gap-y-1" aria-label="More">
+        <Link href="/calendar" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
           School calendar →
         </Link>
-        <Link href="/announcements" className="text-sm font-medium text-primary hover:underline">
-          From the school
-          {unread > 0 ? ` (${unread} new)` : ""} →
-        </Link>
-        <Link href="/messages" className="text-sm font-medium text-primary hover:underline">
-          Messages
-          {unreadMessages > 0 ? ` (${unreadMessages} new)` : ""} →
-        </Link>
-        <Link href="/store" className="text-sm font-medium text-primary hover:underline">
+        <Link href="/store" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
           School store prices →
         </Link>
-        <Link href="/settings" className="text-sm font-medium text-primary hover:underline">
+        <Link href="/settings" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
           Settings →
         </Link>
       </nav>
@@ -199,6 +293,14 @@ export default function DashboardPage() {
                         ? `${student.currentEnrollment.classArm.classLevel.name} ${student.currentEnrollment.classArm.name}`
                         : "Not enrolled this term"}
                     </span>
+                    <span className="text-sm text-muted-foreground">
+                      {attendanceTodayLabel(student.todayAttendance)}
+                      {childBalance.has(student.id)
+                        ? childBalance.get(student.id)! > 0
+                          ? ` · Balance ${formatNaira(childBalance.get(student.id)!)}`
+                          : " · No balance outstanding"
+                        : ""}
+                    </span>
                   </div>
                   <span aria-hidden className="text-muted-foreground">
                     →
@@ -216,7 +318,7 @@ export default function DashboardPage() {
           href={callHref}
           className="self-start rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
         >
-          Call the school
+          Call the school{callNumber ? `: ${callNumber}` : ""}
         </a>
       ) : null}
     </main>

@@ -7,7 +7,7 @@ import { LoadError } from "../../../src/components/load-error";
 import { staffListStudents } from "../../../src/lib/api/staff-students";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { useSession } from "../../../src/lib/auth/session";
-import { isSchoolAdmin } from "../../../src/lib/auth/roles";
+import { canReadStudents, isSchoolAdmin } from "../../../src/lib/auth/roles";
 import { useTheme } from "../../../src/theme/theme-provider";
 import { fontSizes, fonts, radii, spacing } from "../../../src/theme/tokens";
 import { Button, CenteredMessage, Screen } from "../../../src/components/ui";
@@ -45,6 +45,9 @@ export default function StudentsScreen() {
   const schoolId = staff?.school.id ?? "";
   const userId = staff?.user.id ?? "";
   const admin = isSchoolAdmin(staff?.roles);
+  // Sprint 3: the list/detail READ is STUDENT_READ_ROLES (oversight/deputies,
+  // Exam Officer, Guidance Counsellor, Secretary); Add stays owner/admin.
+  const canRead = canReadStudents(staff?.roles);
 
   const [search, setSearch] = useState("");
   const term = useDebounced(search.trim(), 350);
@@ -59,7 +62,7 @@ export default function StudentsScreen() {
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.meta.cursor ?? null,
-    enabled: authed && admin && schoolId !== "" && userId !== "",
+    enabled: authed && canRead && schoolId !== "" && userId !== "",
     staleTime: 30_000,
   });
 
@@ -76,11 +79,11 @@ export default function StudentsScreen() {
           action={admin ? <Button title="Add" onPress={() => router.push("/staff/students/new")} /> : null}
         />
 
-        {!admin ? (
+        {!canRead ? (
           <EmptyState
             icon="lock-closed-outline"
             title="Not available on your account"
-            body="Student records are managed by owners and administrators."
+            body="The whole-school student list is for school leadership and front-office staff. Teachers see their own classes under My classes."
           />
         ) : (
           <>

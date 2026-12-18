@@ -41,13 +41,19 @@ export function reminderBatches(ids: readonly string[]): string[][] {
 }
 
 export function validReminderResult(result: SendRemindersResult, attempted: number): boolean {
-  const counts = [result.sent, result.skipped, ...Object.values(result.skippedBy ?? {})];
+  // The endpoint queues through the campaign journal and reports queued
+  // counts, never delivery (2026-12-18). Reconcile every student exactly
+  // once: queued + skipped is the batch, and the reasons sum to skipped --
+  // including the no-channel case, which now classifies its skips.
+  const reasons = ["NO_BALANCE", "NO_GUARDIAN", "NO_CONTACT", "NOT_FOUND", "ALREADY_QUEUED", "NO_CHANNEL"] as const;
+  const counts = [result.queued, result.queuedSends, result.skipped, ...Object.values(result.skippedBy ?? {})];
   return counts.every((n) => Number.isSafeInteger(n) && n >= 0) &&
-    result.sent + result.skipped === attempted &&
-    ["NO_BALANCE", "NO_GUARDIAN", "NO_CONTACT", "NOT_DELIVERED"].every((k) => k in (result.skippedBy ?? {})) &&
-    Object.keys(result.skippedBy).length === 4 &&
-    (result.noChannel
-      ? result.sent === 0 && result.skipped === attempted && Object.values(result.skippedBy).every((n) => n === 0)
-      : Object.values(result.skippedBy).reduce((sum, n) => sum + n, 0) === result.skipped) &&
-    typeof result.noChannel === "boolean";
+    result.queued + result.skipped === attempted &&
+    reasons.every((k) => k in (result.skippedBy ?? {})) &&
+    Object.keys(result.skippedBy).length === reasons.length &&
+    Object.values(result.skippedBy).reduce((sum, n) => sum + n, 0) === result.skipped &&
+    (result.queued === 0) === (result.campaignId === null) &&
+    (result.queued === 0 || result.queuedSends >= result.queued) &&
+    typeof result.noChannel === "boolean" &&
+    (!result.noChannel || result.queued === 0);
 }

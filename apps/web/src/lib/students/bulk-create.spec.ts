@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   conflictRows,
+  duplicateRows,
   isTerminalAuthFailure,
   partialSaveNotice,
   repeatedAdmissionRows,
@@ -129,5 +130,57 @@ describe("conflictRows — reading the server's 409", () => {
     expect(conflictRows({ status: 409, code: "ADMISSION_NUMBER_TAKEN" })).toBeNull();
     expect(conflictRows({ status: 400, code: "ADMISSION_NUMBERS_TAKEN", details: { rows: [] } })).toBeNull();
     expect(conflictRows({ status: 409, code: "ADMISSION_NUMBERS_TAKEN", details: {} })).toBeNull();
+  });
+});
+
+describe("duplicateRows — reading the server's possible-duplicate 409", () => {
+  const candidate = {
+    id: "stu-1",
+    admissionNumber: "ADM/1",
+    firstName: "Ada",
+    middleName: null,
+    lastName: "Okafor",
+    dateOfBirth: "2014-03-15",
+    status: "ACTIVE",
+  };
+
+  it("returns the warned rows with candidates and related rows", () => {
+    expect(
+      duplicateRows({
+        status: 409,
+        code: "POSSIBLE_DUPLICATE_STUDENTS",
+        details: {
+          rows: [
+            { index: 0, candidates: [candidate], relatedIndexes: [] },
+            { index: 2, candidates: [], relatedIndexes: [3] },
+          ],
+        },
+      }),
+    ).toEqual([
+      { index: 0, candidates: [candidate], relatedIndexes: [] },
+      { index: 2, candidates: [], relatedIndexes: [3] },
+    ]);
+  });
+
+  it("is null for any other failure, including the admission-number 409", () => {
+    expect(duplicateRows({ status: 409, code: "ADMISSION_NUMBERS_TAKEN", details: { rows: [] } })).toBeNull();
+    expect(duplicateRows({ status: 409, code: "POSSIBLE_DUPLICATE_STUDENT", details: { candidates: [] } })).toBeNull();
+    expect(duplicateRows({ status: 400, code: "POSSIBLE_DUPLICATE_STUDENTS", details: { rows: [] } })).toBeNull();
+    expect(duplicateRows({ status: 409, code: "POSSIBLE_DUPLICATE_STUDENTS", details: {} })).toBeNull();
+  });
+
+  it("drops malformed rows and candidates instead of showing nameless warnings", () => {
+    expect(
+      duplicateRows({
+        status: 409,
+        code: "POSSIBLE_DUPLICATE_STUDENTS",
+        details: {
+          rows: [
+            { candidates: [candidate], relatedIndexes: [] },
+            { index: 1, candidates: [{ id: "x" }, candidate], relatedIndexes: ["2", 2] },
+          ],
+        },
+      }),
+    ).toEqual([{ index: 1, candidates: [candidate], relatedIndexes: [2] }]);
   });
 });

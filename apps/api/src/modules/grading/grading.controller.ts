@@ -44,10 +44,13 @@ import { PermissionsGuard } from "../../common/auth/permissions.guard";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe";
 import { GradingService } from "./grading.service";
 
-// Grading config is owner/admin-only: every handler carries a grading-* permission
-// (PermissionsGuard, slice-9 rollup), and the teacher role is NOT granted any of
-// them. The service's assertUserActiveAndHasOneOf(['owner','admin']) stays as
-// defense-in-depth.
+// Grading config writes are owner/admin/Principal/Head Teacher/Exam Officer
+// (Sprint 3 defaults, Voclain 2026-12-18): every handler carries a grading-*
+// permission (PermissionsGuard, slice-9 rollup) — write permissions are in
+// exactly those bundles, while the HOD and deputies hold read-only grading
+// permissions and can never change the scheme. The service re-checks the
+// live role (GRADING_SCHEME_WRITE_ROLES / _READ_ROLES) as defense-in-depth,
+// so a custom role holding a write permission still cannot write.
 
 function reqContext(ip: string, req: Request) {
   return { ipAddress: ip, userAgent: req.header("user-agent") ?? null };

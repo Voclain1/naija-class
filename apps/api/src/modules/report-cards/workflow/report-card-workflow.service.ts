@@ -41,6 +41,38 @@ interface RequestContext {
 
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
+/**
+ * Sprint 3 deputy scope + defaults (Voclain, 2026-12-18): Vice Principal /
+ * Assistant Head Teacher carry the leadership functions, so they approve
+ * and release report cards (including choosing the FREE/PAID accessMode at
+ * release) alongside Principal / Head Teacher and owner/admin. Promotion
+ * status and the principal's note are Principal/Head-only (below): a
+ * deputy approving a final-term arm may therefore have to wait for the
+ * Principal/Head to set promotion statuses first — that ordering is the
+ * point of the default, not a bug. Reopen stays owner-only. Head Teacher
+ * oversight is whole-school by default; a stage restriction applies only
+ * where a school has explicitly assigned one (no narrow default, and no
+ * stage model silently narrowing access here).
+ */
+export const REPORT_CARD_APPROVER_ROLES = [
+  "owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher",
+] as const;
+
+/** Promotion status + principal's note: deputies are gated OUT. */
+export const REPORT_CARD_PRINCIPAL_ONLY_ROLES = [
+  "owner", "admin", "principal", "head_teacher",
+] as const;
+
+/**
+ * Form review: owner/admin, the arm's form teacher, or the HOD / Level
+ * Coordinator reviewing whole-school (no department/level model yet —
+ * documented limitation). HOD review is the transition only; it does not
+ * grant form-teacher comment editing or AI comment generation.
+ */
+export const REPORT_CARD_FORM_REVIEW_ROLES = [
+  "owner", "admin", "teacher", "hod_coordinator",
+] as const;
+
 const AUDIT = {
   formReview: "report-card.form-review",
   // Matches the @Permissions key + the spec's audit-action list. (Renamed from
@@ -76,7 +108,8 @@ export class ReportCardWorkflowService {
     @Optional() private readonly events?: EventNotifierService,
   ) {}
 
-  // POST /report-cards/arm/form-review — owner/admin OR the arm's FORM teacher.
+  // POST /report-cards/arm/form-review — owner/admin, the arm's FORM teacher,
+  // or the HOD/Level Coordinator (whole-school review, see const above).
   // DRAFT/SUBJECT_REVIEWED → FORM_REVIEWED. Re-verifies all subjects signed off
   // (so a stale SUBJECT_REVIEWED, after an un-sign-off, 409s here).
   async formReview(
@@ -84,11 +117,29 @@ export class ReportCardWorkflowService {
     input: ReportCardArmActionInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardTransitionResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_FORM_REVIEW_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
-      await this.assertOwnerAdminOrFormTeacher(db, authCtx, input.classArmId);
+      // HOD whole-school review bypasses the form-teacher guard HERE only.
+      // The shared guard itself stays owner/admin/form-teacher because the
+      // AI form-comment generator also uses it, and HOD holds no
+      // report-card-comment.generate permission (AI spend).
+      const roleKeys = (
+        await db.userRole.findMany({
+          where: { userId: authCtx.userId },
+          select: { role: { select: { key: true } } },
+        })
+      ).map((g) => g.role.key);
+      if (roleKeys.includes("hod_coordinator")) {
+        const arm = await db.classArm.findUnique({
+          where: { id: input.classArmId },
+          select: { id: true },
+        });
+        if (!arm) throw new NotFoundError("Class arm not found.");
+      } else {
+        await this.assertOwnerAdminOrFormTeacher(db, authCtx, input.classArmId);
+      }
 
       const cards = await this.loadArmCards(db, input);
       assertAllInState(cards, ["DRAFT", "SUBJECT_REVIEWED"], "submit for form review");
@@ -114,14 +165,14 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // POST /report-cards/arm/approve — owner/admin only.
+  // POST /report-cards/arm/approve — owner/admin/Principal/Head Teacher/deputies.
   // FORM_REVIEWED → PRINCIPAL_APPROVED.
   async approve(
     authCtx: AuthContext,
     input: ReportCardArmActionInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardTransitionResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_APPROVER_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
@@ -162,7 +213,8 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // POST /report-cards/arm/release — owner/admin only. PRINCIPAL_APPROVED →
+  // POST /report-cards/arm/release — owner/admin/Principal/Head Teacher/deputies
+  // (accessMode FREE/PAID is chosen here by whoever releases). PRINCIPAL_APPROVED →
   // RELEASED + enqueue per-card render jobs, ALL IN ONE TX. If the enqueue throws
   // (Redis down), the whole transition rolls back — no RELEASED-with-no-pending-
   // render window. Render FAILURES after commit do NOT roll back RELEASED:
@@ -174,7 +226,7 @@ export class ReportCardWorkflowService {
     input: ReportCardArmActionInput & { accessMode?: ResultAccessModeDto },
     reqCtx: RequestContext,
   ): Promise<ReportCardTransitionResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_APPROVER_ROLES);
     const accessMode: ResultAccessModeDto = input.accessMode ?? "FREE";
 
     const result: ReportCardTransitionResultDto = await withTenant(authCtx.schoolId, async (db) => {
@@ -385,7 +437,8 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // PUT /report-cards/arm/principal-note — owner/admin only. The arm-term note,
+  // PUT /report-cards/arm/principal-note — owner/admin/Principal/Head Teacher ONLY
+  // (deputies gated out, Sprint 3 defaults). The arm-term note,
   // fanned out identically onto EVERY card in (term, arm). Editable ONLY in
   // FORM_REVIEWED (Q5 matrix).
   async editPrincipalNote(
@@ -393,7 +446,7 @@ export class ReportCardWorkflowService {
     input: PrincipalNoteUpdateInput,
     reqCtx: RequestContext,
   ): Promise<PrincipalNoteResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_PRINCIPAL_ONLY_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const arm = await db.classArm.findUnique({ where: { id: input.classArmId }, select: { id: true } });
@@ -430,7 +483,8 @@ export class ReportCardWorkflowService {
     });
   }
 
-  // PATCH /report-cards/:id/promotion-status — owner/admin only (Phase 8 /
+  // PATCH /report-cards/:id/promotion-status — owner/admin/Principal/Head Teacher ONLY
+  // (deputies gated out, Sprint 3 defaults; Phase 8 /
   // CP6a, §20.3). The end-of-year decision for one student, set at the
   // principal's step: FORM_REVIEWED only, final term only. A reopen keeps it
   // (it is a decision about the student, not about the marks), and RELEASED
@@ -441,7 +495,7 @@ export class ReportCardWorkflowService {
     input: PromotionStatusUpdateInput,
     reqCtx: RequestContext,
   ): Promise<ReportCardDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, REPORT_CARD_PRINCIPAL_ONLY_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({

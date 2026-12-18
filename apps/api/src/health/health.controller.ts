@@ -20,8 +20,10 @@ export class HealthController {
   // behaviour and the deploy smoke test are unaffected.
   //
   // Scoped to this method ONLY, not the class: checkDb() below runs a real
-  // query and keeps its throttle. See its own comment.
-  @SkipThrottle()
+  // query and keeps its throttle. See its own comment. Both throttlers are
+  // named: @SkipThrottle() alone skips only `default`, and the per-address
+  // `ip` ceiling would still cost a Redis INCR per health check.
+  @SkipThrottle({ default: true, ip: true })
   @Get()
   check() {
     return {

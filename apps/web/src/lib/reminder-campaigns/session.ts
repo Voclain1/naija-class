@@ -14,7 +14,14 @@ export interface CampaignRequest { termId: string; termLabel: string; studentIds
 const empty: CampaignState = { phase: "idle", recipients: [], batches: [], removed: 0, channels: null, message: null };
 const defaultApi = { list: listDebtors, send: sendReminders, channels: getNotificationPreferences };
 
-/** Local run journal only. No server dedupe exists: never retry an uncertain send. */
+/**
+ * Local run journal for the legacy queue endpoint. Each batch is journalled
+ * server-side before any provider call and deduped per student for 15
+ * minutes, so a lost response cannot double-send on a later retry -- but
+ * this session still stops at the first uncertain batch and never retries
+ * it itself, because the remaining batches were not requested and the
+ * person should see exactly where the run stopped.
+ */
 export class ReminderCampaignSession {
   private state = empty;
   private request: CampaignRequest | null = null;
@@ -62,12 +69,12 @@ export class ReminderCampaignSession {
         if (!validReminderResult(result, batch.studentIds.length)) throw new Error("Unverified result");
         this.batch(index, { status: "confirmed", result });
         if (result.noChannel) {
-          this.set({ phase: "done", message: "No delivery channel is available. The remaining batches were not requested. Ask your administrator to check notification settings and provider setup." });
+          this.set({ phase: "done", message: "No delivery channel is available, so nothing was queued. The remaining batches were not requested. Ask your administrator to check notification settings and provider setup." });
           this.working = false; return;
         }
       } catch {
         this.batch(index, { status: "uncertain" });
-        this.set({ phase: "uncertain", message: "The last batch has no confirmed result. Some reminders may already have been sent. Remaining batches were not requested. Do not send this run again or reload to retry; check with your school administrator first." });
+        this.set({ phase: "uncertain", message: "The last batch has no confirmed result. It may already be queued on the server; queued reminders are deduplicated for 15 minutes, so pressing again in that window will not text anyone twice. Remaining batches were not requested." });
         this.working = false; return;
       }
     }

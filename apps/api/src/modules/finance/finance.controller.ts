@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Ip, Param, ParseUUIDPipe, Post, Query, UseGuards } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import {
   financeDashboardQuerySchema,
   collectionByLevelQuerySchema,
@@ -24,19 +25,25 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
+import { FinanceOption } from "../../common/auth/finance-visibility.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
+import { ReminderCampaignsService } from "../reminder-campaigns/reminder-campaigns.service.js";
 import { FinanceService } from "./finance.service.js";
 
 @Controller("finance")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class FinanceController {
-  constructor(private readonly service: FinanceService) {}
+  constructor(
+    private readonly service: FinanceService,
+    private readonly reminderCampaigns: ReminderCampaignsService,
+  ) {}
 
   // ─── GET /finance/debtors?termId= ────────────────────────────────────────
 
   @Get("debtors")
   @Permissions("finance.debtors.read")
+  @FinanceOption("debtors")
   async listDebtors(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(listDebtorsSchema)) query: ListDebtorsInput,
@@ -51,6 +58,7 @@ export class FinanceController {
 
   @Get("students/:studentId/fee-risk")
   @Permissions("finance.debtors.read")
+  @FinanceOption("debtors")
   async getStudentFeeRisk(
     @CurrentUser() authCtx: AuthContext,
     @Param("studentId", new ParseUUIDPipe()) studentId: string,
@@ -60,21 +68,31 @@ export class FinanceController {
   }
 
   // ─── POST /finance/debtors/remind ────────────────────────────────────────
+  //
+  // Queues, never sends inline (2026-12-18): planned sends are journalled as
+  // an origin=LEGACY_REMIND reminder campaign and delivered by the campaign
+  // worker (claim-before-send; UNKNOWN is never auto-retried). The result
+  // reports queued counts and skip reasons, not delivery. Not behind the
+  // reminder-campaigns switch, which gates the reviewed flow only.
+  // docs/modules/reminder-campaigns.md
 
   @Post("debtors/remind")
   @HttpCode(200)
   @Permissions("finance.debtors.remind")
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async sendReminders(
     @CurrentUser() authCtx: AuthContext,
     @Body(new ZodValidationPipe(sendRemindersSchema)) dto: SendRemindersInput,
+    @Ip() ip: string,
   ): Promise<SendRemindersResult> {
-    return this.service.sendReminders(authCtx, dto);
+    return this.reminderCampaigns.queueLegacyReminders(authCtx, dto, ip);
   }
 
   // ─── GET /finance/dashboard?termId= ───────────────────────────────────────
 
   @Get("dashboard")
   @Permissions("finance.dashboard.read")
+  @FinanceOption("dashboard_summary")
   async getDashboard(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(financeDashboardQuerySchema)) query: FinanceDashboardQuery,
@@ -91,6 +109,7 @@ export class FinanceController {
 
   @Get("revenue-trajectory")
   @Permissions("finance.dashboard.read")
+  @FinanceOption("dashboard_summary")
   async getRevenueTrajectory(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(revenueTrajectoryQuerySchema)) query: RevenueTrajectoryQuery,
@@ -106,6 +125,7 @@ export class FinanceController {
 
   @Get("collection-by-level")
   @Permissions("finance.dashboard.read")
+  @FinanceOption("dashboard_summary")
   async getCollectionByLevel(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(collectionByLevelQuerySchema)) query: CollectionByLevelQuery,

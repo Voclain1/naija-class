@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -11,6 +11,8 @@ import {
   createTermSchema,
   type CreateTermInput,
   type TermDto,
+  type TermUpdateWarningDto,
+  type UpdateTermInput,
 } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
@@ -63,6 +65,9 @@ export function TermDialog({
   onSaved,
 }: Props) {
   const router = useRouter();
+  // #627: impact warnings from a refused date edit, awaiting explicit
+  // confirmation before the same values are re-sent with confirmImpact.
+  const [pendingWarnings, setPendingWarnings] = useState<TermUpdateWarningDto[] | null>(null);
   const form = useForm<FormValues>({
     resolver: zodResolver(createTermSchema) as never,
     defaultValues: { sequence: 1, name: "First Term", startDate: "", endDate: "" },
@@ -71,6 +76,7 @@ export function TermDialog({
 
   useEffect(() => {
     if (!open) return;
+    setPendingWarnings(null);
     if (existing) {
       form.reset({
         sequence: existing.sequence,
@@ -89,7 +95,7 @@ export function TermDialog({
     }
   }, [open, existing, suggestedSequence, form]);
 
-  const onSubmit = form.handleSubmit(async (values) => {
+  const submit = async (values: FormValues, confirmImpact: boolean) => {
     try {
       const input: CreateTermInput = {
         sequence: Number(values.sequence),
@@ -98,16 +104,32 @@ export function TermDialog({
         endDate: new Date(values.endDate),
       };
       const saved = existing
-        ? await updateTerm(existing.id, input)
+        ? await updateTerm(existing.id, {
+            ...input,
+            ...(confirmImpact ? { confirmImpact: true } : {}),
+          } satisfies UpdateTermInput)
         : await createTerm(academicYearId, input);
       toast.success(existing ? "Term updated." : "Term created.");
       // Phase 8 / CP4 (D43): a new term can bring timetable clashes into force.
       if (!existing) announceTimetableClashes(saved.timetableClashes, `Adding ${saved.name}`, () => router.push("/timetable"));
+      setPendingWarnings(null);
       onSaved(saved);
       onClose();
     } catch (error) {
       if (error instanceof ApiError) {
-        if (error.code === "SEQUENCE_TAKEN") {
+        if (error.code === "TERM_UPDATE_IMPACT_CONFIRMATION_REQUIRED") {
+          // Nothing was saved. Show exactly what the date change affects
+          // and let the admin decide — "Save anyway" re-sends confirmed.
+          const warnings = (error.details as { warnings?: TermUpdateWarningDto[] } | undefined)
+            ?.warnings;
+          setPendingWarnings(
+            Array.isArray(warnings) && warnings.length > 0
+              ? warnings
+              : [{ code: "ENROLLMENTS_ON_TERM", count: 0, message: error.message }],
+          );
+        } else if (error.code === "TERM_DATES_OVERLAP") {
+          form.setError("startDate", { type: "manual", message: error.message });
+        } else if (error.code === "SEQUENCE_TAKEN") {
           form.setError("sequence", {
             type: "manual",
             message: "A term with that sequence already exists in this year.",
@@ -124,7 +146,9 @@ export function TermDialog({
         toast.error("Could not reach the server. Try again.");
       }
     }
-  });
+  };
+
+  const onSubmit = form.handleSubmit((values) => submit(values, false));
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
@@ -186,10 +210,38 @@ export function TermDialog({
             </div>
           </div>
 
+          {pendingWarnings && (
+            <div className="rounded-md border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-900">
+              <p className="font-medium">Before you save — this date change affects existing records:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {pendingWarnings.map((w) => (
+                  <li key={w.code}>{w.message}</li>
+                ))}
+              </ul>
+              <p className="mt-1">Nothing has been saved yet.</p>
+            </div>
+          )}
+
           <div className="mt-2 flex gap-2">
-            <Button type="button" variant="outline" onClick={onClose} className="flex-1">
-              Cancel
+            <Button
+              type="button"
+              variant="outline"
+              onClick={pendingWarnings ? () => setPendingWarnings(null) : onClose}
+              className="flex-1"
+            >
+              {pendingWarnings ? "Go back and edit" : "Cancel"}
             </Button>
+            {pendingWarnings ? (
+              <Button
+                type="button"
+                disabled={form.formState.isSubmitting}
+                className="flex-1"
+                onClick={() => void form.handleSubmit((values) => submit(values, true))()}
+              >
+                {form.formState.isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                Save anyway
+              </Button>
+            ) : (
             <Button type="submit" disabled={form.formState.isSubmitting} className="flex-1">
               {form.formState.isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
               {form.formState.isSubmitting
@@ -198,6 +250,7 @@ export function TermDialog({
                   ? "Save changes"
                   : "Create term"}
             </Button>
+            )}
           </div>
         </form>
       </DialogContent>

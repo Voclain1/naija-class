@@ -7,7 +7,7 @@ import { useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { MAX_BULK_STUDENTS, type AdmissionNumberSettingsDto, type CreateStudentInput } from "@school-kit/types";
+import { MAX_BULK_STUDENTS, type AdmissionNumberSettingsDto, type BulkCreateStudentsInput, type CreateStudentInput, type PossibleDuplicateStudent } from "@school-kit/types";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ import { IntakeReviewDialog } from "./intake-review-dialog";
 import { ApiError } from "@/lib/api-client";
 import {
   conflictRows,
+  duplicateRows,
   isTerminalAuthFailure,
   partialSaveNotice,
   repeatedAdmissionRows,
@@ -61,8 +62,10 @@ import { PlacementPicker, type PlacementValue, type PlacementSummary } from "./p
 // search, a DOB for age-banding, a gender for reporting.
 //
 // One explicit class/term choice applies to each new batch, using the same
-// atomic placement contract as single-student creation. Guardians are added
-// from each student's own Guardians tab. Never default the class or send the
+// atomic placement contract as single-student creation. #630 adds optional
+// guardian (name + phone) and key health columns (allergies, emergency
+// phone) per row; the full health record is completed on the Health tab by
+// owner/admin/health officer. Never default the class or send the
 // school-wide roster to the disabled carry-over wizard.
 //
 // SPEED AFFORDANCES (2026-08-18) — the grid is meant to be driven from the
@@ -117,6 +120,21 @@ const rowSchema = z.object({
       (v) => v === "" || z.string().email().safeParse(v).success,
       "Invalid email",
     ),
+  // #630 optional admission columns.
+  guardianFirstName: z.string().trim().max(60, "Too long"),
+  guardianLastName: z.string().trim().max(60, "Too long"),
+  guardianPhone: z.string().trim().max(30, "Too long"),
+  allergies: z.string().trim().max(1000, "Too long"),
+  emergencyContactPhone: z.string().trim().max(30, "Too long"),
+}).superRefine((row, ctx) => {
+  const parts = [row.guardianFirstName, row.guardianLastName, row.guardianPhone];
+  if (parts.some((v) => v !== "") && parts.some((v) => v === "")) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["guardianPhone"],
+      message: "Guardian needs first name, last name and phone, or leave all three empty",
+    });
+  }
 });
 
 type RowValues = z.infer<typeof rowSchema>;
@@ -132,6 +150,11 @@ const COLUMNS = [
   "dateOfBirth",
   "gender",
   "email",
+  "guardianFirstName",
+  "guardianLastName",
+  "guardianPhone",
+  "allergies",
+  "emergencyContactPhone",
 ] as const satisfies readonly RowField[];
 
 function emptyRow(): RowValues {
@@ -143,6 +166,11 @@ function emptyRow(): RowValues {
     dateOfBirth: "",
     gender: "",
     email: "",
+    guardianFirstName: "",
+    guardianLastName: "",
+    guardianPhone: "",
+    allergies: "",
+    emergencyContactPhone: "",
   };
 }
 
@@ -262,6 +290,27 @@ export function BulkStudentForm({
   });
 
   const [rowStatus, setRowStatus] = useState<Record<string, RowStatus>>({});
+  // #629: rows the server warned may already be on the roll (or repeat
+  // another row here), mapped to grid rows for display. "Add anyway"
+  // records the warned rows' field ids as confirmed and resubmits; the
+  // submit pass turns them back into per-batch confirmDuplicateRows.
+  // Field ids, not indexes, so earlier batches succeeding (and leaving
+  // the pending set) cannot shift a confirmation onto the wrong child.
+  // Any edit clears both: a changed row must warn on its own merits.
+  const [duplicateWarning, setDuplicateWarning] = useState<{
+    rows: {
+      gridIndex: number;
+      name: string;
+      candidates: PossibleDuplicateStudent[];
+      relatedGridIndexes: number[];
+    }[];
+  } | null>(null);
+  const confirmedDuplicateIds = useRef<Set<string>>(new Set());
+  const formRef = useRef<HTMLFormElement>(null);
+  const clearDuplicateConfirmation = useCallback(() => {
+    confirmedDuplicateIds.current.clear();
+    setDuplicateWarning(null);
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
   const busy = submitting || review !== null || uncertain || (guidedReview && (serverMode === "loading" || serverMode === "error"));
@@ -321,6 +370,7 @@ export function BulkStudentForm({
       // An ordinary single-value paste keeps the browser's own behaviour.
       if (!text || (!text.includes("\t") && !text.includes("\n"))) return;
       e.preventDefault();
+      clearDuplicateConfirmation();
 
       const grid = parseClipboardGrid(text);
       const rowsNeeded = rowIndex + grid.length - fields.length;
@@ -344,7 +394,7 @@ export function BulkStudentForm({
         `Pasted ${grid.length} row${grid.length === 1 ? "" : "s"} — check them, then create.`,
       );
     },
-    [append, fields.length, form],
+    [append, fields.length, form, clearDuplicateConfirmation],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -475,6 +525,7 @@ export function BulkStudentForm({
     }
     setSubmitting(true);
     setSummary(null);
+    setDuplicateWarning(null);
     let createdThisPass = 0;
     // Set when a request fails because the session is gone. Nothing more is
     // sent: every later batch would fail the same way.
@@ -492,7 +543,7 @@ export function BulkStudentForm({
 
       // `nationality` is omitted deliberately — the column carries a DB
       // default of "Nigerian"; see the field-set note at the top of this file.
-      const students: CreateStudentInput[] = batch.map((i) => {
+      const students: BulkCreateStudentsInput["students"] = batch.map((i) => {
         const row = values.rows[i]!;
         return {
           admissionNumber: emptyToUndefined(row.admissionNumber),
@@ -502,13 +553,37 @@ export function BulkStudentForm({
           dateOfBirth: new Date(row.dateOfBirth),
           gender: row.gender as CreateStudentInput["gender"],
           email: emptyToUndefined(row.email),
+          // #630: optional guardian + key health facts per row.
+          ...(row.guardianPhone.trim()
+            ? {
+                guardian: {
+                  firstName: row.guardianFirstName.trim(),
+                  lastName: row.guardianLastName.trim(),
+                  relationship: "GUARDIAN" as const,
+                  phone: row.guardianPhone.trim(),
+                  isPrimary: true,
+                },
+              }
+            : {}),
+          ...(row.allergies.trim() || row.emergencyContactPhone.trim()
+            ? {
+                health: {
+                  allergies: emptyToUndefined(row.allergies),
+                  emergencyContactPhone: emptyToUndefined(row.emergencyContactPhone),
+                },
+              }
+            : {}),
         };
       });
 
       try {
+        const confirmDuplicateRows = batch.flatMap((gridIndex, at) =>
+          confirmedDuplicateIds.current.has(fields[gridIndex]!.id) ? [at] : [],
+        );
         const { created } = await bulkCreateStudents({
           students,
           ...(placement ? { enrollment: placement } : {}),
+          ...(confirmDuplicateRows.length > 0 ? { confirmDuplicateRows } : {}),
         });
         if (guidedReview && (created.length !== batch.length || created.some((student) => !student.id))) {
           throw new Error("The saved-row response did not match the submitted batch.");
@@ -546,7 +621,35 @@ export function BulkStudentForm({
           stoppedWith = "The last save outcome could not be confirmed. Some or all of those students may already be saved. Check the roster before starting another intake. Retry is disabled to avoid duplicates.";
           break;
         }
-        if (error instanceof ApiError && conflictRows(error)) {
+        if (error instanceof ApiError && duplicateRows(error)) {
+          const rows = duplicateRows(error)!;
+          setDuplicateWarning({
+            rows: rows.flatMap((row) => {
+              const gridIndex = batch[row.index];
+              if (gridIndex === undefined) return [];
+              const student = students[row.index]!;
+              return [{
+                gridIndex,
+                name: [student.firstName, student.middleName, student.lastName].filter(Boolean).join(" "),
+                candidates: row.candidates,
+                relatedGridIndexes: row.relatedIndexes.flatMap((at) =>
+                  batch[at] === undefined ? [] : [batch[at]!],
+                ),
+              }];
+            }),
+          });
+          for (const row of rows) {
+            const gridIndex = batch[row.index];
+            if (gridIndex === undefined) continue;
+            statuses[fields[gridIndex]!.id] = {
+              state: "error",
+              message: "May already be on the roll — check below.",
+            };
+          }
+          stoppedWith = `${rows.length} row${rows.length === 1 ? " may" : "s may"} already be on the roll, so ${
+            batch.length === 1 ? "that row was" : `these ${batch.length} rows were`
+          } not added. Check the warning below, then add anyway if they are different children.`;
+        } else if (error instanceof ApiError && conflictRows(error)) {
           const rows = conflictRows(error)!;
           for (const { index, reason } of rows) {
             const gridIndex = batch[index];
@@ -599,8 +702,18 @@ export function BulkStudentForm({
     } finally { operation.current = false; if (mounted.current) setSubmitting(false); }
   });
 
+  const addAnyway = () => {
+    if (!duplicateWarning || busy) return;
+    for (const row of duplicateWarning.rows) {
+      const field = fields[row.gridIndex];
+      if (field) confirmedDuplicateIds.current.add(field.id);
+    }
+    setDuplicateWarning(null);
+    formRef.current?.requestSubmit();
+  };
+
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+    <form ref={formRef} onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
       {guidedReview && serverSession && <ServerIntakeDialog session={serverSession} />}
       {guidedReview && serverMode === "loading" && <p role="status">Checking reviewed intake availability…</p>}
       {guidedReview && serverMode === "error" && <div role="alert"><p>Could not check intake availability. Your rows are unchanged.</p><Button type="button" variant="outline" onClick={() => setAvailabilityAttempt((v) => v + 1)}>Retry availability check</Button></div>}
@@ -618,7 +731,10 @@ export function BulkStudentForm({
         </p>
         <PlacementPicker
           value={placement}
-          onChange={setPlacement}
+          onChange={(next) => {
+            clearDuplicateConfirmation();
+            setPlacement(next);
+          }}
           onUnavailable={() => setPlacement(null)}
           disabled={busy || placementLocked}
           requireExplicitTerm={guidedReview}
@@ -658,6 +774,61 @@ export function BulkStudentForm({
         <p className="font-medium">Next: link parents and check class placement</p>
         <p className="mt-1">Use each saved student’s View link below to open their record. Their Guardians tab handles parent links and invitations; Class history shows their current and past classes. Nothing has been sent to parents.</p>
       </div>}
+      {duplicateWarning && (
+        <section
+          role="alertdialog"
+          aria-label="Possible duplicate students"
+          className="flex flex-col gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+        >
+          <div className="flex flex-col gap-1">
+            <h2 className="font-medium">Some rows may already be on the roll</h2>
+            <p className="text-sm">
+              Nothing in this batch was added. If a row is the same child as the
+              record shown, remove that row. If they are different children with
+              the same name and date of birth, add anyway.
+            </p>
+          </div>
+          <ul className="flex flex-col gap-2">
+            {duplicateWarning.rows.map((row) => (
+              <li
+                key={row.gridIndex}
+                className="rounded-md border border-amber-200 bg-background px-3 py-2 text-sm text-foreground dark:border-amber-900"
+              >
+                <p className="font-medium">Row {row.gridIndex + 1} — {row.name}</p>
+                {row.candidates.map((c) => (
+                  <p key={c.id} className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Already on the roll: {[c.firstName, c.middleName, c.lastName].filter(Boolean).join(" ")}
+                      {" "}· {c.admissionNumber} · born {String(c.dateOfBirth).slice(0, 10)} ·{" "}
+                      {c.status.charAt(0) + c.status.slice(1).toLowerCase()}
+                    </span>
+                    <Link
+                      href={`/students/${c.id}`}
+                      className="font-medium text-primary underline-offset-2 hover:underline"
+                    >
+                      Open existing
+                    </Link>
+                  </p>
+                ))}
+                {row.relatedGridIndexes.length > 0 && (
+                  <p className="mt-1">
+                    Same name and date of birth as row{row.relatedGridIndexes.length === 1 ? "" : "s"}{" "}
+                    {row.relatedGridIndexes.map((i) => i + 1).join(", ")} in this list.
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" onClick={clearDuplicateConfirmation} disabled={busy}>
+              Keep editing
+            </Button>
+            <Button type="button" onClick={addAnyway} disabled={busy}>
+              Add anyway
+            </Button>
+          </div>
+        </section>
+      )}
       <div className="overflow-x-auto rounded-md border">
         <Table>
           <TableHeader>
@@ -675,6 +846,11 @@ export function BulkStudentForm({
                   (optional)
                 </span>
               </TableHead>
+              <TableHead className="min-w-32">Guardian first name</TableHead>
+              <TableHead className="min-w-32">Guardian last name</TableHead>
+              <TableHead className="min-w-36">Guardian phone</TableHead>
+              <TableHead className="min-w-44">Allergies (health)</TableHead>
+              <TableHead className="min-w-36">Emergency phone</TableHead>
               <TableHead className="min-w-32">Status</TableHead>
               <TableHead className="w-8" />
             </TableRow>
@@ -699,7 +875,10 @@ export function BulkStudentForm({
                   onPaste: (e: React.ClipboardEvent) =>
                     handlePaste(e, index, colIndex),
                   ...form.register(`rows.${index}.${column}`, {
-                    onChange: () => ensureSpareRow(index),
+                    onChange: () => {
+                      clearDuplicateConfirmation();
+                      ensureSpareRow(index);
+                    },
                   }),
                 };
               };
@@ -766,6 +945,14 @@ export function BulkStudentForm({
                     />
                     {cellError("email")}
                   </TableCell>
+                  {(["guardianFirstName", "guardianLastName", "guardianPhone", "allergies", "emergencyContactPhone"] as const).map(
+                    (column) => (
+                      <TableCell key={column}>
+                        <Input className="h-8 min-w-28 text-xs" {...cell(column)} />
+                        {cellError(column)}
+                      </TableCell>
+                    ),
+                  )}
                   <TableCell>
                     {status?.state === "submitting" && (
                       <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
@@ -803,7 +990,10 @@ export function BulkStudentForm({
                       size="sm"
                       className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
                       disabled={busy || fields.length <= 1}
-                      onClick={() => remove(index)}
+                      onClick={() => {
+                        clearDuplicateConfirmation();
+                        remove(index);
+                      }}
                       title="Remove row"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

@@ -3,7 +3,10 @@ import { basePrisma, createPrismaClient, withTenant } from "@school-kit/db";
 import { AuthService } from "../auth/auth.service.js";
 import { BankTransferParentService } from "../bank-transfers/bank-transfer-parent.service.js";
 import { BankTransferStaffService } from "../bank-transfers/bank-transfer-staff.service.js";
-import { FinanceService } from "../finance/finance.service.js";
+import { ConfigService } from "@nestjs/config";
+import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
+import { ReminderCampaignsService } from "../reminder-campaigns/reminder-campaigns.service.js";
+import { ReminderSendPort, type SendOutcome } from "../reminder-campaigns/reminder-send.port.js";
 import { PaymentPlanService } from "../payments/payment-plan.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
 import { listPaymentExceptions } from "../payments/payment-exceptions.js";
@@ -246,55 +249,74 @@ describe("Invoice acceptance phase 7 (S08/S09 + remaining rows)", () => {
   });
 
   // ── D-E06 / D-F06: reminders ───────────────────────────────────────────
-  function financeWithEmail(send: ReturnType<typeof vi.fn>) {
-    return new FinanceService(
-      { isConfigured: true, send } as never,
-      { isConfigured: false, legacyReadiness: async () => ({ ready: false }), sendSms: vi.fn(async () => undefined) } as never,
-      { getEnabledChannels: vi.fn(async () => ({ email: true, sms: false, push: false })) } as never,
-      { notifyGuardian: vi.fn(async () => "SMS") } as never,
+  // Since 2026-12-18 the legacy endpoint queues through the campaign
+  // journal; these rows drive queue + worker with a fake provider port.
+  class FakeReminderPort extends ReminderSendPort {
+    emails: string[] = [];
+    outcome: () => SendOutcome = () => ({ status: "ACCEPTED", providerRef: "em_1" });
+    emailConfigured() { return true; }
+    smsConfigured() { return false; }
+    async enabledChannels() { return { email: true, sms: false, push: false }; }
+    async sendEmail(p: { to: string }) { this.emails.push(p.to); return this.outcome(); }
+    async sendSms(): Promise<SendOutcome> { return { status: "REJECTED", reason: "SMS_NOT_CONFIGURED" }; }
+    async pushOrSms() { return "NONE" as const; }
+  }
+  function remindersWith(port: FakeReminderPort) {
+    const campaigns = new ReminderCampaignsService(
+      new FeatureSwitchesService(new ConfigService({})), port,
     );
+    campaigns.autoRun = false;
+    return campaigns;
   }
 
-  it("D-E06 reminder sent while payable, suppressed after cancel (and after archive)", async () => {
+  it("D-E06 reminder queued and sent while payable, suppressed after cancel (and after archive)", async () => {
     const f = await setup("e06");
-    const send = vi.fn(async () => undefined);
-    const finance = financeWithEmail(send);
-    const before = await finance.sendReminders(ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] });
-    expect(before).toMatchObject({ sent: 1, skipped: 0 });
-    expect(send).toHaveBeenCalledTimes(1);
+    const port = new FakeReminderPort();
+    const campaigns = remindersWith(port);
+    const before = await campaigns.queueLegacyReminders(ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] }, null);
+    expect(before).toMatchObject({ queued: 1, skipped: 0 });
+    expect(port.emails).toHaveLength(0); // queued, not sent inline
+    await campaigns.processCampaign(f.schoolId, before.campaignId!);
+    expect(port.emails).toHaveLength(1);
 
     await svc.cancel(ctx(f.schoolId, f.ownerId), f.termInv.id, reqCtx);
-    const afterCancel = await finance.sendReminders(ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] });
-    expect(afterCancel.sent).toBe(0);
+    const afterCancel = await campaigns.queueLegacyReminders(ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] }, null);
+    expect(afterCancel.queued).toBe(0);
     expect(afterCancel.skippedBy.NO_BALANCE).toBe(1);
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(port.emails).toHaveLength(1);
 
     await svc.manageLifecycle(ctx(f.schoolId, f.ownerId), [f.termInv.id], "archive", "Historical record", "127.0.0.1");
-    const afterArchive = await finance.sendReminders(ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] });
-    expect(afterArchive.sent).toBe(0);
-    expect(send).toHaveBeenCalledTimes(1);
+    const afterArchive = await campaigns.queueLegacyReminders(ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] }, null);
+    expect(afterArchive.queued).toBe(0);
+    expect(port.emails).toHaveLength(1);
   });
 
-  it("D-F06 reminder channel failure: reported NOT_DELIVERED, invoice state untouched, retry succeeds", async () => {
+  it("D-F06 reminder channel failure: journalled FAILED, invoice state untouched, re-queue succeeds", async () => {
     const f = await setup("f06");
-    const failing = vi.fn(async () => { throw new Error("provider down"); });
-    const failed = await financeWithEmail(failing).sendReminders(
-      ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] });
-    expect(failed.sent).toBe(0);
-    expect(failed.skippedBy.NOT_DELIVERED).toBe(1);
+    const port = new FakeReminderPort();
+    port.outcome = () => ({ status: "REJECTED", reason: "PROVIDER_REFUSED" });
+    const campaigns = remindersWith(port);
+    const queued = await campaigns.queueLegacyReminders(
+      ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] }, null);
+    expect(queued.queued).toBe(1);
+    await campaigns.processCampaign(f.schoolId, queued.campaignId!);
+    const failed = await campaigns.getCampaign(ctx(f.schoolId, f.ownerId), queued.campaignId!);
+    expect(failed.counts.FAILED).toBe(1);
     expect(await invoiceRow(f, f.termInv.id)).toMatchObject({ status: "ISSUED", totalPaid: 0, totalDue: TUITION });
 
-    // The failure poisons nothing: a later reminder run delivers normally,
-    // and a cancelled invoice is still suppressed even if the channel recovers.
-    const ok = vi.fn(async () => undefined);
-    const retried = await financeWithEmail(ok).sendReminders(
-      ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] });
-    expect(retried.sent).toBe(1);
+    // A FAILED send went nowhere, so it does not dedupe-block a fresh queue;
+    // a cancelled invoice is still suppressed even if the channel recovers.
+    port.outcome = () => ({ status: "ACCEPTED", providerRef: "em_2" });
+    const retried = await campaigns.queueLegacyReminders(
+      ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] }, null);
+    expect(retried.queued).toBe(1);
+    await campaigns.processCampaign(f.schoolId, retried.campaignId!);
+    expect(port.emails).toHaveLength(2);
     await svc.cancel(ctx(f.schoolId, f.ownerId), f.termInv.id, reqCtx);
-    const afterCancel = await financeWithEmail(ok).sendReminders(
-      ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] });
-    expect(afterCancel.sent).toBe(0);
-    expect(ok).toHaveBeenCalledTimes(1);
+    const afterCancel = await campaigns.queueLegacyReminders(
+      ctx(f.schoolId, f.ownerId), { termId: f.termId, studentIds: [f.studentId] }, null);
+    expect(afterCancel.queued).toBe(0);
+    expect(port.emails).toHaveLength(2);
   });
 
   // ── D-C05: archive vs webhook ──────────────────────────────────────────

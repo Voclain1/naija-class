@@ -51,7 +51,25 @@ Current limitations include fixed Lagos calendar days, one shared staff arrival 
 
 ## Migration and recovery
 
-`20270304120000_smart_attendance` adds four independent tenant tables, indexes, tenant-bound station and correction references, FORCE RLS, and runtime privileges. Runtime events can be inserted and read. Normal update/delete is barred. The existing authorized tenant purge can erase a school's gate records when it has marked deletion started. Historical holder IDs are opaque snapshots; new scans validate the live rows under the tenant lock. Roll back by disabling capture and retaining this schema and event history. Never reverse the migration to undo a rollout with recorded events.
+Migration order (2026-12-19 bring-up-to-date): the three Smart Attendance
+migrations were renumbered before any production application to
+`20270317120000_smart_attendance`, `20270318120000_presence_extensions`
+and `20270319120000_classroom_confirmation`, after main's
+`20270316120000_finance_visibility_grants`, so production applies them in
+chronological order. `20270320120000_presence_role_grants` then grants
+presence permissions (decision 2026-12-19): admin holds
+`presence.read`/`presence.review`/`presence.export`; Principal and Head
+Teacher hold `presence.read` + `presence.review` (see and correct/review
+staff and student gate presence, no bulk export); Vice Principal and
+Assistant Head Teacher hold `presence.read` only. Owner holds the
+wildcard. Gate arrival never implies classroom attendance, a missing
+scan never implies absence, and fingerprint authentication remains
+postponed. No merge, deployment, production migration or activation is
+authorised by this draft update; Virgo Fidelis remains a controlled
+tenant with no real session, scan or save without explicit confirmation.
+
+
+`20270317120000_smart_attendance` adds four independent tenant tables, indexes, tenant-bound station and correction references, FORCE RLS, and runtime privileges. Runtime events can be inserted and read. Normal update/delete is barred. The existing authorized tenant purge can erase a school's gate records when it has marked deletion started. Historical holder IDs are opaque snapshots; new scans validate the live rows under the tenant lock. Roll back by disabling capture and retaining this schema and event history. Never reverse the migration to undo a rollout with recorded events.
 
 ## Extension contract 1.1
 
@@ -112,7 +130,7 @@ and `SMART_ATTENDANCE_NOTIFICATIONS` default off. The online master switch still
   15-minute freshness gate. Offline approvals and backfills never notify.
   The existing dispatcher is best effort after commit; a process interruption
   can miss a notice. No paid messaging channel is involved.
-- Apply `20270305120000_presence_extensions` after the v1 migration. It adds
+- Apply `20270318120000_presence_extensions` after the v1 migration. It adds
   nullable shift snapshot columns and separate tenant tables. Existing records
   are preserved. Turn off the added capabilities to recover, preserving
   pending reviews and accepted attendance. Device, queue and notice retention
@@ -199,7 +217,7 @@ ledger row — there is no trusted student to attach one to).
 
 **Provenance.** `attendance_records.source` is `MANUAL_REGISTER`,
 `STUDENT_QR` or `QUICK_ROSTER`; migration
-`20270306120000_classroom_confirmation` backfills existing marks to
+`20270319120000_classroom_confirmation` backfills existing marks to
 `MANUAL_REGISTER`, and manual marking (including corrections) restamps
 `MANUAL_REGISTER`. The register and classroom DTOs expose the source.
 `classroom_confirmation_events` is the append-only ledger: school, student

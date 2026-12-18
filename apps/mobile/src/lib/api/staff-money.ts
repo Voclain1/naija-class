@@ -27,40 +27,51 @@ import { reminderBatches } from "../staff/money";
 // same FinanceService/PaymentsService code, and is audited there. The phone
 // computes no fee, discount or balance: it shows what the API returned.
 //
-// No automatic retries anywhere in this file. A retried reminder is a second
-// text message the school pays for; a retried payment is guarded by its
-// idempotency key (D37), but that guard is for the HUMAN retry, not a silent
-// one.
+// No automatic retries anywhere in this file. Reminders are journalled and
+// deduped server-side, but a silent retry would still hide where a run
+// stopped; a retried payment is guarded by its idempotency key (D37), and
+// that guard is for the HUMAN retry, not a silent one.
 
 /**
  * Fee reminders, in batches of the server's limit (50). Sequential, and
  * stops at the first failure so the caller can say exactly how many batches
- * went — a reminder already sent cannot be unsent.
+ * were queued. Each batch is journalled server-side before any provider
+ * call and deduped per student for 15 minutes, so a lost response cannot
+ * double-text a family on a later press; this client still never retries
+ * by itself. Counts are queued, never sent or delivered.
  */
 export async function staffSendReminders(
   termId: string,
   studentIds: readonly string[],
-): Promise<SendRemindersResult & { batchesSent: number; batchesTotal: number }> {
+): Promise<SendRemindersResult & { campaignIds: string[]; batchesSent: number; batchesTotal: number }> {
   const batches = reminderBatches(studentIds);
-  // Totals across batches, reasons included (2026-10-19), so the screen can
-  // say why a family was not reached, as the website does.
+  // Totals across batches, reasons included, so the screen can say why a
+  // family was not queued, as the website does.
   const total: SendRemindersResult = {
-    sent: 0,
+    queued: 0,
+    queuedSends: 0,
+    campaignId: null,
     skipped: 0,
-    skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_DELIVERED: 0 },
+    skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 0, NO_CHANNEL: 0 },
     noChannel: false,
   };
+  const campaignIds: string[] = [];
   let batchesSent = 0;
   for (const batch of batches) {
     const body: SendRemindersInput = { termId, studentIds: [...batch] };
     const result = await apiFetch<SendRemindersResult>("/finance/debtors/remind", { method: "POST", body });
-    total.sent += result.sent;
+    total.queued += result.queued;
+    total.queuedSends += result.queuedSends;
+    if (result.campaignId) campaignIds.push(result.campaignId);
     total.skipped += result.skipped;
     for (const reason of REMINDER_SKIP_REASONS) total.skippedBy[reason] += result.skippedBy?.[reason] ?? 0;
     total.noChannel = total.noChannel || Boolean(result.noChannel);
     batchesSent += 1;
+    // No channel: later batches would queue nothing either. Stop and say so.
+    if (result.noChannel) break;
   }
-  return { ...total, batchesSent, batchesTotal: batches.length };
+  total.campaignId = campaignIds.length === 1 ? campaignIds[0]! : null;
+  return { ...total, campaignIds, batchesSent, batchesTotal: batches.length };
 }
 
 /**

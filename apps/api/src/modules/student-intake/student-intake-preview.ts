@@ -19,6 +19,11 @@ import {
 
 import { assertRoomForStudents } from "../../common/plans/plan-limits";
 import { loadNumbering, type Numbering } from "../students/admission-numbers";
+import {
+  dateOnlyKey as dateOnly,
+  findPossibleDuplicates,
+  POSSIBLE_DUPLICATE_SELECT,
+} from "../students/possible-duplicates";
 import type { StudentPlacement } from "../students/students.service";
 
 // The authoritative preview of a student intake batch
@@ -56,10 +61,6 @@ export interface IntakePreview {
 export { sha256, stableStringify } from "../../common/workflow/fingerprint";
 import { sha256, stableStringify } from "../../common/workflow/fingerprint";
 
-function dateOnly(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 /** The prepare body as it is stored and fingerprinted. */
 export function normaliseInput(input: PrepareStudentIntakeInput): StoredInput {
   return {
@@ -82,10 +83,10 @@ export function toWritableRow(row: StoredRow): IntakeStudentRow {
   return intakeStudentRowSchema.parse(row);
 }
 
-/** Case, accents and spacing ignored: the disclosed duplicate rule. */
-export function nameKey(s: string): string {
-  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
-}
+// The duplicate rule itself lives with the students module (#629) so the
+// intake preview, single create and bulk create all warn on exactly the
+// same match. Re-exported here for existing importers.
+export { nameKey } from "../students/possible-duplicates";
 
 function lagosToday(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
@@ -209,31 +210,33 @@ export async function computeIntakePreview(
   }
 
   // ---- Advisory duplicates (INTAKE_DUPLICATE_RULE). Never merged. ---------
-  const keys = input.students.map((s) => `${nameKey(s.firstName ?? "")}|${nameKey(s.lastName ?? "")}|${s.dateOfBirth}`);
-  const byKey = new Map<string, number[]>();
-  keys.forEach((k, i) => byKey.set(k, [...(byKey.get(k) ?? []), i]));
-  for (const [, idx] of byKey) {
-    if (idx.length < 2) continue;
-    for (const i of idx) {
-      rowWarnings[i]!.push({ code: "POSSIBLE_DUPLICATE_IN_BATCH", message: "Another row has the same name and date of birth.", relatedIndexes: idx.filter((j) => j !== i) });
-    }
-  }
+  // The shared matcher (#629): same first + last name and date of birth,
+  // in the batch or already on the roll (any status).
   const dobs = [...new Set(input.students.map((s) => s.dateOfBirth!))];
   const existing = await db.student.findMany({
     where: { schoolId, dateOfBirth: { in: dobs.map((d) => new Date(`${d}T00:00:00.000Z`)) } },
-    select: { id: true, firstName: true, lastName: true, dateOfBirth: true },
+    select: POSSIBLE_DUPLICATE_SELECT,
     orderBy: { id: "asc" },
   });
-  const onRoll = new Map<string, string[]>();
-  for (const s of existing) {
-    const k = `${nameKey(s.firstName)}|${nameKey(s.lastName)}|${dateOnly(s.dateOfBirth)}`;
-    onRoll.set(k, [...(onRoll.get(k) ?? []), s.id]);
+  const duplicateMatches = findPossibleDuplicates(
+    input.students.map((s) => ({
+      firstName: s.firstName ?? "",
+      lastName: s.lastName ?? "",
+      dateOfBirth: s.dateOfBirth!,
+    })),
+    existing,
+  );
+  for (const match of duplicateMatches) {
+    if (match.relatedIndexes.length > 0) {
+      rowWarnings[match.index]!.push({ code: "POSSIBLE_DUPLICATE_IN_BATCH", message: "Another row has the same name and date of birth.", relatedIndexes: match.relatedIndexes });
+    }
   }
+  const onRoll = new Map(duplicateMatches.map((m) => [m.index, m.candidates.map((c) => c.id)]));
   const today = lagosToday(now);
-  keys.forEach((k, i) => {
-    const ids = onRoll.get(k);
-    if (ids) rowWarnings[i]!.push({ code: "POSSIBLE_DUPLICATE_ON_ROLL", message: "A student with the same name and date of birth is already on the roll.", relatedStudentIds: ids });
-    if (input.students[i]!.dateOfBirth! > today) rowWarnings[i]!.push({ code: "DATE_OF_BIRTH_IN_FUTURE", message: "The date of birth is after today." });
+  input.students.forEach((s, i) => {
+    const ids = onRoll.get(i);
+    if (ids && ids.length > 0) rowWarnings[i]!.push({ code: "POSSIBLE_DUPLICATE_ON_ROLL", message: "A student with the same name and date of birth is already on the roll.", relatedStudentIds: ids });
+    if (s.dateOfBirth! > today) rowWarnings[i]!.push({ code: "DATE_OF_BIRTH_IN_FUTURE", message: "The date of birth is after today." });
   });
 
   // ---- Assemble. ----------------------------------------------------------

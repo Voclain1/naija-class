@@ -66,7 +66,7 @@ const LINKS: SettingsLink[] = [
     description: "Appoint the principal, head teacher and Inbox officers parents can write to.",
     icon: MessagesSquare,
   },
-  { label: "Users", href: "/settings/users", description: "Staff accounts, roles, and invitations.", icon: Users },
+  { label: "Staff access", href: "/settings/users", description: "Who can sign in, what each job can do, and invitations.", icon: Users },
   {
     label: "Data protection",
     href: "/settings/data-protection",
@@ -96,6 +96,13 @@ const LINKS: SettingsLink[] = [
     href: "/finance/discounts",
     description: "Per-student discount rules applied to invoiced fees.",
     icon: Percent,
+  },
+  {
+    label: "Finance visibility",
+    href: "/settings/finance-visibility",
+    description: "Who beyond owner, admins and bursar may see money figures — per role or per person.",
+    icon: Wallet,
+    requiredPermission: "finance-visibility.manage",
   },
   {
     label: "Payments",

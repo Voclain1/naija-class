@@ -59,6 +59,14 @@ export async function createPortalGuardian(
         lastName: "Adeleke",
         dateOfBirth: "2013-04-02T00:00:00.000Z",
         gender: "FEMALE",
+        // #629: specs routinely create a second guardian in the same
+        // school (e.g. an owing and a paid-up child), and this fixture's
+        // student always has the same name + DOB — only the admission
+        // number and guardian email carry the suffix. Each call is a
+        // known, distinct fictional child, so confirm explicitly, as an
+        // admin resubmitting after the warning would. Keeping the name
+        // fixed preserves the many specs asserting "Chidinma Adeleke".
+        confirmDuplicate: true,
       },
     }),
     "createStudent",

@@ -244,7 +244,7 @@ describe("computeFeeRisks — against a real database", () => {
     await invoice(s, 2, 100_000, [[100_000, "2026-03-01"]], "2026-01-31");
     await invoice(s, 3, 100_000, [], "2099-06-30");
     await withTenant(schoolId, (db) => db.term.update({ where: { id: termIds[3] }, data: { isCurrent: true } }));
-    const svc = new FinanceService({} as never, {} as never, {} as never, {} as never);
+    const svc = new FinanceService();
     const ctx = { sessionId: "s", userId: ownerId, schoolId };
 
     const rows = await svc.listDebtors(ctx, termIds[3]!);

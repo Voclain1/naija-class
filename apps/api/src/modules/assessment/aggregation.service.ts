@@ -25,6 +25,28 @@ type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
 const AUDIT_AGGREGATE = "assessment.aggregate";
 
+export const AGGREGATE_ROLES = ["owner", "admin", "teacher", "exam_officer"] as const;
+export const AGGREGATE_STATUS_READ_ROLES = [
+  "owner", "admin", "teacher", "hod_coordinator", "exam_officer",
+] as const;
+
+/**
+ * Pure rule (unit-tested per role): owner/admin and the Exam Officer
+ * aggregate any arm (whole-school collation); the HOD reads status
+ * whole-school but does not aggregate; a teacher aggregates only the arm
+ * they form-teach.
+ */
+export function canAggregateArm(
+  roleKeys: readonly string[],
+  classTeacherId: string | null,
+  userId: string,
+  mode: "aggregate" | "status-read",
+): boolean {
+  if (roleKeys.includes("owner") || roleKeys.includes("admin") || roleKeys.includes("exam_officer")) return true;
+  if (mode === "status-read" && roleKeys.includes("hod_coordinator")) return true;
+  return roleKeys.includes("teacher") && classTeacherId === userId;
+}
+
 // Phase 2 / Slice 4 — the position aggregation pass. A thin DB shell over the
 // pure ranking functions (aggregation-rules.ts). Positions land on the
 // materialized report-card PDFs, so correctness is paramount; the ranking math
@@ -40,7 +62,7 @@ export class AggregationService {
     input: AggregateInput,
     reqCtx: RequestContext,
   ): Promise<AggregateResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, AGGREGATE_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await lockAcademicConfigShared(db, authCtx.schoolId); // results work and academic changes never interleave
@@ -91,7 +113,7 @@ export class AggregationService {
     termId: string,
     classArmId: string,
   ): Promise<AggregateStatusResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, AGGREGATE_STATUS_READ_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const arm = await db.classArm.findUnique({
@@ -99,7 +121,7 @@ export class AggregationService {
         select: { id: true, classTeacherId: true },
       });
       if (!arm) throw new NotFoundError("Class arm not found.");
-      await this.assertCanAggregate(db, authCtx, arm.classTeacherId);
+      await this.assertCanAggregate(db, authCtx, arm.classTeacherId, { allowHodRead: true });
 
       const rows = await db.assessment.findMany({
         where: { termId, classArmId },
@@ -151,13 +173,17 @@ export class AggregationService {
   // Internals
   // =========================================================================
 
-  // Owner/admin may aggregate any arm. A teacher may aggregate ONLY the arm they
-  // are the form teacher of (positions are an arm-level concern). Anyone else →
-  // 404 (not 403 — the arm should appear not to exist, matching teacher-scope).
+  // Owner/admin may aggregate any arm, as may the Exam Officer (Sprint 3:
+  // results collation is whole-school). A teacher may aggregate ONLY the arm
+  // they are the form teacher of (positions are an arm-level concern). The
+  // status READ also admits the HOD/Level Coordinator reviewing completeness.
+  // Anyone else → 404 (not 403 — the arm should appear not to exist, matching
+  // teacher-scope).
   private async assertCanAggregate(
     db: TenantDb,
     authCtx: AuthContext,
     classTeacherId: string | null,
+    options: { allowHodRead?: boolean } = {},
   ): Promise<void> {
     const roleKeys = (
       await db.userRole.findMany({
@@ -166,8 +192,14 @@ export class AggregationService {
       })
     ).map((g) => g.role.key);
 
-    if (roleKeys.includes("owner") || roleKeys.includes("admin")) return;
-    if (roleKeys.includes("teacher") && classTeacherId === authCtx.userId) return;
+    if (
+      canAggregateArm(
+        roleKeys,
+        classTeacherId,
+        authCtx.userId,
+        options.allowHodRead ? "status-read" : "aggregate",
+      )
+    ) return;
     throw new NotFoundError("Class arm not found.");
   }
 

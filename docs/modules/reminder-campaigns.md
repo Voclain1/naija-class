@@ -1,9 +1,12 @@
 # Fee reminder campaigns (durable backend)
 
 Status: backend built on 2026-11-09 (branch `agentic/reminder-campaigns`).
-The frontend is ChatGPT's: `frontend/reminder-campaign-workflow`, which today
-calls only `POST /finance/debtors/remind`. The `reminder-campaigns` switch is
-off for every school. Nothing is enabled, deployed or approved for a pilot.
+The `reminder-campaigns` switch is off for every school and gates the
+reviewed flow only; nothing about that flow is enabled or approved for a
+pilot. Since 2026-12-18 (owner-approved) the legacy
+`POST /finance/debtors/remind` also queues through this journal, as an
+`origin=LEGACY_REMIND` campaign, for every school whether the switch is on
+or off. That is the standing reminder button, not a pilot.
 
 The brief is `docs/reviews/reminder-campaign-backend-brief.md`, on the
 frontend branch.
@@ -34,8 +37,109 @@ Messages use the existing fee-reminder templates (`fee-reminder@1`,
 **No model is involved.** The feature is not on the PII allowlist, and nothing
 reaches an AI log.
 
-`POST /finance/debtors/remind` is unchanged: same DTO, at most 50 ids, and
-not behind the switch.
+`POST /finance/debtors/remind` keeps its request DTO (at most 50 ids) and is
+not behind the switch, but it no longer sends inside the request: it
+journals planned sends as a `LEGACY_REMIND` campaign and answers with queued
+counts. See "Legacy queue" below.
+
+## Legacy queue: `POST /finance/debtors/remind` (2026-12-18)
+
+The one-click reminder button (web debtors/reminders pages when the switch
+is off, staff mobile) queues through the same journal instead of sending
+synchronously in the request. One transaction:
+
+1. re-checks `finance.debtors.remind`, an active account and a live school
+   (the endpoint's old terms: `finance.debtors.read` is **not** required);
+2. resolves eligibility with the campaign preview rules, with
+   `includePaymentPlans: true` and `overdueOnly: false` — the endpoint
+   always reminded students on payment plans, and queueing must not
+   silently change who gets reminded;
+3. applies the dedupe window (below);
+4. journals the planned sends as one `LEGACY_REMIND` campaign (no proposal),
+   flags `schools.reminder_work_pending`, and audits
+   `reminder-campaign.queue-legacy` with counts and ids only.
+
+No provider is called inside the transaction. Sending starts after commit
+through the same worker: claim committed before the provider call, outcome
+recorded after, a lost answer becomes `UNKNOWN` and is **never retried
+automatically**. Exactly-once delivery is not claimed, on either path.
+
+**The switch decision.** `reminder-campaigns` (off by default, including
+`FEATURES_DISABLED=reminder-campaigns`) gates the **reviewed flow only**:
+prepare/refresh/confirm/resume/reapprove of `REVIEWED` campaigns, and the
+worker halting a reviewed campaign when it goes off. It does not gate the
+legacy endpoint, its worker batches, or reading/halting/resuming a legacy
+campaign. Putting the legacy endpoint behind the switch would stop the
+standing reminder button for every school that has it off, which is every
+school today. The emergency stops for legacy reminders are the ones that
+always existed: Settings → Notifications channel switches, removing
+`finance.debtors.remind`, suspending the school, and the messaging
+emergency controls on the SMS rail.
+
+**Where legacy terms differ from reviewed terms**, deliberately, because
+they are the endpoint's old behaviour:
+
+| Term | Reviewed | Legacy queue |
+|---|---|---|
+| Switch | required to start/resume | never |
+| Permissions | read + remind | remind alone |
+| Payment plans | excluded unless included | always included |
+| Quiet hours 21:00–06:00 | held until 06:00 | no hold: a person pressed the button (`quiet-hours.ts`) |
+| SMS price rise | halts for re-approval | no re-approval; texts stay under the `FEE_REMINDER` spend authorisation schools already hold, not `REMINDER_CAMPAIGN` |
+| Frequency interval | worker skips `FREQUENCY_LIMIT` | deduped at queue time instead (below); the attempt is still marked so a later reviewed campaign respects the interval |
+
+Everything else is shared: templates, channel rules, suppressed addresses,
+push-before-SMS, eligibility re-checked before each send (a balance paid
+after queueing is `SKIPPED`, and the message quotes the balance at send
+time), halt/resume, and per-send outcomes.
+
+**Response contract** (`SendRemindersResult`, breaking change): there is no
+`sent` and no `NOT_DELIVERED` — the request answers before any provider is
+called, so it cannot honestly report delivery.
+
+```json
+{
+  "queued": 2, "queuedSends": 5, "campaignId": "<uuid>",
+  "skipped": 3,
+  "skippedBy": { "NO_BALANCE": 1, "NO_GUARDIAN": 1, "NO_CONTACT": 0,
+                 "NOT_FOUND": 0, "ALREADY_QUEUED": 1, "NO_CHANNEL": 0 },
+  "noChannel": false
+}
+```
+
+- `queued` counts students with at least one journalled send in this
+  request; `queuedSends` counts journal rows. `queued + skipped` is the
+  request's student count, repeats included, and `skippedBy` sums to
+  `skipped` (including the no-channel case, which previously left the
+  reasons at zero).
+- `campaignId` is null when nothing was queued. Otherwise the requester can
+  read per-send outcomes at `GET /finance/reminder-campaigns/:campaignId`
+  with the switch off; the DTO carries `origin` and a null `proposalId`.
+- Skip reasons: `NO_BALANCE`, `NO_GUARDIAN`, `NO_CONTACT` as before;
+  `NOT_FOUND` for an id that is not a student of this school (previously
+  folded into `NO_BALANCE`); `ALREADY_QUEUED` for the dedupe window;
+  `NO_CHANNEL` when no channel could be tried (`noChannel: true`, nothing
+  journalled).
+- An unknown `termId` is now 404, not a page of `NO_BALANCE` skips.
+- `reminderResultText` says "Reminders queued for N students. Not queued:
+  …". Web and mobile callers were updated in the same change; an old mobile
+  build will misread the new shape, so API, web and mobile ship together.
+
+**Dedupe / second-click protection.** A student with a send journalled
+inside the window — any origin, status `PENDING`, `SENDING`, `ACCEPTED` or
+`UNKNOWN` — is skipped `ALREADY_QUEUED` and nothing new is journalled for
+them. The window is `REMINDER_DEDUPE_WINDOW_MINUTES` (15), widened to the
+school's configured campaign frequency interval when that is longer. A
+repeat inside one request counts the same way. `FAILED` sends (the provider
+refused; nothing went out) and `SKIPPED` sends do not block a fresh queue.
+Queueing is serialised per school+term with a transaction advisory lock,
+and a reviewed confirm takes the same lock, so two simultaneous clicks —
+or a click racing a confirm — cannot both pass the check. The reviewed
+flow itself is not deduped: a person reviewed that selection, and may
+confirm a reminder for a student the legacy button queued minutes earlier.
+After the window, pressing again is a deliberate new reminder; for an
+`UNKNOWN` send the family should be checked first, as the campaign limits
+text says.
 
 ## Endpoints
 
@@ -51,7 +155,8 @@ requires:
 
 Only the requester can read, confirm, halt or resume their own proposal or
 campaign; anyone else gets 404. Whether a second person should approve is not
-decided.
+decided. A `LEGACY_REMIND` campaign is read, halted and resumed on legacy
+terms instead: `finance.debtors.remind` alone, and no switch for resume.
 
 ### `GET /availability`
 
@@ -242,10 +347,10 @@ Explicit recovery, and the only way a halted campaign restarts:
   and `finance.debtors.read` and `finance.debtors.remind`, the school, the
   switch (including `FEATURES_DISABLED`) and the channel settings. A failure
   halts the campaign. Halted campaigns never restart without `resume`.
-- **Quiet hours:** no campaign sends between 21:00 and 06:00 Lagos; sends wait
-  until 06:00. This differs from the one-click
-  `POST /finance/debtors/remind`, which sends when the person presses it
-  (`quiet-hours.ts`), because a campaign may still be running hours later.
+- **Quiet hours:** no reviewed campaign sends between 21:00 and 06:00 Lagos;
+  sends wait until 06:00, because a campaign may still be running hours
+  later. A legacy-queued campaign has no hold, as the one-click endpoint
+  never had (`quiet-hours.ts`): a person pressed the button.
 - **Channel rules are the existing ones:**
   - email follows Settings → Notifications and Resend's configuration;
   - suppressed addresses are skipped;
@@ -255,16 +360,24 @@ Explicit recovery, and the only way a halted campaign restarts:
 
 ## Execution
 
-Sending starts in-process right after confirm or resume. A scheduled runner
-(`ReminderCampaignRunnerService`, every 2 minutes, at most 20 batches of 10
-students per campaign per tick) continues running campaigns after a restart
-or a quiet-hours hold. It lists schools whose stored switch is on, and
-respects `SCHEDULED_JOBS=off`.
+Sending starts in-process right after confirm, resume or a legacy queue. A
+scheduled runner (`ReminderCampaignRunnerService`, every 2 minutes, at most
+20 batches of 10 students per campaign per tick) continues running campaigns
+after a restart or a quiet-hours hold, and respects `SCHEDULED_JOBS=off`.
+It lists schools whose stored switch is on **or** whose
+`schools.reminder_work_pending` flag is set. The flag is set in the
+transaction that queues/confirms/resumes a campaign and cleared by the
+runner, under the school row lock, when no campaign is `RUNNING`. It exists
+because the campaign tables are FORCE RLS — a cross-tenant listing cannot
+read them without a SECURITY DEFINER function (none is added) — and because
+legacy campaigns must be recoverable for schools with the switch off. The
+same pattern as `academic_work_pending`.
 
-If the switch is turned off, campaigns stop being processed by the runner.
-The next worker pass that reaches a campaign marks it `HALTED` (`FEATURE_OFF`),
-and no new send starts either way. If the switch is turned on again, the
-campaign is resumed only by an explicit `resume`.
+If the switch is turned off, reviewed campaigns stop being processed: the
+next worker pass that reaches one marks it `HALTED` (`FEATURE_OFF`), and no
+new reviewed send starts either way. If the switch is turned on again, the
+campaign is resumed only by an explicit `resume`. Legacy campaigns are
+unaffected by the switch in either direction.
 
 ## Data and retention
 
@@ -272,7 +385,8 @@ campaign is resumed only by an explicit `resume`.
   names and balances, while it is pending. Cleared at confirmation or expiry,
   or by the hourly `WorkflowProposalsSweeperService`.
 - **`reminder_campaigns`**: one row per campaign, holding ids, state, options
-  and timestamps.
+  and timestamps. `origin` is `REVIEWED` or `LEGACY_REMIND`; `proposal_id`
+  is null for legacy campaigns.
 - **`reminder_campaign_sends`**: the journal. It holds ids, slot, channel used,
   outcome, reason, timestamps and the provider's message id. It stores **no**
   contact detail, message text or amount; those are read when sending and
@@ -283,15 +397,20 @@ campaign is resumed only by an explicit `resume`.
 - **Open decision, recorded once:** no retention period has been set for
   campaign and send metadata. It is kept like `audit_logs` until the owner
   decides.
-- **Audit:** `reminder-campaign.prepare`, `.confirm`, `.halt`, `.resume` and
-  `.complete`, with counts and ids only. Worker-initiated halts and completion
-  carry no user.
+- **Audit:** `reminder-campaign.prepare`, `.confirm`, `.queue-legacy`,
+  `.halt`, `.resume` and `.complete`, with counts and ids only.
+  Worker-initiated halts and completion carry no user. (The legacy endpoint
+  wrote no audit row before 2026-12-18; queueing now does.)
 - **Logs** carry ids, counts and reason codes only.
 
 ## Frontend integration (`frontend/reminder-campaign-workflow`)
 
-1. **Start.** `GET …/availability`. If it is off, keep the current sequential
-   `POST /finance/debtors/remind` flow.
+1. **Start.** `GET …/availability`. If it is off, use the sequential
+   `POST /finance/debtors/remind` flow: each batch now queues server-side
+   and answers with queued counts (see "Legacy queue"). A lost response is
+   deduped per student for 15 minutes, so it cannot double-text a family,
+   but the run still stops at the uncertain batch so the person sees where
+   it stopped.
 2. **Prepare.**
    - Apply the filters client-side as now, then send the explicit `studentIds`
      (up to 500) with a fresh `clientRequestId`.
@@ -331,17 +450,33 @@ Types are in `@school-kit/types`, from `finance/reminder-campaign.dto.ts`:
 ## Rollout and rollback
 
 - Migration `20261210120000_reminder_campaigns` is additive: two new tables.
+- Migration `20270308120000_legacy_reminder_queue` is additive: campaign
+  `origin`, nullable `proposal_id`, `schools.reminder_work_pending`, and a
+  dedupe index. It must land before or with the code that queues legacy
+  reminders; the previous build ignores the new columns.
 - Turn on `reminder-campaigns` for one school at a time
-  (`PATCH /platform-admin/schools/:id/features`).
-- Kill platform-wide with `FEATURES_DISABLED=reminder-campaigns`.
-- Rollback: turn the switch off. Running campaigns halt (`FEATURE_OFF`) and
-  existing outcomes stay readable.
+  (`PATCH /platform-admin/schools/:id/features`) to pilot the reviewed flow.
+  The legacy queue needs no switch and no per-school enablement.
+- Kill the reviewed flow platform-wide with
+  `FEATURES_DISABLED=reminder-campaigns`. This does **not** stop
+  legacy-queued reminders; see the switch decision above.
+- Rollback of the reviewed flow: turn the switch off. Running reviewed
+  campaigns halt (`FEATURE_OFF`) and existing outcomes stay readable.
+  Rollback of the legacy queue is a code rollback; any campaign still
+  `RUNNING` at that point needs the worker, or a manual halt, to finish or
+  stop it, and its journal stays readable either way.
+- Ship API, web and mobile together: the legacy response shape changed
+  (`sent`/`NOT_DELIVERED` removed), and an old mobile build will misread it.
+- Before rollout, confirm the SMS producer authorisations
+  (`MESSAGING_LEGACY_SMS_AUTHORIZATIONS`) still name `FEE_REMINDER` for
+  schools that text reminders: legacy-queued SMS keeps that producer on
+  purpose, so no new authorisation is needed, but a school authorised only
+  for `REMINDER_CAMPAIGN` would lose legacy SMS.
 
 ## Tests
 
 `apps/api/src/modules/reminder-campaigns/reminder-campaigns.service.spec.ts`
-has 17 cases. They run against real PostgreSQL as `app_user` with fake
-providers:
+runs against real PostgreSQL as `app_user` with fake providers:
 
 - the preview, exclusions, duplicate invoices and siblings;
 - the journal sending each slot once;
@@ -360,8 +495,12 @@ providers:
 - the kill switch and explicit resume;
 - requester halt and resume;
 - idempotent prepare and the scheduled runner;
-- compatibility with `POST /finance/debtors/remind` and the AI-import
-  boundary.
+- the AI-import boundary;
+- the legacy queue: switch off, nothing sent inline, payment plans
+  included, second-click/concurrent dedupe, UNKNOWN never re-queued inside
+  the window, FAILED re-queueable, no-channel classification, unknown term
+  404, remind-only access, no quiet-hours hold, no price-approval strand,
+  and runner recovery with the switch off.
 
 Browser integration is not tested here; it belongs to the frontend PR.
 

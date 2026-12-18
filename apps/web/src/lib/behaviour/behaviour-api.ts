@@ -21,6 +21,7 @@ import type {
   DisciplineActionDto,
   DisciplineActionStatus,
   DisciplineListResponse,
+  PassDisciplineActionInput,
 } from "@school-kit/types";
 
 import { apiFetch } from "../api-client";
@@ -97,6 +98,11 @@ export function proposeDiscipline(input: CreateDisciplineActionInput): Promise<D
 
 export function decideDiscipline(id: string, input: DecideDisciplineActionInput): Promise<DisciplineActionDto> {
   return apiFetch<DisciplineActionDto>(`/behaviour/discipline/${encodeURIComponent(id)}/decide`, { method: "POST", body: input });
+}
+
+/** Counsellor pass-to: Principal/Head/deputy/class teacher only, reason recorded. */
+export function passDiscipline(id: string, input: PassDisciplineActionInput): Promise<DisciplineActionDto> {
+  return apiFetch<DisciplineActionDto>(`/behaviour/discipline/${encodeURIComponent(id)}/pass`, { method: "POST", body: input });
 }
 
 export function withdrawDiscipline(id: string): Promise<DisciplineActionDto> {

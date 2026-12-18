@@ -2,7 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { HEALTH_LIMITS, type HealthProfileDto, type HealthProfileField } from "@school-kit/types";
+import { HEALTH_LIMITS, type HealthConsentStatus, type HealthProfileDto, type HealthProfileField } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/shared/inline-alert";
@@ -13,10 +13,10 @@ import { getHealthProfile, saveHealthProfile } from "@/lib/health/health-api";
 import { StudentSickbaySection } from "@/components/health/student-sickbay-section";
 import { VaccinationsSection } from "@/components/health/vaccinations-section";
 
-// Phase 9 / CP3.1 — one child's health profile (docs/modules/phase-9.md §10).
-// Shown to owner, admin and the Health officer: on the Health page and as the
-// Health tab of the student page. Who may read it is the API's; this panel
-// only hides the Edit button from someone without health.manage.
+// Phase 9 / CP3.1 + #630 — one child's health profile. Owner, admin and
+// Health officer only: on the Health page and as the Health tab of the
+// student page (the tab itself is hidden from everyone else). The API
+// enforces the same rule; this panel hides Edit without health.write.
 
 const FIELDS: { key: HealthProfileField; label: string; hint?: string; multiline: boolean }[] = [
   { key: "allergies", label: "Allergies", multiline: true },
@@ -25,7 +25,18 @@ const FIELDS: { key: HealthProfileField; label: string; hint?: string; multiline
   { key: "gpClinic", label: "GP or clinic", multiline: false },
   { key: "emergencyNotes", label: "Emergency notes", hint: "What to do, and who to call, in an emergency.", multiline: true },
   { key: "bloodGroup", label: "Blood group", multiline: false },
+  { key: "emergencyContactName", label: "Emergency contact name", hint: "Who to call first in an emergency.", multiline: false },
+  { key: "emergencyContactPhone", label: "Emergency contact phone", multiline: false },
+  { key: "emergencyContactRelationship", label: "Emergency contact relationship", hint: "For example: mother, father, uncle.", multiline: false },
+  { key: "doctorNotes", label: "Doctor's notes", hint: "Notes from the child's doctor, if any.", multiline: true },
+  { key: "teacherNote", label: "Safety note (staff record only)", hint: "Only the owner, admins and the health officer see this.", multiline: true },
 ];
+
+const CONSENT_LABELS: Record<HealthConsentStatus, string> = {
+  NOT_ASKED: "Not asked yet",
+  GIVEN: "Guardian agreed",
+  DECLINED: "Guardian did not agree",
+};
 
 type Values = Record<HealthProfileField, string>;
 
@@ -37,6 +48,10 @@ function valuesOf(p: HealthProfileDto): Values {
     gpClinic: p.gpClinic ?? "",
     emergencyNotes: p.emergencyNotes ?? "",
     bloodGroup: p.bloodGroup ?? "",
+    emergencyContactName: p.emergencyContactName ?? "",
+    emergencyContactPhone: p.emergencyContactPhone ?? "",
+    emergencyContactRelationship: p.emergencyContactRelationship ?? "",
+    doctorNotes: p.doctorNotes ?? "",
     teacherNote: p.teacherNote ?? "",
   };
 }
@@ -54,12 +69,13 @@ export function HealthProfilePanel({
   onLoaded?: (profile: HealthProfileDto) => void;
 }) {
   const { permissions } = useAuth();
-  const canEdit = hasPermission(permissions, "health.manage");
+  const canEdit = hasPermission(permissions, "health.write");
   const canSickbay = hasPermission(permissions, "sickbay.manage");
   const [profile, setProfile] = useState<HealthProfileDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [values, setValues] = useState<Values | null>(null);
+  const [consentStatus, setConsentStatus] = useState<HealthConsentStatus>("NOT_ASKED");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -84,7 +100,7 @@ export function HealthProfilePanel({
     setSaving(true);
     setSaveError(null);
     try {
-      setProfile(await saveHealthProfile(studentId, values));
+      setProfile(await saveHealthProfile(studentId, { ...values, consentStatus }));
       setEditing(false);
     } catch (e) {
       setSaveError(e instanceof ApiError ? e.message : "Could not save the health record.");
@@ -104,9 +120,8 @@ export function HealthProfilePanel({
 
   const notice = (
     <div className="rounded-md border border-dashed bg-muted/30 p-3 text-sm text-muted-foreground">
-      <strong className="font-medium text-foreground">Who sees this.</strong> The owner, admins, the health officer and
-      the child&apos;s parents see the whole record. Teachers of the child see only the note for teachers. Every look
-      at it is recorded.
+      <strong className="font-medium text-foreground">Who sees this.</strong> Only the owner, admins and the health
+      officer. Teachers and parents do not see this record. Every look at it is recorded.
     </div>
   );
 
@@ -136,19 +151,19 @@ export function HealthProfilePanel({
             )}
           </label>
         ))}
-        <label className="flex flex-col gap-1 rounded-lg bg-secondary/10 p-3 text-sm">
-          <span className="font-medium">For teachers</span>
-          <span className="text-xs text-muted-foreground">
-            The only part a teacher of this child sees. Write what they need to keep the child safe in class and on
-            trips. Leave it empty to share nothing.
-          </span>
-          <textarea
-            rows={2}
-            maxLength={HEALTH_LIMITS.teacherNote}
-            value={values.teacherNote}
-            onChange={(e) => setValues({ ...values, teacherNote: e.target.value })}
-            className="rounded-md border border-input bg-background p-3 text-sm"
-          />
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">Guardian agreed to the school keeping this health information?</span>
+          <select
+            value={consentStatus}
+            onChange={(e) => setConsentStatus(e.target.value as HealthConsentStatus)}
+            className="h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm"
+          >
+            {(Object.keys(CONSENT_LABELS) as HealthConsentStatus[]).map((key) => (
+              <option key={key} value={key}>
+                {CONSENT_LABELS[key]}
+              </option>
+            ))}
+          </select>
         </label>
         {saveError && <InlineAlert>{saveError}</InlineAlert>}
         <div className="flex flex-wrap gap-2">
@@ -180,12 +195,9 @@ export function HealthProfilePanel({
           ))}
         </dl>
       )}
-      <div className="rounded-lg bg-secondary/10 p-3">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">For teachers</p>
-        <p className="whitespace-pre-wrap break-words text-sm text-foreground">
-          {profile.teacherNote ?? "Nothing shared with teachers."}
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        Guardian consent: <span className="font-medium text-foreground">{CONSENT_LABELS[profile.consentStatus]}</span>
+      </p>
       {profile.updatedAt && (
         <p className="text-xs text-muted-foreground">
           Last changed by {profile.updatedByName ?? "staff"} on {formatMoment(profile.updatedAt)}
@@ -196,6 +208,7 @@ export function HealthProfilePanel({
           <Button
             onClick={() => {
               setValues(valuesOf(profile));
+              setConsentStatus(profile.consentStatus);
               setEditing(true);
             }}
           >

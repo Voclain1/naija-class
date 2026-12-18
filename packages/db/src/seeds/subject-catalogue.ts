@@ -9,6 +9,15 @@
 // Nothing shows on a report card unless a teacher recorded scores for it,
 // so a long list (about 35 SSS subjects) costs a school nothing.
 //
+// Near-duplicate names are deliberate and stage-disjoint (#632):
+// Basic Science (KG/JSS) vs Basic Science and Technology (Primary),
+// Creative Arts (KG) vs Cultural and Creative Arts (Primary/JSS), and
+// Rhymes and Songs (Nursery) vs Rhymes and Poems (KG) are the same subject
+// under each stage's own name. No class ever sees both, so they are NOT
+// merged and no alias crosses between them — an alias would stop the
+// other stage's entry being seeded. The Subjects screen explains the
+// pairs in plain words (STAGE_NAME_PAIRS in subject-choice.ts).
+//
 // `aliases` are other names schools use for the same subject, compared after
 // lower-casing and dropping everything that is not a letter or digit. The
 // one-off backfill for existing schools (migration 20261202130000) matches on

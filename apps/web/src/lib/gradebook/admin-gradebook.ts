@@ -18,6 +18,9 @@ import type {
 export interface GradebookArmOption {
   id: string;
   name: string;
+  classLevelId: string;
+  /** The class's stage, which decides its subjects (#628). Null if unknown. */
+  stage: ClassLevelDto["stage"] | null;
 }
 
 export interface GradebookSubjectOption {
@@ -33,6 +36,7 @@ export interface GradebookSubjectOption {
  */
 export function gradebookArms(arms: ClassArmDto[], levels: ClassLevelDto[]): GradebookArmOption[] {
   const order = new Map(levels.map((l) => [l.id, l.orderIndex]));
+  const stage = new Map(levels.map((l) => [l.id, l.stage]));
   return arms
     .filter((a) => a.isActive)
     .sort(
@@ -40,7 +44,7 @@ export function gradebookArms(arms: ClassArmDto[], levels: ClassLevelDto[]): Gra
         (order.get(a.classLevelId) ?? Number.MAX_SAFE_INTEGER) -
           (order.get(b.classLevelId) ?? Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name),
     )
-    .map((a) => ({ id: a.id, name: a.name }));
+    .map((a) => ({ id: a.id, name: a.name, classLevelId: a.classLevelId, stage: stage.get(a.classLevelId) ?? null }));
 }
 
 /**
@@ -55,25 +59,37 @@ export function assignmentAppliesToTerm(assignment: TeacherAssignmentDto, term: 
 }
 
 /**
- * Every active subject for one class (decision 1, approved 2026-09-15): a new
- * school has subjects but usually no class-subject links and no teachers, so
- * narrowing to either would recreate the dead end this page exists to remove.
- * Subjects a teacher is assigned to in this class and term come first, then
- * the rest; alphabetical within each group.
+ * The subjects for one class (#628, superseding decision 1 of 2026-09-15):
+ * the subjects assigned to the class's stage (docs/modules/
+ * subjects-by-class.md — a class takes the active subjects tagged with its
+ * stage), plus any subject a teacher is assigned to in this class and term
+ * even if it is not tagged for the stage. Primary 3A listed all 63 school
+ * subjects instead of its 23.
+ *
+ * Dead-end guard, same as Staff → teaching assignments: if no subject is
+ * tagged for the stage (a school that never set stages up), every active
+ * subject shows rather than none. Subjects with an assigned teacher come
+ * first; alphabetical within each group.
  */
 export function gradebookSubjects(
   subjects: SubjectDto[],
   assignments: TeacherAssignmentDto[],
-  armId: string,
+  arm: Pick<GradebookArmOption, "id" | "stage">,
   term: TermDto,
 ): GradebookSubjectOption[] {
   const taught = new Set(
     assignments
-      .filter((a) => a.classArmId === armId && assignmentAppliesToTerm(a, term))
+      .filter((a) => a.classArmId === arm.id && assignmentAppliesToTerm(a, term))
       .map((a) => a.subjectId),
   );
-  return subjects
-    .filter((s) => s.isActive)
+  const active = subjects.filter((s) => s.isActive);
+  const stage = arm.stage;
+  const forStage = stage ? active.filter((s) => s.stages.includes(stage)) : [];
+  const forStageIds = new Set(forStage.map((s) => s.id));
+  const assigned = forStage.length > 0
+    ? active.filter((s) => forStageIds.has(s.id) || taught.has(s.id))
+    : active;
+  return assigned
     .map((s) => ({ id: s.id, name: s.name, hasTeacher: taught.has(s.id) }))
     .sort((a, b) => Number(b.hasTeacher) - Number(a.hasTeacher) || a.name.localeCompare(b.name));
 }

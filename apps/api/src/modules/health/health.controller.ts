@@ -25,8 +25,6 @@ import {
   type HealthProfileDto,
   type HealthStudentListQuery,
   type HealthStudentListResponse,
-  type TeacherHealthNoteForStudentDto,
-  type TeacherHealthNotesResponse,
   type UpdateHealthProfileInput,
 } from "@school-kit/types";
 
@@ -40,10 +38,9 @@ import { UploadErrorFilter } from "../../common/upload-error.filter.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { HealthService } from "./health.service.js";
 
-// Phase 9 / CP3.1 — health profiles, staff side (docs/modules/phase-9.md §10).
-// The record routes need health.read / health.manage (owner, admin, Health
-// officer). The teacher-note routes need health.note.read and return the
-// "For teachers" note only; the service holds a teacher to their own classes.
+// Phase 9 / CP3.1 + #630 — health profiles, staff side. Owner, admin and
+// Health officer ONLY: reads need health.read, writes health.write, and the
+// service role-checks again. No teacher or parent-portal routes exist.
 @Controller("health")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class HealthController {
@@ -54,8 +51,9 @@ export class HealthController {
   async listStudents(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(healthStudentListQuerySchema)) query: HealthStudentListQuery,
+    @Ip() ip: string,
   ): Promise<HealthStudentListResponse> {
-    return this.service.listStudents(authCtx, query);
+    return this.service.listStudents(authCtx, query, { ipAddress: ip });
   }
 
   @Get("students/:id")
@@ -69,7 +67,7 @@ export class HealthController {
   }
 
   @Put("students/:id")
-  @Permissions("health.manage")
+  @Permissions("health.write")
   async updateProfile(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
@@ -79,34 +77,14 @@ export class HealthController {
     return this.service.updateProfile(authCtx, id, dto, { ipAddress: ip });
   }
 
-  @Get("teacher-notes")
-  @Permissions("health.note.read")
-  async teacherNotes(
-    @CurrentUser() authCtx: AuthContext,
-    @Query("armId") armId: string,
-    @Ip() ip: string,
-  ): Promise<TeacherHealthNotesResponse> {
-    return this.service.teacherNotesForArm(authCtx, armId, { ipAddress: ip });
-  }
-
-  @Get("teacher-notes/students/:id")
-  @Permissions("health.note.read")
-  async teacherNote(
-    @CurrentUser() authCtx: AuthContext,
-    @Param("id") id: string,
-    @Ip() ip: string,
-  ): Promise<TeacherHealthNoteForStudentDto> {
-    return this.service.teacherNoteForStudent(authCtx, id, { ipAddress: ip });
-  }
-
   // -------------------------------------------------------------------------
   // Phase 9 / CP3.2 — vaccinations and their documents (F1). Writing is
-  // health.manage, reading health.read, as for the profile.
+  // health.write, reading health.read, as for the profile.
   // -------------------------------------------------------------------------
 
   @Post("students/:id/vaccinations")
   @HttpCode(201)
-  @Permissions("health.manage")
+  @Permissions("health.write")
   async createVaccination(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
@@ -118,7 +96,7 @@ export class HealthController {
 
   @Post("vaccinations/:id/withdraw")
   @HttpCode(200)
-  @Permissions("health.manage")
+  @Permissions("health.write")
   async withdrawVaccination(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
@@ -129,7 +107,7 @@ export class HealthController {
 
   @Post("vaccinations/:id/document")
   @HttpCode(200)
-  @Permissions("health.manage")
+  @Permissions("health.write")
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: PRIVATE_FILE_MAX_BYTES } }))
   @UseFilters(new UploadErrorFilter("10 MB"))
   async uploadDocument(

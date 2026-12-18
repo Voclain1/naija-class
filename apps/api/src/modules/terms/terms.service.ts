@@ -7,6 +7,8 @@ import {
   ValidationError,
   type CreateTermInput,
   type TermDto,
+  type TermUpdateImpactDto,
+  type TermUpdateWarningDto,
   type UpdateTermInput,
 } from "@school-kit/types";
 
@@ -45,7 +47,7 @@ export class TermsService {
     // the controller's @Permissions("...read") would pass and this line would
     // then 403 — leaving the whole bursar role non-functional end-to-end.
     // Mutations below stay owner/admin: reads only.
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       // Validate parent exists in this tenant — RLS would otherwise return
@@ -77,7 +79,7 @@ export class TermsService {
     // the controller's @Permissions("...read") would pass and this line would
     // then 403 — leaving the whole bursar role non-functional end-to-end.
     // Mutations below stay owner/admin: reads only.
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.term.findUnique({
         where: { id },
@@ -187,6 +189,8 @@ export class TermsService {
         where: { id },
         select: {
           id: true,
+          name: true,
+          academicYearId: true,
           startDate: true,
           endDate: true,
           academicYear: { select: { startDate: true, endDate: true } },
@@ -205,6 +209,83 @@ export class TermsService {
         throw new ValidationError("Term dates must fall within the academic year.", {
           issues: [{ path: "startDate", code: "out_of_range", message: "outside parent year" }],
         });
+      }
+
+      // #627 — a DATE change is where silent damage happens: registers
+      // filed against this term can fall outside the new range, and the
+      // term can be moved on top of a sibling. Name/sequence-only edits
+      // skip all of this, so pre-existing overlaps never block a rename.
+      const datesChanged =
+        nextStart.getTime() !== existing.startDate.getTime() ||
+        nextEnd.getTime() !== existing.endDate.getTime();
+      const updateWarnings: TermUpdateWarningDto[] = [];
+      let updateImpact: TermUpdateImpactDto | undefined;
+      if (datesChanged) {
+        const overlapping = await db.term.findFirst({
+          where: {
+            academicYearId: existing.academicYearId,
+            id: { not: id },
+            startDate: { lte: nextEnd },
+            endDate: { gte: nextStart },
+          },
+          select: { id: true, name: true, startDate: true, endDate: true },
+          orderBy: { sequence: "asc" },
+        });
+        if (overlapping) {
+          throw new ValidationError(
+            "TERM_DATES_OVERLAP",
+            `These dates overlap ${overlapping.name} (${overlapping.startDate.toISOString().slice(0, 10)} to ${overlapping.endDate.toISOString().slice(0, 10)}). Terms in the same academic year cannot overlap.`,
+            {
+              issues: [{ path: "startDate", code: "overlap", message: `Overlaps ${overlapping.name}` }],
+              overlappingTerm: {
+                id: overlapping.id,
+                name: overlapping.name,
+                startDate: overlapping.startDate.toISOString().slice(0, 10),
+                endDate: overlapping.endDate.toISOString().slice(0, 10),
+              },
+            },
+          );
+        }
+
+        const [attendanceOutsideNewRange, invoices, enrollments] = await Promise.all([
+          db.attendanceRecord.count({
+            where: { termId: id, OR: [{ date: { lt: nextStart } }, { date: { gt: nextEnd } }] },
+          }),
+          db.invoice.count({ where: { termId: id } }),
+          db.enrollment.count({ where: { termId: id } }),
+        ]);
+        updateImpact = { attendanceOutsideNewRange, invoices, enrollments };
+        if (attendanceOutsideNewRange > 0) {
+          updateWarnings.push({
+            code: "ATTENDANCE_OUTSIDE_NEW_RANGE",
+            count: attendanceOutsideNewRange,
+            message: `${attendanceOutsideNewRange} attendance record${attendanceOutsideNewRange === 1 ? "" : "s"} filed against ${existing.name} would fall outside the new dates. They stay filed against this term, but no longer sit inside its range.`,
+          });
+        }
+        if (invoices > 0) {
+          updateWarnings.push({
+            code: "INVOICES_ON_TERM",
+            count: invoices,
+            message: `${invoices} invoice${invoices === 1 ? " is" : "s are"} already issued against ${existing.name}; changing its dates does not move or re-date them.`,
+          });
+        }
+        if (enrollments > 0) {
+          updateWarnings.push({
+            code: "ENROLLMENTS_ON_TERM",
+            count: enrollments,
+            message: `${enrollments} enrollment${enrollments === 1 ? " is" : "s are"} already recorded in ${existing.name}; changing its dates does not move students between terms.`,
+          });
+        }
+        // Refuse (without applying) until the caller confirms it has shown
+        // these warnings. A date edit with no impact applies exactly as
+        // before, so existing clients only see this on edits that matter.
+        if (updateWarnings.length > 0 && input.confirmImpact !== true) {
+          throw new ConflictError(
+            "TERM_UPDATE_IMPACT_CONFIRMATION_REQUIRED",
+            "Changing this term's dates affects records already filed against it. Review the impact and confirm to save.",
+            { warnings: updateWarnings, impact: updateImpact },
+          );
+        }
       }
 
       const data: Prisma.TermUpdateInput = {};
@@ -228,11 +309,21 @@ export class TermsService {
             entityType: "term",
             entityId: id,
             ipAddress: reqCtx.ipAddress,
-            metadata: { changed: Object.keys(data) },
+            metadata: {
+              changed: Object.keys(data),
+              ...(datesChanged
+                ? {
+                    impactWarnings: updateWarnings.map((w) => ({ code: w.code, count: w.count })),
+                    impactConfirmed: input.confirmImpact === true,
+                  }
+                : {}),
+            },
           },
         });
 
-        return toTermDto(updated);
+        return datesChanged
+          ? { ...toTermDto(updated), updateWarnings, updateImpact }
+          : toTermDto(updated);
       } catch (e) {
         throw mapTermUniqueViolation(e);
       }

@@ -36,10 +36,16 @@ import { AdmissionMailService } from "./admission-mail.service.js";
 // new status). The family's email goes after the change is saved.
 //
 // Who: owner, admin and the optional Admissions officer handle applications
-// up to an accepted offer. ADMIT creates the student, so it is owner and admin
-// only (`admission.admit`): the admin clears the child into a class (§16.8).
+// up to an accepted offer. Sprint 3 CONFIRMED deputy scope (Voclain,
+// 2026-12-18): school leadership (Principal, Head Teacher, Vice Principal,
+// Assistant Head Teacher) may REVIEW — start review, book/change the
+// assessment, record the result (`admission.review`) — but never offer,
+// reject, withdraw, record acceptance, admit, or open applicant documents.
+// ADMIT creates the student, so it is owner and admin only
+// (`admission.admit`): the admin clears the child into a class (§16.8).
 
 const ADMISSION_ROLES = ["owner", "admin", "admission_officer"] as const;
+const ADMISSION_REVIEW_ROLES = ["owner", "admin", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"] as const;
 const ADMIT_ROLES = ["owner", "admin"] as const;
 
 interface RequestContext {
@@ -54,13 +60,13 @@ export class AdmissionDecisionsService {
 
   /** New → Under review. No email: the family hears at the next real step. */
   async review(authCtx: AuthContext, id: string, req: RequestContext): Promise<void> {
-    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_REVIEW_ROLES);
     await withTenant(authCtx.schoolId, (db) => move(db, authCtx, id, ["SUBMITTED"], "UNDER_REVIEW", {}, "admission.review", req));
   }
 
   /** Book, or change, the assessment. A new application moves to Under review. */
   async bookAssessment(authCtx: AuthContext, id: string, input: BookAdmissionAssessmentInput, req: RequestContext): Promise<void> {
-    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_REVIEW_ROLES);
     if (input.day < sickbayDayOf(new Date())) throw new ValidationError("The assessment cannot be in the past.");
     const at = new Date(sickbayMomentFrom(input.day, input.time));
     const changed = await withTenant(authCtx.schoolId, async (db) => {
@@ -84,7 +90,7 @@ export class AdmissionDecisionsService {
 
   /** Record the assessment result. School-only: never emailed, never in the audit row. */
   async recordResult(authCtx: AuthContext, id: string, input: RecordAdmissionResultInput, req: RequestContext): Promise<void> {
-    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_REVIEW_ROLES);
     await withTenant(authCtx.schoolId, async (db) => {
       const current = await load(db, authCtx.schoolId, id);
       if (!ADMISSION_OPEN_STATUSES.includes(current.status as (typeof ADMISSION_OPEN_STATUSES)[number])) throw stale(current.status);

@@ -1,14 +1,13 @@
-import { ScrollView, StyleSheet } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet } from "react-native";
 import { Redirect, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
-import { formatKobo } from "@school-kit/types";
 
 import {
   getMyTimetable,
   getStudentMe,
   listStudentAttendance,
-  listStudentFees,
   listStudentResults,
+  studentAnnouncements,
 } from "../../src/lib/api/student-portal";
 import { queryKeys } from "../../src/lib/query/keys";
 import { useSession } from "../../src/lib/auth/session";
@@ -25,9 +24,9 @@ import {
   latestResult,
   nextLesson,
 } from "../../src/lib/family/today";
-import { FAMILY_FEES_STALE_TIME_MS, totalOwed } from "../../src/lib/family/fees";
 import { spacing } from "../../src/theme/tokens";
-import { Caption, Card, CenteredMessage, Notice, Screen } from "../../src/components/ui";
+import { Button, Caption, Card, CenteredMessage, Notice, Screen } from "../../src/components/ui";
+import { useTheme } from "../../src/theme/theme-provider";
 import { ListRow, ScreenHeader, SectionHeader, Skeleton, StatRow } from "../../src/components/layout";
 import { SchoolBadge } from "../../src/components/school-badge";
 import { FreshnessLabel } from "../../src/components/freshness-label";
@@ -35,16 +34,23 @@ import { PushStatusNotice } from "../../src/components/push-status-notice";
 import { AccountDeletionCard } from "../../src/components/account-deletion-card";
 
 // A student's home, redesigned (D6): "what do I have today" first — the next
-// lesson, how their attendance stands, their newest result and anything owed
-// — then the screens themselves.
+// lesson, homework due, how their attendance stands and their newest result
+// — then the screens themselves: timetable, homework/assignments, results
+// and announcements first.
+//
+// No fees and no health on this dashboard, by decision (2026-12-19 audit):
+// fees are the parent/guardian's surface, and health records are
+// owner/admin/health-officer only (#630). A child should not be the person
+// who carries a balance or a health record around school on a phone.
 //
 // Every figure here is the server's: percentages arrive as integer hundredths
-// and are only formatted, money through formatKobo. The home computes nothing.
+// and are only formatted. The home computes nothing.
 
 export default function MyHomeScreen() {
   const { status, principal, student: sessionStudent, signOut } = useSession();
   const menu = useAppMenu();
   const router = useRouter();
+  const { colors } = useTheme();
   const enabled = status === "authenticated" && principal === "student";
 
   const meQuery = useQuery({ queryKey: queryKeys.me, queryFn: getStudentMe, enabled });
@@ -66,24 +72,19 @@ export default function MyHomeScreen() {
     enabled,
     staleTime: 30 * 60_000,
   });
-  // Homework and fees have the shortest staleTimes on this screen, and
-  // deliberately so: every other figure here keeps for the day, while
-  // "due tomorrow" does not and a cancelled/paid bill must stop showing
-  // as owed within the family-fees freshness bound (D-E05).
+  // Homework has the shortest staleTime on this screen, deliberately:
+  // every other figure here keeps for the day, while "due tomorrow" does not.
   const homework = useQuery({
     queryKey: queryKeys.myHomework,
     queryFn: studentHomework,
     enabled,
     staleTime: 60_000,
   });
-  const fees = useQuery({
-    queryKey: queryKeys.myFees,
-    queryFn: listStudentFees,
+  const announcements = useQuery({
+    queryKey: queryKeys.myAnnouncements,
+    queryFn: studentAnnouncements,
     enabled,
-    // Same bound as My fees: this owed line observes the same query, so a
-    // longer staleTime here would keep a cancelled bill "outstanding" on
-    // home long after the fees screen had dropped it.
-    staleTime: FAMILY_FEES_STALE_TIME_MS,
+    staleTime: 60 * 60_000,
   });
 
   // B9 again, on the student's side: nothing is pushed when homework is set,
@@ -117,11 +118,46 @@ export default function MyHomeScreen() {
   const lesson = nextLesson(timetable.data, isoWeekdayOf(today), nowMinutesOfDay());
   const term = latestAttendance(attendance.data?.data ?? []);
   const newest = latestResult(results.data?.data ?? []);
-  const owed = totalOwed(fees.data?.data ?? []);
+  const latestAnnouncement =
+    [...(announcements.data?.data ?? [])].sort(
+      (x, y) => new Date(y.createdAt).getTime() - new Date(x.createdAt).getTime(),
+    )[0] ?? null;
+  const unreadAnnouncements = announcements.data?.unreadCount ?? 0;
+  // A failed sub-query with no cached copy must not read as an empty fact:
+  // before this, a dead connection rendered "No more lessons today" and
+  // silently dropped homework/attendance/results (2026-12-19 audit).
+  const partialFailure =
+    (timetable.isError && !timetable.data) ||
+    (homework.isError && !homework.data) ||
+    (attendance.isError && !attendance.data) ||
+    (results.isError && !results.data) ||
+    (announcements.isError && !announcements.data);
+  const refreshing =
+    meQuery.isRefetching ||
+    timetable.isRefetching ||
+    homework.isRefetching ||
+    attendance.isRefetching ||
+    results.isRefetching ||
+    announcements.isRefetching;
+  const refreshAll = () => {
+    void Promise.all([
+      meQuery.refetch(),
+      timetable.refetch(),
+      homework.refetch(),
+      attendance.refetch(),
+      results.refetch(),
+      announcements.refetch(),
+    ]);
+  };
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={refreshAll} tintColor={colors.primary} />
+        }
+      >
         <SchoolBadge principal="student" name={school?.name} />
         <ScreenHeader
           featured
@@ -130,12 +166,24 @@ export default function MyHomeScreen() {
           action={<MenuButton onPress={menu.open} />}
         />
         <FreshnessLabel updatedAt={meQuery.dataUpdatedAt} />
+        {/* Built, not yet released to families (README, phase-6.md): anyone
+            signed in here has a build their school gave them for testing.
+            Say so plainly instead of implying a public release. Remove this
+            notice in the same change that ships the store release. */}
+        <Notice>Pilot preview: your school is testing the student app before it is released to families. Everything here is your real school information.</Notice>
 
         {meQuery.isPending && !student ? <Skeleton lines={4} /> : null}
         {meQuery.isError && !student ? (
           <CenteredMessage>
-            <Notice tone="danger">We couldn&apos;t load your details just now.</Notice>
+            <Notice tone="danger">We couldn&apos;t load your details just now. Check your connection and try again.</Notice>
+            <Button title="Try again" variant="secondary" onPress={refreshAll} />
           </CenteredMessage>
+        ) : null}
+        {student && partialFailure ? (
+          <Notice tone="warning">
+            Some of today&apos;s information could not be loaded, so this page
+            may be missing things. Pull down to try again.
+          </Notice>
         ) : null}
 
         {student ? (
@@ -147,6 +195,13 @@ export default function MyHomeScreen() {
                   icon="time-outline"
                   value={describeLesson(lesson)}
                   label="Next lesson"
+                  onPress={() => router.push("/me/timetable")}
+                />
+              ) : timetable.isError && !timetable.data ? (
+                <StatRow
+                  icon="calendar-outline"
+                  value="Timetable not loaded"
+                  label="Tap to try loading your timetable"
                   onPress={() => router.push("/me/timetable")}
                 />
               ) : (
@@ -182,13 +237,16 @@ export default function MyHomeScreen() {
                   onPress={() => router.push("/me/results")}
                 />
               ) : null}
-              {owed > 0 ? (
+              {latestAnnouncement ? (
                 <StatRow
-                  icon="wallet-outline"
-                  tone="warning"
-                  value={formatKobo(owed)}
-                  label="School fees outstanding"
-                  onPress={() => router.push("/me/fees")}
+                  icon="megaphone-outline"
+                  value={latestAnnouncement.title}
+                  label={
+                    unreadAnnouncements > 0
+                      ? `${unreadAnnouncements} new from the school`
+                      : "Latest from the school"
+                  }
+                  onPress={() => router.push("/me/announcements")}
                 />
               ) : null}
             </Card>
@@ -196,13 +254,15 @@ export default function MyHomeScreen() {
         ) : null}
 
         <SectionHeader title="Your school work" />
-        <ListRow icon="ribbon-outline" title="My results" subtitle="Report cards the school has released" onPress={() => router.push("/me/results")} />
-        <ListRow icon="checkbox-outline" title="My attendance" subtitle="How many days you were present" onPress={() => router.push("/me/attendance")} />
         <ListRow icon="calendar-outline" title="My timetable" subtitle="Your class's published timetable" onPress={() => router.push("/me/timetable")} />
-        <ListRow icon="wallet-outline" title="My fees" subtitle="What has been billed and paid" onPress={() => router.push("/me/fees")} />
+        <ListRow icon="book-outline" title="My homework" subtitle="Work your teachers have set, and when it is due" onPress={() => router.push("/me/homework")} />
+        <ListRow icon="ribbon-outline" title="My results" subtitle="Report cards the school has released" onPress={() => router.push("/me/results")} />
+        <ListRow icon="megaphone-outline" title="From the school" subtitle={unreadAnnouncements > 0 ? `${unreadAnnouncements} new announcement${unreadAnnouncements === 1 ? "" : "s"}` : "Announcements from your school"} onPress={() => router.push("/me/announcements")} />
+        <ListRow icon="checkbox-outline" title="My attendance" subtitle="How many days you were present" onPress={() => router.push("/me/attendance")} />
         <ListRow icon="today-outline" title="School calendar" subtitle="Holidays, exams and events" onPress={() => router.push("/me/calendar")} />
         <ListRow icon="library-outline" title="My library" subtitle="Books you have out, and reading for your class" onPress={() => router.push("/me/library")} />
         <ListRow icon="id-card-outline" title="My ID card" subtitle="Your school ID card, with its check code" onPress={() => router.push("/me/id-card")} />
+        <ListRow icon="help-circle-outline" title="Help" subtitle="Talk to someone, or call the school" onPress={() => router.push("/me/help")} />
 
         {/* The AI tutor is Phase 7 and honestly labelled: it needs curriculum
             grounding to be worth anything, and that is a vendor decision, not
