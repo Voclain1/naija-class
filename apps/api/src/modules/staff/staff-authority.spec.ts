@@ -348,7 +348,7 @@ describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", ()
     "presence.review",
   ];
 
-  it("is exactly oversight minus Insights, flagged messages, staff-attendance corrections and grading writes", () => {
+  it("is exactly oversight minus Insights, flagged messages, staff-attendance corrections, grading writes and presence review", () => {
     expect([...DEPUTY_OVERSIGHT_PERMISSIONS].sort()).toEqual(
       SCHOOL_OVERSIGHT_PERMISSIONS.filter((p) => !excluded.includes(p)).sort(),
     );

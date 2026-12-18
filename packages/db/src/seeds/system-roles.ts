@@ -49,6 +49,7 @@ import {
   FINANCE_VISIBILITY_PERMISSIONS,
   STAFF_ATTENDANCE_PERMISSIONS,
   STAFF_ATTENDANCE_CLOCK_PERMISSIONS,
+  PRESENCE_PERMISSIONS,
   OWNER_ONLY_PERMISSIONS,
   PHASE_0_PERMISSIONS,
   PHASE_1_PERMISSIONS,
@@ -65,7 +66,6 @@ import {
   PHASE_7_TEACHER_PERMISSIONS,
   SMART_IMPORT_PERMISSIONS,
   SCHOOL_OVERSIGHT_PERMISSIONS,
-  PRESENCE_PERMISSIONS,
   DEPUTY_OVERSIGHT_PERMISSIONS,
   HOD_COORDINATOR_PERMISSIONS,
   EXAM_OFFICER_PERMISSIONS,
@@ -222,11 +222,6 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // The school's public website (2026-10-22). Kept IN SYNC with
   // prisma/migrations/20261118120000_school_website.
   ...WEBSITE_MANAGE_PERMISSIONS,
-  // Smart Attendance presence (2026-12-19): admin holds all of
-  // presence.read/review/export; Principal/Head read+review, deputies
-  // read-only via oversight bundles. Kept IN SYNC with
-  // prisma/migrations/20270321120000_presence_role_grants.
-  ...PRESENCE_PERMISSIONS,
   // Finance visibility (2026-12-19): owner/admin decide who else sees the
   // school's money. Kept IN SYNC with
   // prisma/migrations/20270316120000_finance_visibility_grants.
@@ -234,6 +229,12 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // Staff attendance (2026-12-19): clock own, read whole-school, correct.
   // Kept IN SYNC with prisma/migrations/20270317120000_staff_attendance.
   ...STAFF_ATTENDANCE_PERMISSIONS,
+  // Smart Attendance presence (2026-12-19): admin holds all of
+  // presence.read/review/export so permission-driven UI (web nav) matches
+  // the API's owner/admin branch. Principal/Head get read+review and
+  // deputies read-only via the oversight bundles above. Kept IN SYNC with
+  // prisma/migrations/20270321120000_presence_role_grants.
+  ...PRESENCE_PERMISSIONS,
 ];
 
 // System roles are global (school_id = NULL, is_system = true) and referenced

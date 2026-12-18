@@ -55,9 +55,8 @@ Migration order (2026-12-19 bring-up-to-date): the three Smart Attendance
 migrations were renumbered before any production application to
 `20270318120000_smart_attendance`, `20270319120000_presence_extensions`
 and `20270320120000_classroom_confirmation`, after main's
-`20270316120000_finance_visibility_grants` and
-`20270317120000_staff_attendance` (employee clock-in/out, a separate
-record from gate presence), so production applies them in
+`20270317120000_staff_attendance` (#648; itself after
+`20270316120000_finance_visibility_grants`), so production applies them in
 chronological order. `20270321120000_presence_role_grants` then grants
 presence permissions (decision 2026-12-19): admin holds
 `presence.read`/`presence.review`/`presence.export`; Principal and Head
@@ -66,8 +65,10 @@ staff and student gate presence, no bulk export); Vice Principal and
 Assistant Head Teacher hold `presence.read` only. Owner holds the
 wildcard. Gate arrival never implies classroom attendance, a missing
 scan never implies absence, and fingerprint authentication remains
-postponed. No merge, deployment, production migration or activation is
-authorised by this draft update; Virgo Fidelis remains a controlled
+postponed. Merged onto main after staff attendance (#648) under Voclain's
+approved sequence (superseding draft #619, renumbered +1 day to avoid the
+staff-attendance migration slot); no deployment, production migration or
+activation follows from the merge. Virgo Fidelis remains a controlled
 tenant with no real session, scan or save without explicit confirmation.
 
 
