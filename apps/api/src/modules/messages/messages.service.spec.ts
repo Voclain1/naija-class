@@ -188,16 +188,13 @@ describe("Messaging (integration)", () => {
     (await staff.list(ctx(f.schoolId, userId), { box: "OPEN" })).items.some((t) => t.id === threadId);
 
   beforeAll(async () => {
-    A = await setUp("a");
-    B = await setUp("b");
+    [A, B] = await Promise.all([setUp("a"), setUp("b")]);
   });
 
   beforeEach(async () => {
     // Each test starts with today's 5-a-day allowance: earlier conversations
     // are moved to yesterday (their last message keeps its time).
-    for (const f of [A, B]) {
-      await withTenant(f.schoolId, (db) => db.messageThread.updateMany({ where: { schoolId: f.schoolId }, data: { createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) } }));
-    }
+    await Promise.all([A, B].map((f) => withTenant(f.schoolId, (db) => db.messageThread.updateMany({ where: { schoolId: f.schoolId }, data: { createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) } }))));
     dispatch.calls = [];
     dispatch.channel = "PUSH";
     preferences.channels = { email: true, sms: false, push: true };

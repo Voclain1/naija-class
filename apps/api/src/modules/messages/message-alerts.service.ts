@@ -53,8 +53,7 @@ export class MessageAlertsService {
         const school = await db.school.findUnique({ where: { id: schoolId }, select: { name: true } });
         return { users: thread ? await recipientsOf(db, schoolId, thread) : [], school };
       });
-      for (const userId of found.users) {
-        await this.dispatch.notifyOfEvent({
+      await Promise.all(found.users.map((userId) => this.dispatch.notifyOfEvent({
           schoolId,
           principal: { type: "STAFF", userId },
           eventType: MESSAGE_TO_STAFF_EVENT,
@@ -62,8 +61,7 @@ export class MessageAlertsService {
           title: found.school?.name ?? "SchoolKit",
           body: "New message from a parent.",
           data: { screen: "messages", threadId },
-        });
-      }
+        })));
     } catch (err) {
       this.logger.error(`Telling staff of a message failed; the message stands. ${String(err)}`);
     }
@@ -145,7 +143,7 @@ export class MessageAlertsService {
       });
       const why = MESSAGE_FLAG_LABEL[reason];
       const link = staffSiteUrl(await schoolSlugOf(schoolId), `/messages/${threadId}`);
-      for (const u of found.users) {
+      await Promise.all(found.users.map(async (u) => {
         await this.dispatch.notifyOfEvent({
           schoolId,
           principal: { type: "STAFF", userId: u.id },
@@ -166,7 +164,7 @@ export class MessageAlertsService {
             })
             .catch((err: unknown) => this.logger.warn(`Flag email failed: ${String(err)}`));
         }
-      }
+      }));
     } catch (err) {
       this.logger.error(`Telling admins of a flag failed; the flag stands. ${String(err)}`);
     }
