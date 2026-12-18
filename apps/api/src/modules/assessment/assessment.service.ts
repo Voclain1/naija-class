@@ -47,6 +47,24 @@ const AUDIT = {
   signOff: "assessment.sign-off",
 } as const;
 
+/**
+ * Pure scope rule (unit-tested per role): owner/admin unscoped; HOD/Exam
+ * Officer unscoped only for whole-school duty READS; a teacher otherwise
+ * stays scoped to their own (arm, subject), including Teacher+HOD/Exam on
+ * score writes and sign-off.
+ */
+export function isAssessmentTeacherScoped(
+  roleKeys: readonly string[],
+  wholeSchoolDutyRead = false,
+): boolean {
+  const privileged =
+    roleKeys.includes("owner") ||
+    roleKeys.includes("admin") ||
+    (wholeSchoolDutyRead &&
+      (roleKeys.includes("hod_coordinator") || roleKeys.includes("exam_officer")));
+  return !privileged && roleKeys.includes("teacher");
+}
+
 // Explicit override for bulkUpsertScores's withTenant transaction below —
 // Prisma's interactive-transaction default is 5000ms. Production incident
 // 2026-08-04: that transaction chains term/component/enrollment/scope/
@@ -222,13 +240,15 @@ export class AssessmentService {
   // GET /assessments/:id — one summary + component breakdown.
   // =========================================================================
   async getById(authCtx: AuthContext, id: string): Promise<AssessmentWithScoresDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    // Sprint 3: HOD/Exam Officer read scores whole-school for review/collation
+    // (isTeacherScoped exempts them below); score writes stay teacher/admin.
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "hod_coordinator", "exam_officer"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.assessment.findUnique({ where: { id }, select: ASSESSMENT_SELECT });
       if (!row) throw new NotFoundError("Assessment not found.");
 
-      if (this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId))) {
+      if (this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId), true)) {
         await this.assertSubjectInScope(
           db,
           authCtx.userId,
@@ -246,10 +266,10 @@ export class AssessmentService {
   // GET /assessments?termId=&classArmId=&subjectId= — gradebook column feed.
   // =========================================================================
   async getFeed(authCtx: AuthContext, query: AssessmentFeedQuery): Promise<AssessmentFeedResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "hod_coordinator", "exam_officer"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
-      if (this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId))) {
+      if (this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId), true)) {
         const term = await db.term.findUnique({
           where: { id: query.termId },
           select: { academicYearId: true },
@@ -662,10 +682,14 @@ export class AssessmentService {
 
   // A teacher who is NOT also an owner/admin is scope-restricted; owners/admins
   // are unscoped overrides (Phase 1 roster precedent — enteredBy captures the
-  // override in audit).
-  private isTeacherScoped(roleKeys: string[]): boolean {
-    const privileged = roleKeys.includes("owner") || roleKeys.includes("admin");
-    return !privileged && roleKeys.includes("teacher");
+  // override in audit). Sprint 3: the HOD/Level Coordinator and Exam Officer
+  // appointments review/collate results whole-school (no department scoping is
+  // modelled yet — documented limitation, guide/journal slice), so holding
+  // either lifts the teacher scope on READS only. Their bundles carry no
+  // score-write/sign-off permission, so a Teacher+HOD/Exam writing or signing
+  // off stays held to their own subjects: the duty must not widen the write.
+  private isTeacherScoped(roleKeys: string[], wholeSchoolDutyRead = false): boolean {
+    return isAssessmentTeacherScoped(roleKeys, wholeSchoolDutyRead);
   }
 
   // Thin seams the bulk path uses ONCE each — extracted so the N+1-prevention

@@ -12,7 +12,9 @@ import { getMyScope } from "@/lib/teacher/teacher-scope-api";
 // picker's manager-vs-form-teacher split (the same Flag-B gate the gradebook +
 // report cards use), so the two surfaces agree on who sees which arms:
 //
-//   • owner/admin  → every arm + a real term picker (current year's terms)
+//   • owner/admin + school leadership (Principal, Head Teacher, Vice
+//     Principal, Assistant Head Teacher) → every arm + a real term picker
+//     (current year's terms): attendance oversight and register exceptions
 //   • form teacher → ONLY the arms they form-teach + the current term (fixed)
 //   • subject-only teacher → no arms (daily attendance is the form teacher's job)
 //
@@ -45,7 +47,10 @@ export type AttendanceScopeState =
 export function useAttendanceScope(): { state: AttendanceScopeState; reload: () => void } {
   const { roles } = useAuth();
   const isManager = useMemo(
-    () => roles.some((r) => r.key === "owner" || r.key === "admin"),
+    () =>
+      roles.some((r) =>
+        ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(r.key),
+      ),
     [roles],
   );
 

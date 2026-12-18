@@ -27,7 +27,7 @@ import {
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import type { NavItem } from "@/components/admin/nav-items";
+import { teacherDutyNavItems, type NavItem } from "@/components/admin/nav-items";
 import { NavList } from "@/components/admin/nav-list";
 import { PoweredBySchoolKit, SchoolBrand } from "@/components/school/school-brand";
 import { hasPermission } from "@/lib/auth/has-permission";
@@ -143,6 +143,16 @@ const NEWS_ITEM: NavItem = {
   enabled: true,
 };
 
+// Sprint 3 expansion: a Teacher who is also Principal/Head Teacher/Vice
+// Principal can reach their whole-school oversight dashboard from here.
+const SCHOOL_OVERVIEW_ITEM: NavItem = {
+  label: "School overview",
+  href: "/dashboard",
+  icon: LayoutDashboard,
+  group: "school",
+  enabled: true,
+};
+
 const PROFILE_ITEM: NavItem = {
   label: "Profile",
   href: "/teacher/profile",
@@ -197,7 +207,11 @@ export function useTeacherNavItems(): NavItem[] {
   if (isAdmin && !isTeacher) {
     return [BACK_TO_ADMIN_ITEM, ...BASE_ITEMS.filter((i) => ADMIN_VISIBLE_HREFS.has(i.href))];
   }
+  const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(r.key));
   return [
+    ...(isOversight && hasPermission(permissions, "dashboard.read") ? [SCHOOL_OVERVIEW_ITEM] : []),
+    // Sprint 3 duties: HOD/Exam/Counsellor whole-school entries (M10).
+    ...teacherDutyNavItems(roles.map((r) => r.key), permissions),
     ...BASE_ITEMS,
     ...(subjectEnabled ? [SUBJECT_ITEM] : []),
     ...(housesHostels ? [BOARDING_ITEM] : []),

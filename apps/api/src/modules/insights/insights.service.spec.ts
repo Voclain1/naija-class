@@ -315,4 +315,26 @@ describe("InsightsService", () => {
     expect(rows[0]?.scoredStudentCount).toBe(3);
     expect(rows[0]?.belowPassCount).toBe(1); // only the 32%
   });
+
+  it("Sprint 3: deputies never trigger AI spend; Principal may ask", async () => {
+    const mk = async (key: string) =>
+      withTenant(schoolId, async (db) => {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        const user = await db.user.create({
+          data: { schoolId, email: `sprint3-${key}-${runId}@t.test`, firstName: "Sprint", lastName: "Three" },
+          select: { id: true },
+        });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+        return user.id;
+      });
+    port.routerOutput = JSON.stringify({ intent: "weakest-subjects", unsupported: false });
+    for (const key of ["vice_principal", "assistant_head_teacher"]) {
+      const userId = await mk(key);
+      await expect(service.ask({ schoolId, userId } as AuthContext, { question: "weakest?", termId })).rejects.toThrow();
+    }
+    const principalId = await mk("principal");
+    const result = await service.ask({ schoolId, userId: principalId } as AuthContext, { question: "weakest?", termId });
+    expect(result.intent).toBe("weakest-subjects");
+  });
+
 });

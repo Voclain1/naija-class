@@ -65,6 +65,68 @@ const AUDIT = {
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
+export const STUDENT_READ_ROLES = [
+  "owner", "admin", "principal", "head_teacher", "vice_principal",
+  "assistant_head_teacher", "exam_officer", "guidance_counsellor", "secretary",
+] as const;
+
+/** Roles whose student read is the full record (front office / welfare / oversight). */
+const STUDENT_FULL_READ_ROLES = [
+  "owner", "admin", "principal", "head_teacher", "vice_principal",
+  "assistant_head_teacher", "guidance_counsellor", "secretary",
+] as const;
+
+/**
+ * Sprint 3 (M8): the Exam Officer needs a roster — name, admission number,
+ * class, status, photo for identification — not a child's full bio or
+ * guardian contacts. Minimised applies when exam_officer is the caller's
+ * only student-read duty (a Teacher+Exam Officer included: the teacher
+ * roster is a separate scoped surface, not this whole-school list).
+ * Holding any full-read role alongside it keeps the full record.
+ */
+export function isExamOfficerOnlyStudentRead(roleKeys: readonly string[]): boolean {
+  return (
+    roleKeys.includes("exam_officer") &&
+    !STUDENT_FULL_READ_ROLES.some((role) => roleKeys.includes(role))
+  );
+}
+
+/**
+ * Field filtering for the minimised roster. Sensitive fields are nulled
+ * rather than faked; StudentDto still types dateOfBirth/admittedAt/
+ * nationality as non-null, so widening those DTO fields (or a dedicated
+ * roster DTO) is a follow-up for the types owner — the wire must not carry
+ * the real values in the meantime.
+ */
+export function minimiseStudentDtoForExamOfficer<T extends StudentDto>(dto: T): T {
+  return {
+    ...dto,
+    dateOfBirth: null,
+    address: null,
+    phone: null,
+    email: null,
+    religion: null,
+    stateOfOrigin: null,
+    nationality: null,
+    admittedAt: null,
+    withdrawnAt: null,
+    graduatedAt: null,
+    notes: null,
+    createdAt: null,
+    updatedAt: null,
+  } as unknown as T;
+}
+
+type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
+
+async function resolveRoleKeysInTx(db: TenantDb, userId: string): Promise<string[]> {
+  const grants = await db.userRole.findMany({
+    where: { userId },
+    select: { role: { select: { key: true } } },
+  });
+  return grants.map((g) => g.role.key);
+}
+
 @Injectable()
 export class StudentsService {
   // ----------------------------------------------------------------------
@@ -87,7 +149,7 @@ export class StudentsService {
     authCtx: AuthContext,
     query: ListStudentsQuery,
   ): Promise<StudentListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_READ_ROLES);
 
     const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
 
@@ -136,11 +198,17 @@ export class StudentsService {
         studentIds,
       );
 
+      const minimised = isExamOfficerOnlyStudentRead(
+        await resolveRoleKeysInTx(db, authCtx.userId),
+      );
       return {
-        data: page.map((row) => ({
-          ...toStudentDto(row),
-          currentEnrollment: currentEnrollments.get(row.id) ?? null,
-        })),
+        data: page.map((row) => {
+          const dto = {
+            ...toStudentDto(row),
+            currentEnrollment: currentEnrollments.get(row.id) ?? null,
+          };
+          return minimised ? minimiseStudentDtoForExamOfficer(dto) : dto;
+        }),
         meta: cursor === undefined ? {} : { cursor },
       };
     });
@@ -158,7 +226,7 @@ export class StudentsService {
   // GUARDIAN_HAS_NO_EMAIL.
   // ----------------------------------------------------------------------
   async findById(authCtx: AuthContext, id: string): Promise<StudentDetailDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_READ_ROLES);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.student.findUnique({
@@ -192,15 +260,19 @@ export class StudentsService {
         },
       });
       if (!row) throw new NotFoundError("Student not found.");
+      const minimised = isExamOfficerOnlyStudentRead(
+        await resolveRoleKeysInTx(db, authCtx.userId),
+      );
       // Slice 9: include currentEnrollment in the detail response.
       // One additional query (the join shape is non-trivial enough that
       // a Prisma `include` on the student.findUnique would also be one
       // round-trip; we use the shared helper for parity with the list path).
       const currentEnrollment = await loadCurrentEnrollmentForStudent(db, id);
-      return {
+      const detail = {
         ...toStudentDto(row),
         currentEnrollment,
-        guardians: row.guardians.map((link) => ({
+        // Exam Officer roster read: no guardian contacts at all.
+        guardians: minimised ? [] : row.guardians.map((link) => ({
           id: link.guardian.id,
           linkId: link.id,
           firstName: link.guardian.firstName,
@@ -218,6 +290,7 @@ export class StudentsService {
           canPickup: link.canPickup,
         })),
       };
+      return minimised ? minimiseStudentDtoForExamOfficer(detail) : detail;
     });
   }
 

@@ -87,6 +87,28 @@ export const decideDisciplineActionSchema = z
   });
 export type DecideDisciplineActionInput = z.infer<typeof decideDisciplineActionSchema>;
 
+/**
+ * Counsellor pass-to (Sprint 3 defaults, Voclain 2026-12-18): the Guidance
+ * Counsellor may pass a case on ONLY to the Principal, the Head Teacher, a
+ * deputy (Vice Principal / Assistant Head Teacher), or the student's own
+ * class (form) teacher — never to an arbitrary colleague — and always with
+ * a reason, which is recorded on the case and in the audit log. The kind is
+ * an enum, not a free-text role, and the service verifies the named person
+ * actually holds that duty (for CLASS_TEACHER, that they are the form
+ * teacher of the student's current class arm).
+ */
+export const COUNSELLOR_PASS_TO_KINDS = ["PRINCIPAL", "HEAD_TEACHER", "DEPUTY", "CLASS_TEACHER"] as const;
+export type CounsellorPassToKind = (typeof COUNSELLOR_PASS_TO_KINDS)[number];
+
+export const passDisciplineActionSchema = z
+  .object({
+    recipientKind: z.enum(COUNSELLOR_PASS_TO_KINDS),
+    recipientUserId: z.string().uuid(),
+    reason: z.string().trim().min(1, "Say why you are passing this case on.").max(DISCIPLINE_REASON_MAX),
+  })
+  .strict();
+export type PassDisciplineActionInput = z.infer<typeof passDisciplineActionSchema>;
+
 export const disciplineListQuerySchema = z
   .object({
     studentId: z.string().uuid().optional(),
@@ -127,6 +149,13 @@ export interface DisciplineActionDto {
   canDecide: boolean;
   /** The viewer may withdraw it now. */
   canWithdraw: boolean;
+  /** Counsellor pass-to: who the case was passed to, as what, and why. Staff-only, like the reason. */
+  passedToKind: CounsellorPassToKind | null;
+  passedToName: string | null;
+  passReason: string | null;
+  passedAt: string | Date | null;
+  /** The viewer is the Guidance Counsellor and may pass this case on now. */
+  canPass: boolean;
 }
 
 export interface DisciplineListResponse {

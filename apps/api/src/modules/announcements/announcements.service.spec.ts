@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { ConflictError, NotFoundError } from "@school-kit/types";
+import { ConflictError, ForbiddenError, NotFoundError } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
 import { AnnouncementsService } from "./announcements.service";
@@ -287,4 +287,41 @@ describe("AnnouncementsService (integration)", () => {
     expect(audit.metadata).toMatchObject({ urgent: true, audience: "EVERYONE" });
     expect(audit.userId).toBe(A.ownerId);
   });
+
+  // Sprint 3 deputy gates: a fresh user holding exactly these role keys.
+  const userWithRoles = async (schoolId: string, keys: string[]) =>
+    withTenant(schoolId, async (db) => {
+      const user = await db.user.create({
+        data: { schoolId, email: `sprint3-${keys.join("-")}-${runId}-${Math.random().toString(36).slice(2, 7)}@example.test`, firstName: "Sprint", lastName: "Three" },
+        select: { id: true },
+      });
+      for (const key of keys) {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+      }
+      return user.id;
+    });
+
+  describe("Sprint 3 deputy gates", () => {
+    it("a deputy creates in-app (urgent allowed), withdraws only their own, cannot email or website", async () => {
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      const plain = await service.create(ctx(A.schoolId, vice), { title: "Assembly", body: "Tomorrow.", audience: "EVERYONE" }, reqCtx);
+      expect(plain.id).toBeTruthy();
+      for (const over of [{ emailFamilies: true }, { showOnWebsite: true }]) {
+        await expect(
+          service.create(ctx(A.schoolId, vice), { title: "x", body: "y", audience: "EVERYONE", ...over }, reqCtx),
+        ).rejects.toBeInstanceOf(ForbiddenError);
+      }
+      const urgent = await service.create(ctx(A.schoolId, vice), { title: "Urgent", body: "Now.", audience: "EVERYONE", urgent: true }, reqCtx);
+      expect(urgent.urgent).toBe(true);
+      await expect(service.setShowOnWebsite(ctx(A.schoolId, vice), plain.id, true, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      // Withdraw-others is Principal/Head level; withdraw-own is the deputy's.
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const principals = await service.create(ctx(A.schoolId, principal), { title: "P", body: "y", audience: "EVERYONE" }, reqCtx);
+      await expect(service.withdraw(ctx(A.schoolId, vice), principals.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      await service.withdraw(ctx(A.schoolId, vice), plain.id, reqCtx);
+      await service.withdraw(ctx(A.schoolId, principal), principals.id, reqCtx);
+    });
+  });
+
 });

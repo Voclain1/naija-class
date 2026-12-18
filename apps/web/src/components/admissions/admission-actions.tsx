@@ -41,8 +41,12 @@ import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 // Phase 9 / CP7.2 — moving an application to a decision (docs/modules/
 // phase-9.md §16.8): review, the assessment, an offer with its letter, not
 // successful, withdrawn, the family's acceptance, and Admit. Each step the
-// family should hear about is emailed by the API. Admit, which creates the
-// student, shows only to those who hold admission.admit (owner, admin).
+// family should hear about is emailed by the API. Buttons follow the
+// permissions the API enforces: review/assessment/result need
+// admission.review (leadership incl. deputies), offer/reject/withdraw/
+// acceptance need admission.manage (owner, admin, Admissions officer), and
+// Admit, which creates the student, shows only to admission.admit holders
+// (owner, admin). A read-only viewer (e.g. Secretary) sees no dead buttons.
 
 type Panel =
   | "assessment"
@@ -65,6 +69,8 @@ export function AdmissionActions({
 }) {
   const { permissions } = useAuth();
   const canAdmit = hasPermission(permissions, "admission.admit");
+  const canReview = hasPermission(permissions, "admission.review");
+  const canManage = hasPermission(permissions, "admission.manage");
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -159,7 +165,7 @@ export function AdmissionActions({
 
       {open && panel === null && (
         <div className="flex flex-wrap gap-2">
-          {a.status === "SUBMITTED" && (
+          {canReview && a.status === "SUBMITTED" && (
             <Button
               size="sm"
               variant="outline"
@@ -169,7 +175,7 @@ export function AdmissionActions({
               Start review
             </Button>
           )}
-          {deciding && (
+          {canReview && deciding && (
             <Button
               size="sm"
               variant="outline"
@@ -178,7 +184,7 @@ export function AdmissionActions({
               {d.assessment ? "Change the assessment" : "Book an assessment"}
             </Button>
           )}
-          {open && (
+          {canReview && open && (
             <Button
               size="sm"
               variant="outline"
@@ -187,30 +193,34 @@ export function AdmissionActions({
               {d.assessmentResult ? "Change the result" : "Record the result"}
             </Button>
           )}
-          {deciding && (
+          {canManage && deciding && (
             <Button size="sm" onClick={() => setPanel("offer")}>
               Offer a place
             </Button>
           )}
-          {a.status === "OFFERED" && (
+          {canManage && a.status === "OFFERED" && (
             <Button size="sm" onClick={() => setPanel("accept")}>
               Record the family&apos;s acceptance
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setPanel("reject")}
-          >
-            Not successful
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setPanel("withdraw")}
-          >
-            Withdraw
-          </Button>
+          {canManage && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setPanel("reject")}
+            >
+              Not successful
+            </Button>
+          )}
+          {canManage && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setPanel("withdraw")}
+            >
+              Withdraw
+            </Button>
+          )}
         </div>
       )}
 

@@ -16,6 +16,7 @@ import {
   type CopyableUrlMap,
 } from "@/components/settings/invitations-table";
 import { UsersTable } from "@/components/settings/users-table";
+import { PermissionsMatrix } from "@/components/settings/permissions-matrix";
 import { ApiError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth/use-auth";
 import { track } from "@/lib/observability/events";
@@ -76,6 +77,7 @@ export default function SettingsUsersPage() {
         firstName: res.invitation.firstName,
         lastName: res.invitation.lastName,
         roleKey: res.invitation.roleKey,
+        appointmentRoleKeys: res.invitation.appointmentRoleKeys ?? [],
         // We don't have the inviter's name handy in the response — use a
         // placeholder; the page-reload-after-navigation path will fill it
         // in with the real value from GET /users/invitations.
@@ -126,14 +128,14 @@ export default function SettingsUsersPage() {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
       <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Users</h1>
+          <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Staff access</h1>
           <p className="text-sm text-muted-foreground">
-            Manage admins for your school.
+            Who can sign in, what each job can do, and invitations waiting to be accepted.
           </p>
         </div>
         <Button onClick={() => setDialogOpen(true)}>
           <UserPlus className="mr-1 h-4 w-4" />
-          Invite admin
+          Invite staff
         </Button>
       </header>
 
@@ -150,10 +152,12 @@ export default function SettingsUsersPage() {
         <>
           <section className="flex flex-col gap-3">
             <h2 className="text-sm font-medium uppercase tracking-wide text-muted-foreground">
-              Active users
+              People who can sign in
             </h2>
             <UsersTable users={users} />
           </section>
+
+          <PermissionsMatrix />
 
           <section className="flex flex-col gap-3">
             <h2 className="text-sm font-medium uppercase tracking-wide text-muted-foreground">

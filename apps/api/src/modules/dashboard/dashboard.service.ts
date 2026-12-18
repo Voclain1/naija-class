@@ -109,6 +109,20 @@ export class DashboardService {
       const now = new Date();
       const today = startOfDay(now);
 
+      // Who is looking decides what leaves the server (Sprint 3, M7):
+      // oversight/deputy viewers (Principal/Head/Vice/Assistant) get the
+      // school picture and fees summary, but owner/admin work — pending
+      // staff invitations, account-deletion requests, data-protection
+      // confirmation, low stock — and the finance debtors alert are
+      // filtered HERE, not hidden by the page. Fetched first so the
+      // counts below are not even queried for those viewers.
+      const viewerRoles = await db.userRole.findMany({
+        where: { userId: authCtx.userId },
+        select: { role: { select: { key: true } } },
+      });
+      const viewerRoleKeys = viewerRoles.map((r) => r.role.key);
+      const isOwnerAdmin = viewerRoleKeys.includes("owner") || viewerRoleKeys.includes("admin");
+      const canSeeFlagged = viewerRoleKeys.some((k) => ["owner", "admin", "principal", "head_teacher"].includes(k));
       const trendWindowStart = weekStart(
         new Date(today.getTime() - (TREND_WEEKS - 1) * 7 * MS_PER_DAY),
       );
@@ -206,7 +220,7 @@ export class DashboardService {
           },
         }),
         db.reportCard.count({ where: { status: "FORM_REVIEWED" } }),
-        db.invitation.count({ where: { acceptedAt: null, expiresAt: { gt: now } } }),
+        isOwnerAdmin ? db.invitation.count({ where: { acceptedAt: null, expiresAt: { gt: now } } }) : Promise.resolve(0),
         // The 8-week trend as one grouped aggregate: a row per ISO week in
         // the window, with today's present/absent/total and distinct-arms
         // figures as FILTER aggregates on the same rows — the window
@@ -350,32 +364,48 @@ export class DashboardService {
       const unreadMessageCount = await unreadMessagesFor(db, authCtx.schoolId, authCtx.userId);
       // CP8.2 — flagged conversations, for the owner and admins only.
       const flaggedMessageCount = await flaggedMessagesFor(db, authCtx.schoolId, authCtx.userId);
+      // Owner/admin-only counts: not queried at all for oversight viewers.
       // 2026-10-19 — store items at or below their reorder level.
-      const lowStockCount = await lowStockItemCount(db);
+      const lowStockCount = isOwnerAdmin ? await lowStockItemCount(db) : 0;
       // 2026-10-24 — people who asked, from the app, for their account to be deleted.
-      const deletionRequestCount = await openAccountDeletionRequestCount(db);
+      const deletionRequestCount = isOwnerAdmin ? await openAccountDeletionRequestCount(db) : 0;
       // 2026-10-25 — the owner has not confirmed the current data protection
       // wording (docs/modules/data-protection.md). 1 or 0.
-      const dataProtectionPending = await dataProtectionUnconfirmed(db, authCtx.schoolId);
+      const dataProtectionPending = isOwnerAdmin ? await dataProtectionUnconfirmed(db, authCtx.schoolId) : 0;
 
+      // Filtered by viewer, server-side: non-finance viewers get no
+      // debtors alert (its page 403s for them), deputies get no flagged
+      // item, and owner/admin work items never reach oversight payloads.
       const needsYouToday = [
-        { type: "overdue_fees" as const, count: overdueCount, href: "/finance/debtors" },
+        ...(isOwnerAdmin
+          ? [{ type: "overdue_fees" as const, count: overdueCount, href: "/finance/debtors" }]
+          : []),
         {
           type: "pending_report_card_approval" as const,
           count: pendingReportCardCount,
           href: "/report-cards",
         },
-        {
-          type: "pending_staff_invitations" as const,
-          count: pendingInvitationCount,
-          href: "/staff",
-        },
+        ...(isOwnerAdmin
+          ? [
+              {
+                type: "pending_staff_invitations" as const,
+                count: pendingInvitationCount,
+                href: "/staff",
+              },
+            ]
+          : []),
         { type: "new_admission_applications" as const, count: newAdmissionCount, href: "/admissions" },
         { type: "unread_messages" as const, count: unreadMessageCount, href: "/messages" },
-        { type: "flagged_messages" as const, count: flaggedMessageCount, href: "/messages?box=FLAGGED" },
-        { type: "low_stock_items" as const, count: lowStockCount, href: "/store?low=true" },
-        { type: "account_deletion_requests" as const, count: deletionRequestCount, href: "/settings/account-deletion-requests" },
-        { type: "data_protection_unconfirmed" as const, count: dataProtectionPending, href: "/settings/data-protection" },
+        ...(canSeeFlagged
+          ? [{ type: "flagged_messages" as const, count: flaggedMessageCount, href: "/messages?box=FLAGGED" }]
+          : []),
+        ...(isOwnerAdmin
+          ? [
+              { type: "low_stock_items" as const, count: lowStockCount, href: "/store?low=true" },
+              { type: "account_deletion_requests" as const, count: deletionRequestCount, href: "/settings/account-deletion-requests" },
+              { type: "data_protection_unconfirmed" as const, count: dataProtectionPending, href: "/settings/data-protection" },
+            ]
+          : []),
         {
           type: "term_health" as const,
           count: termHealthSignals.length,
@@ -385,11 +415,7 @@ export class DashboardService {
 
       // v1.2 (docs/direct-bank-transfer-api.md §16): bank-transfer claims waiting for finance. Visible only to
       // owner/admin/bursar, decided from the viewer's roles in THIS transaction (no extra connection).
-      const viewerRoles = await db.userRole.findMany({
-        where: { userId: authCtx.userId },
-        select: { role: { select: { key: true } } },
-      });
-      const bankTransfers = isFinanceViewer(viewerRoles.map((r) => r.role.key))
+      const bankTransfers = isFinanceViewer(viewerRoleKeys)
         ? await pendingClaimsHeadline(db, authCtx.schoolId)
         : null;
 

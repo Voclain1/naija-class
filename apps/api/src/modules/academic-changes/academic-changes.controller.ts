@@ -22,9 +22,12 @@ import { ZodValidationPipe } from "../../common/zod-validation.pipe";
 import { AcademicChangesService } from "./academic-changes.service";
 import { AcademicExecutionService } from "./academic-execution.service";
 
-// Owner and admin only: every handler needs grading-scheme.update, and the
-// service re-checks the live role (defence in depth). A teacher can read the
-// scheme but cannot see or run any of this.
+// Every handler needs grading-scheme.update (owner/admin/Principal/Head
+// Teacher/Exam Officer hold it; HOD and deputies do not), and the service
+// re-checks the live role BY KIND (defence in depth): Principal/Head/Exam
+// may run grading-scheme/boundary/override changes only — term, structure,
+// enrolment, reopen and snapshot-restore changes stay owner/admin. A
+// teacher can read the scheme but cannot see or run any of this.
 
 function reqContext(ip: string, req: Request) {
   return { ipAddress: ip, userAgent: req.header("user-agent") ?? null };

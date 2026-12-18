@@ -208,6 +208,9 @@ export function AdminTopbar({
                     {user.email}
                   </span>
                 )}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {school?.name ?? ""}{roles.length ? ` · ${roles.map((r) => r.name).join(", ")}` : ""}
+                </span>
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />

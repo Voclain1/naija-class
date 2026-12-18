@@ -447,4 +447,38 @@ describe("DashboardService (integration)", () => {
       svc.getAdminDashboard(ctx(schoolId, ownerId), "00000000-0000-0000-0000-000000000000"),
     ).rejects.toThrow(NotFoundError);
   });
+
+  it("Sprint 3: oversight/deputy payload has no owner-admin or debtors items; owner keeps them", async () => {
+    const svc = new DashboardService();
+    const { schoolId, ownerId } = await makeSchool("oversight");
+    const { termId, viceId, principalId } = await withTenant(schoolId, async (db) => {
+      const year = await db.academicYear.create({
+        data: { schoolId, label: `2026/2027-${runId}`, startDate: new Date("2026-09-01"), endDate: new Date("2027-07-31") },
+        select: { id: true },
+      });
+      const term = await db.term.create({
+        data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: new Date("2026-09-01"), endDate: new Date("2027-12-15"), isCurrent: true },
+        select: { id: true },
+      });
+      const mk = async (key: string) => {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        const user = await db.user.create({
+          data: { schoolId, email: `dash-${key}-${runId}@example.test`, firstName: "Sprint", lastName: "Three" },
+          select: { id: true },
+        });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+        return user.id;
+      };
+      return { termId: term.id, viceId: await mk("vice_principal"), principalId: await mk("principal") };
+    });
+    const hidden = ["overdue_fees", "pending_staff_invitations", "low_stock_items", "account_deletion_requests", "data_protection_unconfirmed"];
+    const viceTypes = (await svc.getAdminDashboard(ctx(schoolId, viceId), termId)).needsYouToday.map((a) => a.type);
+    for (const t of [...hidden, "flagged_messages"]) expect(viceTypes).not.toContain(t);
+    const principalTypes = (await svc.getAdminDashboard(ctx(schoolId, principalId), termId)).needsYouToday.map((a) => a.type);
+    for (const t of hidden) expect(principalTypes).not.toContain(t);
+    expect(principalTypes).toContain("flagged_messages");
+    const ownerTypes = (await svc.getAdminDashboard(ctx(schoolId, ownerId), termId)).needsYouToday.map((a) => a.type);
+    for (const t of [...hidden, "flagged_messages"]) expect(ownerTypes).toContain(t);
+  });
+
 });

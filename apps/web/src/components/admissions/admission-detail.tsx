@@ -24,7 +24,10 @@ import { useAuth } from "@/lib/auth/use-auth";
 // Phase 9 / CP7.1 — one application, as the family sent it: the child, the
 // parent, the school's own fields and questions, and the documents, each
 // opened through a 5-minute link. CP7.2: the Decision panel (review, the
-// assessment, the offer, acceptance and Admit).
+// assessment, the offer, acceptance and Admit). Sprint 3: applicant
+// documents open only for owner/admin/Admissions officer — leadership
+// (incl. deputies) and the Secretary review the application without ever
+// opening the documents, so they see the list with no Open button.
 
 const GENDER = { MALE: "Male", FEMALE: "Female", OTHER: "Other" } as const;
 const RELATIONSHIP: Record<string, string> = {
@@ -47,7 +50,10 @@ export function AdmissionDetail({
 }) {
   const [a, setA] = useState<AdmissionDetailDto | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { school } = useAuth();
+  const { school, roles } = useAuth();
+  const canOpenDocuments = roles.some((r) =>
+    ["owner", "admin", "admission_officer"].includes(r.key),
+  );
 
   useEffect(() => {
     getAdmission(id)
@@ -238,14 +244,20 @@ export function AdmissionDetail({
                       {Math.max(1, Math.round(d.sizeBytes / 1024))} KB)
                     </span>
                   </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void open(d.id)}
-                    aria-label={`Open ${d.label}`}
-                  >
-                    Open
-                  </Button>
+                  {canOpenDocuments ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void open(d.id)}
+                      aria-label={`Open ${d.label}`}
+                    >
+                      Open
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      Only an admin or the Admissions officer can open this
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

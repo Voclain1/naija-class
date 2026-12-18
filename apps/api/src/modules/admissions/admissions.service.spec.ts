@@ -24,6 +24,7 @@ import { AdmissionMailService } from "./admission-mail.service";
 import { AdmissionsPublicService } from "./admissions-public.service";
 import { AdmissionsPurgeService } from "./admissions-purge.service";
 import { AdmissionsSettingsService } from "./admissions-settings.service";
+import { AdmissionDecisionsService } from "./admission-decisions.service";
 import { AdmissionsService } from "./admissions.service";
 
 // Phase 9 / CP7.1 — online admission applications (docs/modules/phase-9.md
@@ -87,6 +88,7 @@ describe("Admissions (integration)", () => {
   const mail = new AdmissionMailService(email as never);
   const pub = new AdmissionsPublicService(storage, email as never, alerts, mail);
   const staff = new AdmissionsService(storage);
+  const decisions = new AdmissionDecisionsService(mail);
   const settings = new AdmissionsSettingsService();
   const purge = new AdmissionsPurgeService(storage, mail);
   const schoolIds = new Set<string>();
@@ -431,4 +433,59 @@ describe("Admissions (integration)", () => {
     // A day is a Lagos date, for the day counter's key.
     expect(day("2026-10-17").toISOString().slice(0, 10)).toBe("2026-10-17");
   });
+
+  const userWithRoles = async (schoolId: string, keys: string[]) =>
+    withTenant(schoolId, async (db) => {
+      const user = await db.user.create({
+        data: { schoolId, email: `sprint3-${keys.join("-")}-${runId}-${Math.random().toString(36).slice(2, 7)}@example.test`, firstName: "Sprint", lastName: "Three" },
+        select: { id: true },
+      });
+      for (const key of keys) {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+      }
+      return user.id;
+    });
+
+  it("Sprint 3: signed document URLs are owner/admin/officer only; oversight and secretary read but never documents", async () => {
+    await saveForm(A, DEFAULT_ADMISSION_FORM);
+    const submitted = await pub.submit(A.slug, application(A), { PHOTO: PNG }, reqCtx);
+    const row = await withTenant(A.schoolId, (db) =>
+      db.admissionApplication.findFirstOrThrow({ where: { reference: submitted.reference }, include: { documents: true } }),
+    );
+    const documentId = row.documents[0]!.id;
+    for (const key of ["principal", "vice_principal", "secretary"]) {
+      const userId = await userWithRoles(A.schoolId, [key]);
+      const list = await staff.list(ctx(A.schoolId, userId), {});
+      expect(list.items.map((i) => i.id)).toContain(row.id);
+      await expect(staff.documentUrl(ctx(A.schoolId, userId), row.id, documentId, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    }
+    const officer = await userWithRoles(A.schoolId, ["admission_officer"]);
+    expect((await staff.documentUrl(ctx(A.schoolId, officer), row.id, documentId, reqCtx)).url).toBeTruthy();
+  });
+
+  it("Sprint 3: a deputy reviews an application but cannot offer or reject; the secretary cannot review", async () => {
+    await saveForm(A, DEFAULT_ADMISSION_FORM);
+    const submitted = await pub.submit(A.slug, application(A), {}, reqCtx);
+    const row = await withTenant(A.schoolId, (db) =>
+      db.admissionApplication.findFirstOrThrow({ where: { reference: submitted.reference }, select: { id: true } }),
+    );
+    const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+    const secretary = await userWithRoles(A.schoolId, ["secretary"]);
+    await expect(decisions.review(ctx(A.schoolId, secretary), row.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    await decisions.review(ctx(A.schoolId, vice), row.id, reqCtx);
+    await decisions.recordResult(ctx(A.schoolId, vice), row.id, { result: "72/100, recommended" }, reqCtx);
+    await expect(
+      decisions.offer(ctx(A.schoolId, vice), row.id, { letter: "Welcome" }, reqCtx),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      decisions.reject(ctx(A.schoolId, vice), row.id, { note: "No place." }, reqCtx),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    const after = await withTenant(A.schoolId, (db) =>
+      db.admissionApplication.findFirstOrThrow({ where: { id: row.id }, select: { status: true, assessmentResult: true } }),
+    );
+    expect(after.status).toBe("UNDER_REVIEW");
+    expect(after.assessmentResult).toBe("72/100, recommended");
+  });
+
 });

@@ -573,4 +573,38 @@ describe("BehaviourService (integration)", () => {
       await expect(service.incidentRoster(teacher(), otherArm.id)).rejects.toBeInstanceOf(NotFoundError);
     });
   });
+
+  // Sprint 3 deputy gates: a fresh user holding exactly these role keys.
+  const userWithRoles = async (schoolId: string, keys: string[]) =>
+    withTenant(schoolId, async (db) => {
+      const user = await db.user.create({
+        data: { schoolId, email: `sprint3-${keys.join("-")}-${runId}-${Math.random().toString(36).slice(2, 7)}@example.test`, firstName: "Sprint", lastName: "Three" },
+        select: { id: true },
+      });
+      for (const key of keys) {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+      }
+      return user.id;
+    });
+
+  describe("Sprint 3 deputies and counsellor", () => {
+    it("a counsellor records for any child without teaching them, and withdraws only their own", async () => {
+      const counsellor = await userWithRoles(A.schoolId, ["guidance_counsellor"]);
+      const row = await record(counsellor, { studentId: A.notMine });
+      const teachers = await record(A.teacherId);
+      await expect(service.withdraw(ctx(A.schoolId, counsellor), teachers.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      await service.withdraw(ctx(A.schoolId, counsellor), row.id, reqCtx);
+    });
+
+    it("a teacher who is also Vice Principal reads whole-school but writes/withdraws only as a teacher", async () => {
+      const vice = await userWithRoles(A.schoolId, ["teacher", "vice_principal"]);
+      const list = await service.listForStudent(ctx(A.schoolId, vice), { studentId: A.notMine }, reqCtx);
+      expect(list.data.length).toBeGreaterThanOrEqual(0);
+      await expect(record(vice, { studentId: A.notMine })).rejects.toBeInstanceOf(ForbiddenError);
+      const teachers = await record(A.teacherId);
+      await expect(service.withdraw(ctx(A.schoolId, vice), teachers.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    });
+  });
+
 });

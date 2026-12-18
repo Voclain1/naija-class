@@ -8,7 +8,11 @@ import { staffCompleteness } from "../../../src/lib/api/staff-approvals";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { useSession } from "../../../src/lib/auth/session";
 import { hasPermission } from "../../../src/lib/auth/permissions";
-import { isSchoolAdmin } from "../../../src/lib/auth/roles";
+import {
+  canReadAnalytics,
+  canReadCompleteness,
+  isSchoolAdmin,
+} from "../../../src/lib/auth/roles";
 import { laggingRegisters, laggingScores, percent } from "../../../src/lib/staff/report-summary";
 import { webUrl } from "../../../src/lib/web-handoff";
 import { spacing } from "../../../src/theme/tokens";
@@ -43,11 +47,15 @@ export default function ReportsScreen() {
   const schoolId = staff?.school.id ?? "";
   const userId = staff?.user.id ?? "";
   const permissions = staff?.permissions ?? [];
-  const allowed = isSchoolAdmin(staff?.roles) && hasPermission(permissions, "reports.completeness.read");
+  // Sprint 3: completeness is approvers + HOD + Exam Officer; analytics is
+  // approvers only; teacher activity stays owner/admin (MANAGER_ROLES).
+  const allowed =
+    canReadCompleteness(staff?.roles) && hasPermission(permissions, "reports.completeness.read");
   const canSeeTeachers =
     isSchoolAdmin(staff?.roles) && hasPermission(permissions, "reports.teacher-activity.read");
   // Phase 9 / CP1.3b — the results, attendance and enrolment summaries.
-  const canSeeAnalytics = isSchoolAdmin(staff?.roles) && hasPermission(permissions, "reports.analytics.read");
+  const canSeeAnalytics =
+    canReadAnalytics(staff?.roles) && hasPermission(permissions, "reports.analytics.read");
 
   const report = useQuery({
     queryKey: queryKeys.staffCompleteness(schoolId, userId, null),
@@ -85,7 +93,7 @@ export default function ReportsScreen() {
           <EmptyState
             icon="lock-closed-outline"
             title="Not available on your account"
-            body="School reports are for owners and administrators."
+            body="School reports are for school leadership and the staff who collate results."
           />
         ) : null}
 

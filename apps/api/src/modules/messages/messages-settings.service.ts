@@ -24,6 +24,12 @@ const ROLE_NAMES: Record<string, string> = {
   house_master: "House master",
   storekeeper: "Storekeeper",
   admission_officer: "Admissions officer",
+  vice_principal: "Vice Principal",
+  assistant_head_teacher: "Assistant Head Teacher",
+  hod_coordinator: "HOD / Level Coordinator",
+  exam_officer: "Exam Officer",
+  guidance_counsellor: "Guidance Counsellor",
+  secretary: "Secretary / Admin Officer",
 };
 
 const APPOINTED = ["principal", "head_teacher", "inbox_officer"] as const;
