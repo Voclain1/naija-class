@@ -41,10 +41,16 @@ export class StudentPortalController {
   // TIGHTER than staff and guardian login (both 10/min), deliberately.
   // A student's username space is enumerable by construction — admission
   // numbers are sequential, school slugs are public (phase-6.md §14.2) — so
-  // this endpoint carries brute-force risk the other two do not.
+  // this endpoint carries brute-force risk the other two do not. The 5/min
+  // is per address+account (client-ip-throttler.guard.ts) so a lab or class
+  // signing in together from one address is not one shared bucket; guessing
+  // one child's password is still capped at 5/min from an address, the
+  // login lockout caps the account across addresses, and the 600/min
+  // per-address ceiling bounds sweeping admission numbers from one address
+  // (sized for a 500-machine lab signing in within a minute).
   @Post("login")
   @HttpCode(200)
-  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  @Throttle({ default: { ttl: 60000, limit: 5 }, ip: { ttl: 60000, limit: 600 } })
   async login(
     @Body(new ZodValidationPipe(studentLoginSchema)) dto: StudentLoginInput,
     @Ip() ip: string,

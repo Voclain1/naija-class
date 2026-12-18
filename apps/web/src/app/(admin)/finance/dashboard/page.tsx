@@ -211,7 +211,7 @@ export default function FinanceDashboardPage() {
     setTrajectory(null);
     setTrajectoryError(null);
     return getRevenueTrajectory(id)
-      .then(setTrajectory)
+      .then((trajectory) => setTrajectory(trajectory))
       .catch((e) => {
         logFinanceError("getRevenueTrajectory", e);
         setTrajectoryError(financeErrorMessage(e));
@@ -222,7 +222,7 @@ export default function FinanceDashboardPage() {
     setByLevel(null);
     setByLevelError(null);
     return getCollectionByLevel(id)
-      .then(setByLevel)
+      .then((byLevel) => setByLevel(byLevel))
       .catch((e) => {
         logFinanceError("getCollectionByLevel", e);
         setByLevelError(financeErrorMessage(e));
@@ -241,7 +241,7 @@ export default function FinanceDashboardPage() {
     loadTrajectory(termId);
     loadByLevel(termId);
     getFinanceDashboard(termId)
-      .then(setDashboard)
+      .then((dashboard) => setDashboard(dashboard))
       .catch((e) => {
         // Previously stringified the raw error, which rendered the error's
         // class name ("ApiError: …") straight into the page. The raw error

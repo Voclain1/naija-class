@@ -1,10 +1,13 @@
-import { CanActivate, ExecutionContext, Injectable } from "@nestjs/common";
+import { CanActivate, ExecutionContext, Inject, Injectable, Optional } from "@nestjs/common";
 import type { Request } from "express";
+import type Redis from "ioredis";
 
 import { basePrisma } from "@school-kit/db";
 import { UnauthorizedError } from "@school-kit/types";
 
+import { REDIS_AUTH_CLIENT } from "./redis-auth.provider.js";
 import { schoolSuspendedError } from "./school-suspension";
+import { rememberThrottleIdentity, studentThrottleIdentity } from "./throttle-identity.js";
 import { hashStudentToken } from "./student-sessions";
 import { mayHoldSession } from "./student-portal-status";
 import type { StudentAuthContext } from "./student-auth-context";
@@ -55,6 +58,11 @@ interface ResolveStudentSessionRow {
 
 @Injectable()
 export class StudentAuthGuard implements CanActivate {
+  // Optional: only for the rate-limit identity record below; a module graph
+  // without RedisAuthModule (some specs) still authenticates exactly as
+  // before, with address-keyed throttling.
+  constructor(@Optional() @Inject(REDIS_AUTH_CLIENT) private readonly redis?: Redis) {}
+
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<Request & { student?: StudentAuthContext }>();
 
@@ -71,8 +79,9 @@ export class StudentAuthGuard implements CanActivate {
     // SECURITY DEFINER function — bypasses RLS for this lookup ONLY, because
     // the request carries a bearer token and nothing else: there is no
     // school_id to put in the GUC until after this resolves.
+    const tokenHash = hashStudentToken(rawToken);
     const rows = await basePrisma.$queryRaw<ResolveStudentSessionRow[]>`
-      SELECT * FROM auth_resolve_student_session(${hashStudentToken(rawToken)})
+      SELECT * FROM auth_resolve_student_session(${tokenHash})
     `;
     const row = rows[0];
     if (!row) {
@@ -104,6 +113,8 @@ export class StudentAuthGuard implements CanActivate {
       studentId: row.student_id,
       schoolId: row.school_id,
     };
+    // Rate-limit bucketing only — see throttle-identity.ts / auth.guard.ts.
+    void rememberThrottleIdentity(this.redis, tokenHash, studentThrottleIdentity(row.school_id, row.student_id));
     return true;
   }
 }

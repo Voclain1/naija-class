@@ -19,15 +19,25 @@ export type SendOutcome =
 
 type CampaignWhatsApp = Parameters<PaidMessagingService["queueCampaignReminder"]>[0];
 
+/**
+ * Which legacy-SMS producer a campaign's texts are attributed to. Reviewed
+ * campaigns are REMINDER_CAMPAIGN; campaigns queued by the legacy
+ * POST /finance/debtors/remind stay FEE_REMINDER, the producer schools were
+ * already authorised for, so routing the button through the journal does not
+ * silently drop SMS for a school whose authorisation names only the old
+ * producer (docs/modules/reminder-campaigns.md).
+ */
+export type ReminderSmsProducer = "FEE_REMINDER" | "REMINDER_CAMPAIGN";
+
 export abstract class ReminderSendPort {
   async whatsappRate(_schoolId: string, _overdue: boolean, _now: Date): Promise<bigint | null> { return null; }
   queueWhatsApp(_input: CampaignWhatsApp): Promise<boolean> { return Promise.resolve(false); }
   abstract emailConfigured(): boolean;
-  abstract smsConfigured(schoolId: string): boolean | Promise<boolean>;
+  abstract smsConfigured(schoolId: string, producer?: ReminderSmsProducer): boolean | Promise<boolean>;
   async smsPricePerSegmentKobo(): Promise<bigint | null> { return null; }
   frequencyMinutes(_schoolId: string): number { return 0; }
   abstract enabledChannels(schoolId: string): Promise<{ email: boolean; sms: boolean; push: boolean }>;
-  abstract sendEmail(p: { to: string; subject: string; html: string; schoolName: string; idempotencyKey: string }): Promise<SendOutcome>;
+  abstract sendEmail(p: { to: string; subject: string; html: string; schoolName: string; idempotencyKey: string; purpose?: string }): Promise<SendOutcome>;
   abstract sendSms(to: string, text: string, sender: string | undefined, attribution: LegacySmsAttribution): Promise<SendOutcome>;
   /** Push if the guardian has a live device and push is on, else says SMS or NONE. Sends no SMS itself. */
   abstract pushOrSms(req: NotificationRequest): Promise<DeliveryChannel>;
@@ -50,8 +60,8 @@ export class LiveReminderSendPort extends ReminderSendPort {
     return this.email.isConfigured;
   }
 
-  async smsConfigured(schoolId: string): Promise<boolean> {
-    return (await this.termii.legacyReadiness(schoolId, "REMINDER_CAMPAIGN")).ready;
+  async smsConfigured(schoolId: string, producer: ReminderSmsProducer = "REMINDER_CAMPAIGN"): Promise<boolean> {
+    return (await this.termii.legacyReadiness(schoolId, producer)).ready;
   }
 
   override async smsPricePerSegmentKobo(): Promise<bigint | null> {
@@ -83,8 +93,9 @@ export class LiveReminderSendPort extends ReminderSendPort {
     return this.preferences.getEnabledChannels(schoolId);
   }
 
-  sendEmail(p: { to: string; subject: string; html: string; schoolName: string; idempotencyKey: string }): Promise<SendOutcome> {
-    return this.email.sendWithOutcome({ ...p, purpose: "fee-reminder-campaign" });
+  sendEmail(p: { to: string; subject: string; html: string; schoolName: string; idempotencyKey: string; purpose?: string }): Promise<SendOutcome> {
+    const { purpose, ...rest } = p;
+    return this.email.sendWithOutcome({ ...rest, purpose: purpose ?? "fee-reminder-campaign" });
   }
 
   sendSms(to: string, text: string, sender: string | undefined, attribution: LegacySmsAttribution): Promise<SendOutcome> {

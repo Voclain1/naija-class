@@ -44,7 +44,7 @@ function ReviewDialog({ session, termLabel, canReadGuardians, excludePlans, onCl
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, [state.phase]);
   const confirmed = state.batches.filter((b) => b.status === "confirmed");
-  const sent = confirmed.reduce((n, b) => n + (b.result?.sent ?? 0), 0);
+  const queued = confirmed.reduce((n, b) => n + (b.result?.queued ?? 0), 0);
   const skipped = confirmed.reduce((n, b) => n + (b.result?.skipped ?? 0), 0);
   const waiting = state.batches.filter((b) => b.status === "waiting").reduce((n, b) => n + b.studentIds.length, 0);
   return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
@@ -68,9 +68,9 @@ function ReviewDialog({ session, termLabel, canReadGuardians, excludePlans, onCl
         {state.recipients.length > 0 && <div className="max-h-64 overflow-auto rounded-lg border"><table className="w-full text-left text-sm"><caption className="sr-only">Students approved for fee reminders</caption><thead className="sticky top-0 bg-card"><tr>{["Student", "Class", "Outstanding invoice balances"].map((h) => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead><tbody>{state.recipients.map((s) => <tr key={s.studentId} className="border-t"><td className="min-w-36 p-2"><p className="font-medium">{s.name}</p><p className="text-xs text-muted-foreground">{s.admissionNumber}</p></td><td className="p-2">{s.classArm}</td><td className="min-w-40 p-2">{s.invoices.map((i) => <p key={i.invoiceId}>{i.supplementary ? "Supplementary" : "Term"}: {formatKobo(i.balance)} {i.hasPaymentPlan ? "· payment plan" : ""}</p>)}</td></tr>)}</tbody></table></div>}
         {state.phase === "review" && !state.recipients.length && <p role="status">None of the selected students still match this run. Nothing will be sent.</p>}
         {state.phase !== "review" && <section aria-label="Run results" className="space-y-3 text-sm">
-          <p role="status"><strong>{sent}</strong> students with a confirmed send result · <strong>{skipped}</strong> skipped in confirmed batches · <strong>{waiting}</strong> not requested.</p>
-          <ol className="space-y-2">{state.batches.map((b, i) => <li key={i} className="rounded-lg bg-muted/50 p-3"><p className="font-medium">Batch {i + 1} · {b.studentIds.length} students · {b.status === "confirmed" ? "Result received" : b.status === "uncertain" ? "Outcome unknown" : b.status === "sending" ? "Sending…" : "Not requested"}</p>{b.result && <p>{reminderResultText(b.result)}</p>}</li>)}</ol>
-          <p>Results are reported for each batch. They do not confirm that a parent received or read a message, and do not identify individual skipped students.</p>
+          <p role="status"><strong>{queued}</strong> students queued for reminders · <strong>{skipped}</strong> not queued in confirmed batches · <strong>{waiting}</strong> not requested. Queued reminders are sent by the server; queueing is not delivery.</p>
+          <ol className="space-y-2">{state.batches.map((b, i) => <li key={i} className="rounded-lg bg-muted/50 p-3"><p className="font-medium">Batch {i + 1} · {b.studentIds.length} students · {b.status === "confirmed" ? "Result received" : b.status === "uncertain" ? "Outcome unknown" : b.status === "sending" ? "Queueing…" : "Not requested"}</p>{b.result && <p>{reminderResultText(b.result)}</p>}</li>)}</ol>
+          <p>Results are reported for each batch. They confirm what was queued, not that a parent received or read a message, and do not identify individual skipped students.</p>
         </section>}
         {state.phase === "review" && !!state.recipients.length && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => setChecked(e.target.checked)} />I checked the term, student list and delivery information, and approve this reminder run.</label>}
       </>}

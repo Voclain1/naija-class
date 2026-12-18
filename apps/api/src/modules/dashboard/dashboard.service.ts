@@ -11,12 +11,20 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
-import { MS_PER_DAY, startOfDay, weekStart } from "../../common/dates/week.util.js";
-import { buildCollectionByGroup } from "../finance/collection-by-group.js";
+import { MS_PER_DAY, startOfDay, toIsoDate, weekStart } from "../../common/dates/week.util.js";
+import {
+  buildCollectionByGroupFromAggregates,
+  type CollectionGroupAggregateRow,
+} from "../finance/collection-by-group.js";
 import {
   BILLED_EXCLUDED_STATUSES,
-  buildFinanceTotalsFromRows,
+  OUTSTANDING_STATUSES,
+  buildFinanceTotalsFromStatusGroups,
 } from "../finance/finance-totals.js";
+import {
+  summarizeAttendanceWeeks,
+  type AttendanceWeekAggregateRow,
+} from "./dashboard-aggregates.js";
 import { flaggedMessagesFor, unreadMessagesFor } from "../messages/messages.shared.js";
 import { computeTermHealth, promoteHref, TERM_ENDING_SOON_DAYS } from "../reports/term-health.js";
 import { lowStockItemCount } from "../store/store.service.js";
@@ -31,10 +39,10 @@ const TREND_WEEKS = 8;
 // 2026-08-04 gradebook incident — and for the same reason, which this endpoint
 // should have learned from at the time and did not.
 //
-// This read serialises ~20 round trips on ONE connection (a transaction is one
+// This read serialises ~22 round trips on ONE connection (a transaction is one
 // connection; a connection runs one statement at a time). Against production's
-// Fly-Johannesburg -> Neon-Frankfurt hop, 5000ms across 20 sequential round
-// trips is a budget of 250ms each, with Neon's Free-tier autosuspend wake
+// Fly-Johannesburg -> Neon-Frankfurt hop, 5000ms across 22 sequential round
+// trips is a budget of ~225ms each, with Neon's Free-tier autosuspend wake
 // sitting on top of it. That is no headroom at all, and a P2028 body-timeout
 // here surfaces as "Could not load dashboard" on the most-viewed page in the
 // app.
@@ -53,6 +61,23 @@ const DASHBOARD_TRANSACTION_TIMEOUT_MS = 15_000;
 // finance-totals.ts, which is also what FinanceService.getDashboard() uses for
 // its status sets and arithmetic, so there is exactly one place that knows how
 // "collection rate" is defined.
+//
+// Every school-sized figure is a bounded aggregate, never a row load. This service used to
+// fetch the selected term's ENROLLED enrollments, its billed invoices and
+// eight weeks of attendance records into JS and group them here — at a big
+// school that is ~200k attendance rows plus a row per student and per invoice
+// on the most-viewed page in the app. The replacements are a count, a
+// GROUP BY status, a COUNT(DISTINCT student_id), a join aggregate for
+// collection-by-level and a per-week attendance aggregate, all inside this
+// same single transaction (raw SQL carries an explicit school_id filter on
+// top of RLS; the Prisma aggregates rely on RLS exactly as the row loads
+// did). The response shape and every figure's definition are unchanged;
+// equivalence with the row code is pinned by dashboard-aggregates.spec.ts
+// (pure mappers vs the old builders) and dashboard-aggregates.service.spec.ts
+// (the SQL itself, against real Postgres, with the old computation as
+// oracle). The price is two extra round trips (invoice rows -> status groups
+// + debtor count + collection groups), which is the right trade against
+// unbounded row transfer, and the reason the timeout above stays.
 //
 // It used to CALL FinanceService.getDashboard() instead. That was a second
 // withTenant inside this one — a second pooled connection acquired while this
@@ -84,14 +109,20 @@ export class DashboardService {
       const now = new Date();
       const today = startOfDay(now);
 
+      const trendWindowStart = weekStart(
+        new Date(today.getTime() - (TREND_WEEKS - 1) * 7 * MS_PER_DAY),
+      );
+
       const [
         previousTerm,
-        enrollmentsForGroups,
-        invoicesForGroups,
+        enrolledCount,
+        invoiceStatusGroups,
+        debtorRows,
+        collectionGroupRows,
         currentTerm,
         pendingReportCardCount,
         pendingInvitationCount,
-        attendanceForTrend,
+        attendanceWeekRows,
         staffCount,
         activeClassCount,
         lastAttendanceAgg,
@@ -104,21 +135,66 @@ export class DashboardService {
           orderBy: { startDate: "desc" },
           select: { id: true },
         }),
-        db.enrollment.findMany({
-          where: { termId, status: "ENROLLED" },
-          select: {
-            studentId: true,
-            classArm: { select: { classLevel: { select: { id: true, name: true, orderIndex: true } } } },
-          },
-        }),
-        // `status` is selected so buildFinanceTotalsFromRows can derive the
-        // fees/outstanding KPIs from these same rows. The predicate is
-        // BILLED_EXCLUDED_STATUSES, which is exactly what that function
-        // requires as input, and exactly what FinanceService aggregates over.
-        db.invoice.findMany({
+        // Enrolled headcount for the selected term. The enrollment ROWS were
+        // only ever counted here and joined in JS for collection-by-level;
+        // the count is this, and the join is the aggregate below.
+        db.enrollment.count({ where: { termId, status: "ENROLLED" } }),
+        // Fees/outstanding KPIs from one GROUP BY status over the billed set
+        // — the predicate is BILLED_EXCLUDED_STATUSES, exactly what
+        // buildFinanceTotalsFromStatusGroups requires as input and exactly
+        // what FinanceService aggregates over. At most one row per status.
+        db.invoice.groupBy({
+          by: ["status"],
           where: { termId, status: { notIn: [...BILLED_EXCLUDED_STATUSES] } },
-          select: { studentId: true, status: true, totalDue: true, totalPaid: true },
+          _count: { _all: true },
+          _sum: { totalDue: true, totalPaid: true },
         }),
+        // Distinct students owing — not derivable from status groups, and a
+        // groupBy on studentId would ship one row per debtor. One row.
+        // Status set is finance-totals' OUTSTANDING_STATUSES, passed as a
+        // parameter so the definition cannot drift from the Prisma paths.
+        db.$queryRaw<Array<{ debtor_count: number }>>`
+          SELECT count(DISTINCT student_id)::int AS debtor_count
+            FROM invoices
+           WHERE school_id = ${authCtx.schoolId}
+             AND term_id = ${termId}
+             AND status::text = ANY(${[...OUTSTANDING_STATUSES]}::text[])`,
+        // Collection by class level as a join aggregate: billed invoices
+        // LEFT JOINed to the student's ENROLLED enrollment for this term and
+        // that arm's level, grouped by level. No enrollment (or a withdrawn
+        // one) lands in the null-level bucket, which the mapper renders as
+        // "Unassigned" — the same bucket buildCollectionByGroup synthesised,
+        // so these rows still sum to the fees KPI. Every join also matches
+        // school_id: under RLS a cross-school arm/level id could not be read
+        // by the old relation fetch either, and here it falls to Unassigned
+        // instead of attributing money to another tenant's level. The
+        // enrollment join cannot duplicate an invoice:
+        // @@unique([schoolId, studentId, termId]) allows one row per student
+        // per term. One row per level holding a billed invoice, plus at most
+        // one Unassigned row.
+        db.$queryRaw<CollectionGroupAggregateRow[]>`
+          SELECT cl.id AS "groupId",
+                 cl.name AS label,
+                 cl.order_index AS "orderIndex",
+                 sum(i.total_due)::bigint AS billed,
+                 sum(i.total_paid)::bigint AS collected
+            FROM invoices i
+            LEFT JOIN enrollments e
+              ON e.school_id = i.school_id
+             AND e.student_id = i.student_id
+             AND e.term_id = i.term_id
+             AND e.status = 'ENROLLED'
+            LEFT JOIN class_arms ca
+              ON ca.id = e.class_arm_id
+             AND ca.school_id = i.school_id
+            LEFT JOIN class_levels cl
+              ON cl.id = ca.class_level_id
+             AND cl.school_id = i.school_id
+           WHERE i.school_id = ${authCtx.schoolId}
+             AND i.term_id = ${termId}
+             AND i.status::text <> ALL(${[...BILLED_EXCLUDED_STATUSES]}::text[])
+           GROUP BY cl.id, cl.name, cl.order_index
+           ORDER BY (cl.id IS NULL), cl.order_index, cl.name, cl.id`,
         db.term.findFirst({
           where: { isCurrent: true },
           select: {
@@ -131,16 +207,32 @@ export class DashboardService {
         }),
         db.reportCard.count({ where: { status: "FORM_REVIEWED" } }),
         db.invitation.count({ where: { acceptedAt: null, expiresAt: { gt: now } } }),
-        // The 8-week trend window INCLUDES today, so this one read also
-        // answers both of today's aggregates — the present/absent split and
-        // the set of arms with a register — which used to be two separate
-        // groupBy round trips. `classArmId` is selected for the second of
-        // those. Cheaper on a cross-continent hop to carry one extra column
-        // on rows already in flight than to ask twice more.
-        db.attendanceRecord.findMany({
-          where: { date: { gte: weekStart(new Date(today.getTime() - (TREND_WEEKS - 1) * 7 * MS_PER_DAY)) } },
-          select: { date: true, status: true, classArmId: true },
-        }),
+        // The 8-week trend as one grouped aggregate: a row per ISO week in
+        // the window, with today's present/absent/total and distinct-arms
+        // figures as FILTER aggregates on the same rows — the window
+        // INCLUDES today, so this one read still answers the trend and both
+        // of today's aggregates. Dates are passed as ISO text cast to date,
+        // never as Date parameters: a timestamptz cast to date would resolve
+        // in the session timezone and could shift the boundary a day.
+        // #627: bounded to the selected term as well as the trend window —
+        // records filed against a finished term after its end date must not
+        // reappear as this term's attendance, and browsing a past term must
+        // not borrow today's register from the live term. Uses the
+        // (school_id, date) index; returns at most a row per week present.
+        db.$queryRaw<AttendanceWeekAggregateRow[]>`
+          SELECT date_trunc('week', date)::date::text AS week_start,
+                 count(*)::int AS total_marked,
+                 count(*) FILTER (WHERE status = 'PRESENT')::int AS present_count,
+                 count(*) FILTER (WHERE date = ${toIsoDate(today)}::date AND status = 'PRESENT')::int AS today_present,
+                 count(*) FILTER (WHERE date = ${toIsoDate(today)}::date AND status = 'ABSENT')::int AS today_absent,
+                 count(*) FILTER (WHERE date = ${toIsoDate(today)}::date)::int AS today_total,
+                 count(DISTINCT class_arm_id) FILTER (WHERE date = ${toIsoDate(today)}::date)::int AS arms_marked_today
+            FROM attendance_records
+           WHERE school_id = ${authCtx.schoolId}
+             AND date >= ${toIsoDate(trendWindowStart)}::date
+             AND date >= ${toIsoDate(term.startDate)}::date
+             AND date <= ${toIsoDate(term.endDate)}::date
+           GROUP BY 1`,
         // ─── School profile card ────────────────────────────────────────────
         db.user.count({ where: { isActive: true } }),
         db.classArm.count({ where: { isActive: true } }),
@@ -168,7 +260,8 @@ export class DashboardService {
       //
       // The common case is an admin looking at the CURRENT term — what the
       // topbar selects by default. When that holds, all three current-term
-      // counts below are already answerable from rows stage 1 fetched, so
+      // counts below are already answerable from the aggregates stage 1
+      // fetched, so
       // they are skipped. Browsing a different term pays for them again, and
       // is the rarer path.
       const viewingCurrentTerm = currentTerm !== null && currentTerm.id === termId;
@@ -184,8 +277,7 @@ export class DashboardService {
           ? db.invoice.count({ where: { status: "OVERDUE", termId: currentTerm.id } })
           : Promise.resolve(null),
         // #627: the first term starting after the current term ends — the
-        // rollover target the lifecycle banner links to. Depends on
-        // currentTerm, so it belongs in this stage.
+        // rollover target the lifecycle banner links to.
         currentTerm
           ? db.term.findFirst({
               where: { startDate: { gt: currentTerm.endDate } },
@@ -193,10 +285,9 @@ export class DashboardService {
               select: { id: true, name: true, startDate: true, endDate: true, academicYearId: true },
             })
           : Promise.resolve(null),
-        // The fee-structure blocker. With no current term there is nothing
-        // to be complete OR incomplete about, and the blocker list says so
-        // instead. termId null means "applies to every term", which is how a
-        // school with one global fee structure is modelled — so it counts.
+        // The fee-structure blocker. termId null means "applies to every
+        // term", which is how a school with one global fee structure is
+        // modelled — so it counts.
         currentTerm
           ? db.feeItem.count({
               where: { active: true, OR: [{ termId: null }, { termId: currentTerm.id }] },
@@ -204,53 +295,53 @@ export class DashboardService {
           : Promise.resolve(0),
       ]);
 
-      // #627: studentsInvoiced describes the SELECTED term, like every other
-      // KPI on the page. invoicesForGroups is already the selected term's
-      // rows filtered to BILLED_EXCLUDED_STATUSES, and Invoice carries
-      // @@unique([schoolId, studentId, termId]), so its length IS that term's
-      // invoiced-student count — no extra query, and no current-term leakage
-      // when browsing another term.
-      const invoicedStudentCount = invoicesForGroups.length;
-      const selectedTermEnrolledCount = enrollmentsForGroups.length;
+      // The status groups are already the selected term filtered to
+      // BILLED_EXCLUDED_STATUSES — the same predicate the skipped counts
+      // used — so when the selected term IS the current term, the profile
+      // card's invoiced figure and the overdue alert are read off them
+      // instead of re-queried. NOTE the invoiced figure counts invoice
+      // ROWS, supplementary invoices included, so it can exceed the
+      // enrolled denominator: that is what the row-length derivation did
+      // before (its comment claimed a student/term uniqueness the sequence
+      // column had already retired), and this slice preserves the figure
+      // rather than silently redefining it. Flagged for the maintainer;
+      // changing it is a product call, not an aggregate refactor.
+      const selectedTermInvoiceCount = invoiceStatusGroups.reduce(
+        (total, group) => total + group._count._all,
+        0,
+      );
+      // #627: studentsInvoiced describes the SELECTED term, like every
+      // other KPI — no current-term leakage when browsing another term.
+      const invoicedStudentCount = selectedTermInvoiceCount;
+      const selectedTermEnrolledCount = enrolledCount;
       const overdueCount = viewingCurrentTerm
-        ? invoicesForGroups.filter((i) => i.status === "OVERDUE").length
+        ? (invoiceStatusGroups.find((group) => group.status === "OVERDUE")?._count._all ?? 0)
         : (overdueCountQueried ?? 0);
 
-      // Same predicate as the enrollment.count this replaces, over rows already
-      // fetched for the collection-by-level breakdown.
-      const enrolledCount = enrollmentsForGroups.length;
-
-      // Today's register, derived from the trend rows rather than re-queried.
-      // AttendanceRecord.date is @db.Date and `today` is startOfDay, so an
-      // exact match is the same comparison the dropped `where: { date: today }`
-      // performed — not a date-range approximation.
-      // #627: only records dated inside the selected term belong to it.
-      // Records filed against a finished term after its end date (the exact
-      // stale-current-term failure) must not reappear as this term's
-      // attendance, and browsing a past term must not borrow today's
-      // register from the live term.
-      const selectedTermRecords = attendanceForTrend.filter(
-        (r) => r.date.getTime() >= term.startDate.getTime() && r.date.getTime() <= term.endDate.getTime(),
-      );
+      // Today's register and the trend, from the per-week aggregate. The
+      // today FILTERs are date-exact against the @db.Date column, the same
+      // comparison the old exact-match filter over trend rows performed.
       const todayInSelectedTerm =
-        today.getTime() >= term.startDate.getTime() && today.getTime() <= term.endDate.getTime();
-      const todayTime = today.getTime();
-      const todayRecords = todayInSelectedTerm
-        ? selectedTermRecords.filter((r) => r.date.getTime() === todayTime)
-        : [];
-      const presentCount = todayRecords.filter((r) => r.status === "PRESENT").length;
-      const absentCount = todayRecords.filter((r) => r.status === "ABSENT").length;
-      const totalMarked = todayRecords.length;
-      const percentPresent = totalMarked > 0 ? Math.round((presentCount / totalMarked) * 100) : 0;
-      // Distinct arms with a register today — what the dropped groupBy counted.
-      const armsMarkedTodayCount = new Set(todayRecords.map((r) => r.classArmId)).size;
+        today.getTime() >= startOfDay(term.startDate).getTime() &&
+        today.getTime() <= startOfDay(term.endDate).getTime();
+      const attendance = summarizeAttendanceWeeks(attendanceWeekRows, today, TREND_WEEKS);
+      const { presentCount, absentCount, totalMarked, percentPresent, armsMarkedTodayCount } =
+        attendance;
 
-      const collectionByGroup = buildCollectionByGroup(enrollmentsForGroups, invoicesForGroups);
+      const collectionByGroup = buildCollectionByGroupFromAggregates(collectionGroupRows);
 
       // Same five figures FinanceService.getDashboard() computes with DB-side
-      // aggregates, from rows this request already had in hand. Costs zero
-      // extra queries and, more to the point, zero extra transactions.
-      const financeTotals = buildFinanceTotalsFromRows(invoicesForGroups);
+      // aggregates, from the status groups and debtor count above — still
+      // zero extra transactions, which is the invariant that matters.
+      const financeTotals = buildFinanceTotalsFromStatusGroups(
+        invoiceStatusGroups.map((group) => ({
+          status: group.status,
+          invoiceCount: group._count._all,
+          totalDue: group._sum.totalDue ?? 0,
+          totalPaid: group._sum.totalPaid ?? 0,
+        })),
+        debtorRows[0]?.debtor_count ?? 0,
+      );
 
       // Phase 9 / CP7.1 — new admission applications, waiting to be looked at.
       const newAdmissionCount = await db.admissionApplication.count({ where: { status: "SUBMITTED" } });
@@ -302,7 +393,7 @@ export class DashboardService {
         ? await pendingClaimsHeadline(db, authCtx.schoolId)
         : null;
 
-      const attendanceTrend = buildAttendanceTrend(selectedTermRecords, today);
+      const attendanceTrend = attendance.trend;
 
       const schoolProfile = buildSchoolProfile({
         currentTerm,
@@ -478,36 +569,3 @@ function buildTermLifecycle(input: {
   };
 }
 
-function buildAttendanceTrend(
-  records: Array<{ date: Date; status: string }>,
-  today: Date,
-): Array<{ weekStart: string; totalMarked: number; percentPresent: number | null }> {
-  const buckets = new Map<string, { present: number; total: number }>();
-  const weeks: string[] = [];
-  for (let i = TREND_WEEKS - 1; i >= 0; i--) {
-    const ws = weekStart(new Date(today.getTime() - i * 7 * MS_PER_DAY));
-    const key = ws.toISOString().slice(0, 10);
-    weeks.push(key);
-    buckets.set(key, { present: 0, total: 0 });
-  }
-
-  for (const r of records) {
-    const key = weekStart(r.date).toISOString().slice(0, 10);
-    const bucket = buckets.get(key);
-    if (!bucket) continue; // outside the trend window (defensive; the query already filters this)
-    bucket.total += 1;
-    if (r.status === "PRESENT") bucket.present += 1;
-  }
-
-  return weeks.map((weekStartKey) => {
-    const bucket = buckets.get(weekStartKey)!;
-    return {
-      weekStart: weekStartKey,
-      totalMarked: bucket.total,
-      // null, NOT 0, when nothing was marked — a holiday week is not a week
-      // of total absence, and returning 0 made the two indistinguishable on
-      // the chart. See DashboardAttendanceWeekDto.
-      percentPresent: bucket.total > 0 ? Math.round((bucket.present / bucket.total) * 100) : null,
-    };
-  });
-}
