@@ -15,14 +15,14 @@ const source = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 function appointmentEnumValues(): string[] {
   const match = source.match(/appointment:\s*z\.enum\(\[([^\]]*)\]\)/);
   if (!match) throw new Error("appointment zod enum not found in page.tsx");
-  return [...match[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  return [...match[1]!.matchAll(/"([^"]*)"/g)].map((m) => m[1]!);
 }
 
 function appointmentOptionValues(): string[] {
   const start = source.indexOf('id="invite-appointment"');
   if (start === -1) throw new Error("invite-appointment select not found");
   const select = source.slice(start, source.indexOf("</select>", start));
-  return [...select.matchAll(/<option value="([^"]*)">/g)].map((m) => m[1]);
+  return [...select.matchAll(/<option value="([^"]*)">/g)].map((m) => m[1]!);
 }
 
 describe("invite page extra-duty parity", () => {

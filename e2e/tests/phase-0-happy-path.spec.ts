@@ -168,9 +168,9 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   //    builds it).
   await ownerPage.goto("/settings/users");
   await expect(
-    ownerPage.getByRole("heading", { name: "Users", level: 1 }),
+    ownerPage.getByRole("heading", { name: "Staff access", level: 1 }),
   ).toBeVisible();
-  await ownerPage.getByRole("button", { name: "Invite admin" }).click();
+  await ownerPage.getByRole("button", { name: "Invite staff" }).click();
 
   const dialog = ownerPage.getByRole("dialog");
   await expect(
