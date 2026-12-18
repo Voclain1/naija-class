@@ -46,3 +46,11 @@ merge, no deploy without maintainer approval.
   balance, due dates, missing-mark wording, homework label, switcher paths).
 - CI on the draft PR is the qualification gate (lint/typecheck/unit/e2e).
   Mobile 360–390px visual check still needed before merge.
+
+CI note (head 4e7fa5c): lint + typecheck + frontend tests, build
+(web/portal/cbt) and all API test shards green; e2e shards 1/2/4 failed
+(shard 4 also failed on the two earlier heads). Failure logs were not
+readable through the GitHub connector, so the failing spec(s) still need
+identifying from the Actions log before merge. Home secondary links
+(School calendar → / School store prices → / Settings →) were restored
+after the first e2e failure, as existing specs click those exact texts.
