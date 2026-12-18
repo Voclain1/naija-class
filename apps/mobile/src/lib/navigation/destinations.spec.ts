@@ -157,20 +157,27 @@ describe("families", () => {
     expect(guardianDestinations().map((d) => d.route)).toEqual(["/students", "/announcements", "/messages", "/calendar", "/store-prices", "/settings"]);
   });
 
-  it("gives a student every part of their own school work", () => {
+  it("gives a student the standard app — timetable, homework, results, announcements, attendance, help — and no fees or health", () => {
     expect(studentDestinations().map((d) => d.route)).toEqual([
       "/me",
-      "/me/results",
-      "/me/attendance",
-      "/me/fees",
-      "/me/homework",
-      "/me/announcements",
       "/me/timetable",
+      "/me/homework",
+      "/me/results",
+      "/me/announcements",
+      "/me/attendance",
       "/me/calendar",
+      "/me/library",
+      "/me/id-card",
       // Phase 7's tutor, present as an honest "coming soon" route so the
       // menu, the path and the expectation are all in place before it works.
       "/me/tutor",
+      // Safeguarding guidance + call the school; always in the menu, never
+      // buried under a screen a worried child has to think to open.
+      "/me/help",
     ]);
+    const routes = studentDestinations().map((d) => d.route ?? "");
+    expect(routes.some((r) => r.includes("fees"))).toBe(false);
+    expect(routes.some((r) => r.includes("health"))).toBe(false);
   });
 });
 
@@ -252,5 +259,132 @@ describe("Smart Attendance (Phase 1)", () => {
     const operator = { ...base, roles: [{ key: "security" }], permissions: [], smartAttendanceAccess: true };
     expect(staffDestinations(operator).find((d) => d.key === "smart-attendance"))
       .toMatchObject({ route: "/staff/smart-attendance", group: "School" });
+  });
+});
+
+describe("Sprint 3 roles (oversight, deputies, HOD, Exam Officer, Counsellor, Secretary)", () => {
+  // Permission subsets copied from the seeded bundles in
+  // packages/types/src/permissions.ts; role keys are what the API service
+  // gates check, so both halves are exercised.
+  const VICE: StaffContext = {
+    ...base,
+    roles: [{ key: "vice_principal" }],
+    permissions: [
+      "dashboard.read", "student.read", "report-card.principal-approve",
+      "reports.completeness.read", "reports.analytics.read",
+      "behaviour.read", "behaviour.decide", "messages.read",
+      "announcement.read", "announcement.create", "calendar-event.read",
+      "admission.read", "admission.review", "timetable.read",
+    ],
+  };
+  const HOD: StaffContext = {
+    ...base,
+    roles: [{ key: "hod_coordinator" }],
+    permissions: ["reports.completeness.read", "announcement.read", "calendar-event.read", "timetable.read"],
+  };
+  const EXAM: StaffContext = {
+    ...base,
+    roles: [{ key: "exam_officer" }],
+    permissions: [
+      "cbt.read", "exam-paper.read", "question.read",
+      "reports.completeness.read", "student.read",
+      "announcement.read", "calendar-event.read",
+    ],
+  };
+  const COUNSELLOR: StaffContext = {
+    ...base,
+    roles: [{ key: "guidance_counsellor" }],
+    permissions: [
+      "behaviour.read", "behaviour.decide", "student.read", "messages.read",
+      "announcement.read", "calendar-event.read",
+    ],
+  };
+  const SECRETARY: StaffContext = {
+    ...base,
+    roles: [{ key: "secretary" }],
+    permissions: [
+      "student.read", "admission.read", "messages.read",
+      "announcement.read", "calendar-event.read",
+    ],
+  };
+
+  it("gives a Vice Principal the leadership screens the API now answers for them", () => {
+    expect(keys(VICE)).toEqual(
+      expect.arrayContaining([
+        "approvals", "students", "discipline", "incidents", "reports",
+        "messages", "announcements", "calendar", "website",
+      ]),
+    );
+    // No result PINs, money, health records or website news: those service
+    // gates stayed owner/admin (or health_officer) in Sprint 3.
+    for (const key of ["result-pins", "collections", "debtors", "health", "website-news"]) {
+      expect(keys(VICE)).not.toContain(key);
+    }
+  });
+
+  it("gives Principal, Head Teacher and Assistant Head Teacher the same leadership set", () => {
+    for (const key of ["principal", "head_teacher", "assistant_head_teacher"]) {
+      const ctx = { ...VICE, roles: [{ key }] };
+      expect(keys(ctx), key).toEqual(
+        expect.arrayContaining(["approvals", "students", "discipline", "reports"]),
+      );
+    }
+  });
+
+  it("gives an HOD results completeness, and no approval/student/discipline screen", () => {
+    expect(keys(HOD)).toEqual(expect.arrayContaining(["reports", "announcements", "calendar"]));
+    for (const key of ["approvals", "students", "discipline"]) {
+      expect(keys(HOD)).not.toContain(key);
+    }
+  });
+
+  it("gives an Exam Officer exams, completeness and the student list", () => {
+    expect(keys(EXAM)).toEqual(
+      expect.arrayContaining(["reports", "students", "question-bank", "exam-papers", "online-exams"]),
+    );
+    for (const key of ["approvals", "discipline"]) expect(keys(EXAM)).not.toContain(key);
+  });
+
+  it("gives a Guidance Counsellor welfare decisions, incidents, students and messages", () => {
+    expect(keys(COUNSELLOR)).toEqual(
+      expect.arrayContaining(["discipline", "incidents", "students", "messages"]),
+    );
+    for (const key of ["approvals", "reports"]) expect(keys(COUNSELLOR)).not.toContain(key);
+  });
+
+  it("gives a Secretary students and messages, and no leadership screen", () => {
+    expect(keys(SECRETARY)).toEqual(
+      expect.arrayContaining(["students", "messages", "announcements", "calendar"]),
+    );
+    for (const key of ["approvals", "reports", "discipline"]) {
+      expect(keys(SECRETARY)).not.toContain(key);
+    }
+  });
+
+  it("keeps a Teacher who is also Vice Principal on both surfaces", () => {
+    const both: StaffContext = {
+      ...TEACHER,
+      roles: [{ key: "teacher" }, { key: "vice_principal" }],
+      permissions: [...TEACHER.permissions, ...VICE.permissions],
+    };
+    expect(keys(both)).toEqual(
+      expect.arrayContaining(["marks", "classes", "approvals", "students", "reports", "discipline"]),
+    );
+  });
+
+  it("still refuses a custom role holding the permissions without an approver role", () => {
+    // The workflow/completeness/student services check role lists, not just
+    // permissions: a custom role granted the strings alone would 403.
+    const custom: StaffContext = {
+      ...base,
+      roles: [{ key: "custom_deputy" }],
+      permissions: [
+        "report-card.principal-approve", "reports.completeness.read",
+        "student.read", "behaviour.decide",
+      ],
+    };
+    for (const key of ["approvals", "reports", "students", "discipline"]) {
+      expect(keys(custom)).not.toContain(key);
+    }
   });
 });
