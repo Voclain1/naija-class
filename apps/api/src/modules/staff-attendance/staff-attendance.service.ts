@@ -172,7 +172,7 @@ export class StaffAttendanceService {
     action: string,
     entityId: string,
     reqCtx: RequestContext,
-    metadata: Record<string, unknown>,
+    metadata: Record<string, string | number | boolean | null>,
   ): Promise<void> {
     await db.auditLog.create({
       data: {
