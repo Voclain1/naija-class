@@ -6,6 +6,8 @@ import {
   POSSIBLE_DUPLICATE_STUDENT_CODE,
   POSSIBLE_DUPLICATE_STUDENTS_CODE,
   deriveGuardianPortalStatus,
+  hasAdmissionHealth,
+  HEALTH_PROFILE_FIELDS,
   ConflictError,
   type BulkCreateStudentsInput,
   type BulkCreateStudentsResponse,
@@ -912,6 +914,9 @@ export async function createStudentInTx(
       },
     });
 
+    // #630: guardian + health captured at admission, same transaction.
+    await createAdmissionGuardianAndHealth(db, authCtx, created.id, input, reqCtx, "admission");
+
     // ---- optional placement, in the SAME transaction ----------------
     //
     // student-import-enrollment.md D6, applied to the single-student path:
@@ -1091,6 +1096,15 @@ export async function insertStudentBatchInTx(
     })),
   });
 
+  // #630: per-row guardian + health at admission (bulk). Only rows that
+  // carry them do extra writes; all inside this transaction, so the batch
+  // stays all-or-nothing. Rows are matched back by admission number.
+  const inputByNumber = new Map(numbers.map((n, index) => [n, students[index]!]));
+  for (const created of rows) {
+    const row = inputByNumber.get(created.admissionNumber);
+    if (row) await createAdmissionGuardianAndHealth(db, authCtx, created.id, row, reqCtx, "admission-bulk");
+  }
+
   const enrollmentByStudent = new Map<string, string>();
   if (placement) {
     const enrollments = await db.enrollment.createManyAndReturn({
@@ -1132,4 +1146,124 @@ export async function insertStudentBatchInTx(
     const row = byNumber.get(n)!;
     return { student: toStudentDto(row), enrollmentId: enrollmentByStudent.get(row.id) ?? null };
   });
+}
+
+// ----------------------------------------------------------------------
+// #630 — guardian + health captured at admission.
+//
+// Runs inside the caller's tenant transaction. The guardian is matched to
+// an existing guardian in the same school by phone + name (so siblings
+// share one guardian record) or created, then linked as primary unless
+// told otherwise. Health goes to health_profiles (owner/admin/health
+// officer only), never onto the student row. Audit metadata carries ids
+// and field NAMES only — no guardian contact details, no health values.
+// ----------------------------------------------------------------------
+export async function createAdmissionGuardianAndHealth(
+  db: Prisma.TransactionClient | PrismaClient,
+  authCtx: Pick<AuthContext, "schoolId" | "userId">,
+  studentId: string,
+  input: Pick<CreateStudentInput, "guardian" | "health">,
+  reqCtx: RequestContext,
+  via: string,
+): Promise<void> {
+  if (input.guardian) {
+    const g = input.guardian;
+    const existing = await db.guardian.findFirst({
+      where: {
+        schoolId: authCtx.schoolId,
+        phone: g.phone,
+        firstName: { equals: g.firstName, mode: "insensitive" },
+        lastName: { equals: g.lastName, mode: "insensitive" },
+      },
+      select: { id: true },
+    });
+    const guardianId =
+      existing?.id ??
+      (
+        await db.guardian.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            firstName: g.firstName,
+            lastName: g.lastName,
+            relationship: g.relationship,
+            phone: g.phone,
+            email: g.email ?? null,
+            occupation: g.occupation ?? null,
+            employer: g.employer ?? null,
+            address: g.address ?? null,
+            notes: g.notes ?? null,
+          },
+          select: { id: true },
+        })
+      ).id;
+    if (!existing) {
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: "guardian.create",
+          entityType: "guardian",
+          entityId: guardianId,
+          ipAddress: reqCtx.ipAddress,
+          metadata: { studentId, via },
+        },
+      });
+    }
+    await db.studentGuardian.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        studentId,
+        guardianId,
+        isPrimary: g.isPrimary ?? true,
+      },
+    });
+    await db.auditLog.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        userId: authCtx.userId,
+        action: "guardian.link",
+        entityType: "student_guardian",
+        entityId: studentId,
+        ipAddress: reqCtx.ipAddress,
+        metadata: { studentId, guardianId, via },
+      },
+    });
+  }
+
+  if (hasAdmissionHealth(input.health)) {
+    const health = input.health!;
+    const data: Record<string, string | null> = {};
+    for (const field of HEALTH_PROFILE_FIELDS) {
+      const value = health[field];
+      if (value !== undefined && value !== null && value !== "") data[field] = value;
+    }
+    const consentStatus = health.consentStatus ?? "NOT_ASKED";
+    await db.healthProfile.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        studentId,
+        ...data,
+        consentStatus,
+        consentRecordedAt: consentStatus === "NOT_ASKED" ? null : new Date(),
+        consentRecordedBy: consentStatus === "NOT_ASKED" ? null : authCtx.userId,
+        updatedBy: authCtx.userId,
+      },
+    });
+    await db.auditLog.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        userId: authCtx.userId,
+        action: "health.update",
+        entityType: "health_profile",
+        entityId: studentId,
+        ipAddress: reqCtx.ipAddress,
+        // Field names only. Health values never enter the audit log.
+        metadata: {
+          studentId,
+          changed: [...Object.keys(data), ...(health.consentStatus ? ["consentStatus"] : [])],
+          via,
+        },
+      },
+    });
+  }
 }

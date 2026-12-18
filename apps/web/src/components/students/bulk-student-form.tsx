@@ -62,8 +62,10 @@ import { PlacementPicker, type PlacementValue, type PlacementSummary } from "./p
 // search, a DOB for age-banding, a gender for reporting.
 //
 // One explicit class/term choice applies to each new batch, using the same
-// atomic placement contract as single-student creation. Guardians are added
-// from each student's own Guardians tab. Never default the class or send the
+// atomic placement contract as single-student creation. #630 adds optional
+// guardian (name + phone) and key health columns (allergies, emergency
+// phone) per row; the full health record is completed on the Health tab by
+// owner/admin/health officer. Never default the class or send the
 // school-wide roster to the disabled carry-over wizard.
 //
 // SPEED AFFORDANCES (2026-08-18) — the grid is meant to be driven from the
@@ -118,6 +120,21 @@ const rowSchema = z.object({
       (v) => v === "" || z.string().email().safeParse(v).success,
       "Invalid email",
     ),
+  // #630 optional admission columns.
+  guardianFirstName: z.string().trim().max(60, "Too long"),
+  guardianLastName: z.string().trim().max(60, "Too long"),
+  guardianPhone: z.string().trim().max(30, "Too long"),
+  allergies: z.string().trim().max(1000, "Too long"),
+  emergencyContactPhone: z.string().trim().max(30, "Too long"),
+}).superRefine((row, ctx) => {
+  const parts = [row.guardianFirstName, row.guardianLastName, row.guardianPhone];
+  if (parts.some((v) => v !== "") && parts.some((v) => v === "")) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["guardianPhone"],
+      message: "Guardian needs first name, last name and phone, or leave all three empty",
+    });
+  }
 });
 
 type RowValues = z.infer<typeof rowSchema>;
@@ -133,6 +150,11 @@ const COLUMNS = [
   "dateOfBirth",
   "gender",
   "email",
+  "guardianFirstName",
+  "guardianLastName",
+  "guardianPhone",
+  "allergies",
+  "emergencyContactPhone",
 ] as const satisfies readonly RowField[];
 
 function emptyRow(): RowValues {
@@ -144,6 +166,11 @@ function emptyRow(): RowValues {
     dateOfBirth: "",
     gender: "",
     email: "",
+    guardianFirstName: "",
+    guardianLastName: "",
+    guardianPhone: "",
+    allergies: "",
+    emergencyContactPhone: "",
   };
 }
 
@@ -526,6 +553,26 @@ export function BulkStudentForm({
           dateOfBirth: new Date(row.dateOfBirth),
           gender: row.gender as CreateStudentInput["gender"],
           email: emptyToUndefined(row.email),
+          // #630: optional guardian + key health facts per row.
+          ...(row.guardianPhone.trim()
+            ? {
+                guardian: {
+                  firstName: row.guardianFirstName.trim(),
+                  lastName: row.guardianLastName.trim(),
+                  relationship: "GUARDIAN" as const,
+                  phone: row.guardianPhone.trim(),
+                  isPrimary: true,
+                },
+              }
+            : {}),
+          ...(row.allergies.trim() || row.emergencyContactPhone.trim()
+            ? {
+                health: {
+                  allergies: emptyToUndefined(row.allergies),
+                  emergencyContactPhone: emptyToUndefined(row.emergencyContactPhone),
+                },
+              }
+            : {}),
         };
       });
 
@@ -799,6 +846,11 @@ export function BulkStudentForm({
                   (optional)
                 </span>
               </TableHead>
+              <TableHead className="min-w-32">Guardian first name</TableHead>
+              <TableHead className="min-w-32">Guardian last name</TableHead>
+              <TableHead className="min-w-36">Guardian phone</TableHead>
+              <TableHead className="min-w-44">Allergies (health)</TableHead>
+              <TableHead className="min-w-36">Emergency phone</TableHead>
               <TableHead className="min-w-32">Status</TableHead>
               <TableHead className="w-8" />
             </TableRow>
@@ -893,6 +945,14 @@ export function BulkStudentForm({
                     />
                     {cellError("email")}
                   </TableCell>
+                  {(["guardianFirstName", "guardianLastName", "guardianPhone", "allergies", "emergencyContactPhone"] as const).map(
+                    (column) => (
+                      <TableCell key={column}>
+                        <Input className="h-8 min-w-28 text-xs" {...cell(column)} />
+                        {cellError(column)}
+                      </TableCell>
+                    ),
+                  )}
                   <TableCell>
                     {status?.state === "submitting" && (
                       <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />

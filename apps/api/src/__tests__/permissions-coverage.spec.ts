@@ -1508,44 +1508,45 @@ describe("Phase 9 CP2.3 RBAC coverage: discipline", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Phase 9 / CP3.1 — health records (docs/modules/phase-9.md §10 CP3-D1, D2).
-// The record is owner, admin and Health officer; a teacher holds only the
-// note permission; a bursar holds nothing.
-// ---------------------------------------------------------------------------
-describe("Phase 9 CP3.1 RBAC coverage: health records", () => {
+// Phase 9 / CP3.1 + #630 — health records. Owner (wildcard), admin and
+// Health officer ONLY: no teacher note, no leadership/counsellor access.
+describe("health records RBAC coverage (#630)", () => {
   const perms = (handler: string): string[] =>
     Reflect.getMetadata(
       PERMISSIONS_METADATA_KEY,
       (HealthController.prototype as unknown as Record<string, object>)[handler]!,
     ) as string[];
 
-  it("the record routes need health.read / health.manage; the note routes health.note.read", () => {
+  it("record routes need health.read / health.write; there are no teacher routes", () => {
     expect(perms("listStudents")).toEqual(["health.read"]);
     expect(perms("getProfile")).toEqual(["health.read"]);
-    expect(perms("updateProfile")).toEqual(["health.manage"]);
-    expect(perms("teacherNotes")).toEqual(["health.note.read"]);
-    expect(perms("teacherNote")).toEqual(["health.note.read"]);
+    expect(perms("updateProfile")).toEqual(["health.write"]);
+    expect((HealthController.prototype as unknown as Record<string, unknown>)["teacherNotes"]).toBeUndefined();
+    expect((HealthController.prototype as unknown as Record<string, unknown>)["teacherNote"]).toBeUndefined();
   });
 
-  it("vaccinations: writing and uploading need health.manage; opening a document health.read", () => {
+  it("vaccinations: writing and uploading need health.write; opening a document health.read", () => {
     for (const handler of ["createVaccination", "withdrawVaccination", "uploadDocument"]) {
-      expect(perms(handler), handler).toEqual(["health.manage"]);
+      expect(perms(handler), handler).toEqual(["health.write"]);
     }
     expect(perms("documentUrl")).toEqual(["health.read"]);
   });
 
-  it("the Health officer holds the three record permissions and nothing else", () => {
-    expect([...roleSeed("health_officer").permissions].sort()).toEqual(["health.manage", "health.read", "sickbay.manage"]);
+  it("the Health officer holds only the health permissions", () => {
+    expect([...roleSeed("health_officer").permissions].sort()).toEqual(
+      ["health.manage", "health.read", "health.write", "sickbay.manage"],
+    );
   });
 
-  it("admin holds all four; teacher holds the note only; bursar holds none", () => {
+  it("admin holds them; teacher, bursar, leadership and counsellor hold none", () => {
     const admin = new Set(roleSeed("admin").permissions);
-    for (const p of ["health.read", "health.manage", "sickbay.manage", "health.note.read"]) expect(admin.has(p), p).toBe(true);
-    const teacher = new Set(roleSeed("teacher").permissions);
-    expect(teacher.has("health.note.read")).toBe(true);
-    for (const p of ["health.read", "health.manage", "sickbay.manage"]) expect(teacher.has(p), `teacher must not hold ${p}`).toBe(false);
-    const bursar = new Set(roleSeed("bursar").permissions);
-    for (const p of ["health.read", "health.manage", "sickbay.manage", "health.note.read"]) expect(bursar.has(p), `bursar must not hold ${p}`).toBe(false);
+    for (const p of ["health.read", "health.write", "health.manage", "sickbay.manage"]) expect(admin.has(p), p).toBe(true);
+    for (const key of ["teacher", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary", "exam_officer", "hod_coordinator"]) {
+      const held = new Set(roleSeed(key).permissions);
+      for (const p of ["health.read", "health.write", "health.manage", "sickbay.manage", "health.note.read"]) {
+        expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
+      }
+    }
   });
 });
 

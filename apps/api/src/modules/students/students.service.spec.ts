@@ -1219,6 +1219,56 @@ describe("StudentsService", () => {
       expect(enrollmentQueryHits).toHaveLength(1);
     });
   });
+  // #630 — guardian + health captured at admission.
+  describe("admission guardian and health (#630)", () => {
+    it("single create links the guardian and stores health off the student row", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("adm-health");
+      const created = await service.create(
+        authCtx,
+        {
+          ...requiredFields("adm1"),
+          guardian: { firstName: "Funmi", lastName: "Okafor", relationship: "MOTHER" as const, phone: "08031110000" },
+          health: { allergies: "Peanuts", bloodGroup: "O+", emergencyContactPhone: "08031110000", consentStatus: "GIVEN" as const },
+        },
+        reqCtx,
+      );
+      const { links, profile, audits } = await withTenant(schoolId, async (db) => ({
+        links: await db.studentGuardian.findMany({ where: { studentId: created.id }, include: { guardian: true } }),
+        profile: await db.healthProfile.findUnique({ where: { studentId: created.id } }),
+        audits: await db.auditLog.findMany({ where: { entityId: created.id } }),
+      }));
+      expect(links).toHaveLength(1);
+      expect(links[0]?.isPrimary).toBe(true);
+      expect(links[0]?.guardian.phone).toBe("08031110000");
+      expect(profile?.allergies).toBe("Peanuts");
+      expect(profile?.consentStatus).toBe("GIVEN");
+      expect(profile?.consentRecordedAt).not.toBeNull();
+      // Audit carries field names only — never health values or phone numbers.
+      expect(JSON.stringify(audits.map((a) => a.metadata))).not.toMatch(/Peanuts|08031110000/);
+    });
+
+    it("bulk create captures guardian + health per row and reuses a sibling guardian", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("adm-bulk");
+      const guardian = { firstName: "Tunde", lastName: "Bello", relationship: "FATHER" as const, phone: "08032220000" };
+      const { created } = await service.bulkCreate(
+        authCtx,
+        {
+          students: [
+            { ...requiredFields("b1"), guardian, health: { allergies: "Dust" } },
+            { ...requiredFields("b2"), firstName: "Bola", guardian },
+          ],
+        },
+        reqCtx,
+      );
+      const { guardians, profiles } = await withTenant(schoolId, async (db) => ({
+        guardians: await db.guardian.findMany({ where: { phone: "08032220000" } }),
+        profiles: await db.healthProfile.findMany({ where: { studentId: { in: created.map((c) => c.id) } } }),
+      }));
+      expect(guardians).toHaveLength(1);
+      expect(profiles).toHaveLength(1);
+      expect(profiles[0]?.allergies).toBe("Dust");
+    });
+  });
 });
 
 // Reference imports to satisfy unused-import linting when only used as matchers.

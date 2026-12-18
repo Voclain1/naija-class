@@ -4723,7 +4723,17 @@ model HealthProfile {
   gpClinic       String?  @map("gp_clinic")
   emergencyNotes String?  @map("emergency_notes")
   bloodGroup     String?  @map("blood_group")
-  // The ONE field a teacher of the child sees ("For teachers").
+  // #630: emergency contact + doctor notes, captured at admission.
+  emergencyContactName         String? @map("emergency_contact_name")
+  emergencyContactPhone        String? @map("emergency_contact_phone")
+  emergencyContactRelationship String? @map("emergency_contact_relationship")
+  doctorNotes                  String? @map("doctor_notes")
+  // #630 consent state: NOT_ASKED | GIVEN | DECLINED (CHECK in migration).
+  consentStatus     String    @default("NOT_ASKED") @map("consent_status")
+  consentRecordedAt DateTime? @map("consent_recorded_at")
+  consentRecordedBy String?   @map("consent_recorded_by")
+  // Internal safety note. #630: owner/admin/health-officer only, like the
+  // rest of the record — teachers no longer read it.
   teacherNote    String?  @map("teacher_note")
   updatedBy      String?  @map("updated_by")
   createdAt      DateTime @default(now()) @map("created_at")

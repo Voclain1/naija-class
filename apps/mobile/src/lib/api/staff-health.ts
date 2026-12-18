@@ -6,8 +6,6 @@ import type {
   HealthDocumentUrlDto,
   HealthProfileDto,
   HealthStudentListResponse,
-  TeacherHealthNoteForStudentDto,
-  TeacherHealthNotesResponse,
   UpdateHealthProfileInput,
 } from "@school-kit/types";
 
@@ -16,7 +14,7 @@ import { uploadMultipart } from "./native-upload";
 
 // Phase 9 / CP3.1 — health records (docs/modules/phase-9.md §10). The record
 // routes are owner, admin and Health officer; the note routes return the
-// "For teachers" note only.
+// #630: owner/admin/health-officer only; no teacher note.
 
 export function staffHealthList(params: { q?: string; armId?: string }): Promise<HealthStudentListResponse> {
   const query = new URLSearchParams();
@@ -34,13 +32,7 @@ export function saveStaffHealthProfile(studentId: string, input: UpdateHealthPro
   return apiFetch<HealthProfileDto>(`/health/students/${encodeURIComponent(studentId)}`, { method: "PUT", body: input });
 }
 
-export function staffHealthNote(studentId: string): Promise<TeacherHealthNoteForStudentDto> {
-  return apiFetch<TeacherHealthNoteForStudentDto>(`/health/teacher-notes/students/${encodeURIComponent(studentId)}`);
-}
 
-export function staffClassHealthNotes(armId: string): Promise<TeacherHealthNotesResponse> {
-  return apiFetch<TeacherHealthNotesResponse>(`/health/teacher-notes?armId=${encodeURIComponent(armId)}`);
-}
 
 // Phase 9 / CP3.2 — vaccinations and their documents (F1).
 

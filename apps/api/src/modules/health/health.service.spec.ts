@@ -13,11 +13,9 @@ import { StorageService } from "../../common/storage/storage.service";
 import { AuthService } from "../auth/auth.service";
 import { HealthService } from "./health.service";
 
-// Phase 9 / CP3.1 — health profiles (docs/modules/phase-9.md §10), against
-// real Postgres. The tests are about WHO reads WHAT: the whole record for
-// owner, admin and the Health officer; the "For teachers" note only for a
-// teacher of the child; the whole record, read-only, for a linked guardian;
-// nothing for anyone else.
+// Phase 9 / CP3.1 + #630 — health profiles, against real Postgres. WHO
+// reads WHAT: owner, admin and the Health officer only. Teachers,
+// leadership, counsellor, bursar and guardians get nothing.
 
 const runId = Math.random().toString(36).slice(2, 8);
 const reqCtx = { ipAddress: "127.0.0.1" };
@@ -60,6 +58,9 @@ describe("HealthService (integration)", () => {
     teacherId: string;
     otherTeacherId: string;
     bursarId: string;
+    principalId: string;
+    deputyId: string;
+    counsellorId: string;
     armId: string;
     child: string;
     otherChild: string;
@@ -116,6 +117,9 @@ describe("HealthService (integration)", () => {
         teacherId: await staff(`hp-t-${runId}@example.test`, "Tunde", "teacher", arm.id),
         otherTeacherId: await staff(`hp-t2-${runId}@example.test`, "Ngozi", "teacher", otherArm.id),
         bursarId: await staff(`hp-b-${runId}@example.test`, "Bisi", "bursar", null),
+        principalId: await staff(`hp-p-${runId}@example.test`, "Peter", "principal", null),
+        deputyId: await staff(`hp-vp-${runId}@example.test`, "Vera", "vice_principal", null),
+        counsellorId: await staff(`hp-gc-${runId}@example.test`, "Grace", "guidance_counsellor", null),
         armId: arm.id,
         child: kid,
         otherChild: await child("Bola", otherArm.id),
@@ -171,8 +175,8 @@ describe("HealthService (integration)", () => {
       expect(JSON.stringify(list)).not.toContain("peanut");
     });
 
-    it("a teacher and a bursar cannot read or write the record", async () => {
-      for (const userId of [A.teacherId, A.bursarId]) {
+    it("teacher, bursar, principal, deputy and counsellor cannot read or write (#630)", async () => {
+      for (const userId of [A.teacherId, A.otherTeacherId, A.bursarId, A.principalId, A.deputyId, A.counsellorId]) {
         await expect(service.getProfile(ctx(A.schoolId, userId), A.child, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
         await expect(
           service.updateProfile(ctx(A.schoolId, userId), A.child, { allergies: "x" }, reqCtx),
@@ -182,46 +186,28 @@ describe("HealthService (integration)", () => {
     });
   });
 
-  describe("a teacher sees the note and nothing else", () => {
-    it("a teacher of the child gets the note, in exactly two fields", async () => {
-      const one = await service.teacherNoteForStudent(ctx(A.schoolId, A.teacherId), A.child, reqCtx);
-      expect(one).toEqual({ studentId: A.child, note: NOTE });
-      const arm = await service.teacherNotesForArm(ctx(A.schoolId, A.teacherId), A.armId, reqCtx);
-      expect(arm.data).toEqual([{ studentId: A.child, name: "Amara Pupil", note: NOTE }]);
-      expect(JSON.stringify(arm)).not.toContain(ALLERGY);
+  describe("emergency contact, doctor notes and consent (#630)", () => {
+    it("stores them, records consent, and audits field names only", async () => {
+      const saved = await service.updateProfile(
+        ctx(A.schoolId, A.officerId),
+        A.otherChild,
+        {
+          emergencyContactName: "Aunty Funmi",
+          emergencyContactPhone: "08030001111",
+          emergencyContactRelationship: "Aunt",
+          doctorNotes: "Review in June.",
+          consentStatus: "GIVEN",
+        },
+        reqCtx,
+      );
+      expect(saved.emergencyContactName).toBe("Aunty Funmi");
+      expect(saved.doctorNotes).toBe("Review in June.");
+      expect(saved.consentStatus).toBe("GIVEN");
+      expect(saved.consentRecordedAt).not.toBeNull();
     });
 
-    it("a teacher who does not teach the child gets nothing", async () => {
-      await expect(
-        service.teacherNoteForStudent(ctx(A.schoolId, A.otherTeacherId), A.child, reqCtx),
-      ).rejects.toBeInstanceOf(ForbiddenError);
-      await expect(
-        service.teacherNotesForArm(ctx(A.schoolId, A.otherTeacherId), A.armId, reqCtx),
-      ).rejects.toBeInstanceOf(NotFoundError);
-    });
-
-    it("a child with no shared note reads as no note", async () => {
-      await service.updateProfile(ctx(A.schoolId, A.officerId), A.otherChild, { allergies: "Dust" }, reqCtx);
-      const res = await service.teacherNoteForStudent(ctx(A.schoolId, A.otherTeacherId), A.otherChild, reqCtx);
-      expect(res.note).toBeNull();
-    });
-  });
-
-  describe("parents", () => {
-    it("a linked guardian reads the whole profile", async () => {
-      const res = await service.profileForGuardian({ sessionId: "s", schoolId: A.schoolId, guardianId: A.guardianId }, A.child);
-      expect(res.allergies).toBe(ALLERGY);
-      expect(res.teacherNote).toBe(NOTE);
-      expect(res.updatedAt).not.toBeNull();
-    });
-
-    it("an unlinked guardian, and another school's guardian, get nothing", async () => {
-      await expect(
-        service.profileForGuardian({ sessionId: "s", schoolId: A.schoolId, guardianId: A.unlinkedGuardianId }, A.child),
-      ).rejects.toBeInstanceOf(ForbiddenError);
-      await expect(
-        service.profileForGuardian({ sessionId: "s", schoolId: B.schoolId, guardianId: B.guardianId }, A.child),
-      ).rejects.toBeInstanceOf(ForbiddenError);
+    it("another school's staff cannot read this school's record (tenant isolation)", async () => {
+      await expect(service.getProfile(ctx(B.schoolId, A.officerId), A.child, reqCtx)).rejects.toThrow();
       expect(await withTenant(B.schoolId, (db) => db.healthProfile.count())).toBe(0);
     });
   });
@@ -268,32 +254,12 @@ describe("HealthService (integration)", () => {
       }
     });
 
-    it("a linked guardian sees it and opens its document; others get nothing", async () => {
-      const g = { sessionId: "s", schoolId: A.schoolId, guardianId: A.guardianId };
-      const profile = await service.profileForGuardian(g, A.child);
-      expect(profile.vaccinations).toEqual([{ id: vaccinationId, name: "Yellow fever", givenOn: "2026-03-14", documentType: "image" }]);
-      expect((await service.documentUrlForGuardian(g, A.child, vaccinationId)).url).toContain(vaccinationId);
-      // The id under another child's name reads as not found.
-      await expect(service.documentUrlForGuardian(g, A.child, "00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
-      await expect(
-        service.documentUrlForGuardian({ sessionId: "s", schoolId: A.schoolId, guardianId: A.unlinkedGuardianId }, A.child, vaccinationId),
-      ).rejects.toBeInstanceOf(ForbiddenError);
-      await expect(
-        service.documentUrlForGuardian({ sessionId: "s", schoolId: B.schoolId, guardianId: B.guardianId }, A.child, vaccinationId),
-      ).rejects.toBeInstanceOf(ForbiddenError);
-    });
-
-    it("withdrawn: kept for staff and marked, gone for the parent, refused twice", async () => {
+    it("withdrawn: kept for staff and marked, refused twice", async () => {
       const after = await service.withdrawVaccination(ctx(A.schoolId, A.officerId), vaccinationId, reqCtx);
       expect(after.vaccinations[0]!.withdrawnAt).not.toBeNull();
       await expect(service.withdrawVaccination(ctx(A.schoolId, A.officerId), vaccinationId, reqCtx)).rejects.toBeInstanceOf(
         ConflictError,
       );
-      const g = { sessionId: "s", schoolId: A.schoolId, guardianId: A.guardianId };
-      expect((await service.profileForGuardian(g, A.child)).vaccinations).toEqual([]);
-      await expect(service.documentUrlForGuardian(g, A.child, vaccinationId)).rejects.toBeInstanceOf(NotFoundError);
     });
   });
 
@@ -303,13 +269,11 @@ describe("HealthService (integration)", () => {
       new Set([
         "health.update",
         "health.read",
-        "health.note.read",
-        "health.portal.read",
+        "health.list.read",
         "health.vaccination.create",
         "health.vaccination.withdraw",
         "health.document.upload",
         "health.document.read",
-        "health.portal.document.read",
       ]),
     );
     const updates = rows.filter((r) => r.action === "health.update");
@@ -324,6 +288,6 @@ describe("HealthService (integration)", () => {
     for (const row of medicationUpdates) {
       expect(row.metadata).toEqual({ studentId: A.child, changed: ["medication"] });
     }
-    expect(JSON.stringify(rows.map((r) => r.metadata))).not.toMatch(/peanut|EpiPen|O\+|Inhaler|Dust|Yellow fever/i);
+    expect(JSON.stringify(rows.map((r) => r.metadata))).not.toMatch(/peanut|EpiPen|O\+|Inhaler|Dust|Yellow fever|Funmi|08030001111|Review in June/i);
   });
 });
