@@ -123,11 +123,11 @@ export function PortalNav() {
           ))}
         </nav>
         {children.length > 1 && currentChildId && (
-          <label className="ml-auto flex items-center gap-2 text-sm">
+          <label className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-sm">
             <span className="text-muted-foreground">Child</span>
             <select
               aria-label="Switch child"
-              className="min-h-11 rounded-md border border-input bg-background px-2 py-2 text-sm font-medium"
+              className="min-h-11 min-w-0 max-w-[60vw] truncate rounded-md border border-input bg-background px-2 py-2 text-sm font-medium"
               value={currentChildId}
               onChange={(event) => router.push(switchChildPath(pathname, event.target.value))}
             >
@@ -148,13 +148,13 @@ export function PortalNav() {
       >
         <ul className="mx-auto flex max-w-2xl items-stretch justify-between px-1">
           {items.map((item) => (
-            <li key={item.label} className="flex-1">
+            <li key={item.label} className="min-w-0 flex-1">
               <Link
                 href={item.href}
                 aria-current={item.active ? "page" : undefined}
-                className={`${linkClass(item.active)} flex-col gap-0.5 px-1 text-xs`}
+                className={`${linkClass(item.active).replace("px-3","px-0.5")} w-full min-w-0 flex-col gap-0.5 text-[11px] leading-tight`}><span className="max-w-full truncate">
               >
-                {item.label}
+                {item.label}</span>
                 {badge(item.badge)}
               </Link>
             </li>

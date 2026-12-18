@@ -779,12 +779,12 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
               <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-1">
                 <span>Instalment {index + 1} · <time dateTime={item.dueDate.slice(0, 10)}>{dueDateLabel(item.dueDate, lagosTodayIso(), item.outstanding > 0)}</time></span>
                 <span className="tabular-nums">
-                  {item.outstanding === 0 ? "Paid" : canPay && methodSelection.kind === "methods" ? (
-                    <button type="button" className="min-h-11 rounded-md border px-3 py-1.5 font-medium"
-                      disabled={payState.kind === "starting" || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
+                  {item.outstanding === 0 ? "Paid" : canPay ? (
+                    <button type="button" className="min-h-11 rounded-md border px-3 py-1.5 font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={methodSelection.kind !== "methods" || payState.kind === "starting" || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
                       Pay {formatNaira(item.outstanding)}
                     </button>
-                  ) : canPay ? `${formatNaira(item.outstanding)} outstanding` : "Closed"}
+                  ) : "Closed"}
                 </span>
                 {Boolean(item.paymentHistory?.length) && (
                   <ul className="w-full space-y-1 text-xs text-muted-foreground" aria-label="Payment history">
@@ -836,21 +836,21 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
         </p>
       )}
 
-      {/* Only offer Pay when a method actually exists. A disabled Pay button
-          beside online-payment copy told parents Paystack was available
-          when the school had enabled nothing (2026-12-19 audit); the
-          no-method line above already says to contact the school. */}
-      {canPay && !selection && methodSelection.kind === "methods" && (
+      {/* Pay stays visible but disabled until the server confirms a method
+          exists (Checkout 2.0 contract); online-payment copy only shows
+          with a real method, so it never implies Paystack is available
+          when the school enabled nothing (2026-12-19 audit). */}
+      {canPay && !selection && (
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
             onClick={() => choosePayment({ installmentId: null, amount: balance, label: "Whole invoice" })}
-            disabled={payState.kind === "starting"}
+            disabled={methodSelection.kind !== "methods" || payState.kind === "starting"}
             className="h-11 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             {payState.kind === "starting" ? "Starting payment…" : `Pay full balance · ${formatNaira(balance)}`}
           </button>
-          <p className="text-xs text-muted-foreground">{ONLINE_PAYMENT_NOTE}</p>
+          {methodSelection.kind === "methods" && <p className="text-xs text-muted-foreground">{ONLINE_PAYMENT_NOTE}</p>}
         </div>
       )}
     </div>
