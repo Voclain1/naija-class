@@ -10,6 +10,16 @@ describe("mobile persisted-query security policy", () => {
     expect(mayPersistQuery(["guardian", "school-a", "guardian-a", "children"], { persist: false })).toBe(false);
   });
 
+  it("never persists a student invitation lookup — its key carries the raw token", () => {
+    expect(mayPersistQuery(["invitation", "some-single-use-token-value"])).toBe(false);
+  });
+
+  it("never persists student fees — not a student surface", () => {
+    expect(mayPersistQuery(["me", "fees"])).toBe(false);
+    expect(mayPersistQuery(["me", "results"])).toBe(true);
+    expect(mayPersistQuery(["me", "timetable"])).toBe(true);
+  });
+
   it("keeps approved guardian/student reads eligible and credentials ineligible", () => {
     expect(mayPersistQuery(["guardian", "school-a", "guardian-a", "children"])).toBe(true);
     expect(mayPersistQuery(["student", "school-a", "student-a", "results"])).toBe(true);

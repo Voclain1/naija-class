@@ -185,7 +185,7 @@ Detail, and the as-built notes, in [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.
 - **Shipped:**
   - Phases 0–4: foundations, SIS and academic structure, attendance and grading, finance with Paystack, parent portal and communication.
   - Phase 5: the AI layer (lesson plans, report comments, parent summaries, insights).
-  - Phase 6: mobile app, student portal and guardian mobile — **built, not yet released to families** (no store submission yet; `docs/modules/phase-6.md`, `docs/runbooks/mobile-eas-setup.md`). The student invite in the parent portal only lets a child choose a password ready for release; it is labelled as such and does not mean the student app can be downloaded today.
+  - Phase 6: mobile app, student portal and guardian mobile — **built as a pilot, not yet released to families** (no store submission yet; `docs/modules/phase-6.md`, `docs/runbooks/mobile-eas-setup.md`). The standard student app (login/invite, timetable, homework, results, announcements, attendance, calendar, library, ID card, help/safeguarding guidance; no fees, no health) works in school-issued test builds. The student invite in the parent portal is labelled pilot and does not mean the student app can be downloaded today.
   - Phase 7 v1: curriculum RAG grounding lesson plans in a school's own scheme of work.
   - Phase 8 and 8c: event calendar, reports, timetable, assessments and exams, report card completeness, result checker.
 - **Built, not deployed:** online exams (CBT) on school lab computers; `docs/runbooks/cbt-go-live.md` says when.

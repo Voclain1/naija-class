@@ -87,6 +87,7 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
   const [issued, setIssued] = useState<IssueStudentInvitationResponse | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -177,10 +178,11 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
             reads as a live feature and the child is sent to an app they
             cannot get. Remove in the store-release change. */}
         <p className="text-xs text-muted-foreground">
-          Not yet released: the SchoolKit student app is not yet available to
-          families. An invite lets {firstName} choose a password now, ready
-          for when the school releases the app — it does not give them an app
-          to open today, unless the school has given them a test build.
+          Pilot: the SchoolKit student app is not yet released and not yet
+          available to families in the app stores. An invite lets {firstName}{" "}
+          choose a password now, ready for when the school releases the app —
+          it does not give them an app to download today, unless the school
+          has given them a test build to pilot.
         </p>
 
         {s.state === "ACTIVE" && s.lastLoginAt && (
@@ -200,9 +202,28 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
             </code>
             <p className="text-xs text-muted-foreground">
               Give this to {firstName}. We can&apos;t show it again — if it&apos;s lost,
-              send a new one.
+              send a new one. It works once and expires on{" "}
+              {new Date(issued.expiresAt).toLocaleDateString("en-NG", {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })}
+              .
               {issued.revokedPrevious > 0 && " Any earlier link has stopped working."}
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                const url = `${window.location.origin}${portalPath(`/student-invite/${issued.token}`)}`;
+                void navigator.clipboard
+                  .writeText(url)
+                  .then(() => setCopied(true))
+                  .catch(() => setCopied(false));
+              }}
+              className="self-start rounded-md border px-3 py-2 text-sm font-medium"
+            >
+              {copied ? "Link copied" : "Copy invite link"}
+            </button>
           </div>
         )}
 

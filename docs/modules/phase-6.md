@@ -1,24 +1,38 @@
 # Phase 6 — mobile app, student portal, guardian mobile
 
 **Status:** approved 2026-08-15. Decisions D1–D15 are `[locked]`.
-**Release status (checked against code at `c446cb9f`, 2026-12-19): built,
-not yet released to families.** Slices 1–4 are built (mobile foundation,
-guardian mobile, student principal, student mobile surface — see the slice
-progress notes below, which supersede the original "slices 3–6 not started"
-line), and later phases added student timetable, homework/assignments,
-announcements, calendar, library and ID-card routes. Slice 6 (store
-submission) is **not done**: `eas.json` has an empty `submit.production`
-block and there is no App Store / Play Store release
-(`docs/runbooks/mobile-eas-setup.md` §6); the device checks in
-`docs/deferred.md` ("before telling families to use the app") are still open.
+**Release status (checked against code at `c446cb9f`, 2026-12-19): a working
+pilot, not yet released to families.** Slices 1–4 are built (mobile
+foundation, guardian mobile, student principal, student mobile surface — see
+the slice progress notes below, which supersede the original "slices 3–6 not
+started" line), and later phases added student timetable,
+homework/assignments, announcements, calendar, library and ID-card routes.
+The standard student app is: guardian-issued invite → password → login
+(school code + admission number), home (next lesson, homework due, attendance,
+newest result, latest announcement), timetable, homework/assignments,
+results (incl. PIN unlock), announcements, attendance, calendar, library,
+ID card, and Help (safeguarding guidance + call the school; no in-app report
+form — see blockers). **No fees and no health** for students (fees are the
+guardian surface; health is owner/admin/health-officer only, #630) — the
+read-only `GET /student-portal/me/fees` API remains for compatibility, but no
+student screen, menu or persisted cache offers it.
+Slice 6 (store submission) is **not done**, so the pilot label stays:
+`eas.json` has an empty `submit.production` block and there is no App Store /
+Play Store release (`docs/runbooks/mobile-eas-setup.md` §6); the device
+checks in `docs/deferred.md` ("before telling families to use the app") are
+still open; Universal/App Links are not configured (invite links do not open
+the app — manual paste in `app/activate` is the route); store privacy labels
+and NDPR disclosures are not done. Release blockers/decisions, in order:
+(1) device checks on real Android/iOS hardware; (2) store accounts, privacy
+labels, NDPR disclosures, submit config; (3) Universal/App Links for invite
+links; (4) safeguarding reporting route — a student report needs a backend
+endpoint, designated-safeguarding-lead routing, retention and moderation
+policy (D11 refuses general student messaging); until then Help tells the
+child who to tell and offers the school's number, and must never fake a
+report form; (5) maintainer decision on removing the student fees API.
 Consequences until release: the student invite in the live parent portal and
-the student home in test builds are labelled "not yet released", and no
-family-facing copy may send a child to download the app. The student
-dashboard is timetable, homework/assignments, results and announcements
-first, with **no fees and no health** (fees are the guardian surface; health
-is owner/admin/health-officer only, #630) — the read-only
-`GET /student-portal/me/fees` API remains for compatibility, but no student
-screen or menu offers it.
+the student home in test builds are labelled pilot/not-yet-released, and no
+family-facing copy may send a child to download the app.
 **Created:** 2026-08-15
 
 ---
