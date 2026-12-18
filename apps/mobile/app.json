@@ -55,6 +55,14 @@
           "resizeMode": "contain",
           "backgroundColor": "#F7F5EF"
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow School Kit to scan student and staff ID cards at the school gate.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
       ]
     ],
     "experiments": {
