@@ -43,6 +43,8 @@ const ADMISSION_ROLES = ["owner", "admin", "admission_officer", "principal", "he
  * officers is a controller/bundle change outside this slice.
  */
 const DOCUMENT_ROLES = ["owner", "admin", "admission_officer"] as const;
+/** An admitted student's documents: owner/admin only (admission.admit). */
+const STUDENT_DOCUMENT_ROLES = ["owner", "admin"] as const;
 
 interface RequestContext {
   ipAddress: string | null;
@@ -215,9 +217,9 @@ export class AdmissionsService {
     };
   }
 
-  /** A student's admission documents, from the application they were admitted from (owner, admin, Admissions officer). */
+  /** A student's admission documents, from the application they were admitted from (owner, admin only). */
   async studentDocuments(authCtx: AuthContext, studentId: string): Promise<StudentAdmissionDocumentsDto | null> {
-    await assertUserActiveAndHasOneOf(authCtx, DOCUMENT_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_DOCUMENT_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const app = await db.admissionApplication.findFirst({
         where: { schoolId: authCtx.schoolId, studentId, status: "ADMITTED" },
@@ -234,9 +236,9 @@ export class AdmissionsService {
     });
   }
 
-  /** A 5-minute link to one of a student's admission documents (owner, admin, Admissions officer). Audited. */
+  /** A 5-minute link to one of a student's admission documents (owner, admin only). Audited. */
   async studentDocumentUrl(authCtx: AuthContext, studentId: string, documentId: string, req: RequestContext): Promise<{ url: string }> {
-    await assertUserActiveAndHasOneOf(authCtx, DOCUMENT_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_DOCUMENT_ROLES);
     const app = await withTenant(authCtx.schoolId, (db) =>
       db.admissionApplication.findFirst({
         where: { schoolId: authCtx.schoolId, studentId, status: "ADMITTED", documents: { some: { id: documentId } } },

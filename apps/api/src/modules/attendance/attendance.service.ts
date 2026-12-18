@@ -56,7 +56,7 @@ export class AttendanceService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
-      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId, "read");
+      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId);
 
       const dateObj = parseIsoDate(query.date);
       const term = await resolveTermForDate(db, dateObj);
@@ -102,7 +102,7 @@ export class AttendanceService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     const marked = await withTenant(authCtx.schoolId, async (db) => {
-      await this.assertCanAccessArmAttendance(db, authCtx, input.classArmId, "write");
+      await this.assertCanAccessArmAttendance(db, authCtx, input.classArmId);
 
       const dateObj = parseIsoDate(input.date);
       const term = await resolveTermForDate(db, dateObj);
@@ -203,7 +203,7 @@ export class AttendanceService {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
-      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId, "read");
+      await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId);
 
       const term = await db.term.findUnique({ where: { id: query.termId }, select: { id: true } });
       if (!term) throw new NotFoundError("Term not found.");
@@ -280,7 +280,6 @@ export class AttendanceService {
     db: TenantDb,
     authCtx: AuthContext,
     classArmId: string,
-    mode: "read" | "write" = "write",
   ): Promise<void> {
     const roleKeys = await this.resolveRoleKeys(db, authCtx.userId);
     if (roleKeys.includes("owner") || roleKeys.includes("admin")) return;
