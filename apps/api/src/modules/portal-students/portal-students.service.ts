@@ -16,6 +16,16 @@ import {
   loadCurrentEnrollmentsForStudents,
 } from "../enrollments/enrollments.service";
 
+/** Guardian attendance read (2026-12-19 portal audit, PR1). Date + status
+ * only: the register note and who marked it are staff-operational and stay
+ * off the parent surface. Local shape, like the consent read, so this PR
+ * does not touch the shared types package other workstreams own. */
+export interface PortalAttendanceResponse {
+  today: string | null;
+  records: { date: string; status: string }[];
+  summary: { markedDays: number; present: number; late: number; absent: number; excused: number };
+}
+
 const STUDENT_SELECT = {
   id: true,
   admissionNumber: true,
@@ -125,6 +135,44 @@ export class PortalStudentsService {
         }
         const currentEnrollment = await loadCurrentEnrollmentForStudent(db2, studentId);
         return toPortalStudentDto(link.student, link, currentEnrollment);
+      }),
+    );
+  }
+  // GET /portal/students/:id/attendance — the register for one of the
+  // guardian's own children, most recent marked days first. Same composed
+  // isolation as findById: withTenant (school) + withGuardian (family).
+  // A day with no row is simply absent from the list; the client must not
+  // read that as an absence (register not taken / no school that day).
+  async attendance(
+    guardianCtx: GuardianAuthContext,
+    studentId: string,
+  ): Promise<PortalAttendanceResponse> {
+    return withTenant(guardianCtx.schoolId, (db) =>
+      withGuardian(guardianCtx.guardianId, studentId, db, async (db2) => {
+        const rows = await db2.attendanceRecord.findMany({
+          where: { studentId },
+          orderBy: { date: "desc" },
+          take: 60,
+          select: { date: true, status: true },
+        });
+        const records = rows.map((row) => ({
+          date: row.date.toISOString().slice(0, 10),
+          status: row.status as string,
+        }));
+        const todayIso = lagosTodayIso();
+        const count = (status: string) =>
+          records.filter((record) => record.status === status).length;
+        return {
+          today: records.find((record) => record.date === todayIso)?.status ?? null,
+          records,
+          summary: {
+            markedDays: records.length,
+            present: count("PRESENT"),
+            late: count("LATE"),
+            absent: count("ABSENT"),
+            excused: count("EXCUSED"),
+          },
+        };
       }),
     );
   }

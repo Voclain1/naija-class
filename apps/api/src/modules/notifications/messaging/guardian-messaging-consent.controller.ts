@@ -19,8 +19,11 @@ export class GuardianMessagingConsentController {
 
   @Get()
   async get(@CurrentGuardian() auth: GuardianAuthContext) {
-    const verified = await this.consents.verifiedRecipient(auth.schoolId, auth.guardianId);
-    return { version: WHATSAPP_CONSENT_VERSION, wording: WHATSAPP_CONSENT_WORDING, granted: verified !== null };
+    const [verified, phoneOnFile] = await Promise.all([
+      this.consents.verifiedRecipient(auth.schoolId, auth.guardianId),
+      this.consents.phoneOnFile(auth),
+    ]);
+    return { version: WHATSAPP_CONSENT_VERSION, wording: WHATSAPP_CONSENT_WORDING, granted: verified !== null, phoneOnFile };
   }
 
   @Post("challenge")

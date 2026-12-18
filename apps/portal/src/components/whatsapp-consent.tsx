@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { portalJson } from "@/lib/portal-api";
 import { usePortalRouter } from "@/lib/portal-router";
 
-type Consent = { version: string; wording: string; granted: boolean };
+type Consent = { version: string; wording: string; granted: boolean; phoneOnFile?: string | null };
 type Challenge = { url: string; expiresAt: string };
 const path = "/messaging/whatsapp-consent";
 const btn = "rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50";
@@ -52,6 +52,19 @@ export function WhatsAppConsent() {
     <h2 id="whatsapp-consent" className="font-medium">WhatsApp notifications</h2>
     {consent ? <>
       <p className="text-muted-foreground">{consent.wording}</p>
+      {consent.phoneOnFile ? (
+        <p>
+          Number the school holds for you:{" "}
+          <span className="font-medium">{consent.phoneOnFile}</span>. WhatsApp
+          messages go to this number — if it is wrong, ask the school to
+          update it before verifying.
+        </p>
+      ) : (
+        <p className="text-muted-foreground">
+          The school holds no usable phone number for you yet. Ask the school
+          to add one, then come back to verify WhatsApp.
+        </p>
+      )}
       <p className="font-medium">{consent.granted ? "Permission granted" : "Permission not verified"}</p>
       {consent.granted ? <button type="button" className={btn} disabled={busy} onClick={() => void withdraw()}>Withdraw permission</button> : <>
         <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={busy} checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the wording and choose to receive these school WhatsApp notifications.</span></label>

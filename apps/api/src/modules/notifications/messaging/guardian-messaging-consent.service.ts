@@ -51,6 +51,21 @@ export class GuardianMessagingConsentService {
     });
   }
 
+  /** The number the school holds for this guardian, for the settings page
+   * (2026-12-19 portal audit): a parent asked to verify on WhatsApp must be
+   * able to see WHICH number, and spot a wrong one. Their own number only,
+   * read under their own guardian session; null when none is usable. */
+  async phoneOnFile(auth: GuardianAuthContext): Promise<string | null> {
+    return withTenant(auth.schoolId, async (db) => {
+      const guardian = await db.guardian.findFirst({
+        where: { id: auth.guardianId, schoolId: auth.schoolId },
+        select: { phone: true },
+      });
+      const normalized = guardian && normalizeGuardianWhatsAppPhone(guardian.phone);
+      return normalized ? `+${normalized}` : (guardian?.phone ?? null);
+    });
+  }
+
   async withdraw(auth: GuardianAuthContext): Promise<void> {
     await withTenant(auth.schoolId, async (db) => {
       const withdrawn = await db.messagingGuardianConsent.updateMany({
