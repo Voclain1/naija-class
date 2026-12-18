@@ -157,20 +157,27 @@ describe("families", () => {
     expect(guardianDestinations().map((d) => d.route)).toEqual(["/students", "/announcements", "/messages", "/calendar", "/store-prices", "/settings"]);
   });
 
-  it("gives a student every part of their own school work", () => {
+  it("gives a student the standard app — timetable, homework, results, announcements, attendance, help — and no fees or health", () => {
     expect(studentDestinations().map((d) => d.route)).toEqual([
       "/me",
-      "/me/results",
-      "/me/attendance",
-      "/me/fees",
-      "/me/homework",
-      "/me/announcements",
       "/me/timetable",
+      "/me/homework",
+      "/me/results",
+      "/me/announcements",
+      "/me/attendance",
       "/me/calendar",
+      "/me/library",
+      "/me/id-card",
       // Phase 7's tutor, present as an honest "coming soon" route so the
       // menu, the path and the expectation are all in place before it works.
       "/me/tutor",
+      // Safeguarding guidance + call the school; always in the menu, never
+      // buried under a screen a worried child has to think to open.
+      "/me/help",
     ]);
+    const routes = studentDestinations().map((d) => d.route ?? "");
+    expect(routes.some((r) => r.includes("fees"))).toBe(false);
+    expect(routes.some((r) => r.includes("health"))).toBe(false);
   });
 });
 

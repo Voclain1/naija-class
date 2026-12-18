@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { RefreshControl, ScrollView, StyleSheet } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Redirect, Stack, useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { studentAnnouncements, markStudentAnnouncementRead } from "../../src/lib/api/student-portal";
@@ -10,8 +10,8 @@ import { useSession } from "../../src/lib/auth/session";
 import { useTheme } from "../../src/theme/theme-provider";
 import { spacing } from "../../src/theme/tokens";
 import { Body, Button, CenteredMessage, Notice, Screen } from "../../src/components/ui";
-import { EmptyState } from "../../src/components/layout";
-import { FreshnessLabel } from "../../src/components/freshness-label";
+import { EmptyState, ListRow } from "../../src/components/layout";
+import { FreshnessLabel, useIsOnline } from "../../src/components/freshness-label";
 import { CallSchool } from "../../src/components/call-school";
 
 // What the school has sent this student (docs/modules/announcements.md).
@@ -27,6 +27,8 @@ const ONE_HOUR_MS = 1000 * 60 * 60;
 export default function MyAnnouncementsScreen() {
   const { status, principal, school } = useSession();
   const { colors } = useTheme();
+  const online = useIsOnline();
+  const router = useRouter();
   const queryClient = useQueryClient();
 
   const query = useQuery({
@@ -73,7 +75,9 @@ export default function MyAnnouncementsScreen() {
 
         {query.isError && !data && (
           <CenteredMessage>
-            <Notice tone="danger">We couldn&apos;t load your school&apos;s messages.</Notice>
+            <Notice tone="danger">
+              {online ? "We couldn't load your school's messages." : "You're offline and there's no saved copy yet."}
+            </Notice>
             <Button title="Try again" variant="secondary" onPress={() => void query.refetch()} />
           </CenteredMessage>
         )}
@@ -97,6 +101,12 @@ export default function MyAnnouncementsScreen() {
             for the screen rather than one under every message, which would
             repeat the same action a dozen times and read as clutter. */}
         <CallSchool phone={school?.phone} />
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

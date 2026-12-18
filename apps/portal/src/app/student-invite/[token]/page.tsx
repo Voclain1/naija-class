@@ -23,6 +23,10 @@ import type { PublicStudentInvitationDto } from "@school-kit/types";
 type LoadState =
   | { kind: "loading" }
   | { kind: "invalid"; message: string }
+  // A network failure is not an invalid link: it gets a retry, and the
+  // child is told their link has not been used (2026-12-19 audit). Asking
+  // for a new link revokes the good one they are holding.
+  | { kind: "unreachable"; message: string }
   | { kind: "ready"; invitation: PublicStudentInvitationDto }
   | { kind: "done" };
 
@@ -54,7 +58,11 @@ export default function StudentInvitePage() {
       }
       setState({ kind: "ready", invitation: body as PublicStudentInvitationDto });
     } catch {
-      setState({ kind: "invalid", message: "We couldn't reach SchoolKit. Try again shortly." });
+      setState({
+        kind: "unreachable",
+        message:
+          "We couldn't reach SchoolKit. Check your connection and try again — your link has not been used.",
+      });
     }
   }, [params.token]);
 
@@ -111,12 +119,32 @@ export default function StudentInvitePage() {
         </div>
       )}
 
+      {state.kind === "unreachable" && (
+        <div className="flex flex-col gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">Can&apos;t reach SchoolKit</h1>
+          <p className="text-sm text-muted-foreground">{state.message}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setState({ kind: "loading" });
+              void load();
+            }}
+            className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
       {state.kind === "done" && (
         <div className="flex flex-col gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">You&apos;re all set</h1>
           <p className="text-sm text-muted-foreground">
-            Open the SchoolKit app and sign in with your admission number and
-            the password you just chose.
+            Your password is saved. The student app is in pilot testing and
+            not yet released to families, so there is nothing to open yet
+            unless your school gave you the app to test. When your school
+            says the app is ready, sign in with your admission number and the
+            password you just chose.
           </p>
         </div>
       )}
@@ -127,6 +155,15 @@ export default function StudentInvitePage() {
             <h1 className="text-2xl font-semibold tracking-tight">Choose your password</h1>
             <p className="text-sm text-muted-foreground">
               This sets up your SchoolKit account at {state.invitation.schoolName}.
+              The student app is in pilot testing and not yet released to
+              families — this password will work when your school says the
+              app is ready. This link works once and expires on{" "}
+              {new Date(state.invitation.expiresAt).toLocaleDateString("en-NG", {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })}
+              .
             </p>
           </div>
 

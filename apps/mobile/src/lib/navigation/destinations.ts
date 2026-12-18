@@ -264,17 +264,27 @@ export function guardianDestinations(): Destination[] {
 }
 
 export function studentDestinations(): Destination[] {
+  // The standard student app (2026-12-19 audit): timetable, homework,
+  // results, announcements and attendance first; calendar, library and ID
+  // card after; Help (safeguarding guidance + call the school) always
+  // present. Library and ID card were home-screen rows only before this —
+  // a menu that omits screens the home offers is how a child concludes a
+  // feature does not exist.
+  // No fees and no health for students: fees belong to the
+  // parent/guardian surface; health is owner/admin/health-officer only.
   return [
     { key: "home", label: "Home", icon: "home-outline", group: "Your school work", route: "/me" },
-    { key: "results", label: "My results", icon: "ribbon-outline", group: "Your school work", route: "/me/results" },
-    { key: "attendance", label: "My attendance", icon: "checkbox-outline", group: "Your school work", route: "/me/attendance" },
-    { key: "fees", label: "My fees", icon: "cash-outline", group: "Your school work", route: "/me/fees" },
+    { key: "timetable", label: "My timetable", icon: "calendar-outline", group: "Your school work", route: "/me/timetable" },
     { key: "homework", label: "My homework", hint: "What is due", icon: "book-outline", group: "Your school work", route: "/me/homework" },
+    { key: "results", label: "My results", icon: "ribbon-outline", group: "Your school work", route: "/me/results" },
     { key: "announcements", label: "From the school", hint: "Announcements", icon: "megaphone-outline", group: "Your school work", route: "/me/announcements" },
-    { key: "timetable", label: "My timetable", icon: "calendar-outline", group: "Calendar", route: "/me/timetable" },
+    { key: "attendance", label: "My attendance", icon: "checkbox-outline", group: "Your school work", route: "/me/attendance" },
     { key: "calendar", label: "School calendar", icon: "today-outline", group: "Calendar", route: "/me/calendar" },
+    { key: "library", label: "My library", icon: "library-outline", group: "Your school work", route: "/me/library" },
+    { key: "id-card", label: "My ID card", icon: "id-card-outline", group: "Your school work", route: "/me/id-card" },
     // Phase 7's tutor, honestly labelled until it exists (C2).
     { key: "tutor", label: "Ask about your work", hint: "Coming soon", icon: "sparkles-outline", group: "Your school work", route: "/me/tutor" },
+    { key: "help", label: "Help", hint: "Talk to someone, call the school", icon: "help-circle-outline", group: "Account", route: "/me/help" },
   ];
 }
 
