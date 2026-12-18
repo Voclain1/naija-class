@@ -10,7 +10,12 @@ import { SubjectDialog } from "@/components/settings/academic/subject-dialog";
 import { SubjectsTable } from "@/components/settings/academic/subjects-table";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
-import { deleteSubject, listSubjects, updateSubject } from "@/lib/subjects/subjects-api";
+import {
+  applyEitherOrChoice,
+  eitherOrGroups,
+  stageNameNotes,
+} from "@/lib/subjects/subject-choice";
+import { bulkUpdateSubjects, deleteSubject, listSubjects } from "@/lib/subjects/subjects-api";
 
 // /settings/academic/subjects — school-wide catalogue. Subjects are linked
 // to one or more class levels via the matrix (next tab over). The Delete
@@ -26,6 +31,7 @@ export default function SubjectsPage() {
   const [editing, setEditing] = useState<SubjectDto | undefined>(undefined);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [savingSelection, setSavingSelection] = useState(false);
+  const [search, setSearch] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,9 +76,13 @@ export default function SubjectsPage() {
     const changed = subjects.filter((subject) => subject.isActive !== selectedIds.includes(subject.id));
     setSavingSelection(true);
     try {
-      const saved = await Promise.all(
-        changed.map((subject) => updateSubject(subject.id, { isActive: selectedIds.includes(subject.id) })),
-      );
+      // One call, all or nothing (#632) — not one PATCH per subject.
+      const saved = await bulkUpdateSubjects({
+        updates: changed.map((subject) => ({
+          id: subject.id,
+          isActive: selectedIds.includes(subject.id),
+        })),
+      });
       const byId = new Map(saved.map((subject) => [subject.id, subject]));
       setSubjects((current) => current.map((subject) => byId.get(subject.id) ?? subject));
       toast.success("The subject list has been updated.");
@@ -100,6 +110,13 @@ export default function SubjectsPage() {
       toast.error(e instanceof ApiError ? e.message : "Could not delete subject.");
     }
   }, []);
+
+  const groups = useMemo(() => eitherOrGroups(subjects), [subjects]);
+  const duplicateNotes = useMemo(() => stageNameNotes(subjects), [subjects]);
+  const shownSubjects = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? subjects.filter((subject) => subject.name.toLowerCase().includes(q)) : subjects;
+  }, [search, subjects]);
 
   return (
     <div className="flex w-full flex-col gap-8">
@@ -130,8 +147,97 @@ export default function SubjectsPage() {
               Keep the list relevant. Unselected subjects are hidden, not deleted, and can be restored later.
             </p>
           </div>
+          {/* Either/or first (#632): the two choices the standard list used
+              to make for every school. Both/neither stay available —
+              mixed and secular schools are real. */}
+          {groups.map((group) => {
+            const chosen = group.subjects.filter((subject) => selectedIds.includes(subject.id));
+            return (
+              <fieldset key={group.key} className="mt-4 rounded-lg bg-muted/40 p-3">
+                <legend className="px-1 text-sm font-semibold">{group.title}</legend>
+                <p className="text-sm text-muted-foreground">{group.question}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {group.subjects.map((subject) => (
+                    <Button
+                      key={subject.id}
+                      type="button"
+                      size="sm"
+                      variant={chosen.length === 1 && chosen[0]!.id === subject.id ? "default" : "outline"}
+                      onClick={() =>
+                        setSelectedIds((current) => applyEitherOrChoice(current, group, [subject.id]))
+                      }
+                    >
+                      {subject.name} only
+                    </Button>
+                  ))}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={chosen.length === group.subjects.length ? "default" : "outline"}
+                    onClick={() =>
+                      setSelectedIds((current) =>
+                        applyEitherOrChoice(current, group, group.subjects.map((subject) => subject.id)),
+                      )
+                    }
+                  >
+                    {group.key === "religion" ? "Both" : "More than one"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={chosen.length === 0 ? "default" : "outline"}
+                    onClick={() => setSelectedIds((current) => applyEitherOrChoice(current, group, []))}
+                  >
+                    Neither
+                  </Button>
+                </div>
+                {group.key === "language" && chosen.length > 1 && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Tick exactly the languages you teach in the list below.
+                  </p>
+                )}
+              </fieldset>
+            );
+          })}
+          {duplicateNotes.map((note) => (
+            <p key={note} className="mt-3 rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">
+              {note}
+            </p>
+          ))}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search subjects…"
+              aria-label="Search subjects"
+              className="h-9 min-w-48 flex-1 rounded-md border bg-background px-3 text-sm"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setSelectedIds((current) => [...new Set([...current, ...shownSubjects.map((s) => s.id)])])
+              }
+            >
+              Select all shown
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setSelectedIds((current) =>
+                  current.filter((id) => !shownSubjects.some((s) => s.id === id)),
+                )
+              }
+            >
+              Clear shown
+            </Button>
+          </div>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {subjects.map((subject) => {
+            {shownSubjects.map((subject) => {
               const active = selectedIds.includes(subject.id);
               return (
                 <button
@@ -150,7 +256,7 @@ export default function SubjectsPage() {
             })}
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-            <p className="text-sm text-muted-foreground">{selectedIds.length} subjects selected</p>
+            <p className="text-sm text-muted-foreground">{selectedIds.length} of {subjects.length} subjects selected. Unselected subjects are hidden, not deleted — their scores are kept.</p>
             <Button onClick={saveSubjectSelection} disabled={!selectionChanged || selectedIds.length === 0 || savingSelection}>
               {savingSelection && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save subject selection

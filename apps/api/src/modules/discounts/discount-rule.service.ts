@@ -5,7 +5,10 @@ import {
   NotFoundError,
   ValidationError,
   type CreateDiscountRuleInput,
+  type CreateSiblingDiscountRulesInput,
+  type CreateSiblingDiscountRulesResponseDto,
   type DiscountRuleDto,
+  type SiblingStudentDto,
   type UpdateDiscountRuleInput,
 } from "@school-kit/types";
 
@@ -81,55 +84,162 @@ export class DiscountRuleService {
     dto: CreateDiscountRuleInput,
     reqCtx: RequestContext,
   ): Promise<DiscountRuleDto> {
+    return withTenant(authCtx.schoolId, (db) =>
+      this.createInTransaction(db, authCtx, dto, reqCtx),
+    );
+  }
+
+  private async createInTransaction(
+    db: PrismaClient,
+    authCtx: AuthContext,
+    dto: CreateDiscountRuleInput,
+    reqCtx: RequestContext,
+    auditMetadata: Record<string, unknown> = {},
+  ): Promise<DiscountRuleDto> {
+    // Defence-in-depth: re-check the XOR invariant beyond Zod.
+    if ((!!dto.feeItemId) === (!!dto.feeCategoryId)) {
+      throw new ValidationError(
+        "SCOPE_INVARIANT",
+        "Exactly one of feeItemId or feeCategoryId must be set.",
+      );
+    }
+
+    await validateEntities(db, authCtx.schoolId, dto);
+
+    const created = await db.discountRule.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        studentId: dto.studentId,
+        name: dto.name,
+        feeItemId: dto.feeItemId ?? null,
+        feeCategoryId: dto.feeCategoryId ?? null,
+        duration: dto.duration,
+        termId: dto.termId ?? null,
+        academicYearId: dto.academicYearId ?? null,
+        discountType: dto.discountType,
+        // FULL_WAIVER has no value; service enforces null regardless of DTO content.
+        value: dto.discountType === "FULL_WAIVER" ? null : (dto.value ?? null),
+        createdBy: authCtx.userId,
+      },
+      select: DISCOUNT_RULE_SELECT,
+    });
+
+    // audit_logs has FORCE RLS — basePrisma without the school GUC set would be
+    // blocked. All audit writes in this service must go through withTenant.
+    await db.auditLog.create({
+      data: {
+        schoolId: authCtx.schoolId,
+        userId: authCtx.userId,
+        action: AUDIT.create,
+        entityType: "discount_rule",
+        entityId: created.id,
+        ipAddress: reqCtx.ipAddress,
+        metadata: {
+          studentId: dto.studentId,
+          discountType: dto.discountType,
+          duration: dto.duration,
+          name: dto.name,
+          ...auditMetadata,
+        },
+      },
+    });
+
+    return created;
+  }
+
+  /**
+   * The anchor student's siblings (#634): other students in this school who
+   * share at least one guardian. Read-only preview for the discounts screen,
+   * so the bursar sees exactly who would receive a sibling rule before
+   * anything is written. Names only — no guardian details leave here.
+   */
+  async listSiblings(
+    authCtx: AuthContext,
+    studentId: string,
+  ): Promise<SiblingStudentDto[]> {
+    if (!studentId) {
+      throw new ValidationError("STUDENT_REQUIRED", "Choose a student first.");
+    }
     return withTenant(authCtx.schoolId, async (db) => {
-      // Defence-in-depth: re-check the XOR invariant beyond Zod.
-      if ((!!dto.feeItemId) === (!!dto.feeCategoryId)) {
+      const anchor = await db.student.findUnique({
+        where: { id: studentId },
+        select: { schoolId: true },
+      });
+      if (!anchor || anchor.schoolId !== authCtx.schoolId) {
+        throw new NotFoundError("Student not found in this school.");
+      }
+      const siblings = await siblingStudents(db, authCtx.schoolId, studentId);
+      return siblings.map(toSiblingDto);
+    });
+  }
+
+  /**
+   * Sibling discount (#634): one ordinary per-student rule for each sibling
+   * (and the anchor too when includeAnchor is set), all in this one tenant
+   * transaction. Anyone who already holds an active rule with the same name
+   * and scope is skipped and named, so pressing twice never stacks two
+   * copies of the same discount on one child. Values are basis points or
+   * kobo exactly as the single-rule path validates them; the snapshot
+   * engine and its stacking cap are untouched.
+   */
+  async createForSiblings(
+    authCtx: AuthContext,
+    dto: CreateSiblingDiscountRulesInput,
+    reqCtx: RequestContext,
+  ): Promise<CreateSiblingDiscountRulesResponseDto> {
+    return withTenant(authCtx.schoolId, async (db) => {
+      const anchor = await db.student.findUnique({
+        where: { id: dto.studentId },
+        select: { id: true, schoolId: true, firstName: true, middleName: true, lastName: true, admissionNumber: true },
+      });
+      if (!anchor || anchor.schoolId !== authCtx.schoolId) {
+        throw new NotFoundError("Student not found in this school.");
+      }
+      const siblings = await siblingStudents(db, authCtx.schoolId, dto.studentId);
+      const targets = dto.includeAnchor ? [anchor, ...siblings] : siblings;
+      if (targets.length === 0) {
         throw new ValidationError(
-          "SCOPE_INVARIANT",
-          "Exactly one of feeItemId or feeCategoryId must be set.",
+          "NO_SIBLINGS",
+          "No siblings are linked to this student through a shared guardian yet. Link the children to the same guardian first.",
         );
       }
 
-      await validateEntities(db, authCtx.schoolId, dto);
-
-      const created = await db.discountRule.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          studentId: dto.studentId,
-          name: dto.name,
-          feeItemId: dto.feeItemId ?? null,
-          feeCategoryId: dto.feeCategoryId ?? null,
-          duration: dto.duration,
-          termId: dto.termId ?? null,
-          academicYearId: dto.academicYearId ?? null,
-          discountType: dto.discountType,
-          // FULL_WAIVER has no value; service enforces null regardless of DTO content.
-          value: dto.discountType === "FULL_WAIVER" ? null : (dto.value ?? null),
-          createdBy: authCtx.userId,
-        },
-        select: DISCOUNT_RULE_SELECT,
-      });
-
-      // audit_logs has FORCE RLS — basePrisma without the school GUC set would be
-      // blocked. All audit writes in this service must go through withTenant.
-      await db.auditLog.create({
-        data: {
-          schoolId: authCtx.schoolId,
-          userId: authCtx.userId,
-          action: AUDIT.create,
-          entityType: "discount_rule",
-          entityId: created.id,
-          ipAddress: reqCtx.ipAddress,
-          metadata: {
-            studentId: dto.studentId,
-            discountType: dto.discountType,
-            duration: dto.duration,
+      const created: DiscountRuleDto[] = [];
+      const skipped: CreateSiblingDiscountRulesResponseDto["skipped"] = [];
+      for (const target of targets) {
+        const duplicate = await db.discountRule.findFirst({
+          where: {
+            schoolId: authCtx.schoolId,
+            studentId: target.id,
             name: dto.name,
+            active: true,
+            feeItemId: dto.feeItemId ?? null,
+            feeCategoryId: dto.feeCategoryId ?? null,
+            duration: dto.duration,
+            termId: dto.termId ?? null,
+            academicYearId: dto.academicYearId ?? null,
           },
-        },
-      });
-
-      return created;
+          select: { id: true },
+        });
+        if (duplicate) {
+          skipped.push({
+            studentId: target.id,
+            studentName: studentName(target),
+            reason: `Already has an active "${dto.name}" discount, so no second copy was added.`,
+          });
+          continue;
+        }
+        created.push(
+          await this.createInTransaction(
+            db,
+            authCtx,
+            { ...dto, studentId: target.id },
+            reqCtx,
+            { siblingOfStudentId: dto.studentId },
+          ),
+        );
+      }
+      return { created, skipped };
     });
   }
 
@@ -255,4 +365,62 @@ async function validateEntities(
       throw new ValidationError("SCOPE_NOT_FOUND", "Academic year not found in this school.");
     }
   }
+}
+
+type SiblingRow = {
+  id: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  admissionNumber: string;
+};
+
+function studentName(row: SiblingRow): string {
+  return [row.firstName, row.middleName, row.lastName].filter(Boolean).join(" ");
+}
+
+function toSiblingDto(row: SiblingRow): SiblingStudentDto {
+  return {
+    studentId: row.id,
+    studentName: studentName(row),
+    admissionNumber: row.admissionNumber,
+  };
+}
+
+/**
+ * Students sharing a guardian with the anchor, inside this school only.
+ * Two bounded queries (guardian ids, then their other children) — never a
+ * whole-roster scan, however big the school.
+ */
+async function siblingStudents(
+  db: PrismaClient,
+  schoolId: string,
+  anchorStudentId: string,
+): Promise<SiblingRow[]> {
+  const links = await db.studentGuardian.findMany({
+    where: { schoolId, studentId: anchorStudentId },
+    select: { guardianId: true },
+  });
+  if (links.length === 0) return [];
+  const siblingLinks = await db.studentGuardian.findMany({
+    where: {
+      schoolId,
+      guardianId: { in: links.map((link) => link.guardianId) },
+      studentId: { not: anchorStudentId },
+    },
+    select: { studentId: true },
+  });
+  const ids = [...new Set(siblingLinks.map((link) => link.studentId))];
+  if (ids.length === 0) return [];
+  return db.student.findMany({
+    where: { schoolId, id: { in: ids } },
+    select: {
+      id: true,
+      firstName: true,
+      middleName: true,
+      lastName: true,
+      admissionNumber: true,
+    },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+  });
 }

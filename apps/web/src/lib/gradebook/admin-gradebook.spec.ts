@@ -30,11 +30,16 @@ const term = (over: Partial<TermDto> = {}): TermDto => ({
   ...over,
 });
 
-const subject = (id: string, name: string, isActive = true): SubjectDto => ({
+const subject = (
+  id: string,
+  name: string,
+  isActive = true,
+  stages: SubjectDto["stages"] = [],
+): SubjectDto => ({
   id,
   name,
   code: id,
-  stages: [],
+  stages,
   category: "CORE",
   isActive,
   createdAt: NOW,
@@ -66,11 +71,15 @@ const arm = (id: string, name: string, classLevelId: string, isActive = true): C
   updatedAt: NOW,
 });
 
-const level = (id: string, orderIndex: number): ClassLevelDto => ({
+const level = (
+  id: string,
+  orderIndex: number,
+  stage: ClassLevelDto["stage"] = "JSS",
+): ClassLevelDto => ({
   id,
   name: id,
   code: id,
-  stage: "JSS",
+  stage,
   orderIndex,
   isActive: true,
   createdAt: NOW,
@@ -81,7 +90,7 @@ describe("gradebookSubjects", () => {
   const subjects = [subject("math", "Mathematics"), subject("eng", "English"), subject("bio", "Biology")];
 
   it("lists every active subject when the school has no teachers or assignments at all", () => {
-    const out = gradebookSubjects(subjects, [], "arm1", term());
+    const out = gradebookSubjects(subjects, [], { id: "arm1", stage: null }, term());
     expect(out.map((s) => s.name)).toEqual(["Biology", "English", "Mathematics"]);
     expect(out.every((s) => !s.hasTeacher)).toBe(true);
   });
@@ -90,7 +99,7 @@ describe("gradebookSubjects", () => {
     const out = gradebookSubjects(
       subjects,
       [assignment({ subjectId: "math" }), assignment({ id: "as2", subjectId: "eng" })],
-      "arm1",
+      { id: "arm1", stage: null },
       term(),
     );
     expect(out.map((s) => [s.name, s.hasTeacher])).toEqual([
@@ -101,18 +110,51 @@ describe("gradebookSubjects", () => {
   });
 
   it("omits inactive subjects", () => {
-    const out = gradebookSubjects([...subjects, subject("old", "Agric", false)], [], "arm1", term());
+    const out = gradebookSubjects([...subjects, subject("old", "Agric", false)], [], { id: "arm1", stage: null }, term());
     expect(out.some((s) => s.id === "old")).toBe(false);
   });
 
   it("ignores an assignment for a different class", () => {
-    const out = gradebookSubjects(subjects, [assignment({ classArmId: "arm2" })], "arm1", term());
+    const out = gradebookSubjects(subjects, [assignment({ classArmId: "arm2" })], { id: "arm1", stage: null }, term());
     expect(out.find((s) => s.id === "eng")!.hasTeacher).toBe(false);
   });
 
   it("ignores an assignment that does not apply to the term", () => {
-    const out = gradebookSubjects(subjects, [assignment({ termId: "t2" })], "arm1", term());
+    const out = gradebookSubjects(subjects, [assignment({ termId: "t2" })], { id: "arm1", stage: null }, term());
     expect(out.find((s) => s.id === "eng")!.hasTeacher).toBe(false);
+  });
+
+  it("lists only the class stage's subjects, not every school subject (#628)", () => {
+    const tagged = [
+      subject("eng", "English", true, ["PRIMARY", "JSS"]),
+      subject("math", "Mathematics", true, ["PRIMARY"]),
+      subject("bio", "Biology", true, ["SSS"]),
+      subject("chem", "Chemistry", true, ["JSS", "SSS"]),
+    ];
+    const out = gradebookSubjects(tagged, [], { id: "arm1", stage: "PRIMARY" }, term());
+    expect(out.map((s) => s.name)).toEqual(["English", "Mathematics"]);
+  });
+
+  it("keeps a teacher-assigned subject even if it is not tagged for the stage", () => {
+    const tagged = [
+      subject("eng", "English", true, ["PRIMARY"]),
+      subject("bio", "Biology", true, ["SSS"]),
+    ];
+    const out = gradebookSubjects(
+      tagged,
+      [assignment({ subjectId: "bio" })],
+      { id: "arm1", stage: "PRIMARY" },
+      term(),
+    );
+    expect(out.map((s) => [s.name, s.hasTeacher])).toEqual([
+      ["Biology", true],
+      ["English", false],
+    ]);
+  });
+
+  it("shows every active subject when none is tagged for the stage (no dead end)", () => {
+    const out = gradebookSubjects(subjects, [], { id: "arm1", stage: "PRIMARY" }, term());
+    expect(out.map((s) => s.name)).toEqual(["Biology", "English", "Mathematics"]);
   });
 });
 

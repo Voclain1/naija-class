@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { ApiError } from "@/lib/api-client";
+import { subjectsForStage } from "@/lib/subjects/subject-choice";
 import { createSubjectHide } from "@/lib/subject-hides/subject-hides-api";
 
 // Hide a subject from results (2026-11-02, docs/modules/subjects-by-class.md).
@@ -35,7 +36,7 @@ interface Props {
   onClose: () => void;
   onSaved: (hide: SubjectHideDto) => void;
   subjects: SubjectDto[];
-  levels: Pick<ClassLevelDto, "id" | "name">[];
+  levels: Array<Pick<ClassLevelDto, "id" | "name"> & { stage?: ClassLevelDto["stage"] }>;
   arms: Pick<ClassArmDto, "id" | "name" | "classLevelId">[];
   terms: Pick<TermDto, "id" | "name" | "isCurrent">[];
   defaultTermId: string | null;
@@ -53,6 +54,7 @@ export function HideSubjectDialog(props: Props) {
   const [until, setUntil] = useState<SubjectHideUntil>("TERM");
   const [termId, setTermId] = useState("");
   const [saving, setSaving] = useState(false);
+  const [showAllSubjects, setShowAllSubjects] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -73,7 +75,16 @@ export function HideSubjectDialog(props: Props) {
       ),
     [arms, levelName],
   );
-  const sortedSubjects = useMemo(() => [...subjects].sort((a, b) => a.name.localeCompare(b.name)), [subjects]);
+  const sortedSubjects = useMemo(() => {
+    if (showAllSubjects || scope === "SCHOOL") {
+      return [...subjects].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const levelIdForStage =
+      scope === "LEVEL" ? levelId : arms.find((a) => a.id === armId)?.classLevelId;
+    const stage = levels.find((l) => l.id === levelIdForStage)?.stage ?? null;
+    // #632: a class/arm hide list shows that stage's subjects by default.
+    return subjectsForStage(subjects, stage, { keepId: subjectId || null });
+  }, [subjects, showAllSubjects, scope, levelId, armId, arms, levels, subjectId]);
 
   const ready =
     !!subjectId && !!termId && (scope !== "ARM" || !!armId) && (scope !== "LEVEL" || !!levelId);
@@ -122,6 +133,15 @@ export function HideSubjectDialog(props: Props) {
                 </option>
               ))}
             </select>
+            {scope !== "SCHOOL" && (
+              <button
+                type="button"
+                className="self-start text-xs font-medium underline"
+                onClick={() => setShowAllSubjects((v) => !v)}
+              >
+                {showAllSubjects ? "Show this class's subjects only" : "Show all subjects"}
+              </button>
+            )}
           </div>
 
           {scopes.length > 1 && (

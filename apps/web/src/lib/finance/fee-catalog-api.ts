@@ -1,4 +1,6 @@
 import type {
+  CreateFeeBandInput,
+  CreateFeeBandResponseDto,
   CreateFeeCategoryInput,
   CreateFeeItemInput,
   FeeCategoryDto,
@@ -54,6 +56,11 @@ export function listFeeItems(options: {
 
 export function createFeeItem(input: CreateFeeItemInput): Promise<FeeItemDto> {
   return apiFetch<FeeItemDto>("/fee-items", { method: "POST", body: input });
+}
+
+/** Band pricing (#634): one fee for every level in a stage, one server call. */
+export function createFeeBand(input: CreateFeeBandInput): Promise<CreateFeeBandResponseDto> {
+  return apiFetch<CreateFeeBandResponseDto>("/fee-items/band", { method: "POST", body: input });
 }
 
 export function updateFeeItem(

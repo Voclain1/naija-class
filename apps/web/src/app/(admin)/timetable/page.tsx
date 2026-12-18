@@ -498,6 +498,7 @@ export default function TimetablePage() {
                   view={view}
                   className={className}
                   subjects={subjects}
+                  stage={options.classArms.find((a) => a.id === classArmId)?.stage ?? null}
                   onClose={() => setTarget(null)}
                   onSaved={async (w) => {
                     setTarget(null);

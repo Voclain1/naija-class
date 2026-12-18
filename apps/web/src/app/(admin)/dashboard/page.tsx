@@ -20,6 +20,7 @@ import { InlineAlert } from "@/components/shared/inline-alert";
 import { LogoReminder } from "@/components/dashboard/logo-reminder";
 import { SetupProgressChip } from "@/components/dashboard/setup-progress-chip";
 import { SetupIntroduction } from "@/components/dashboard/setup-introduction";
+import { SetupChecklist } from "@/components/setup/setup-checklist";
 import { useSetupState } from "@/lib/setup-state/use-setup-state";
 import { StatCard } from "@/components/shared/stat-card";
 import { Button } from "@/components/ui/button";
@@ -301,8 +302,11 @@ export default function DashboardPage() {
           SetupChecklist renders nothing once the API calls the school
           established, so this is not permanent furniture; it is here so that
           progress on the roster does not make the remaining steps vanish. */}
-      {/* The complete checklist is available in the first-visit introduction;
-          dashboard space is reserved for the school’s real activity. */}
+      {/* #632: the ordered checklist lives on the dashboard itself, not only
+          in the five-second first-visit introduction. It renders nothing
+          once the API calls the school established, and its percentage is
+          the same single measure as the chip beside the greeting. */}
+      {isOwnerAdmin && <SetupChecklist setup={setup} />}
 
       {/* KPI row */}
       <div className="dashboard-stats grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">

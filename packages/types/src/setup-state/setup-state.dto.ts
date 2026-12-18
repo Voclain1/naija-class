@@ -29,6 +29,7 @@ export type SetupStepKey =
   | "staff"
   | "form-teachers"
   | "teacher-assignments"
+  | "school-profile"
   | "class-subjects"
   | "guardians";
 
@@ -60,6 +61,14 @@ export interface SetupStepDto {
    * showing a tick.
    */
   count: number;
+  /**
+   * Progress inside this step, where a real denominator exists (#632):
+   * students enrolled of students on the roster, classes with a form
+   * teacher of active classes, profile fields filled of four. Absent where
+   * the step is simply done or not — never an invented denominator.
+   * Optional so an older API response still parses during a rolling deploy.
+   */
+  progress?: { done: number; total: number };
 }
 
 // Things a school never has to do because signup already did them
@@ -99,4 +108,15 @@ export interface SetupStateDto {
   recommendedRemaining: number;
   /** The one thing to do next — the first outstanding step in order, or null. */
   nextStepKey: SetupStepKey | null;
+  /**
+   * THE single completion measure (#632). Required + recommended steps,
+   * counted once, here on the server. The dashboard chip, the checklist
+   * and the staff app all read this number; none of them adds its own
+   * second half (the school profile used to be counted again client-side,
+   * which is how one school could be 25% set up and 38% complete at the
+   * same time). The profile is a step in the list now, so it is inside
+   * this measure exactly once. Optional for rolling deploy; clients fall
+   * back to counting the same steps the same way.
+   */
+  completion?: { done: number; total: number; percent: number };
 }

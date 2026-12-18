@@ -12,8 +12,11 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
+  createFeeBandSchema,
   createFeeItemSchema,
   updateFeeItemSchema,
+  type CreateFeeBandInput,
+  type CreateFeeBandResponseDto,
   type CreateFeeItemInput,
   type FeeItemDto,
   type UpdateFeeItemInput,
@@ -63,6 +66,19 @@ export class FeeItemsController {
     @Ip() ip: string,
   ): Promise<FeeItemDto> {
     return this.service.create(authCtx, dto, { ipAddress: ip });
+  }
+
+  // Band pricing (#634): one fee for every level in a stage. Same grant as
+  // creating a single fee item — it creates fee items, nothing else.
+  @Post("band")
+  @HttpCode(201)
+  @Permissions("fee-item.create")
+  async createBand(
+    @Body(new ZodValidationPipe(createFeeBandSchema)) dto: CreateFeeBandInput,
+    @CurrentUser() authCtx: AuthContext,
+    @Ip() ip: string,
+  ): Promise<CreateFeeBandResponseDto> {
+    return this.service.createBand(authCtx, dto, { ipAddress: ip });
   }
 
   @Patch(":id")

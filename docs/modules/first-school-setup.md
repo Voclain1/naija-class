@@ -110,6 +110,23 @@ permanent furniture for a school that has deliberately skipped fees. A missing
 **required** step overrides it: a busy school with no current term still gets
 told.
 
+### Guided setup (#632, 2026-12-18)
+
+Live-school QA found the checklist only inside the five-second first-visit
+introduction, leaving the dashboard with a percentage chip and one Next
+link, and two completion measures (the chip added the school profile on
+top of the steps; the checklist counted steps only). Now:
+
+- The ordered, numbered checklist renders on the dashboard itself until
+  the school is established; the chip links to it.
+- **One completion measure**: required + recommended steps, computed by
+  `SetupStateService` as `completion` and read identically by chip,
+  checklist and staff app. The school profile (logo, address, phone,
+  email) is a recommended step inside that measure, counted once.
+- Steps with a real denominator carry `progress` (students enrolled of
+  roster, classes with a form teacher of active classes, profile fields
+  of four) and the checklist words it in plain language.
+
 ### `SetupChecklist` (dashboard)
 
 Replaced the lone "Get started by adding your first student" card. That card

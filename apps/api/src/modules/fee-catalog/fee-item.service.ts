@@ -4,6 +4,8 @@ import { withTenant, type PrismaClient } from "@school-kit/db";
 import {
   NotFoundError,
   ValidationError,
+  type CreateFeeBandInput,
+  type CreateFeeBandResponseDto,
   type CreateFeeItemInput,
   type FeeItemDto,
   type UpdateFeeItemInput,
@@ -155,6 +157,110 @@ export class FeeItemService {
       });
 
       return toDto(created);
+    });
+  }
+
+  /**
+   * Band pricing (#634): the same fee for every active level in a stage,
+   * written as one ordinary fee item per level inside this one tenant
+   * transaction — all levels or none, never a half-priced band. A level
+   * that already has an active fee with this name in this category and
+   * period scope is skipped and named in the response, so re-running a
+   * band (or overlapping a hand-made per-level fee) never double-bills a
+   * class. Amount arrives as server-validated kobo; nothing is priced here.
+   */
+  async createBand(
+    authCtx: AuthContext,
+    dto: CreateFeeBandInput,
+    reqCtx: RequestContext,
+  ): Promise<CreateFeeBandResponseDto> {
+    return withTenant(authCtx.schoolId, async (db) => {
+      const category = await db.feeCategory.findUnique({
+        where: { id: dto.categoryId },
+        select: { id: true, schoolId: true },
+      });
+      if (!category || category.schoolId !== authCtx.schoolId) {
+        throw new NotFoundError("Fee category not found.");
+      }
+      await validateScopeIds(db, authCtx.schoolId, {
+        classLevelId: null,
+        classArmId: null,
+        termId: dto.termId ?? null,
+        academicYearId: dto.academicYearId ?? null,
+      });
+
+      const levels = await db.classLevel.findMany({
+        where: { schoolId: authCtx.schoolId, stage: dto.stage, isActive: true },
+        select: { id: true, name: true },
+        orderBy: { orderIndex: "asc" },
+      });
+      if (levels.length === 0) {
+        throw new ValidationError(
+          "BAND_EMPTY",
+          "This school has no active class levels in that band yet.",
+        );
+      }
+
+      const existing = await db.feeItem.findMany({
+        where: {
+          schoolId: authCtx.schoolId,
+          categoryId: dto.categoryId,
+          name: dto.name,
+          active: true,
+          classLevelId: { in: levels.map((l) => l.id) },
+          classArmId: null,
+          termId: dto.termId ?? null,
+          academicYearId: dto.academicYearId ?? null,
+        },
+        select: { classLevelId: true },
+      });
+      const alreadyPriced = new Set(existing.map((row) => row.classLevelId));
+
+      const created: FeeItemDto[] = [];
+      const skipped: CreateFeeBandResponseDto["skipped"] = [];
+      for (const level of levels) {
+        if (alreadyPriced.has(level.id)) {
+          skipped.push({
+            classLevelId: level.id,
+            levelName: level.name,
+            reason: `Already has an active "${dto.name}" fee for this period, so it was left as it is.`,
+          });
+          continue;
+        }
+        const row = await db.feeItem.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            categoryId: dto.categoryId,
+            name: dto.name,
+            amount: dto.amount,
+            classLevelId: level.id,
+            classArmId: null,
+            termId: dto.termId ?? null,
+            academicYearId: dto.academicYearId ?? null,
+            createdBy: authCtx.userId,
+          },
+          select: FEE_ITEM_SELECT,
+        });
+        await db.auditLog.create({
+          data: {
+            schoolId: authCtx.schoolId,
+            userId: authCtx.userId,
+            action: AUDIT.create,
+            entityType: "fee_item",
+            entityId: row.id,
+            ipAddress: reqCtx.ipAddress,
+            metadata: {
+              name: row.name,
+              amount: row.amount,
+              categoryId: row.categoryId,
+              bandStage: dto.stage,
+              classLevelId: level.id,
+            },
+          },
+        });
+        created.push(toDto(row));
+      }
+      return { stage: dto.stage, created, skipped };
     });
   }
 

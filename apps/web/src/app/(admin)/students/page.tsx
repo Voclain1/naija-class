@@ -27,6 +27,7 @@ import { ApiError } from "@/lib/api-client";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { listStudents } from "@/lib/students/students-api";
 import type { CsvColumn } from "@/lib/csv-export";
+import { classLabel } from "@/lib/students/class-label";
 
 // Export reuses the same GET /students query the page already runs (same
 // filters, same permission) — it just loops the cursor at the endpoint's max
@@ -44,7 +45,10 @@ const STUDENT_EXPORT_COLUMNS: CsvColumn<StudentDto>[] = [
     header: "Class",
     accessor: (s) =>
       s.currentEnrollment
-        ? `${s.currentEnrollment.classArm.classLevel.name} ${s.currentEnrollment.classArm.name}`
+        ? classLabel(
+            s.currentEnrollment.classArm.classLevel.name,
+            s.currentEnrollment.classArm.name,
+          )
         : "",
   },
   { header: "Status", accessor: (s) => s.status },

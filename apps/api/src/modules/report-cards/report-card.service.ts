@@ -14,6 +14,7 @@ import {
   planFeatureAvailable,
   readCumulativeSubjects,
   readReportProfile,
+  withDerivedReportLevel,
   readReportCardDesign,
   type CumulativeSubject,
   type PlanEnforcement,
@@ -410,9 +411,20 @@ export class ReportCardService {
         card.gradingRevisionId,
       );
       const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, reportCardDesign: true } });
+      // #628: the report level comes from the pupil's class stage, never the
+      // stored profile default (which said Secondary for a Primary pupil).
+      const armStage = await db.classArm.findUnique({
+        where: { id: card.classArmId },
+        select: { classLevel: { select: { stage: true } } },
+      });
       const customFieldDefinitions = planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement())
         ? readReportCardDesign(school.reportCardDesign).customFields : [];
-      return { reportCard: toReportCardDto(card), student: toStudentDto(student), subjects, customFieldDefinitions };
+      const dto = toReportCardDto(card);
+      dto.reportProfile = withDerivedReportLevel(
+        readReportProfile(card.reportProfile),
+        armStage?.classLevel.stage,
+      );
+      return { reportCard: dto, student: toStudentDto(student), subjects, customFieldDefinitions };
     });
   }
 
@@ -619,7 +631,7 @@ export class ReportCardService {
       }),
       db.term.findUnique({ where: { id: card.termId }, select: { name: true, startDate: true, endDate: true } }),
       db.academicYear.findUnique({ where: { id: card.academicYearId }, select: { label: true } }),
-      db.classArm.findUnique({ where: { id: card.classArmId }, select: { name: true } }),
+      db.classArm.findUnique({ where: { id: card.classArmId }, select: { name: true, classLevel: { select: { stage: true } } } }),
       db.student.findUnique({ where: { id: card.studentId }, select: STUDENT_BIO_SELECT }),
     ]);
     if (!school || !term || !year || !arm || !student) return null;
@@ -643,7 +655,9 @@ export class ReportCardService {
       db.reportCard.count({ where: { termId: card.termId, classArmId: card.classArmId } }),
       db.term.findFirst({ where: { startDate: { gt: term.endDate } }, orderBy: { startDate: "asc" }, select: { startDate: true } }),
     ]);
-    const profile = readReportProfile(card.reportProfile);
+    // #628: derive the level from the class stage so the printed card (and
+    // Principal vs Head teacher) matches the pupil's class.
+    const profile = withDerivedReportLevel(readReportProfile(card.reportProfile), arm.classLevel.stage);
     return {
       profile: { ...profile, customFields: branded ? profile.customFields : [] },
       gradeKey,

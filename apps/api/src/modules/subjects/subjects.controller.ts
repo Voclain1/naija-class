@@ -13,8 +13,10 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
+  bulkUpdateSubjectsSchema,
   createSubjectSchema,
   updateSubjectSchema,
+  type BulkUpdateSubjectsInput,
   type CreateSubjectInput,
   type SubjectDto,
   type UpdateSubjectInput,
@@ -54,6 +56,23 @@ export class SubjectsController {
     @Param("id") id: string,
   ): Promise<SubjectDto> {
     return this.service.findById(authCtx, id);
+  }
+
+  // Bulk prune for guided setup (#632): one transaction, all or nothing.
+  // Declared before @Post() create only for readability; the paths differ.
+  @Post("bulk")
+  @HttpCode(200)
+  @Permissions("subject.update")
+  async bulkUpdate(
+    @Body(new ZodValidationPipe(bulkUpdateSubjectsSchema)) dto: BulkUpdateSubjectsInput,
+    @CurrentUser() authCtx: AuthContext,
+    @Ip() ip: string,
+    @Req() req: Request,
+  ): Promise<SubjectDto[]> {
+    return this.service.bulkUpdate(authCtx, dto, {
+      ipAddress: ip,
+      userAgent: req.header("user-agent") ?? null,
+    });
   }
 
   @Post()

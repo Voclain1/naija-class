@@ -669,7 +669,19 @@ export class AssessmentService {
         };
       });
 
-    return { data: rows };
+    // #628: show the exact scale these letter grades come from during score
+    // entry — resolved for this term/class/subject, the same set the report
+    // card prints, so gradebook and report notation cannot drift apart.
+    // A school with no grading scheme yet still gets its feed; the scale is
+    // simply absent rather than invented.
+    let gradingScale: AssessmentFeedResponse["gradingScale"];
+    try {
+      const bounds = await createBoundaryResolver(db).forArm(query.termId, query.classArmId, query.subjectId);
+      gradingScale = bounds.rows.map(({ letter, minScore, maxScore, remark }) => ({ letter, minScore, maxScore, remark }));
+    } catch {
+      gradingScale = undefined;
+    }
+    return { data: rows, gradingScale };
   }
 
   private async resolveRoleKeys(db: TenantDb, userId: string): Promise<string[]> {

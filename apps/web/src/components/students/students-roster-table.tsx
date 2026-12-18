@@ -7,6 +7,7 @@ import type { StudentDto } from "@school-kit/types";
 
 import { StudentAvatar } from "@/components/students/student-avatar";
 import { usePhotoUrls } from "@/lib/photos/use-photo-urls";
+import { classLabel } from "@/lib/students/class-label";
 import { StudentStatusBadge } from "@/components/students/student-status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -75,13 +76,11 @@ export function StudentsRosterTable({ students }: Props) {
               </TableCell>
               <TableCell className="text-xs">
                 {s.currentEnrollment ? (
-                  <span>
-                    <span className="font-medium">
-                      {s.currentEnrollment.classArm.classLevel.name}
-                    </span>{" "}
-                    <span className="text-muted-foreground">
-                      · {s.currentEnrollment.classArm.name}
-                    </span>
+                  <span className="font-medium">
+                    {classLabel(
+                      s.currentEnrollment.classArm.classLevel.name,
+                      s.currentEnrollment.classArm.name,
+                    )}
                   </span>
                 ) : (
                   <span className="text-muted-foreground">—</span>

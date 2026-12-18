@@ -10,7 +10,8 @@ import type { useSetupState } from "@/lib/setup-state/use-setup-state";
 // "School setup · 75% done", on the same line as the dashboard greeting
 // (owner's request, 2026-10-11). Owner and admin only — useSetupState makes no
 // request for anyone else — and gone at 100%, so it is not permanent furniture.
-// The whole chip links to the next thing to do; its name says what that is.
+// The chip links to the ordered checklist on this page (#632); its name
+// still says what the next step is. One completion measure everywhere.
 
 const SIZE = 36;
 const STROKE = 4;
@@ -22,12 +23,12 @@ export function SetupProgressChip({ setup }: { setup: ReturnType<typeof useSetup
   const { setupState } = setup;
   if (!school || !setupState) return null;
 
-  const { percent, next } = setupProgress(setupState.steps, school);
+  const { percent, next } = setupProgress(setupState.steps);
   if (percent >= 100 || !next) return null;
 
   return (
     <Link
-      href={next.href}
+      href="#setup-checklist"
       aria-label={`School setup ${percent}% done. Next: ${next.label}`}
       className="group inline-flex items-center gap-3 rounded-full bg-card py-1.5 pl-1.5 pr-3 shadow-sm ring-1 ring-border transition hover:ring-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >

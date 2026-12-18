@@ -20,7 +20,7 @@ export function WorkflowStatusBadge({ status }: { status: ReportCardStatusDto })
     SUBJECT_REVIEWED: "Subjects reviewed",
     FORM_REVIEWED: "Form reviewed",
     PRINCIPAL_APPROVED: "Principal approved",
-    RELEASED: "Released",
+    RELEASED: "Released to families",
   };
   // Distinguishable per state: gray → amber → blue → purple → green.
   const tone: Record<ReportCardStatusDto, string> = {
@@ -39,34 +39,37 @@ export function WorkflowStatusBadge({ status }: { status: ReportCardStatusDto })
 
 // PDF generation status badge — the live signal the board polls on. Same
 // migration, same discipline: colors and icons preserved exactly per state.
+// #628: every label says "PDF" — a built Draft card with no PDF yet read as
+// "Not generated", as if the report itself did not exist. The workflow badge
+// beside it carries Draft/reviewed/released; this one is only about the file.
 export function PdfStatusBadge({ status }: { status: ReportCardPdfStatusDto }) {
   switch (status) {
     case "PENDING":
       return (
         <Badge variant="outline" className={cn(PILL, "bg-muted text-muted-foreground")}>
           <CircleDashed className="h-3.5 w-3.5" />
-          Not generated
+          PDF not generated yet
         </Badge>
       );
     case "GENERATING":
       return (
         <Badge variant="outline" className={cn(PILL, "bg-amber-50 text-amber-700")}>
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          Generating…
+          Making PDF…
         </Badge>
       );
     case "GENERATED":
       return (
         <Badge variant="outline" className={cn(PILL, "bg-emerald-50 text-emerald-700")}>
           <Download className="h-3.5 w-3.5" />
-          Ready
+          PDF ready
         </Badge>
       );
     case "FAILED":
       return (
         <Badge variant="outline" className={cn(PILL, "bg-destructive/10 text-destructive")}>
           <TriangleAlert className="h-3.5 w-3.5" />
-          Failed
+          PDF failed
         </Badge>
       );
   }

@@ -4,6 +4,7 @@ import { Prisma, withTenant } from "@school-kit/db";
 import {
   ConflictError,
   NotFoundError,
+  type BulkUpdateSubjectsInput,
   type CreateSubjectInput,
   type SubjectDto,
   type UpdateSubjectInput,
@@ -21,6 +22,7 @@ interface RequestContext {
 const AUDIT = {
   create: "subject.create",
   update: "subject.update",
+  bulkUpdate: "subject.bulk_update",
   delete: "subject.delete",
 } as const;
 
@@ -154,6 +156,83 @@ export class SubjectsService {
       } catch (e) {
         throw mapCodeUniqueViolation(e);
       }
+    });
+  }
+
+  // ----------------------------------------------------------------------
+  // bulkUpdate — guided-setup pruning (#632). Every id is re-validated
+  // against this school inside the tenant transaction before anything is
+  // written, the whole batch lands or none of it does (withTenant is one
+  // transaction), and at least one subject must stay active so a school
+  // cannot prune itself into an empty catalogue. One audit row for the
+  // batch, naming the subjects changed.
+  // ----------------------------------------------------------------------
+  async bulkUpdate(
+    authCtx: AuthContext,
+    input: BulkUpdateSubjectsInput,
+    reqCtx: RequestContext,
+  ): Promise<SubjectDto[]> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+
+    return withTenant(authCtx.schoolId, async (db) => {
+      const ids = input.updates.map((u) => u.id);
+      const existing = await db.subject.findMany({
+        where: { id: { in: ids }, schoolId: authCtx.schoolId },
+        select: { id: true, isActive: true },
+      });
+      if (existing.length !== ids.length) {
+        throw new NotFoundError("One of those subjects was not found.");
+      }
+
+      const activeAfter = new Map(existing.map((row) => [row.id, row.isActive]));
+      for (const update of input.updates) {
+        if (update.isActive !== undefined) activeAfter.set(update.id, update.isActive);
+      }
+      const untouchedActive = await db.subject.count({
+        where: { schoolId: authCtx.schoolId, isActive: true, id: { notIn: ids } },
+      });
+      const remainingActive =
+        untouchedActive + [...activeAfter.values()].filter(Boolean).length;
+      if (remainingActive === 0) {
+        throw new ConflictError(
+          "LAST_SUBJECT",
+          "Keep at least one subject. A school with no subjects cannot enter scores or build report cards.",
+        );
+      }
+
+      const updated: SubjectDto[] = [];
+      for (const update of input.updates) {
+        const data: Prisma.SubjectUpdateInput = {};
+        if (update.isActive !== undefined) data.isActive = update.isActive;
+        if (update.stages !== undefined) data.stages = [...new Set(update.stages)];
+        const row = await db.subject.update({
+          where: { id: update.id },
+          data,
+          select: SUBJECT_SELECT,
+        });
+        updated.push(toSubjectDto(row));
+      }
+
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: AUDIT.bulkUpdate,
+          entityType: "subject",
+          entityId: updated[0]!.id,
+          ipAddress: reqCtx.ipAddress,
+          metadata: {
+            subjectIds: ids,
+            changed: input.updates.map((u) => ({
+              id: u.id,
+              ...(u.isActive !== undefined ? { isActive: u.isActive } : {}),
+              ...(u.stages !== undefined ? { stages: u.stages } : {}),
+            })),
+          },
+        },
+      });
+
+      return updated;
     });
   }
 

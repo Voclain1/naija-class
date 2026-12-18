@@ -1,6 +1,9 @@
 import type {
   CreateDiscountRuleInput,
+  CreateSiblingDiscountRulesInput,
+  CreateSiblingDiscountRulesResponseDto,
   DiscountRuleDto,
+  SiblingStudentDto,
   UpdateDiscountRuleInput,
 } from "@school-kit/types";
 
@@ -40,4 +43,22 @@ export function updateDiscountRule(
 
 export function deactivateDiscountRule(id: string): Promise<void> {
   return apiFetch<void>(`/discount-rules/${id}`, { method: "DELETE" });
+}
+
+/** Siblings of a student (shared guardian), for the sibling-discount preview. */
+export function listSiblings(studentId: string): Promise<SiblingStudentDto[]> {
+  return apiFetch<SiblingStudentDto[]>(
+    `/discount-rules/siblings?studentId=${encodeURIComponent(studentId)}`,
+    { method: "GET" },
+  );
+}
+
+/** Sibling discount (#634): one rule per sibling, one server transaction. */
+export function createSiblingDiscountRules(
+  input: CreateSiblingDiscountRulesInput,
+): Promise<CreateSiblingDiscountRulesResponseDto> {
+  return apiFetch<CreateSiblingDiscountRulesResponseDto>("/discount-rules/siblings", {
+    method: "POST",
+    body: input,
+  });
 }

@@ -13,9 +13,13 @@ import {
 } from "@nestjs/common";
 import {
   createDiscountRuleSchema,
+  createSiblingDiscountRulesSchema,
   updateDiscountRuleSchema,
   type CreateDiscountRuleInput,
+  type CreateSiblingDiscountRulesInput,
+  type CreateSiblingDiscountRulesResponseDto,
   type DiscountRuleDto,
+  type SiblingStudentDto,
   type UpdateDiscountRuleInput,
 } from "@school-kit/types";
 
@@ -49,6 +53,17 @@ export class DiscountRulesController {
     });
   }
 
+  // Sibling preview (#634) — declared before ":id" so "siblings" is never
+  // captured as a rule id.
+  @Get("siblings")
+  @Permissions("discount-rule.read")
+  async listSiblings(
+    @CurrentUser() authCtx: AuthContext,
+    @Query("studentId") studentId: string,
+  ): Promise<SiblingStudentDto[]> {
+    return this.service.listSiblings(authCtx, studentId);
+  }
+
   @Get(":id")
   @Permissions("discount-rule.read")
   async findById(
@@ -67,6 +82,20 @@ export class DiscountRulesController {
     @Ip() ip: string,
   ): Promise<DiscountRuleDto> {
     return this.service.create(authCtx, dto, { ipAddress: ip });
+  }
+
+  // Sibling discount (#634): same grant as creating one rule — it creates
+  // ordinary per-student rules, one per sibling, in one transaction.
+  @Post("siblings")
+  @HttpCode(201)
+  @Permissions("discount-rule.create")
+  async createForSiblings(
+    @Body(new ZodValidationPipe(createSiblingDiscountRulesSchema))
+    dto: CreateSiblingDiscountRulesInput,
+    @CurrentUser() authCtx: AuthContext,
+    @Ip() ip: string,
+  ): Promise<CreateSiblingDiscountRulesResponseDto> {
+    return this.service.createForSiblings(authCtx, dto, { ipAddress: ip });
   }
 
   @Patch(":id")

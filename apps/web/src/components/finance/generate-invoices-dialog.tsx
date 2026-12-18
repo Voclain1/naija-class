@@ -22,7 +22,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
 import { formatKobo } from "@/lib/finance/format";
-import { studentDisplayName } from "@/lib/finance/invoice-identity";
+import { formatInvoiceDueDate, studentDisplayName } from "@/lib/finance/invoice-identity";
 import {
   buildGenerateConfirmation,
   generateReducer,
@@ -145,6 +145,15 @@ export function GenerateInvoicesDialog({
                     {confirmation.subject}
                   </p>
                   <p className="text-sm text-muted-foreground">{confirmation.consequence}</p>
+                  {/* The due date chosen on the page, restated before money
+                      is billed (#634): generation used to confirm without
+                      ever naming it, and skipped invoices keep whatever
+                      due date they already have. */}
+                  <p className="text-sm text-muted-foreground">
+                    {target?.dueDate
+                      ? <>Due date: <strong className="text-foreground">{formatInvoiceDueDate(target.dueDate)}</strong>. Students who already have an invoice keep their existing due date — it is not changed by re-running.</>
+                      : "No due date will be set on these invoices. You can go back and choose one before creating them."}
+                  </p>
                 </>
               )}
 

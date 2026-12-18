@@ -210,6 +210,24 @@ describe("SetupStateService", () => {
     expect(second.requiredRemaining).toBe(0);
   });
 
+  it("one completion measure, profile counted once as a step (#632)", async () => {
+    const authCtx = await createSchoolWithCalendar("completion");
+    const state = await service.getSetupState(authCtx);
+
+    const counted = state.steps.filter((s) => s.tier !== "optional");
+    expect(state.completion).toEqual({
+      done: counted.filter((s) => s.done).length,
+      total: counted.length,
+      percent: Math.floor((counted.filter((s) => s.done).length / counted.length) * 100),
+    });
+    // The profile is a step with its own progress, not a second percentage.
+    const profile = step(state, "school-profile");
+    expect(profile.progress).toEqual({ done: profile.count, total: 4 });
+    expect(profile.done).toBe(profile.count === 4);
+    // Steps arrive in the order to do them.
+    expect(state.steps[0]!.key).toBe("academic-calendar");
+  });
+
   // ── suppression ──────────────────────────────────────────────────────────
 
   it("required work outstanding ⇒ status 'setup'; only recommended work left ⇒ 'finishing'", async () => {

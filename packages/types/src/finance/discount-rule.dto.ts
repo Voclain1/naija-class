@@ -79,3 +79,35 @@ export interface DiscountRuleDto {
   createdAt: Date;
   updatedAt: Date;
 }
+
+// ---------------------------------------------------------------------------
+// Sibling discounts (#634)
+// ---------------------------------------------------------------------------
+
+/**
+ * Apply one discount rule to a student's siblings — the other students who
+ * share a guardian with `studentId` (the anchor). No new table and no
+ * automatic generation-time discount: the server creates one ordinary
+ * per-student rule per sibling in a single transaction, skipping anyone who
+ * already holds an active rule with the same name and scope, so re-running
+ * never stacks a second copy. `includeAnchor` also gives the anchor the
+ * rule; without it only the siblings receive it (the usual "second child"
+ * shape, where the first child pays in full).
+ */
+export const createSiblingDiscountRulesSchema = createDiscountRuleSchema.and(
+  z.object({ includeAnchor: z.boolean().optional() }),
+);
+export type CreateSiblingDiscountRulesInput = z.infer<
+  typeof createSiblingDiscountRulesSchema
+>;
+
+export interface SiblingStudentDto {
+  studentId: string;
+  studentName: string;
+  admissionNumber: string;
+}
+
+export interface CreateSiblingDiscountRulesResponseDto {
+  created: DiscountRuleDto[];
+  skipped: { studentId: string; studentName: string; reason: string }[];
+}

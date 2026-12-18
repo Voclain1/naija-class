@@ -35,8 +35,8 @@ interface Loaded {
 // subject (Phase 2 / Slice 2, Flag #1). Until this page, the only gradebook was
 // the teacher's, whose picker lists the viewer's own teaching assignments — so an
 // owner had the permission and no screen, and was told to invite themselves as a
-// teacher. This picker lists the school's classes and every active subject
-// instead (lib/gradebook/admin-gradebook.ts). The grid behind it is the same
+// teacher. This picker lists the school's classes and each class's assigned
+// subjects (#628) instead (lib/gradebook/admin-gradebook.ts). The grid behind it is the same
 // component the teacher uses, against the same endpoints.
 //
 // The chosen term and class ride in the query string so the grid's back link
@@ -83,9 +83,10 @@ export default function AdminGradebookPickerPage() {
 
   const armId = loaded?.arms.some((a) => a.id === search.get("armId")) ? search.get("armId") : null;
 
+  const arm = loaded?.arms.find((a) => a.id === armId) ?? null;
   const subjects = useMemo(
-    () => (loaded && term && armId ? gradebookSubjects(loaded.subjects, loaded.assignments, armId, term) : []),
-    [loaded, term, armId],
+    () => (loaded && term && arm ? gradebookSubjects(loaded.subjects, loaded.assignments, arm, term) : []),
+    [loaded, term, arm],
   );
   const visibleSubjects = useMemo(() => {
     const query = subjectQuery.trim().toLocaleLowerCase();
@@ -177,8 +178,14 @@ export default function AdminGradebookPickerPage() {
             <p className="text-sm text-muted-foreground">Choose a class to see its subjects.</p>
           ) : subjects.length === 0 ? (
             <div className="rounded-md border border-dashed bg-muted/20 p-8 text-sm text-muted-foreground">
-              <p className="font-medium text-foreground">No subjects yet.</p>
-              <p className="mt-1">Add subjects under Academics before entering scores.</p>
+              <p className="font-medium text-foreground">No subjects for this class yet.</p>
+              <p className="mt-1">
+                Add subjects under Academics, then choose this class&rsquo;s subjects under{" "}
+                <Link href="/settings/subjects-by-class" className="font-medium underline">
+                  Subjects by class
+                </Link>
+                .
+              </p>
             </div>
           ) : (
             <div className="flex flex-col gap-3">
@@ -221,7 +228,12 @@ export default function AdminGradebookPickerPage() {
                 </ul>
               )}
               <p className="text-xs text-muted-foreground">
-                All active subjects are shown by default. Owner/admin choices for this class control what appears here.
+                Showing the {subjects.length} subject{subjects.length === 1 ? "" : "s"} assigned to{" "}
+                {arm?.name ?? "this class"}. To add or remove a subject for this class, use{" "}
+                <Link href="/settings/subjects-by-class" className="font-medium underline">
+                  Subjects by class
+                </Link>
+                .
               </p>
             </div>
           )}

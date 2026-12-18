@@ -52,7 +52,7 @@ export function SetupProgressCard({
   });
   if (!setup.data) return null;
 
-  const { percent, next } = setupProgress(setup.data.steps, school);
+  const { percent, next } = setupProgress(setup.data.steps);
   if (percent >= 100 || !next) return null;
 
   return (

@@ -30,6 +30,7 @@ import {
   feeScopeWarningText,
 } from "@/lib/finance/fee-scope-warning";
 import {
+  createFeeBand,
   createFeeCategory,
   createFeeItem,
   deleteFeeCategory,
@@ -121,7 +122,9 @@ export default function FeesPage() {
   const [itemSaving, setItemSaving] = useState(false);
   const [preparingFee, setPreparingFee] = useState(false);
   const [showPeriod, setShowPeriod] = useState(false);
-  const [feeAudience, setFeeAudience] = useState<"school" | "level" | "class">("school");
+  const [feeAudience, setFeeAudience] = useState<"school" | "band" | "level" | "class">("school");
+  // Band pricing (#634): the stage whose every level gets this fee.
+  const [bandStage, setBandStage] = useState<string>("PRIMARY");
 
   // ── reference data load ──────────────────────────────────────────────────
   useEffect(() => {
@@ -367,6 +370,29 @@ export default function FeesPage() {
         });
         setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
         toast.success(`"${updated.name}" updated.`);
+      } else if (feeAudience === "band") {
+        // One server call prices every level in the band; levels that
+        // already have this fee are skipped by name, never double-billed.
+        const result = await createFeeBand({
+          categoryId: selectedCatId,
+          name: itemForm.name.trim(),
+          amount: amountKobo,
+          stage: bandStage as "NURSERY" | "KG" | "PRIMARY" | "JSS" | "SSS",
+          termId: itemForm.termId || undefined,
+          academicYearId: itemForm.academicYearId || undefined,
+        });
+        setItems((prev) => [...prev, ...result.created]);
+        setCategories((prev) =>
+          prev.map((c) =>
+            c.id === selectedCatId ? { ...c, itemCount: (c.itemCount ?? 0) + result.created.length } : c,
+          ),
+        );
+        toast.success(
+          `"${itemForm.name.trim()}" added for ${result.created.length} ${result.created.length === 1 ? "class level" : "class levels"}.` +
+            (result.skipped.length > 0
+              ? ` Skipped ${result.skipped.map((s) => s.levelName).join(", ")} — already has this fee.`
+              : ""),
+        );
       } else {
         const created = await createFeeItem({
           categoryId: selectedCatId,
@@ -684,15 +710,17 @@ export default function FeesPage() {
 
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Who should pay this fee?</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-2">
                 {[
                   { label: "Whole school", value: "school" },
+                  // Band is create-only: an existing fee is one level's fee.
+                  ...(editingItem ? [] : [{ label: "A whole band (e.g. all Primary)", value: "band" }]),
                   { label: "A class level", value: "level" },
                   { label: "One class", value: "class" },
                 ].map((option) => {
                   return <label key={option.value} className={`flex cursor-pointer items-center gap-2 rounded-md border p-2 text-sm ${feeAudience === option.value ? "border-primary bg-primary/5" : ""}`}>
                     <input type="radio" name="fee-audience" checked={feeAudience === option.value} onChange={() => {
-                      const next = option.value as "school" | "level" | "class";
+                      const next = option.value as "school" | "band" | "level" | "class";
                       setFeeAudience(next);
                       setItemForm((form) => ({ ...form, classLevelId: next === "school" ? "" : form.classLevelId, classArmId: next === "class" ? form.classArmId : "" }));
                     }} />
@@ -702,8 +730,40 @@ export default function FeesPage() {
               </div>
             </fieldset>
 
+            {/* Band (#634): every level in the stage gets this fee in one
+                save. Only offered when adding — an existing fee belongs to
+                one level and is edited as that level's fee. */}
+            {feeAudience === "band" && !editingItem && <div>
+              <label htmlFor="fee-band-stage" className="mb-1 block text-sm font-medium text-foreground">Band</label>
+              <select id="fee-band-stage"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                value={bandStage}
+                onChange={(e) => setBandStage(e.target.value)}
+              >
+                {[
+                  ["NURSERY", "Nursery"],
+                  ["KG", "KG"],
+                  ["PRIMARY", "Primary"],
+                  ["JSS", "Junior Secondary (JSS)"],
+                  ["SSS", "Senior Secondary (SSS)"],
+                ].map(([value, label]) => {
+                  const count = levels.filter((l) => l.stage === value && l.isActive).length;
+                  return (
+                    <option key={value} value={value} disabled={count === 0}>
+                      {label} — {count} {count === 1 ? "class level" : "class levels"}
+                    </option>
+                  );
+                })}
+              </select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The same amount is set for each level in the band. A level that already
+                has a fee with this name is skipped and named, so nothing is charged twice.
+                You can still edit one level afterwards.
+              </p>
+            </div>}
+
             {/* Class level */}
-            {feeAudience !== "school" && <div>
+            {(feeAudience === "level" || feeAudience === "class") && <div>
               <label htmlFor="fee-class-level" className="mb-1 block text-sm font-medium text-foreground">Class level</label>
               <select id="fee-class-level"
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
@@ -815,7 +875,7 @@ export default function FeesPage() {
             </Button>
             <Button
               onClick={() => void saveItem()}
-              disabled={itemSaving || !itemForm.name.trim() || !itemForm.amountNaira || (feeAudience !== "school" && !itemForm.classLevelId) || (feeAudience === "class" && !itemForm.classArmId)}
+              disabled={itemSaving || !itemForm.name.trim() || !itemForm.amountNaira || ((feeAudience === "level" || feeAudience === "class") && !itemForm.classLevelId) || (feeAudience === "class" && !itemForm.classArmId) || (feeAudience === "band" && Boolean(editingItem))}
             >
               {itemSaving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
               {editingItem ? "Save changes" : "Add fee"}
