@@ -268,7 +268,8 @@ export function studentDestinations(): Destination[] {
     { key: "home", label: "Home", icon: "home-outline", group: "Your school work", route: "/me" },
     { key: "results", label: "My results", icon: "ribbon-outline", group: "Your school work", route: "/me/results" },
     { key: "attendance", label: "My attendance", icon: "checkbox-outline", group: "Your school work", route: "/me/attendance" },
-    { key: "fees", label: "My fees", icon: "cash-outline", group: "Your school work", route: "/me/fees" },
+    // No fees and no health for students (2026-12-19 audit): fees belong to
+    // the parent/guardian surface; health is owner/admin/health-officer only.
     { key: "homework", label: "My homework", hint: "What is due", icon: "book-outline", group: "Your school work", route: "/me/homework" },
     { key: "announcements", label: "From the school", hint: "Announcements", icon: "megaphone-outline", group: "Your school work", route: "/me/announcements" },
     { key: "timetable", label: "My timetable", icon: "calendar-outline", group: "Calendar", route: "/me/timetable" },

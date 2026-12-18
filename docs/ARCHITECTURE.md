@@ -475,7 +475,7 @@ Parent app MVP, in-app messaging, SMS broadcasts, announcement board.
 Lesson plan generator, report comment generator, parent summaries, admin insights. Curriculum ingestion and the student tutor moved out to Phase 7 — see `docs/modules/phase-5.md` §2. This is your differentiator.
 
 **Phase 6 — mobile app, student portal, guardian mobile (revised 2026-08-15)**
-Mobile shell (`apps/mobile` is the bare Phase 0 Expo scaffold), the student principal and student-facing surface, and the guardian experience on mobile. Offline resilience is a first-class design constraint, not a later pass. See `docs/modules/phase-6.md`.
+Mobile shell, the student principal and student-facing surface, and the guardian experience on mobile are built; the app is **not yet released to families** (no store submission, device checks in `docs/deferred.md` still open). Offline resilience is a first-class design constraint, not a later pass. See `docs/modules/phase-6.md`.
 
 **Phase 7 — curriculum RAG (v1 in production)**
 Curriculum ingestion over `pgvector` and retrieval, using **Voyage AI** for embeddings, since Anthropic ships no embeddings API. v1 grounds the existing lesson-plan generator in a school's own scheme of work, and is live in production (`docs/modules/phase-7.md` §17.10–17.11). The curriculum-grounded student tutor was always a later slice. It moved to **Phase 8b** on 2026-09-13 (see below). The NDPR review in `docs/deferred.md` is still open.

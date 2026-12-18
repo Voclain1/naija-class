@@ -13,4 +13,12 @@ describe("guardian student-access fallback copy", () => {
     expect(studentPortalAccessSource).toContain("return `${fallback} Try again.`;");
     expect(studentPortalAccessSource).not.toContain("(error ${res.status})");
   });
+
+  it("labels the student app as not yet released to families", () => {
+    // The invite is live in the parent portal while the student app is not
+    // store-released; the card must not read as a live feature. Remove this
+    // assertion in the same change that removes the label at release.
+    expect(studentPortalAccessSource).toContain("not yet available to");
+    expect(studentPortalAccessSource).toContain("Not yet released");
+  });
 });

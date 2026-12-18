@@ -172,6 +172,16 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
 
       <div className="rounded-lg border bg-card p-4 flex flex-col gap-3">
         <p className="text-sm">{describeState(s, firstName)}</p>
+        {/* The student app is built but not yet released to families
+            (README / docs/modules/phase-6.md). Without this line the invite
+            reads as a live feature and the child is sent to an app they
+            cannot get. Remove in the store-release change. */}
+        <p className="text-xs text-muted-foreground">
+          Not yet released: the SchoolKit student app is not yet available to
+          families. An invite lets {firstName} choose a password now, ready
+          for when the school releases the app — it does not give them an app
+          to open today, unless the school has given them a test build.
+        </p>
 
         {s.state === "ACTIVE" && s.lastLoginAt && (
           <p className="text-xs text-muted-foreground">

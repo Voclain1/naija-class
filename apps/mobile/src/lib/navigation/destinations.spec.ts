@@ -157,12 +157,11 @@ describe("families", () => {
     expect(guardianDestinations().map((d) => d.route)).toEqual(["/students", "/announcements", "/messages", "/calendar", "/store-prices", "/settings"]);
   });
 
-  it("gives a student every part of their own school work", () => {
+  it("gives a student their school work — timetable, homework, results, announcements — and no fees or health", () => {
     expect(studentDestinations().map((d) => d.route)).toEqual([
       "/me",
       "/me/results",
       "/me/attendance",
-      "/me/fees",
       "/me/homework",
       "/me/announcements",
       "/me/timetable",

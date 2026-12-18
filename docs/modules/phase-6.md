@@ -1,8 +1,24 @@
 # Phase 6 — mobile app, student portal, guardian mobile
 
 **Status:** approved 2026-08-15. Decisions D1–D15 are `[locked]`.
-Slice 1 (mobile foundation) and slice 2 (guardian mobile) are built;
-slices 3–6 not started.
+**Release status (checked against code at `c446cb9f`, 2026-12-19): built,
+not yet released to families.** Slices 1–4 are built (mobile foundation,
+guardian mobile, student principal, student mobile surface — see the slice
+progress notes below, which supersede the original "slices 3–6 not started"
+line), and later phases added student timetable, homework/assignments,
+announcements, calendar, library and ID-card routes. Slice 6 (store
+submission) is **not done**: `eas.json` has an empty `submit.production`
+block and there is no App Store / Play Store release
+(`docs/runbooks/mobile-eas-setup.md` §6); the device checks in
+`docs/deferred.md` ("before telling families to use the app") are still open.
+Consequences until release: the student invite in the live parent portal and
+the student home in test builds are labelled "not yet released", and no
+family-facing copy may send a child to download the app. The student
+dashboard is timetable, homework/assignments, results and announcements
+first, with **no fees and no health** (fees are the guardian surface; health
+is owner/admin/health-officer only, #630) — the read-only
+`GET /student-portal/me/fees` API remains for compatibility, but no student
+screen or menu offers it.
 **Created:** 2026-08-15
 
 ---

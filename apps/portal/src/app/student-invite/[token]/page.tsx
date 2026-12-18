@@ -115,8 +115,11 @@ export default function StudentInvitePage() {
         <div className="flex flex-col gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">You&apos;re all set</h1>
           <p className="text-sm text-muted-foreground">
-            Open the SchoolKit app and sign in with your admission number and
-            the password you just chose.
+            Your password is saved. The SchoolKit student app is not yet
+            released to families, so there is nothing to open yet unless your
+            school gave you the app to test. When your school says the app is
+            ready, sign in with your admission number and the password you
+            just chose.
           </p>
         </div>
       )}
@@ -127,6 +130,8 @@ export default function StudentInvitePage() {
             <h1 className="text-2xl font-semibold tracking-tight">Choose your password</h1>
             <p className="text-sm text-muted-foreground">
               This sets up your SchoolKit account at {state.invitation.schoolName}.
+              The student app is not yet released to families — this password
+              will work when your school says the app is ready.
             </p>
           </div>
 
