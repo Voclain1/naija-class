@@ -1,15 +1,12 @@
 // Typed wrapper around /health (Phase 9 / CP3.1, docs/modules/phase-9.md §10).
 //
-// The record routes are owner, admin and Health officer. The teacher-note
-// routes return the "For teachers" note only.
+// #630: owner, admin and Health officer only. No teacher/portal routes.
 
 import type {
   CreateVaccinationInput,
   HealthDocumentUrlDto,
   HealthProfileDto,
   HealthStudentListResponse,
-  TeacherHealthNoteForStudentDto,
-  TeacherHealthNotesResponse,
   UpdateHealthProfileInput,
 } from "@school-kit/types";
 
@@ -29,14 +26,6 @@ export function getHealthProfile(studentId: string): Promise<HealthProfileDto> {
 
 export function saveHealthProfile(studentId: string, input: UpdateHealthProfileInput): Promise<HealthProfileDto> {
   return apiFetch<HealthProfileDto>(`/health/students/${encodeURIComponent(studentId)}`, { method: "PUT", body: input });
-}
-
-export function getClassHealthNotes(armId: string): Promise<TeacherHealthNotesResponse> {
-  return apiFetch<TeacherHealthNotesResponse>(`/health/teacher-notes?armId=${encodeURIComponent(armId)}`);
-}
-
-export function getStudentHealthNote(studentId: string): Promise<TeacherHealthNoteForStudentDto> {
-  return apiFetch<TeacherHealthNoteForStudentDto>(`/health/teacher-notes/students/${encodeURIComponent(studentId)}`);
 }
 
 // Phase 9 / CP3.2 — vaccinations and their documents (F1).

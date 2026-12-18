@@ -1,6 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 
-import { withGuardian, withTenant } from "@school-kit/db";
+import { withTenant } from "@school-kit/db";
 import {
   ConflictError,
   NotFoundError,
@@ -10,7 +10,6 @@ import {
   sickbayDayOf,
   type AddSickbayMedicationInput,
   type CreateSickbayVisitInput,
-  type PortalSickbayVisitListResponse,
   type SickbayMedicationInput,
   type SickbayVisitDto,
   type SickbayVisitListQuery,
@@ -18,7 +17,6 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
-import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { redactPhone } from "../../common/redact.js";
 import { smsSenderFor } from "../../common/termii/sms-sender.js";
@@ -33,9 +31,7 @@ import { NotificationDispatchService, type DeliveryChannel } from "../notificati
 //     never see the log, and there is no teacher route;
 //   - medicine given is its own list on the visit;
 //   - withdrawn, never deleted;
-//   - the child's guardians read the time, "visited the sickbay" and whether
-//     the child was sent home; the complaint, action and medicine only when
-//     the visit was shared with them.
+//   - #630: guardians get no portal sickbay read; sent-home notices only.
 //
 // Parents are told of each visit once (a unique sickbay_notices row): by push
 // when they have a live app, and by SMS ONLY when the child was sent home. The
@@ -49,7 +45,6 @@ const AUDIT = {
   withdraw: "sickbay.visit.withdraw",
   medication: "sickbay.medication.add",
   read: "sickbay.read",
-  portalRead: "sickbay.portal.read",
   notice: "sickbay.notice",
 } as const;
 
@@ -267,48 +262,6 @@ export class SickbayService {
   }
 
   // =========================================================================
-  // GET /portal/students/:id/sickbay-visits — the parent's read
-  // =========================================================================
-  async visitsForGuardian(guardianCtx: GuardianAuthContext, studentId: string): Promise<PortalSickbayVisitListResponse> {
-    return withTenant(guardianCtx.schoolId, (db) =>
-      withGuardian(guardianCtx.guardianId, studentId, db, async (db2) => {
-        const rows = await db2.sickbayVisit.findMany({
-          where: { studentId, withdrawnAt: null },
-          orderBy: { visitedAt: "desc" },
-          take: 30,
-          include: { medications: { orderBy: { givenAt: "asc" } } },
-        });
-        await db2.auditLog.create({
-          data: {
-            schoolId: guardianCtx.schoolId,
-            userId: guardianCtx.guardianId,
-            action: AUDIT.portalRead,
-            entityType: "student",
-            entityId: studentId,
-            metadata: { studentId, principal: "guardian", count: rows.length },
-          },
-        });
-        return {
-          data: rows.map((v) => ({
-            id: v.id,
-            visitedAt: v.visitedAt,
-            sentHome: v.sentHome,
-            // Nothing from the visit's text leaves here unless it was shared.
-            details: v.shareWithParent
-              ? {
-                  complaint: v.complaint,
-                  actionTaken: v.actionTaken,
-                  medications: v.medications.map((m) => ({ name: m.name, dose: m.dose, givenAt: m.givenAt })),
-                }
-              : null,
-          })),
-        };
-      }),
-    );
-  }
-
-  // =========================================================================
-
   /** Tell every linked guardian of a new visit, once each. */
   private async notifyGuardians(authCtx: AuthContext, visitId: string, reqCtx: RequestContext): Promise<void> {
     const ctx = await withTenant(authCtx.schoolId, async (db) => {

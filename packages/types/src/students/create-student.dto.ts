@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { guardianFieldsSchema } from "../guardians/create-guardian.dto.js";
+import { admissionHealthSchema } from "../health/health.dto.js";
 import type { StudentStatusDto } from "./student.dto.js";
 
 // POST /students — single-create. Flat body; nested guardians arrive in
@@ -41,6 +43,17 @@ export const createStudentSchema = z
     // means warn. Single-create only: bulk rows and intake rows omit it
     // (bulk confirms per row via `confirmDuplicateRows` instead).
     confirmDuplicate: z.boolean().optional(),
+    // #630: guardian captured at admission (optional, so admission is never
+    // blocked). Created/linked as the primary guardian in the same
+    // transaction as the student. Bulk rows carry the same shape.
+    guardian: guardianFieldsSchema
+      .extend({ isPrimary: z.boolean().optional() })
+      .strict()
+      .optional(),
+    // #630: optional health section at admission. Stored on the tenant
+    // health_profiles record (owner/admin/health-officer only), never on
+    // the student row, and audited by field name only.
+    health: admissionHealthSchema.optional(),
 
     /**
      * Place the student in a class in the same breath as creating them.

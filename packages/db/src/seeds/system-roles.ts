@@ -10,7 +10,6 @@ import {
   ANNOUNCEMENT_MANAGE_PERMISSIONS,
   ANNOUNCEMENT_READ_PERMISSIONS,
   BEHAVIOUR_ADMIN_PERMISSIONS,
-  HEALTH_NOTE_PERMISSIONS,
   ASSIGNMENT_PERMISSIONS,
   STUDENT_CHARGE_PERMISSIONS,
   TRANSPORT_PERMISSIONS,
@@ -144,10 +143,10 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // Phase 9 / CP2.1 — behaviour settings and points categories. Owner/admin
   // only. Kept IN SYNC with prisma/migrations/20261019120000_behaviour_points.
   ...BEHAVIOUR_ADMIN_PERMISSIONS,
-  // Phase 9 / CP3 — health records, the sickbay, and the teacher note. Kept IN
-  // SYNC with prisma/migrations/20261022120000_health_profiles.
+  // Phase 9 / CP3 + #630 — health records and the sickbay, admin only here
+  // (owner wildcard, health_officer below). Kept IN SYNC with
+  // prisma/migrations/20270315120000_student_health_admission.
   ...HEALTH_PERMISSIONS,
-  ...HEALTH_NOTE_PERMISSIONS,
   // Phase 9 / CP4 — submitted work and marking. Kept IN SYNC with
   // prisma/migrations/20261025120000_assignment_submissions.
   ...ASSIGNMENT_PERMISSIONS,
@@ -315,9 +314,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       ...CBT_PERMISSIONS,
       // Phase 9 / CP1.3 — Excel/PDF of the teacher's own lists (gradebook).
       ...TABLE_EXPORT_PERMISSIONS,
-      // Phase 9 / CP3 — the "For teachers" health note, for a child they teach
-      // (the service checks that). Nothing else from the health record.
-      ...HEALTH_NOTE_PERMISSIONS,
+      // #630: teachers hold NO health permission.
       // Phase 9 / CP4 — submitted work and marking, held by the service to the
       // class and subject pairs the teacher teaches. Kept IN SYNC with
       // prisma/migrations/20261025120000_assignment_submissions.
@@ -340,7 +337,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     key: "health_officer",
     name: "Health officer",
     description:
-      "School health officer — reads and keeps students' health records and the sickbay log, and writes the note teachers see. No academic, finance, staff or settings access.",
+      "School health officer — reads and keeps students' health records and the sickbay log. No academic, finance, staff or settings access.",
     permissions: [...HEALTH_PERMISSIONS],
   },
   // Phase 9 / CP6.1 — the Librarian (docs/modules/phase-9.md §14 CP6-D8). The

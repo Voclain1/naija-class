@@ -45,10 +45,15 @@ const TABS: { key: TabKey; label: string }[] = [
 // means the enrollments tab will swap in real rows without a v2 endpoint.
 export function StudentDetailTabs({ student, onGuardiansChanged, onPhotoChanged }: Props) {
   const [tab, setTab] = useState<TabKey>("bio");
-  const { school } = useAuth();
+  const { school, roles, permissions } = useAuth();
   const selectedModules = school?.modulePreferences?.selected;
+  // #630: health tab only for owner/admin/health officer. The API enforces
+  // the same rule; hiding the tab keeps other staff from a dead end.
+  const canSeeHealth =
+    roles.some((r) => ["owner", "admin", "health_officer"].includes(r.key)) &&
+    hasPermission(permissions, "health.read");
   const tabs = TABS.filter((item) => {
-    if (item.key === "health") return !selectedModules || selectedModules.includes("health");
+    if (item.key === "health") return canSeeHealth && (!selectedModules || selectedModules.includes("health"));
     // Behaviour is an advanced record rather than part of the calm default
     // student profile. Legacy schools (null preferences) keep it; a school
     // that has chosen its modules reaches behaviour from its dedicated area.

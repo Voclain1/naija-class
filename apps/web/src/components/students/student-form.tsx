@@ -194,6 +194,13 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
     payload: CreateStudentInput;
   } | null>(null);
   const [confirmingDuplicate, setConfirmingDuplicate] = useState(false);
+  // #630: guardian + health at admission (create only, both optional).
+  const [guardian, setGuardian] = useState({ firstName: "", lastName: "", relationship: "GUARDIAN", phone: "", email: "" });
+  const [health, setHealth] = useState({
+    allergies: "", conditions: "", medication: "", bloodGroup: "",
+    emergencyContactName: "", emergencyContactPhone: "", emergencyContactRelationship: "",
+    doctorNotes: "", consentStatus: "NOT_ASKED",
+  });
   const form = useForm<FormValues>({
     resolver: zodResolver(studentFormSchema),
     defaultValues: defaultValues(existing),
@@ -292,6 +299,17 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
     // Optional blanks map to `undefined` (absent from the JSON body) rather
     // than null — matches the existing slice patterns. The local schema has
     // already guaranteed required fields are present and formats are valid.
+    // #630: guardian is all-or-nothing; a half-filled guardian is a typo,
+    // not a choice to skip. Health fields are each optional.
+    const guardianFilled = [guardian.firstName, guardian.lastName, guardian.phone].some((v) => v.trim() !== "");
+    if (!existing && guardianFilled && [guardian.firstName, guardian.lastName, guardian.phone].some((v) => v.trim() === "")) {
+      form.setError("root", {
+        type: "manual",
+        message: "For the guardian, fill in first name, last name and phone — or leave the guardian section empty.",
+      });
+      return;
+    }
+    const healthEntries = Object.entries(health).filter(([k, v]) => k !== "consentStatus" && v.trim() !== "");
     const payload: CreateStudentInput = {
       admissionNumber: emptyToUndefined(values.admissionNumber),
       firstName: values.firstName.trim(),
@@ -308,6 +326,28 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
       nationality: emptyToUndefined(values.nationality) ?? "Nigerian",
       notes: emptyToUndefined(values.notes),
       ...(!existing ? { creationRequestId } : {}),
+      ...(!existing && guardianFilled
+        ? {
+            guardian: {
+              firstName: guardian.firstName.trim(),
+              lastName: guardian.lastName.trim(),
+              relationship: guardian.relationship as NonNullable<CreateStudentInput["guardian"]>["relationship"],
+              phone: guardian.phone.trim(),
+              email: emptyToUndefined(guardian.email),
+              isPrimary: true,
+            },
+          }
+        : {}),
+      ...(!existing && (healthEntries.length > 0 || health.consentStatus !== "NOT_ASKED")
+        ? {
+            health: {
+              ...(Object.fromEntries(healthEntries.map(([k, v]) => [k, v.trim()])) as NonNullable<
+                CreateStudentInput["health"]
+              >),
+              consentStatus: health.consentStatus as NonNullable<CreateStudentInput["health"]>["consentStatus"],
+            },
+          }
+        : {}),
       ...(existing || !placement ? {} : { enrollment: placement }),
     };
 
@@ -649,6 +689,103 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
           </div>
         </div>
       </section>
+
+
+      {!existing && (
+        <section className="flex flex-col gap-4 rounded-md border p-4">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Guardian (optional)</h2>
+            <p className="text-xs text-muted-foreground">
+              Add the parent or guardian now, or leave this empty and add them later from the student page.
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {(
+              [
+                ["firstName", "Guardian first name"],
+                ["lastName", "Guardian last name"],
+                ["phone", "Guardian phone"],
+                ["email", "Guardian email (optional)"],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key} className="flex flex-col gap-1">
+                <Label htmlFor={`guardian-${key}`}>{label}</Label>
+                <Input
+                  id={`guardian-${key}`}
+                  value={guardian[key]}
+                  onChange={(e) => setGuardian({ ...guardian, [key]: e.target.value })}
+                />
+              </div>
+            ))}
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="guardian-relationship">Relationship to the student</Label>
+              <select
+                id="guardian-relationship"
+                value={guardian.relationship}
+                onChange={(e) => setGuardian({ ...guardian, relationship: e.target.value })}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                {["FATHER", "MOTHER", "GUARDIAN", "UNCLE", "AUNT", "GRANDPARENT", "SIBLING", "OTHER"].map((r) => (
+                  <option key={r} value={r}>
+                    {r.charAt(0) + r.slice(1).toLowerCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {!existing && (
+        <section className="flex flex-col gap-4 rounded-md border p-4">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+              Health information (optional)
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Only the owner, admins and the health officer can see this. Teachers and parents cannot. Leave anything
+              you do not know empty — it can be added later.
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {(
+              [
+                ["allergies", "Allergies", "For example: peanuts, penicillin"],
+                ["conditions", "Health conditions", "For example: asthma"],
+                ["medication", "Medication", "What they take, and when"],
+                ["bloodGroup", "Blood group", "For example: O+"],
+                ["emergencyContactName", "Emergency contact name", "Who to call first in an emergency"],
+                ["emergencyContactPhone", "Emergency contact phone", ""],
+                ["emergencyContactRelationship", "Emergency contact relationship", "For example: mother"],
+                ["doctorNotes", "Doctor's notes", "Notes from the child's doctor, if any"],
+              ] as const
+            ).map(([key, label, hint]) => (
+              <div key={key} className="flex flex-col gap-1">
+                <Label htmlFor={`health-${key}`}>{label}</Label>
+                <Input
+                  id={`health-${key}`}
+                  placeholder={hint || undefined}
+                  value={health[key]}
+                  onChange={(e) => setHealth({ ...health, [key]: e.target.value })}
+                />
+              </div>
+            ))}
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="health-consent">Guardian agreed to the school keeping this health information?</Label>
+              <select
+                id="health-consent"
+                value={health.consentStatus}
+                onChange={(e) => setHealth({ ...health, consentStatus: e.target.value })}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="NOT_ASKED">Not asked yet</option>
+                <option value="GIVEN">Yes, guardian agreed</option>
+                <option value="DECLINED">No, guardian did not agree</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      )}
 
       {duplicateWarning && (
         <section

@@ -20,7 +20,7 @@ import { spacing } from "../../../src/theme/tokens";
 
 // Phase 9 / CP3.1 — one child's health record in the staff app
 // (docs/modules/phase-9.md §10). Owner, admin and the Health officer read it;
-// editing needs health.manage. Every open is an audited read on the server.
+// editing needs health.write (#630). Every open is an audited read on the server.
 
 const FIELDS: { key: HealthProfileField; label: string; multiline: boolean }[] = [
   { key: "allergies", label: "Allergies", multiline: true },
@@ -29,6 +29,10 @@ const FIELDS: { key: HealthProfileField; label: string; multiline: boolean }[] =
   { key: "gpClinic", label: "GP or clinic", multiline: false },
   { key: "emergencyNotes", label: "Emergency notes", multiline: true },
   { key: "bloodGroup", label: "Blood group", multiline: false },
+  { key: "emergencyContactName", label: "Emergency contact name", multiline: false },
+  { key: "emergencyContactPhone", label: "Emergency contact phone", multiline: false },
+  { key: "emergencyContactRelationship", label: "Emergency contact relationship", multiline: false },
+  { key: "doctorNotes", label: "Doctor's notes", multiline: true },
 ];
 
 type Values = Record<HealthProfileField, string>;
@@ -41,6 +45,10 @@ function valuesOf(p: HealthProfileDto): Values {
     gpClinic: p.gpClinic ?? "",
     emergencyNotes: p.emergencyNotes ?? "",
     bloodGroup: p.bloodGroup ?? "",
+    emergencyContactName: p.emergencyContactName ?? "",
+    emergencyContactPhone: p.emergencyContactPhone ?? "",
+    emergencyContactRelationship: p.emergencyContactRelationship ?? "",
+    doctorNotes: p.doctorNotes ?? "",
     teacherNote: p.teacherNote ?? "",
   };
 }
@@ -51,7 +59,7 @@ export default function HealthRecordScreen() {
   const { status, principal, staff } = useSession();
   const { colors } = useTheme();
   const authed = status === "authenticated" && principal === "staff";
-  const canEdit = hasPermission(staff?.permissions ?? [], "health.manage");
+  const canEdit = hasPermission(staff?.permissions ?? [], "health.write");
   const canSickbay = hasPermission(staff?.permissions ?? [], "sickbay.manage");
   const schoolId = staff?.school.id ?? "";
   const userId = staff?.user.id ?? "";
@@ -87,8 +95,7 @@ export default function HealthRecordScreen() {
             subtitle={p ? `${p.admissionNumber}${p.className ? ` · ${p.className}` : ""}` : null}
           />
           <Caption>
-            The owner, admins, the health officer and the child&apos;s parents see the whole record. Teachers of the
-            child see only the note for teachers.
+            Only the owner, admins and the health officer see this record. Teachers and parents do not.
           </Caption>
           {profile.isLoading ? (
             <Skeleton lines={4} />
@@ -109,7 +116,7 @@ export default function HealthRecordScreen() {
               ))}
               <View style={[styles.teacherBox, { backgroundColor: `${colors.secondary}1A` }]}>
                 <TextField
-                  label="For teachers (the only part teachers see)"
+                  label="Safety note (owner, admins and health officer only)"
                   value={values.teacherNote}
                   onChangeText={(text) => setValues({ ...values, teacherNote: text })}
                   multiline
@@ -135,8 +142,8 @@ export default function HealthRecordScreen() {
                 ))
               )}
               <View style={[styles.teacherBox, { backgroundColor: `${colors.secondary}1A` }]}>
-                <Label>For teachers</Label>
-                <Body>{p.teacherNote ?? "Nothing shared with teachers."}</Body>
+                <Label>Safety note</Label>
+                <Body>{p.teacherNote ?? "Nothing recorded."}</Body>
               </View>
               {p.updatedAt ? (
                 <Caption>

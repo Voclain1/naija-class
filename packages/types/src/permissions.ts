@@ -881,13 +881,15 @@ export const BEHAVIOUR_PERMISSIONS_LIST = ["behaviour.read", "behaviour.create"]
 // action. A teacher proposes with `behaviour.create` and never decides.
 export const BEHAVIOUR_ADMIN_PERMISSIONS = ["behaviour.manage", "behaviour.decide"] as const;
 
-// Phase 9 / CP3 — health records and the sickbay (docs/modules/phase-9.md §10
-// CP3-D1, CP3-D2). Owner (wildcard), admin and the Health officer hold the
-// three record permissions. A teacher holds `health.note.read` only: the
-// "For teachers" note, for a child they teach (the service checks that).
-// Bursar holds none of them.
-export const HEALTH_PERMISSIONS = ["health.read", "health.manage", "sickbay.manage"] as const;
-export const HEALTH_NOTE_PERMISSIONS = ["health.note.read"] as const;
+// Phase 9 / CP3 + #630 — health records and the sickbay. Owner (wildcard),
+// admin and the Health officer ONLY (Voclain, #630): not class teachers,
+// deputies, counsellor or principal unless they also hold one of those
+// roles, and not the parent portal. `health.write` is the write permission
+// the API requires; `health.manage` is kept granted alongside it for
+// compatibility. There is no teacher-note permission any more.
+export const HEALTH_PERMISSIONS = ["health.read", "health.write", "health.manage", "sickbay.manage"] as const;
+/** @deprecated #630 removed teacher access; kept empty so imports fail loudly at review, not silently. */
+export const HEALTH_NOTE_PERMISSIONS = [] as const;
 
 // Phase 9 / CP4 — assignments: submitted work and marking
 // (docs/modules/phase-9.md §11 CP4-D2). Owner (wildcard), admin and TEACHER;
@@ -1120,7 +1122,6 @@ export const ALL_PERMISSIONS = [
   ...BEHAVIOUR_PERMISSIONS_LIST,
   ...BEHAVIOUR_ADMIN_PERMISSIONS,
   ...HEALTH_PERMISSIONS,
-  ...HEALTH_NOTE_PERMISSIONS,
   ...ASSIGNMENT_PERMISSIONS,
   ...STUDENT_CHARGE_PERMISSIONS,
   ...TRANSPORT_PERMISSIONS,

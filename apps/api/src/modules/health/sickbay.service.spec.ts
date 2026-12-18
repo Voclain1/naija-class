@@ -176,7 +176,6 @@ describe("SickbayService (integration)", () => {
     await basePrisma.$disconnect();
   });
 
-  const guardianCtx = (schoolId: string, guardianId: string) => ({ sessionId: `g-${runId}`, schoolId, guardianId });
 
   describe("recording a visit", () => {
     it("the Health officer records a visit with medicine given", async () => {
@@ -299,39 +298,6 @@ describe("SickbayService (integration)", () => {
     });
   });
 
-  describe("the parent's view", () => {
-    it("without 'share details': the time and sent-home only; with it, the details too", async () => {
-      const officer = ctx(A.schoolId, A.officerId);
-      const kept = await service.createVisit(officer, visit({ visitedAt: ago(90) }), reqCtx);
-      const shared = await service.createVisit(
-        officer,
-        visit({ visitedAt: ago(80), shareWithParent: true, sentHome: true, medications: [{ name: MEDICINE, dose: "500 mg", givenAt: ago(75) }] }),
-        reqCtx,
-      );
-      const seen = (await service.visitsForGuardian(guardianCtx(A.schoolId, A.smsGuardian), A.child)).data;
-      const keptRow = seen.find((v) => v.id === kept.id)!;
-      expect(keptRow).toMatchObject({ sentHome: false, details: null });
-      expect(JSON.stringify(keptRow)).not.toMatch(/Headache|Rested/);
-      const sharedRow = seen.find((v) => v.id === shared.id)!;
-      expect(sharedRow.sentHome).toBe(true);
-      expect(sharedRow.details).toMatchObject({ complaint: COMPLAINT, actionTaken: ACTION });
-      expect(sharedRow.details!.medications).toEqual([expect.objectContaining({ name: MEDICINE, dose: "500 mg" })]);
-    });
-
-    it("a withdrawn visit is gone for the parent", async () => {
-      const officer = ctx(A.schoolId, A.officerId);
-      const dto = await service.createVisit(officer, visit(), reqCtx);
-      await service.withdrawVisit(officer, dto.id, reqCtx);
-      const seen = (await service.visitsForGuardian(guardianCtx(A.schoolId, A.pushGuardian), A.child)).data;
-      expect(seen.map((v) => v.id)).not.toContain(dto.id);
-    });
-
-    it("an unlinked guardian and another school's guardian get nothing", async () => {
-      await expect(service.visitsForGuardian(guardianCtx(A.schoolId, A.unlinkedGuardian), A.child)).rejects.toBeInstanceOf(ForbiddenError);
-      await expect(service.visitsForGuardian(guardianCtx(B.schoolId, B.guardianId), A.child)).rejects.toThrow();
-    });
-  });
-
   it("every read and write is audited, and the audit log holds no health text", async () => {
     const rows = await withTenant(A.schoolId, (db) => db.auditLog.findMany({ where: { action: { startsWith: "sickbay." } } }));
     expect(new Set(rows.map((r) => r.action))).toEqual(
@@ -340,7 +306,6 @@ describe("SickbayService (integration)", () => {
         "sickbay.visit.withdraw",
         "sickbay.medication.add",
         "sickbay.read",
-        "sickbay.portal.read",
         "sickbay.notice",
       ]),
     );
