@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { ApiError } from "@/lib/api-client";
-import { decideDiscipline, listDiscipline, proposeDiscipline, withdrawDiscipline } from "@/lib/behaviour/behaviour-api";
+import { decideDiscipline, listDiscipline, passDiscipline, proposeDiscipline, withdrawDiscipline } from "@/lib/behaviour/behaviour-api";
 
 // Phase 9 / CP2.3 — discipline actions (docs/modules/phase-9.md §9 CP2-D3).
 //
@@ -63,6 +63,9 @@ export function DisciplineActionItem({
 }) {
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [passing, setPassing] = useState(false);
+  const [passChoice, setPassChoice] = useState("");
+  const [passReason, setPassReason] = useState("");
   const [rejectReason, setRejectReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const notified = action.type === "SUSPENSION" || action.type === "EXCLUSION";
@@ -74,6 +77,9 @@ export function DisciplineActionItem({
       await fn();
       setRejecting(false);
       setRejectReason("");
+      setPassing(false);
+      setPassChoice("");
+      setPassReason("");
       await onChanged();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "That did not work. Try again.");
@@ -117,6 +123,13 @@ export function DisciplineActionItem({
             {STATUS_LABEL[action.status]} · {action.approvedOnProposal ? "proposed and approved" : "proposed"} by{" "}
             {action.proposedByName ?? "Staff"} on {formatMoment(action.proposedAt)}
           </p>
+          {action.passedToName && (
+            <p className="text-xs text-muted-foreground">
+              Passed to {action.passedToName}
+              {action.passedAt ? ` on ${formatMoment(action.passedAt)}` : ""}
+              {action.passReason ? ` — ${action.passReason}` : ""}
+            </p>
+          )}
           {action.decidedAt && action.decidedByName && action.status !== "PROPOSED" && !action.approvedOnProposal && (
             <p className="text-xs text-muted-foreground">
               {action.status === "REJECTED" ? "Rejected" : "Approved"} by {action.decidedByName} on {formatMoment(action.decidedAt)}
@@ -141,6 +154,11 @@ export function DisciplineActionItem({
               </Button>
             </>
           )}
+          {action.canPass && action.passOptions.length > 0 && !rejecting && !passing && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setPassing(true)}>
+              Pass case on
+            </Button>
+          )}
           {action.canWithdraw && !rejecting && (
             <Button size="sm" variant="outline" disabled={busy} onClick={withdraw}>
               Withdraw action
@@ -153,6 +171,62 @@ export function DisciplineActionItem({
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">
           Decision: {action.decisionReason}
         </p>
+      )}
+      {passing && (
+        <form
+          className="mt-3 flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const option = action.passOptions.find((o) => `${o.kind}:${o.userId}` === passChoice);
+            if (!option) return;
+            void run(() =>
+              passDiscipline(action.id, {
+                recipientKind: option.kind,
+                recipientUserId: option.userId,
+                reason: passReason.trim(),
+              }),
+            );
+          }}
+        >
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Pass this case to</span>
+            <select
+              value={passChoice}
+              onChange={(e) => setPassChoice(e.target.value)}
+              required
+              className="h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value="">Choose…</option>
+              {action.passOptions.map((o) => (
+                <option key={`${o.kind}:${o.userId}`} value={`${o.kind}:${o.userId}`}>
+                  {o.label} — {o.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Why are you passing it on?</span>
+            <textarea
+              value={passReason}
+              onChange={(e) => setPassReason(e.target.value)}
+              maxLength={DISCIPLINE_REASON_MAX}
+              rows={2}
+              required
+              className="rounded-md border border-input bg-background p-2 text-sm"
+            />
+            <span className="text-xs text-muted-foreground">
+              The reason is recorded on the case. Passing it on does not decide or withdraw it.
+            </span>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" type="submit" disabled={busy || !passChoice || passReason.trim() === ""}>
+              Pass case on
+            </Button>
+            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => setPassing(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
       )}
       {rejecting && (
         <form

@@ -1,5 +1,5 @@
 import { hasPermission } from "../auth/permissions";
-import { isSchoolAdmin, isTeacher } from "../auth/roles";
+import { isReportCardApprover, isTeacher } from "../auth/roles";
 import type { AuthMeRoleDto } from "@school-kit/types";
 
 // Which staff sections appear in the bottom bar, for WHICH person.
@@ -39,9 +39,10 @@ export function visibleStaffTabs(
   // CP4b — report card approval is a head's daily job at term end, so it
   // earns a tab for whoever can do it. On permission, like every other gate
   // that is not /teacher-scope/*.
-  // Role AND permission: the workflow service ALSO gates on owner/admin, so a
+  // Role AND permission: the workflow service ALSO gates on its approver
+  // role list (owner/admin + Principal/Head/Vice/Assistant, Sprint 3), so a
   // custom role granted the permission alone would still be refused.
-  if (isSchoolAdmin(roles) && hasPermission(permissions, "report-card.principal-approve")) {
+  if (isReportCardApprover(roles) && hasPermission(permissions, "report-card.principal-approve")) {
     visible.add("approvals");
   }
   return visible;

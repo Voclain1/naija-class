@@ -7,6 +7,7 @@ import type { StudentDto } from "@school-kit/types";
 
 import { StudentAvatar } from "@/components/students/student-avatar";
 import { usePhotoUrls } from "@/lib/photos/use-photo-urls";
+import { classLabel } from "@/lib/students/class-label";
 import { StudentStatusBadge } from "@/components/students/student-status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -75,27 +76,24 @@ export function StudentsRosterTable({ students }: Props) {
               </TableCell>
               <TableCell className="text-xs">
                 {s.currentEnrollment ? (
-                  <span>
-                    <span className="font-medium">
-                      {s.currentEnrollment.classArm.classLevel.name}
-                    </span>{" "}
-                    <span className="text-muted-foreground">
-                      · {s.currentEnrollment.classArm.name}
-                    </span>
+                  <span className="font-medium">
+                    {classLabel(
+                      s.currentEnrollment.classArm.classLevel.name,
+                      s.currentEnrollment.classArm.name,
+                    )}
                   </span>
                 ) : (
                   <span className="text-muted-foreground">—</span>
                 )}
               </TableCell>
               <TableCell>
-                {/* Only the EXCEPTIONS are drawn. On a normal roster every
-                    student is active, so a badge on every row is a column of
-                    identical green pills competing with the names beside them.
-                    Silence for the norm makes a withdrawal or a transfer
-                    impossible to miss — which is the only reason to look at
-                    this column at all. */}
+                {/* Exceptions get the badge; the norm gets quiet visible
+                    text. A screen-reader-only "Active" left the Status
+                    column looking broken/blank in live QA (#633), so the
+                    normal state is now readable at a glance without a
+                    column of identical green pills. */}
                 {s.status === "ACTIVE" ? (
-                  <span className="sr-only">Active</span>
+                  <span className="text-xs text-muted-foreground">Active</span>
                 ) : (
                   <StudentStatusBadge status={s.status} />
                 )}

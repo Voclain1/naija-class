@@ -283,7 +283,7 @@ describe("renderReportCardHtml", () => {
 describe("complete standard report", () => {
   it("prints domains, key, signature spaces and dates on Free, with no invented observations", () => {
     const html = renderReportCardHtml(fixture({ school: UNBRANDED_OFF, classSize: 24, gradeKey: [{letter:"A",minScore:70,maxScore:100,remark:"Excellent"}], nextTermDate:"2027-01-11", issuedOn:"2026-12-15" }));
-    for (const field of ["Character and attitude", "Practical skills", "Punctuality", "Handwriting", "Rating / 5", "Not recorded", "Signature / stamp", "Students in Class", "Grading key:", "11 Jan 2027", "15 Dec 2026"]) expect(html).toContain(field);
+    for (const field of ["Character and attitude", "Practical skills", "Punctuality", "Handwriting", "Rating / 5", "Not recorded", "Signature / stamp", "Students in Class", "Grading key (the same grades as the gradebook):", "11 Jan 2027", "15 Dec 2026"]) expect(html).toContain(field);
     expect(html).not.toContain("Additional school information");
   });
   it("escapes new text fields and paid design content; never loads arbitrary image URLs", () => {

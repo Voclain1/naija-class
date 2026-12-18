@@ -31,12 +31,14 @@ import {
   type TotpDisableInput,
   type TotpSetupResponseDto,
   type TotpStatusDto,
+  financeVisibilityPermissions,
   SCHOOL_CONSENT_VERSION,
   CORE_SCHOOL_MODULES,
   readSchoolModulePreferences,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
+import { financeVisibilityFor } from "../../common/auth/finance-visibility.js";
 import { EmailService } from "../../common/email/email.service.js";
 import { REDIS_AUTH_CLIENT } from "../../common/auth/redis-auth.provider.js";
 // Indirect through password.ts so tests can spy on hashPassword / verifyPassword.
@@ -904,18 +906,34 @@ export class AuthService {
   // staleness, even though AuthGuard already rejected !is_active.
   async getMe(authCtx: AuthContext): Promise<MeResponse> {
     type Grant = Prisma.UserRoleGetPayload<{ select: typeof ROLE_GRANT_SELECT }>;
-    const { user, grants } = await withTenant(authCtx.schoolId, async (db) => {
-      const u = await db.user.findUnique({
-        where: { id: authCtx.userId },
-        select: USER_RESPONSE_SELECT,
-      });
-      if (!u) return { user: null, grants: [] as Grant[] };
-      const g = await db.userRole.findMany({
-        where: { userId: authCtx.userId },
-        select: ROLE_GRANT_SELECT,
-      });
-      return { user: u, grants: g };
-    });
+    const { user, grants, financePermissions } = await withTenant(
+      authCtx.schoolId,
+      async (db) => {
+        const u = await db.user.findUnique({
+          where: { id: authCtx.userId },
+          select: USER_RESPONSE_SELECT,
+        });
+        if (!u) return { user: null, grants: [] as Grant[], financePermissions: [] as string[] };
+        const g = await db.userRole.findMany({
+          where: { userId: authCtx.userId },
+          select: ROLE_GRANT_SELECT,
+        });
+        // Finance visibility (2026-12-19): a grant's options add their
+        // permission strings to the effective set so nav/buttons filter
+        // correctly. Presentation only — PermissionsGuard re-checks the
+        // option itself on every finance handler.
+        const visibility = await financeVisibilityFor(db, {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          roleKeys: g.map((grant) => grant.role.key),
+        });
+        return {
+          user: u,
+          grants: g,
+          financePermissions: financeVisibilityPermissions(visibility.explicitOptions),
+        };
+      },
+    );
 
     if (!user || !user.isActive) {
       throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
@@ -939,6 +957,7 @@ export class AuthService {
     for (const r of roles) {
       for (const p of r.permissions) flat.add(p);
     }
+    for (const p of financePermissions) flat.add(p);
     const permissions = flat.has("*") ? ["*"] : Array.from(flat).sort();
 
     // paystackSubaccountBusinessName is never persisted — only PATCH

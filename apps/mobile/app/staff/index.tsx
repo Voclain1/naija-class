@@ -14,7 +14,12 @@ import { queryKeys } from "../../src/lib/query/keys";
 import { useSession } from "../../src/lib/auth/session";
 import { SchoolBadge } from "../../src/components/school-badge";
 import { hasPermission } from "../../src/lib/auth/permissions";
-import { isSchoolAdmin, isTeacher } from "../../src/lib/auth/roles";
+import {
+  canReadCompleteness,
+  isReportCardApprover,
+  isSchoolAdmin,
+  isTeacher,
+} from "../../src/lib/auth/roles";
 import { serverToday } from "../../src/lib/staff/server-date";
 import { formatLongDate as formatToday, greeting, isoWeekdayOf } from "../../src/lib/when";
 import { useTermContext } from "../../src/lib/staff/use-term-context";
@@ -121,9 +126,12 @@ export default function StaffDashboardScreen() {
 
   const teacher = isTeacher(staff?.roles);
   const schoolAdmin = isSchoolAdmin(staff?.roles);
-  // Mirrors tabs.ts: the workflow service gates on owner/admin AND the
-  // endpoint on the permission, so both must hold.
-  const canApprove = schoolAdmin && hasPermission(permissions, "report-card.principal-approve");
+  // Mirrors tabs.ts: the workflow service gates on its approver role list
+  // (owner/admin + oversight/deputies, Sprint 3) AND the endpoint on the
+  // permission, so both must hold.
+  const canApprove =
+    isReportCardApprover(staff?.roles) &&
+    hasPermission(permissions, "report-card.principal-approve");
   const canSeeSchool = hasPermission(permissions, "dashboard.read");
   // The bursar's home (phone-for-every-role.md D1): money figures for someone
   // whose day is money and who holds no school dashboard.
@@ -318,14 +326,26 @@ export default function StaffDashboardScreen() {
                     : `Enrolled · ${school.enrolled.previousTermCount} last term`
                 }
               />
-              <StatRow
-                presentation="tile"
-                icon="wallet-outline"
-                figure={`${school.fees.percent}%`}
-                value={`${school.fees.percent}% of fees collected`}
-                label={`${formatKobo(school.fees.collected)} of ${formatKobo(school.fees.billed)}`}
-                onPress={canSeeCollections ? () => router.push("/staff/collections") : undefined}
-              />
+              {/* Finance visibility: fees is null unless this viewer may see
+                  amounts; SUMMARY viewers get counts, no amounts. */}
+              {school.fees ? (
+                <StatRow
+                  presentation="tile"
+                  icon="wallet-outline"
+                  figure={`${school.fees.percent}%`}
+                  value={`${school.fees.percent}% of fees collected`}
+                  label={`${formatKobo(school.fees.collected)} of ${formatKobo(school.fees.billed)}`}
+                  onPress={canSeeCollections ? () => router.push("/staff/collections") : undefined}
+                />
+              ) : school.financeSummary ? (
+                <StatRow
+                  presentation="tile"
+                  icon="wallet-outline"
+                  figure={String(school.financeSummary.paidCount)}
+                  value={`${school.financeSummary.paidCount} paid in full`}
+                  label={`${school.financeSummary.debtorCount} still owing — counts only`}
+                />
+              ) : null}
               {school.attendanceToday.totalMarked > 0 ? (
                 <StatRow
                 presentation="tile"
@@ -335,7 +355,7 @@ export default function StaffDashboardScreen() {
                   label={`${school.attendanceToday.presentCount} present, ${school.attendanceToday.absentCount} absent`}
                 />
               ) : null}
-              {school.outstanding.debtorCount > 0 ? (
+              {school.outstanding && school.outstanding.debtorCount > 0 ? (
                 <StatRow
                 presentation="tile"
                   icon="alert-circle-outline"
@@ -360,7 +380,9 @@ export default function StaffDashboardScreen() {
                     // on the phone; every other alert opens on the website.
                     const inAppRoute = alertInAppRoute(alert.type, {
                       canApprove,
-                      canCheckTermHealth: schoolAdmin && hasPermission(permissions, "reports.completeness.read"),
+                      canCheckTermHealth:
+                        canReadCompleteness(staff?.roles) &&
+                        hasPermission(permissions, "reports.completeness.read"),
                       canReadMessages: hasPermission(permissions, "messages.read"),
                       canOverseeMessages: hasPermission(permissions, "messages.oversee"),
                     });

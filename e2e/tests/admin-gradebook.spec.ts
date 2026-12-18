@@ -24,7 +24,9 @@ import {
 // as a teacher to enter marks for their own school.
 //
 // The path, through the real UI, as the school OWNER:
-//   1. The sidebar has Gradebook. Choosing a class lists every active subject:
+//   1. The sidebar has Gradebook. Choosing a class lists the subjects for
+//      its stage plus teacher-assigned ones (#628, superseding the
+//      2026-09-15 every-active-subject decision):
 //      the one with an assigned teacher first ("Teacher assigned"), a subject
 //      nobody teaches ("No teacher assigned") still listed and openable.
 //   2. Enter scores for the teacher's subject AND for the untaught subject; save;
@@ -113,9 +115,17 @@ test("an owner with no teacher identity enters scores, signs off and builds repo
     await expect(rows.first()).toContainText(TAUGHT);
     await expect(list.getByRole("link", { name: TAUGHT, exact: true })).toBeVisible();
     await expect(list.getByRole("link", { name: UNTAUGHT, exact: true })).toBeVisible();
-    // Every active subject is offered: the signup seed plus the fixture's one.
-    const activeSubjects = await withTenant(admin.schoolId, (db) => db.subject.count({ where: { isActive: true } }));
-    await expect(rows).toHaveCount(activeSubjects);
+    // #628: JSS-tagged active subjects plus any teacher-assigned subject
+    // for this class (the fixture's own), not every active subject.
+    const expectedSubjects = await withTenant(admin.schoolId, (db) =>
+      db.subject.count({
+        where: {
+          isActive: true,
+          OR: [{ stages: { has: "JSS" } }, { id: structure.subjectId }],
+        },
+      }),
+    );
+    await expect(rows).toHaveCount(expectedSubjects);
     await page.screenshot({ path: `${SHOTS}/1-picker.png`, fullPage: true });
 
     // ---- 2. The teacher's subject, entered by the owner -------------------

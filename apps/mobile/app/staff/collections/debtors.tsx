@@ -50,7 +50,7 @@ import {
 // their own invoices, staff-only, never acts by itself) with a Risk filter.
 //
 // CP9b (D38): each row opens that family's page (record a payment, remind,
-// share a payment link), and "Remind every family" sends in batches of the
+// share a payment link), and "Remind every family" queues in batches of the
 // server's limit after a confirmation that says texts cost money.
 
 export default function DebtorsScreen() {
@@ -89,10 +89,10 @@ export default function DebtorsScreen() {
     onError: (error) =>
       setRemindFailure(
         error instanceof ApiNetworkError
-          ? "Your phone lost the connection while sending. Some reminders may have gone — check before sending again, so no family is texted twice."
+          ? "Your phone lost the connection while queueing. Some reminders may already be queued — pressing again within 15 minutes will not text any family twice."
           : error instanceof ApiError
             ? error.message
-            : "The reminders could not be sent.",
+            : "The reminders could not be queued.",
       ),
   });
 

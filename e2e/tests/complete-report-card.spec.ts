@@ -40,9 +40,9 @@ test("Free report details save through the staff editor and survive a draft rebu
     );
     const id = (await board.json()).data[0].reportCard.id as string;
     await admin.page.goto(`/report-cards/${input.classArmId}/${id}`);
-    await admin.page
-      .getByLabel("Report level", { exact: true })
-      .selectOption("PRIMARY");
+    // #628: report level is read-only, set from the pupil's class.
+    await expect(admin.page.getByText("Report level", { exact: true })).toBeVisible();
+    await expect(admin.page.getByText(/Set from the pupil/)).toBeVisible();
     await admin.page
       .getByLabel("Character & attitude: Honesty", { exact: true })
       .selectOption("5");
@@ -83,7 +83,9 @@ test("Free report details save through the staff editor and survive a draft rebu
     expect(rebuilt.ok(), await rebuilt.text()).toBe(true);
     const detail = await admin.api.get(`report-cards/${id}`);
     expect((await detail.json()).reportCard.reportProfile).toMatchObject({
-      level: "PRIMARY",
+      // #628: derived from the fixture arm's class stage (JSS -> Secondary),
+      // not the old stored default the editor used to let staff pick.
+      level: "SECONDARY",
       affective: { Honesty: 5 },
       psychomotor: { Handwriting: 4 },
       nextTermDate: "2027-01-11",

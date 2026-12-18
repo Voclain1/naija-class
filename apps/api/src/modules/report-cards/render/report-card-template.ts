@@ -1,4 +1,4 @@
-import { AFFECTIVE_TRAITS, PSYCHOMOTOR_SKILLS, REPORT_RATING_KEY, readReportProfile, readReportCardDesign, PROMOTION_STATUS_LABELS, type ReportCardRenderData } from "@school-kit/types";
+import { AFFECTIVE_TRAITS, PSYCHOMOTOR_SKILLS, REPORT_RATING_KEY, REPORT_LEVEL_LABELS, readReportProfile, readReportCardDesign, PROMOTION_STATUS_LABELS, type ReportCardRenderData } from "@school-kit/types";
 
 // ---------------------------------------------------------------------------
 // Report-card HTML template (Phase 2 / Slice 5 cp2).
@@ -108,7 +108,7 @@ export function renderReportCardHtml(data: ReportCardRenderData): string {
   const ratingTable = (heading: string, traits: readonly string[], values: Record<string, number | null>) => `<section class="rating-panel"><h2>${esc(heading)}</h2><table class="ratings"><thead><tr><th>Observation</th><th>Rating / 5</th></tr></thead><tbody>${traits.map((trait) => `<tr><td>${esc(trait)}</td><td>${esc(values[trait] ?? "Not recorded")}</td></tr>`).join("")}</tbody></table></section>`;
   const profileHtml = `<div class="domain-grid">${ratingTable("Character and attitude (affective)", AFFECTIVE_TRAITS, profile.affective)}${ratingTable("Practical skills (psychomotor)", PSYCHOMOTOR_SKILLS, profile.psychomotor)}</div><p class="rating-key">${esc(REPORT_RATING_KEY)}. Unrated observations are not scored.</p>`;
   const customHtml = school.branded && profile.customFields.length ? `<section class="additional"><h2>Additional school information</h2>${profile.customFields.map((f) => `<p><strong>${esc(f.label)}:</strong> ${esc(f.value || "Not recorded")}</p>`).join("")}</section>` : "";
-  const gradeKeyHtml = data.gradeKey?.length ? `<p class="grade-key"><strong>Grading key:</strong> ${data.gradeKey.map((g) => `${esc(g.letter)} ${esc(g.minScore)}–${esc(g.maxScore)}${g.remark ? ` (${esc(g.remark)})` : ""}`).join(" · ")}</p>` : "";
+  const gradeKeyHtml = data.gradeKey?.length ? `<p class="grade-key"><strong>Grading key (the same grades as the gradebook):</strong> ${data.gradeKey.map((g) => `${esc(g.letter)} ${esc(g.minScore)}–${esc(g.maxScore)}${g.remark ? ` (${esc(g.remark)})` : ""}`).join(" · ")}</p>` : "";
   // Phase 8 / CP6a (D51): the school decides whether paper carries rank. Off
   // means the box and the column are GONE — a dash would read as "missing".
   const showPosition = school.positionOnReportCardPdf;
@@ -264,6 +264,7 @@ export function renderReportCardHtml(data: ReportCardRenderData): string {
     <div><div class="label">Student</div><div class="value">${esc(fullName(student))}</div></div>
     <div><div class="label">Admission No.</div><div class="value">${esc(student.admissionNumber)}</div></div>
     <div><div class="label">Class</div><div class="value">${esc(classArm.name)}</div></div>
+    <div><div class="label">Level</div><div class="value">${esc(REPORT_LEVEL_LABELS[profile.level])}</div></div>
     <div><div class="label">Gender</div><div class="value">${esc(student.gender)}</div></div>
     <div><div class="label">Date of Birth</div><div class="value">${esc(formatDate(student.dateOfBirth))}</div></div>
     <div><div class="label">Term Duration</div><div class="value">${esc(formatDate(term.startDate))} – ${esc(formatDate(term.endDate))}</div></div>

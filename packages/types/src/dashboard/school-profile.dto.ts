@@ -75,8 +75,16 @@ export interface DashboardSchoolProfileDto {
   completeness: {
     /** Distinct class arms with any attendance record dated today, over active arms. */
     attendanceToday: DashboardRatioDto;
-    /** Students with an invoice for the current term, over students enrolled in it. */
-    studentsInvoiced: DashboardRatioDto;
+    /**
+     * Students with an invoice for the SELECTED term (the term the dashboard
+     * was asked for), over students enrolled in that same term (#627 — this
+     * used to follow the current term, so browsing another term showed a
+     * ratio for a term that was not on screen). `termName` names the term
+     * the ratio describes so the card can label it honestly.
+     */
+    /** Null when the viewer may not see finance at all (2026-12-19 finance
+     *  visibility) — the invoiced count is a finance figure. */
+    studentsInvoiced: (DashboardRatioDto & { termName: string }) | null;
   };
 
   // ─── Last real activity — recorded rows, not health pings ─────────────────

@@ -16,6 +16,7 @@ import { StudentTransportField } from "@/components/transport/student-transport"
 import { PhotoField } from "@/components/photos/photo-field";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
+import { formatDisplayDate, formatDisplayDateTime } from "@/lib/dates/format-date";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -38,29 +39,21 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "behaviour", label: "Behaviour" },
 ];
 
-function formatDate(value: string | Date | null): string {
-  if (!value) return "—";
-  const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toISOString().slice(0, 10);
-}
-
-function formatDateTime(value: string | Date | null): string {
-  if (!value) return "—";
-  const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString();
-}
 
 // Tabbed view. Guardians populated in slice 5 cp2; Enrollments still empty
 // in slice 4 — slice 9 fills it. The shape (detail returns guardians: [])
 // means the enrollments tab will swap in real rows without a v2 endpoint.
 export function StudentDetailTabs({ student, onGuardiansChanged, onPhotoChanged }: Props) {
   const [tab, setTab] = useState<TabKey>("bio");
-  const { school } = useAuth();
+  const { school, roles, permissions } = useAuth();
   const selectedModules = school?.modulePreferences?.selected;
+  // #630: health tab only for owner/admin/health officer. The API enforces
+  // the same rule; hiding the tab keeps other staff from a dead end.
+  const canSeeHealth =
+    roles.some((r) => ["owner", "admin", "health_officer"].includes(r.key)) &&
+    hasPermission(permissions, "health.read");
   const tabs = TABS.filter((item) => {
-    if (item.key === "health") return !selectedModules || selectedModules.includes("health");
+    if (item.key === "health") return canSeeHealth && (!selectedModules || selectedModules.includes("health"));
     // Behaviour is an advanced record rather than part of the calm default
     // student profile. Legacy schools (null preferences) keep it; a school
     // that has chosen its modules reaches behaviour from its dedicated area.
@@ -143,9 +136,14 @@ function BioPanel({
       <Field label="Admission number">
         <span className="font-mono">{student.admissionNumber}</span>
       </Field>
+      <Field label="Class">
+        {student.currentEnrollment
+          ? `${student.currentEnrollment.classArm.classLevel.name} · ${student.currentEnrollment.classArm.name}`
+          : "Not enrolled this term"}
+      </Field>
       <Field label="Gender">{student.gender}</Field>
-      <Field label="Date of birth">{formatDate(student.dateOfBirth)}</Field>
-      <Field label="Admitted">{formatDate(student.admittedAt)}</Field>
+      <Field label="Date of birth">{formatDisplayDate(student.dateOfBirth)}</Field>
+      <Field label="Admitted">{formatDisplayDate(student.admittedAt)}</Field>
       <Field label="Phone">{student.phone ?? "—"}</Field>
       <Field label="Email">{student.email ?? "—"}</Field>
       <Field label="Address" full>
@@ -163,10 +161,10 @@ function BioPanel({
       <StudentAdmissionDocumentsField studentId={student.id} />
       <StudentFeeRiskField studentId={student.id} />
       {student.status === "WITHDRAWN" && (
-        <Field label="Withdrawn at">{formatDateTime(student.withdrawnAt)}</Field>
+        <Field label="Withdrawn at">{formatDisplayDateTime(student.withdrawnAt)}</Field>
       )}
       {student.status === "GRADUATED" && (
-        <Field label="Graduated at">{formatDateTime(student.graduatedAt)}</Field>
+        <Field label="Graduated at">{formatDisplayDateTime(student.graduatedAt)}</Field>
       )}
     </dl>
   );

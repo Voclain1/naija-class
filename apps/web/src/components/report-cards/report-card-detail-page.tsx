@@ -24,6 +24,7 @@ import {
   updatePrincipalNote,
 } from "@/lib/report-cards/report-card-api";
 import { formatAverage, formatInt, formatOrdinal, fullStudentName } from "@/lib/report-cards/format";
+import { reportCardRoleFlags } from "@/lib/report-cards/report-card-roles";
 import { openInNewTab } from "@/lib/report-cards/open-in-new-tab";
 
 type Status =
@@ -42,7 +43,8 @@ export function ReportCardDetailPage({ basePath }: { basePath: string }) {
   const params = useParams<{ armId: string; reportCardId: string }>();
   const { armId, reportCardId } = params;
   const { roles } = useAuth();
-  const canManage = useMemo(() => roles.some((r) => r.key === "owner" || r.key === "admin"), [roles]);
+  const flags = useMemo(() => reportCardRoleFlags(roles.map((r) => r.key)), [roles]);
+  const canManage = flags.canManage;
 
   const [status, setStatus] = useState<Status>({ kind: "loading" });
 
@@ -176,6 +178,8 @@ export function ReportCardDetailPage({ basePath }: { basePath: string }) {
             data={status.data}
             componentLabels={componentLabels}
             canManage={canManage}
+            canPrincipalOnly={flags.canPrincipalOnly}
+            canEditFormComment={canManage || roles.some((r) => r.key === "teacher")}
             onDownload={onDownload}
             onRegenerate={onRegenerate}
             onSaveFormComment={onSaveFormComment}
@@ -192,6 +196,8 @@ function ReportCardDetail({
   data,
   componentLabels,
   canManage,
+  canPrincipalOnly,
+  canEditFormComment,
   onDownload,
   onRegenerate,
   onSaveFormComment,
@@ -202,17 +208,21 @@ function ReportCardDetail({
   data: ReportCardDetailDto;
   componentLabels: string[];
   canManage: boolean;
+  canPrincipalOnly: boolean;
+  canEditFormComment: boolean;
   onDownload: () => void;
   onRegenerate: () => void;
   onSaveFormComment: (value: string | null) => Promise<void>;
   onSavePrincipalNote: (value: string | null) => Promise<void>;
 }) {
   const { reportCard, student, subjects } = data;
-  // Form comment: editable in DRAFT/SUBJECT_REVIEWED by anyone who can open the
-  // card (owner/admin or the arm's form teacher — the read gate already ensures
-  // that). Principal note: owner/admin, FORM_REVIEWED only.
-  const formEditable = reportCard.status === "DRAFT" || reportCard.status === "SUBJECT_REVIEWED";
-  const principalEditable = canManage && reportCard.status === "FORM_REVIEWED";
+  // Form comment: owner/admin or the arm's form teacher (API role gate
+  // owner/admin/teacher + form-teacher guard), DRAFT/SUBJECT_REVIEWED only.
+  // Oversight/HOD/Exam readers see it read-only — never a Save that 403s.
+  // Principal note: owner/admin/Principal/Head only (deputies gated out),
+  // FORM_REVIEWED only.
+  const formEditable = canEditFormComment && (reportCard.status === "DRAFT" || reportCard.status === "SUBJECT_REVIEWED");
+  const principalEditable = canPrincipalOnly && reportCard.status === "FORM_REVIEWED";
 
   return (
     <>
@@ -289,6 +299,12 @@ function ReportCardDetail({
               </TableBody>
             </Table>
           </div>
+
+          <p className="text-xs text-muted-foreground">
+            Grades above are the same grades saved in the gradebook, worked out
+            with your school&rsquo;s grading scale. The scale is shown on the
+            gradebook score-entry screen and printed on the report card.
+          </p>
 
           {/* Rollup */}
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">

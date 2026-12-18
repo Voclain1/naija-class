@@ -26,6 +26,12 @@ function randomPhone(): string {
 const TODAY = new Date(
   Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()),
 );
+// #627: fixtures are relative to TODAY so the scaffold term contains today
+// whenever the suite runs. Attendance-today is now scoped to the selected
+// term's dates; the old fixed Jan–Apr 2026 term made "marked today" a
+// register filed after the term ended (correctly excluded) in Dec 2026.
+const daysFromToday = (n: number) => new Date(TODAY.getTime() + n * 86_400_000);
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 describe("DashboardService school profile card (integration)", () => {
   const runId = Math.random().toString(36).slice(2, 8);
@@ -89,8 +95,8 @@ describe("DashboardService school profile card (integration)", () => {
         data: {
           schoolId,
           label: `Y-${tag}`,
-          startDate: new Date(Date.UTC(2026, 0, 1)),
-          endDate: new Date(Date.UTC(2026, 11, 31)),
+          startDate: daysFromToday(-180),
+          endDate: daysFromToday(180),
           isCurrent: opts.yearIsCurrent ?? true,
         },
         select: { id: true, label: true },
@@ -101,8 +107,8 @@ describe("DashboardService school profile card (integration)", () => {
           academicYearId: year.id,
           sequence: 1,
           name: "First Term",
-          startDate: new Date(Date.UTC(2026, 0, 5)),
-          endDate: new Date(Date.UTC(2026, 3, 1)),
+          startDate: daysFromToday(-50),
+          endDate: daysFromToday(50),
           isCurrent: true,
         },
         select: { id: true },
@@ -162,8 +168,8 @@ describe("DashboardService school profile card (integration)", () => {
 
     expect(p.academicYear?.label).toBe(sc.yearLabel);
     expect(p.term?.name).toBe("First Term");
-    expect(p.term?.startDate).toBe("2026-01-05");
-    expect(p.term?.endDate).toBe("2026-04-01");
+    expect(p.term?.startDate).toBe(isoDay(daysFromToday(-50)));
+    expect(p.term?.endDate).toBe(isoDay(daysFromToday(50)));
     // signupOwner creates exactly one active user (the owner).
     expect(p.staffCount).toBe(1);
     expect(p.activeClassCount).toBe(2); // third arm deactivated
@@ -250,7 +256,7 @@ describe("DashboardService school profile card (integration)", () => {
     expect(res.schoolProfile.completeness.attendanceToday).toEqual({ done: 0, total: 2 });
   });
 
-  it("students-invoiced ratio is invoices over enrolled, for the CURRENT term", async () => {
+  it("students-invoiced ratio is invoices over enrolled, for the SELECTED term (#627)", async () => {
     const { schoolId, ownerId } = await makeSchool();
     const sc = await makeScaffold(schoolId);
     const s1 = await makeStudent(schoolId);
@@ -288,7 +294,12 @@ describe("DashboardService school profile card (integration)", () => {
     });
 
     const res = await svc.getAdminDashboard(ctx(schoolId, ownerId), sc.termId);
-    expect(res.schoolProfile.completeness.studentsInvoiced).toEqual({ done: 1, total: 2 });
+    // #627: the ratio names the selected term it describes.
+    expect(res.schoolProfile.completeness.studentsInvoiced).toEqual({
+      done: 1,
+      total: 2,
+      termName: "First Term",
+    });
   });
 
   it("reports a zero denominator rather than a fabricated percentage", async () => {
@@ -299,7 +310,11 @@ describe("DashboardService school profile card (integration)", () => {
 
     const res = await svc.getAdminDashboard(ctx(schoolId, ownerId), sc.termId);
     expect(res.schoolProfile.completeness.attendanceToday).toEqual({ done: 0, total: 0 });
-    expect(res.schoolProfile.completeness.studentsInvoiced).toEqual({ done: 0, total: 0 });
+    expect(res.schoolProfile.completeness.studentsInvoiced).toEqual({
+      done: 0,
+      total: 0,
+      termName: "First Term",
+    });
   });
 
   // ─── Last activity ────────────────────────────────────────────────────────
@@ -425,7 +440,8 @@ describe("DashboardService school profile card (integration)", () => {
     expect(p.term).toBeNull();
     expect(p.academicYear).toBeNull();
     // The ratio has nothing to be complete about, and says so honestly.
-    expect(p.completeness.studentsInvoiced).toEqual({ done: 0, total: 0 });
+    // #627: it still describes (and names) the SELECTED term, current or not.
+    expect(p.completeness.studentsInvoiced).toEqual({ done: 0, total: 0, termName: "First Term" });
   });
 
   it("flags no_current_academic_year when the current term's year is not flagged current", async () => {

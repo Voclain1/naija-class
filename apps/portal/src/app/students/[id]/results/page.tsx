@@ -11,6 +11,7 @@ import { Appear, PageHeader, PageSkeleton } from "@school-kit/ui";
 import { SignOutButton } from "@/components/sign-out-button";
 import { buildLoginUrl, errorCodeFromBody, reasonFromErrorCode } from "@/lib/session-end";
 import { SchoolBanner } from "@/components/school-banner";
+import { PortalNav } from "@/components/portal-nav";
 import { usePortalRouter } from "@/lib/portal-router";
 
 type State =
@@ -70,8 +71,9 @@ export default function ResultsPage() {
   }, [params.id, router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
       <SchoolBanner />
+      <PortalNav />
       <div className="flex flex-col gap-2">
         <Link href={`/students/${params.id}`} className="self-start text-sm text-muted-foreground hover:underline">
           ← Back to child
@@ -100,8 +102,15 @@ export default function ResultsPage() {
           <section className="flex flex-col items-center gap-2 rounded-lg border border-dashed bg-muted/30 p-8 text-center">
             <h2 className="font-medium text-foreground">Nothing released yet</h2>
             <p className="max-w-prose text-sm text-muted-foreground">
-              When the school publishes a term&apos;s report card, it will appear here.
+              When the school publishes a term&apos;s report card, it will
+              appear here, newest term first. Nothing is wrong with your
+              account — results only show once the school releases them,
+              usually at the end of term. If other parents have theirs and
+              you do not, message the school.
             </p>
+            <Link href="/messages/new" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
+              Message the school
+            </Link>
           </section>
         ) : (
           <Appear>

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import type { PendingInvitationDto } from "@school-kit/types";
+import type { InvitationEmailDelivery, PendingInvitationDto } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -22,6 +22,7 @@ export function StaffInvitationDialog({ invitation, canResend, onClose, onResent
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
+  const [emailDelivery, setEmailDelivery] = useState<InvitationEmailDelivery | null>(null);
   const [copied, setCopied] = useState(false);
 
   async function confirm() {
@@ -34,6 +35,7 @@ export function StaffInvitationDialog({ invitation, canResend, onClose, onResent
         const result = await resendInvitation(invitation.id);
         onResent(invitation.id, { ...invitation, ...result.invitation });
         setLink(result.acceptUrl);
+        setEmailDelivery(result.emailDelivery);
         setCopied(false);
         setOperation(null);
       } else {
@@ -63,12 +65,18 @@ export function StaffInvitationDialog({ invitation, canResend, onClose, onResent
         <p className="text-sm text-muted-foreground">
           {operation
             ? "The current invitation link will stop working."
-            : `Expires ${new Date(invitation.expiresAt).toLocaleDateString()}.`}
+            : `Expires ${new Date(invitation.expiresAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}.`}
         </p>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {link && !operation && (
           <div className="space-y-2">
-            <p role="status" className="text-sm">New link ready to share.</p>
+            <p role="status" className="text-sm">
+              {emailDelivery === "ACCEPTED"
+                ? "New invitation emailed. The link is also ready to share."
+                : emailDelivery === "UNKNOWN"
+                  ? "We couldn't confirm the email was delivered — share this link to be sure."
+                  : "The email could not be sent — share this link yourself."}
+            </p>
             <Input aria-label="New invitation link" readOnly value={link} onFocus={(event) => event.currentTarget.select()} />
             <Button variant="outline" onClick={async () => {
               try {

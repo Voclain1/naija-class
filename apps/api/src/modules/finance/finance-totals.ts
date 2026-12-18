@@ -19,19 +19,26 @@ import type { InvoiceStatus } from "@school-kit/db";
 //
 // Shared — the status sets and the arithmetic. Those ARE the definition.
 //
-// NOT shared — how the rows are obtained. FinanceService keeps its DB-side
-// SUM aggregates, because GET /finance/dashboard is a KPI-only read and D5 of
-// docs/modules/revenue-trajectory.md decided deliberately that it "should not
-// pay for a scan it never renders" (which is why collection-by-level is a
-// separate endpoint). The admin dashboard is the opposite case: it ALREADY
-// fetches every one of these invoice rows for its collection-by-level
-// breakdown, so summing them costs it nothing and saves an entire transaction.
+// NOT shared — how the aggregates are obtained. FinanceService computes its
+// DB-side SUM aggregates inline, because GET /finance/dashboard is a KPI-only
+// read and D5 of docs/modules/revenue-trajectory.md decided deliberately that
+// it "should not pay for a scan it never renders" (which is why
+// collection-by-level is a separate endpoint). The admin dashboard used to
+// fetch every invoice row for its collection-by-level breakdown and sum them
+// in JS via buildFinanceTotalsFromRows; since the Sprint A aggregate slice it
+// instead reads one GROUP BY status (buildFinanceTotalsFromStatusGroups
+// below) plus a COUNT(DISTINCT student_id) for debtors, both inside its
+// existing single transaction, so a big school no longer ships its whole
+// term's invoices to the API process to add them up. The collection breakdown
+// is likewise a SQL join aggregate now (collection-by-group.ts).
 //
-// Two execution strategies over one definition is a real drift risk, and the
-// honest mitigation is a test, not this comment: finance-totals.spec.ts runs
-// BOTH paths against the same seeded school and asserts field-by-field
+// buildFinanceTotalsFromRows is retained as the independent row-level oracle:
+// finance-totals.spec.ts runs the finance aggregates, the admin dashboard and
+// that function against the same seeded school and asserts field-by-field
 // equality, including PAID / REFUNDED / CANCELLED / DRAFT invoices, a student
 // holding several invoices, and an invoice whose student has no enrollment.
+// That spec is the drift gate for the two DB-side strategies; this comment is
+// not.
 // ---------------------------------------------------------------------------
 
 /**
@@ -49,8 +56,8 @@ export const BILLED_EXCLUDED_STATUSES = ["DRAFT", "CANCELLED"] as const satisfie
 /**
  * Counts toward outstanding balance and the debtor count: issued, part-paid,
  * or overdue. PAID has nothing outstanding; REFUNDED is not money owed.
- * A strict subset of the billed set above — relied on by
- * buildFinanceTotalsFromRows, which filters one row array for both.
+ * A strict subset of the billed set above — relied on by both builders
+ * below, which filter one input (rows, or status groups) for both totals.
  */
 export const OUTSTANDING_STATUSES = [
   "ISSUED",
@@ -112,5 +119,60 @@ export function buildFinanceTotalsFromRows(
     collectionRatePercent: collectionRatePercent(totalInvoiced, totalCollected),
     outstandingBalance: outstandingDue - outstandingPaid,
     debtorCount: debtors.size,
+  };
+}
+
+/** One GROUP BY status bucket over the billed set, as the dashboard reads it. */
+export interface InvoiceStatusGroup {
+  status: InvoiceStatus;
+  /** Invoice ROWS in this status — supplementary invoices count separately. */
+  invoiceCount: number;
+  totalDue: number; // kobo, SUM(total_due) for the status
+  totalPaid: number; // kobo, SUM(total_paid) for the status
+}
+
+/**
+ * The same five figures as buildFinanceTotalsFromRows, from per-status
+ * aggregates instead of invoice rows.
+ *
+ * `groups` MUST cover the full billed set for the term with
+ * BILLED_EXCLUDED_STATUSES removed — the same precondition as the row builder.
+ * A status nobody has thought about yet therefore still lands in "billed",
+ * exactly as it did when the rows were summed in JS.
+ *
+ * `debtorCount` is passed in because distinct students cannot be derived
+ * from status groups: the caller computes COUNT(DISTINCT student_id) over
+ * OUTSTANDING_STATUSES in SQL, which is the same set the row builder's
+ * debtors Set accumulated over.
+ *
+ * Money stays Int kobo throughout; the sums arrive as JS numbers exactly as
+ * the per-row values did.
+ */
+export function buildFinanceTotalsFromStatusGroups(
+  groups: InvoiceStatusGroup[],
+  debtorCount: number,
+): FinanceTotals {
+  let totalInvoiced = 0;
+  let totalCollected = 0;
+  let outstandingDue = 0;
+  let outstandingPaid = 0;
+
+  const outstanding = new Set<InvoiceStatus>(OUTSTANDING_STATUSES);
+
+  for (const group of groups) {
+    totalInvoiced += group.totalDue;
+    totalCollected += group.totalPaid;
+    if (outstanding.has(group.status)) {
+      outstandingDue += group.totalDue;
+      outstandingPaid += group.totalPaid;
+    }
+  }
+
+  return {
+    totalInvoiced,
+    totalCollected,
+    collectionRatePercent: collectionRatePercent(totalInvoiced, totalCollected),
+    outstandingBalance: outstandingDue - outstandingPaid,
+    debtorCount,
   };
 }

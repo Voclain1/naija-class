@@ -73,11 +73,31 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   await ownerPage.getByLabel("Last name").fill(owner.lastName);
   await ownerPage.getByLabel("Email").fill(owner.email);
   await ownerPage.getByLabel("Phone").fill(owner.phone);
-  await ownerPage.getByLabel("Password").fill(owner.password);
+  // Required marker makes the label "Password *"; anchored regex keeps it
+  // distinct from the Show/Hide characters toggle.
+  await ownerPage.getByLabel(/^Password(?: \*)?$/).fill(owner.password);
   await ownerPage
     .getByRole("checkbox", { name: /authorised to set up SchoolKit/i })
     .check();
-  await ownerPage.getByRole("button", { name: "Create school" }).click();
+  // The address preview under the school name resolves asynchronously
+  // (400ms debounce + request) and used to insert a line that shifted this
+  // button mid-click; the form now reserves that line's height, and we
+  // still wait for the preview text so the click below is aimed at a
+  // settled layout. Asserting the signup response (not just the URL) makes
+  // a slow/rejected signup fail here with its status instead of surfacing
+  // as an opaque click/navigation timeout.
+  await expect(ownerPage.getByTestId("address-preview")).toContainText(
+    "web address will be",
+  );
+  const createButton = ownerPage.getByRole("button", { name: "Create school" });
+  await expect(createButton).toBeEnabled();
+  const [signupResponse] = await Promise.all([
+    ownerPage.waitForResponse(
+      (r) => r.url().includes("/auth/signup-owner") && r.request().method() === "POST",
+    ),
+    createButton.click(),
+  ]);
+  expect(signupResponse.ok()).toBe(true);
 
   await ownerPage.waitForURL(/\/onboarding\/1$/);
 
@@ -166,9 +186,9 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   //    builds it).
   await ownerPage.goto("/settings/users");
   await expect(
-    ownerPage.getByRole("heading", { name: "Users", level: 1 }),
+    ownerPage.getByRole("heading", { name: "Staff access", level: 1 }),
   ).toBeVisible();
-  await ownerPage.getByRole("button", { name: "Invite admin" }).click();
+  await ownerPage.getByRole("button", { name: "Invite staff" }).click();
 
   const dialog = ownerPage.getByRole("dialog");
   await expect(
@@ -205,7 +225,8 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   ).toBeVisible();
   await adminPage.getByLabel("First name").fill(admin.firstName);
   await adminPage.getByLabel("Last name").fill(admin.lastName);
-  await adminPage.getByLabel("Password", { exact: true }).fill(admin.password);
+  // Same required-marker shape as signup: label may be "Password *".
+  await adminPage.getByLabel(/^Password(?: \*)?$/).fill(admin.password);
   await adminPage.getByLabel("Confirm password").fill(admin.password);
   await adminPage
     .getByRole("checkbox", { name: /I accept the Terms of Service/i })
@@ -253,7 +274,7 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   // button. Match the CardTitle (first DOM occurrence).
   await expect(adminPage.getByText("Sign in", { exact: true }).first()).toBeVisible();
   await adminPage.getByLabel("Email").fill(admin.email);
-  await adminPage.getByLabel("Password").fill(admin.password);
+  await adminPage.getByLabel(/^Password(?: \*)?$/).fill(admin.password);
   await adminPage.getByRole("button", { name: "Sign in" }).click();
 
   await adminPage.waitForURL(/\/dashboard$/);

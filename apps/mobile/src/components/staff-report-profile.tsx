@@ -6,6 +6,7 @@ import {
   REPORT_RATING_KEY,
   readReportProfile,
   reportProfileSchema,
+  REPORT_LEVEL_LABELS,
   type ReportCardDetailDto,
   type ReportProfile,
 } from "@school-kit/types";
@@ -115,16 +116,10 @@ export function StaffReportProfile({ id }: { id: string }) {
           </Body>
           {editable ? (
             <>
-              <ChoiceChips
-                label="Report level"
-                value={profile.level}
-                options={[
-                  { value: "NURSERY", label: "Nursery" },
-                  { value: "PRIMARY", label: "Primary" },
-                  { value: "SECONDARY", label: "Secondary" },
-                ]}
-                onChange={(v) => change("level", v)}
-              />
+              {/* #628: set from the pupil's class by the server, not chosen here. */}
+              <Body>
+                Report level: {REPORT_LEVEL_LABELS[profile.level]} (set from the pupil’s class)
+              </Body>
               <DateBoxes
                 label="Next term begins"
                 value={date}

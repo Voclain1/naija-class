@@ -7,6 +7,7 @@ import {
   ConflictError,
   NotFoundError,
   invoiceKind,
+  invoiceReferenceFor,
   type BillWaitingChargesInput,
   type BillWaitingChargesResponseDto,
   type GenerateInvoicesInput,
@@ -245,7 +246,10 @@ export class InvoiceGenerationService {
             `Historical basis does not match the record (expected ${preview.derivedBasis}).`);
         }
       }
-      const result = await this.generateForArmInTransaction(authCtx, { termId: source.termId, classArmId: preview.proposedClassArmId }, reqCtx, db,
+      // The replacement keeps the cancelled bill's due date (#634): a
+      // regenerated invoice silently losing it left list/CSV blank even
+      // though a due date was set at generation.
+      const result = await this.generateForArmInTransaction(authCtx, { termId: source.termId, classArmId: preview.proposedClassArmId, dueDate: source.dueDate ? source.dueDate.toISOString().slice(0, 10) : undefined }, reqCtx, db,
         { invoiceId: id, studentId: source.studentId, regeneration: {
           eligibility: preview.eligibility, derivedBasis: preview.derivedBasis,
           reason: input.reason ?? null, snapshotClassArmId: source.classArmId,
@@ -1331,6 +1335,7 @@ function toDto(
 ): InvoiceDto {
   return {
     id: row.id,
+    reference: invoiceReferenceFor(row.id),
     schoolId: row.schoolId,
     studentId: row.studentId,
     studentName: studentIdentity?.studentName ?? null,

@@ -10,7 +10,6 @@ import {
   ANNOUNCEMENT_MANAGE_PERMISSIONS,
   ANNOUNCEMENT_READ_PERMISSIONS,
   BEHAVIOUR_ADMIN_PERMISSIONS,
-  HEALTH_NOTE_PERMISSIONS,
   ASSIGNMENT_PERMISSIONS,
   STUDENT_CHARGE_PERMISSIONS,
   TRANSPORT_PERMISSIONS,
@@ -47,6 +46,7 @@ import {
   STORE_PERMISSIONS,
   ASSET_PERMISSIONS,
   WEBSITE_MANAGE_PERMISSIONS,
+  FINANCE_VISIBILITY_PERMISSIONS,
   OWNER_ONLY_PERMISSIONS,
   PHASE_0_PERMISSIONS,
   PHASE_1_PERMISSIONS,
@@ -62,6 +62,12 @@ import {
   PHASE_7_PERMISSIONS,
   PHASE_7_TEACHER_PERMISSIONS,
   SMART_IMPORT_PERMISSIONS,
+  SCHOOL_OVERSIGHT_PERMISSIONS,
+  DEPUTY_OVERSIGHT_PERMISSIONS,
+  HOD_COORDINATOR_PERMISSIONS,
+  EXAM_OFFICER_PERMISSIONS,
+  GUIDANCE_COUNSELLOR_PERMISSIONS,
+  SECRETARY_PERMISSIONS,
 } from "@school-kit/types";
 
 export interface SystemRoleSeed {
@@ -138,10 +144,10 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // Phase 9 / CP2.1 — behaviour settings and points categories. Owner/admin
   // only. Kept IN SYNC with prisma/migrations/20261019120000_behaviour_points.
   ...BEHAVIOUR_ADMIN_PERMISSIONS,
-  // Phase 9 / CP3 — health records, the sickbay, and the teacher note. Kept IN
-  // SYNC with prisma/migrations/20261022120000_health_profiles.
+  // Phase 9 / CP3 + #630 — health records and the sickbay, admin only here
+  // (owner wildcard, health_officer below). Kept IN SYNC with
+  // prisma/migrations/20270315120000_student_health_admission.
   ...HEALTH_PERMISSIONS,
-  ...HEALTH_NOTE_PERMISSIONS,
   // Phase 9 / CP4 — submitted work and marking. Kept IN SYNC with
   // prisma/migrations/20261025120000_assignment_submissions.
   ...ASSIGNMENT_PERMISSIONS,
@@ -213,6 +219,10 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // The school's public website (2026-10-22). Kept IN SYNC with
   // prisma/migrations/20261118120000_school_website.
   ...WEBSITE_MANAGE_PERMISSIONS,
+  // Finance visibility (2026-12-19): owner/admin decide who else sees the
+  // school's money. Kept IN SYNC with
+  // prisma/migrations/20270316120000_finance_visibility_grants.
+  ...FINANCE_VISIBILITY_PERMISSIONS,
 ];
 
 // System roles are global (school_id = NULL, is_system = true) and referenced
@@ -309,9 +319,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       ...CBT_PERMISSIONS,
       // Phase 9 / CP1.3 — Excel/PDF of the teacher's own lists (gradebook).
       ...TABLE_EXPORT_PERMISSIONS,
-      // Phase 9 / CP3 — the "For teachers" health note, for a child they teach
-      // (the service checks that). Nothing else from the health record.
-      ...HEALTH_NOTE_PERMISSIONS,
+      // #630: teachers hold NO health permission.
       // Phase 9 / CP4 — submitted work and marking, held by the service to the
       // class and subject pairs the teacher teaches. Kept IN SYNC with
       // prisma/migrations/20261025120000_assignment_submissions.
@@ -334,7 +342,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     key: "health_officer",
     name: "Health officer",
     description:
-      "School health officer — reads and keeps students' health records and the sickbay log, and writes the note teachers see. No academic, finance, staff or settings access.",
+      "School health officer — reads and keeps students' health records and the sickbay log. No academic, finance, staff or settings access.",
     permissions: [...HEALTH_PERMISSIONS],
   },
   // Phase 9 / CP6.1 — the Librarian (docs/modules/phase-9.md §14 CP6-D8). The
@@ -389,19 +397,71 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
   // §17.8). Nobody holds them by default; an admin appoints them in Settings
   // → Messaging, alongside the person's own role. Kept IN SYNC with the INSERT
   // in prisma/migrations/20261108120000_messaging.
+  // Sprint 3 expansion (Voclain, 2026-12-18): Principal / Head Teacher /
+  // Vice Principal oversee the whole school. Previously these appointments
+  // carried only parent messages, so a Teacher + Principal landed on a
+  // teacher dashboard and could not even approve report cards. They now
+  // carry SCHOOL_OVERSIGHT_PERMISSIONS; deputies (Vice Principal,
+  // Assistant Head Teacher) carry DEPUTY_OVERSIGHT_PERMISSIONS — the same
+  // leadership functions minus Insights/AI spend and flagged-message
+  // oversight (Voclain confirmed scope, 2026-12-18). Kept IN SYNC with
+  // prisma/migrations/20270309120000_vice_principal_oversight_roles and
+  // 20270310120000_school_staff_roles.
   {
     key: "principal",
     name: "Principal",
     description:
-      "Receives and answers messages parents send to the principal (JSS and SSS). Appointed by an admin, alongside the person's own role.",
-    permissions: [...MESSAGE_PERMISSIONS],
+      "Leads the school: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, promotion status and the principal's note, changing the grading scheme, behaviour decisions, announcements, admissions review (no applicant documents) and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
   },
   {
     key: "head_teacher",
-    name: "Head teacher",
+    name: "Head Teacher (Headmistress/Headmaster)",
     description:
-      "Receives and answers messages parents send to the head teacher (nursery and primary). Appointed by an admin, alongside the person's own role.",
-    permissions: [...MESSAGE_PERMISSIONS],
+      "Leads the whole school by default (a nursery/primary stage limit applies only if the school explicitly assigns one): whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, announcements, admissions review (no applicant documents), promotion status and the principal's note, changing the grading scheme, and parent messages. Appointed alongside the person's own role; no payroll, staff-access changes or school settings.",
+    permissions: [...SCHOOL_OVERSIGHT_PERMISSIONS],
+  },
+  {
+    key: "vice_principal",
+    name: "Vice Principal",
+    description:
+      "Deputises for the Principal/Head Teacher: whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements (urgent included, withdraw own only), admissions review (no offer or reject, no applicant documents) and parent messages. No promotion status or principal's note, no grading-scheme changes, mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
+    permissions: [...DEPUTY_OVERSIGHT_PERMISSIONS],
+  },
+  {
+    key: "assistant_head_teacher",
+    name: "Assistant Head Teacher",
+    description:
+      "Deputises for the Head Teacher (Headmistress/Headmaster), whole-school by default (a stage limit applies only if explicitly assigned): whole-school oversight dashboard, attendance oversight and register exceptions, report-card approval and release, behaviour decisions, in-app announcements (urgent included, withdraw own only), admissions review (no offer or reject, no applicant documents) and parent messages. No promotion status or principal's note, no grading-scheme changes, mass email or website announcements, Insights/AI spend, payroll, staff-access changes or school settings. Appointed alongside the person's own role.",
+    permissions: [...DEPUTY_OVERSIGHT_PERMISSIONS],
+  },
+  {
+    key: "hod_coordinator",
+    name: "HOD / Level Coordinator",
+    description:
+      "Extra duty alongside a main role (usually Teacher): reviews and flags scores and results completeness for their subject/level. Read/review only — cannot change the grading scheme; no fees, payroll, staff-access changes or settings. Department scoping is not modelled yet — see HOD_COORDINATOR_PERMISSIONS.",
+    permissions: [...HOD_COORDINATOR_PERMISSIONS],
+  },
+  {
+    key: "exam_officer",
+    name: "Exam Officer",
+    description:
+      "Extra duty alongside a main role: exams, CBT sittings, exam papers, question approval, results collation/completeness and changing the grading scheme. No fees, payroll, result PINs, staff-access changes or settings.",
+    permissions: [...EXAM_OFFICER_PERMISSIONS],
+  },
+  {
+    key: "guidance_counsellor",
+    name: "Guidance Counsellor",
+    description:
+      "Extra duty alongside a main role: behaviour and welfare cases (passing a case on only to the Principal, Head Teacher, a deputy or the student's class teacher, with a recorded reason), parent messages about welfare. No health records, fees, payroll, staff-access changes or settings.",
+    permissions: [...GUIDANCE_COUNSELLOR_PERMISSIONS],
+  },
+  {
+    key: "secretary",
+    name: "Secretary / Admin Officer",
+    description:
+      "Front-office records: students/guardians/enrolment read, admissions read, parent inbox, calendar and announcements read. No fees, payroll, staff-access changes or school settings.",
+    permissions: [...SECRETARY_PERMISSIONS],
   },
   {
     key: "inbox_officer",

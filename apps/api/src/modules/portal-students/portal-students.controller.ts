@@ -13,7 +13,7 @@ import type {
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context";
 import { CurrentGuardian } from "../../common/auth/current-guardian.decorator";
 import { GuardianAuthGuard } from "../../common/auth/guardian-auth.guard";
-import { PortalStudentsService } from "./portal-students.service";
+import { PortalStudentsService, type PortalAttendanceResponse } from "./portal-students.service";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe";
 import { StudentAccessService } from "./student-access.service";
 
@@ -32,6 +32,16 @@ export class PortalStudentsController {
   @Get("students")
   async list(@CurrentGuardian() guardianCtx: GuardianAuthContext): Promise<PortalStudentListResponse> {
     return this.service.list(guardianCtx);
+  }
+
+  // Parent attendance (2026-12-19 portal audit, PR1). Guardian-guarded like
+  // every route here; the service composes tenant + family isolation.
+  @Get("students/:id/attendance")
+  async attendance(
+    @CurrentGuardian() guardianCtx: GuardianAuthContext,
+    @Param("id") id: string,
+  ): Promise<PortalAttendanceResponse> {
+    return this.service.attendance(guardianCtx, id);
   }
 
   @Get("students/:id")

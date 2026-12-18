@@ -1,4 +1,6 @@
-import { Controller, Get, INestApplication } from "@nestjs/common";
+import { createHash } from "node:crypto";
+
+import { Body, Controller, Get, HttpCode, INestApplication, Post } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
 import { Throttle, ThrottlerModule } from "@nestjs/throttler";
@@ -7,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ClientIpThrottlerGuard, clientIp, clientIpHeader } from "./client-ip-throttler.guard";
 import { signClientIp, verifiedForwardedIp } from "./forwarded-client-ip";
+import { REDIS_AUTH_CLIENT } from "./redis-auth.provider";
+import { rememberThrottleIdentity, staffThrottleIdentity } from "./throttle-identity";
 
 // Per-client throttling behind Fly's proxy (client-ip-throttler.guard.ts).
 
@@ -155,5 +159,182 @@ describe("ClientIpThrottlerGuard over HTTP — families behind the portal's serv
     await viaPortal({ "x-sk-client-ip": "9.9.9.1" }).expect(200);
     await viaPortal({ "x-sk-client-ip": "9.9.9.2" }).expect(200);
     await viaPortal({ "x-sk-client-ip": "9.9.9.3" }).expect(429);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rekeying for a big school behind one NAT (Sprint A slice 1)
+// ---------------------------------------------------------------------------
+//
+// Every request below arrives from ONE Fly-Client-IP — the school router.
+// Identity entries are seeded the way AuthGuard writes them after verifying
+// a session (throttle-identity.ts); the fake Redis stands in for the auth
+// Redis both the guard and the identity record use.
+
+class FakeRedis {
+  private readonly store = new Map<string, string>();
+  async get(key: string): Promise<string | null> {
+    return this.store.get(key) ?? null;
+  }
+  async set(key: string, value: string): Promise<"OK"> {
+    this.store.set(key, value);
+    return "OK";
+  }
+}
+
+@Controller("staff-probe")
+class StaffProbeController {
+  @Get()
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  probe() {
+    return { ok: true };
+  }
+}
+
+@Controller("auth")
+class LoginProbeController {
+  @Post("login")
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60000, limit: 10 }, ip: { ttl: 60000, limit: 600 } })
+  login(@Body() body: { email?: string }) {
+    return { ok: true, email: body.email };
+  }
+}
+
+describe("ClientIpThrottlerGuard over HTTP — 150 staff behind one NAT", () => {
+  let app: INestApplication;
+  const redis = new FakeRedis();
+  const NAT = "102.89.50.1";
+  const tokenFor = (n: number) => `staff-token-${n}`;
+
+  beforeAll(async () => {
+    // Seed verified-session identities exactly as AuthGuard records them.
+    for (let n = 0; n < 150; n++) {
+      const hash = createHash("sha256").update(tokenFor(n)).digest("hex");
+      await rememberThrottleIdentity(
+        redis as never,
+        hash,
+        staffThrottleIdentity("school-1", `user-${n}`),
+      );
+    }
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ThrottlerModule.forRoot({
+          throttlers: [
+            { name: "default", ttl: 60000, limit: 200 },
+            { name: "ip", ttl: 60000, limit: 12_000 },
+          ],
+        }),
+      ],
+      controllers: [StaffProbeController, LoginProbeController],
+      providers: [
+        { provide: APP_GUARD, useClass: ClientIpThrottlerGuard },
+        { provide: REDIS_AUTH_CLIENT, useValue: redis },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const asStaff = (n: number) =>
+    request(app.getHttpServer())
+      .get("/staff-probe")
+      .set("Fly-Client-IP", NAT)
+      .set("Authorization", `Bearer ${tokenFor(n)}`);
+
+  it("150 distinct staff on one address each get their own bucket", async () => {
+    // Two requests each = 300 from one address on one route: far past the
+    // old shared 200/min (and past this route's 5/min if it were shared),
+    // but only 2 of each person's own 5.
+    for (let n = 0; n < 150; n++) {
+      await asStaff(n).expect(200);
+      await asStaff(n).expect(200);
+    }
+  });
+
+  it("one staff member abusing the route is blocked, colleagues are not", async () => {
+    // user-0 has spent 2 of 5 above.
+    await asStaff(0).expect(200);
+    await asStaff(0).expect(200);
+    await asStaff(0).expect(200);
+    await asStaff(0).expect(429);
+    // Same address, different person: unaffected.
+    await asStaff(1).expect(200);
+  });
+
+  it("a forged or rotated token earns no bucket: it is keyed on the address", async () => {
+    const forged = (n: number) =>
+      request(app.getHttpServer())
+        .get("/staff-probe")
+        .set("Fly-Client-IP", "102.89.50.2")
+        .set("Authorization", `Bearer invented-token-${n}`);
+    for (let n = 0; n < 5; n++) await forged(n).expect(200);
+    await forged(99).expect(429);
+  });
+
+  it("login: one account is capped at 10/min, other accounts on the same address are not", async () => {
+    const login = (email: string) =>
+      request(app.getHttpServer())
+        .post("/auth/login")
+        .set("Fly-Client-IP", NAT)
+        .send({ email, password: "wrong" });
+    for (let n = 0; n < 10; n++) await login("ada@school.example").expect(200);
+    await login("ada@school.example").expect(429);
+    // The eleventh teacher signing in that minute is a different account.
+    for (let n = 0; n < 10; n++) await login("bola@school.example").expect(200);
+    await login("bola@school.example").expect(429);
+  });
+});
+
+describe("ClientIpThrottlerGuard over HTTP — the per-address ceiling", () => {
+  let app: INestApplication;
+  const redis = new FakeRedis();
+
+  beforeAll(async () => {
+    for (let n = 0; n < 20; n++) {
+      const hash = createHash("sha256").update(`ceiling-token-${n}`).digest("hex");
+      await rememberThrottleIdentity(
+        redis as never,
+        hash,
+        staffThrottleIdentity("school-1", `ceiling-user-${n}`),
+      );
+    }
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ThrottlerModule.forRoot({
+          throttlers: [
+            { name: "default", ttl: 60000, limit: 200 },
+            // Small ceiling so the test can reach it; production is 12,000.
+            { name: "ip", ttl: 60000, limit: 10 },
+          ],
+        }),
+      ],
+      controllers: [StaffProbeController],
+      providers: [
+        { provide: APP_GUARD, useClass: ClientIpThrottlerGuard },
+        { provide: REDIS_AUTH_CLIENT, useValue: redis },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("many identities from one address still meet the ceiling; another address does not", async () => {
+    const asUser = (n: number, ip: string) =>
+      request(app.getHttpServer())
+        .get("/staff-probe")
+        .set("Fly-Client-IP", ip)
+        .set("Authorization", `Bearer ceiling-token-${n}`);
+    for (let n = 0; n < 10; n++) await asUser(n, "102.89.60.1").expect(200);
+    await asUser(10, "102.89.60.1").expect(429);
+    await asUser(10, "102.89.60.2").expect(200);
   });
 });

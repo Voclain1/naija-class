@@ -11,9 +11,6 @@ import {
   type CollectionByLevelDto,
   type RevenueTrajectoryBucketDto,
   type RevenueTrajectoryDto,
-  type SendRemindersInput,
-  type SendRemindersResult,
-  type ReminderSkipReason,
 } from "@school-kit/types";
 
 import { escapeHtml } from "../admissions/admissions.shared";
@@ -25,14 +22,7 @@ import {
   OUTSTANDING_STATUSES,
   collectionRatePercent,
 } from "./finance-totals.js";
-import { EmailService } from "../../common/email/email.service.js";
-import { redactPhone } from "../../common/redact.js";
-import { normalizeNigerianPhone, TermiiService } from "../../common/termii/termii.service.js";
-import { NotificationPreferencesService } from "../notifications/notification-preferences.service.js";
-import { NotificationDispatchService } from "../notifications/notification-dispatch.service.js";
-import { smsSenderFor } from "../../common/termii/sms-sender";
 import { computeFeeRisks } from "./fee-risk.js";
-import { blockedAddresses } from "../announcements/announcement-email.shared.js";
 
 // onModuleInit must never block NestFactory.create() indefinitely. Same fix
 // as PartitionService (see docs/deferred.md's "recurring dev-server bootstrap
@@ -44,27 +34,19 @@ import { blockedAddresses } from "../announcements/announcement-email.shared.js"
 // it gets more headroom before we give up and let boot continue anyway.
 const ON_MODULE_INIT_TIMEOUT_MS = 10000;
 
-const NO_SKIPS: Record<ReminderSkipReason, number> = { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_DELIVERED: 0 };
-
 // ---------------------------------------------------------------------------
-// FinanceService — cross-entity aggregation: debtor list, OVERDUE cron, email
+// FinanceService — cross-entity aggregation: debtor list, OVERDUE cron, dashboard
 // ---------------------------------------------------------------------------
 
 @Injectable()
 export class FinanceService implements OnModuleInit {
   private readonly logger = new Logger(FinanceService.name);
 
-  // Phase 4 / Slice 6 — email/SMS send paths + preference enforcement moved
-  // to shared services (see docs/modules/phase-4.md §8 D5). Previously this
-  // field held FinanceService's own `new Resend(...)` client, constructed
-  // straight from process.env; EmailService centralises that so guardian-
-  // invite email (also Slice 6) shares the same tested send path.
-  constructor(
-    private readonly email: EmailService,
-    private readonly termii: TermiiService,
-    private readonly notificationPreferences: NotificationPreferencesService,
-    private readonly dispatch: NotificationDispatchService,
-  ) {}
+  // No provider dependencies: fee reminders are queued through the
+  // reminder-campaign journal (ReminderCampaignsService.queueLegacyReminders,
+  // 2026-12-18), never sent from here. The templates below are the shared
+  // fee-reminder wording the campaign worker renders.
+  constructor() {}
 
   // On startup: catch any invoices that went overdue while the API was down.
   // Deliberately non-fatal, same reasoning as PartitionService: the daily
@@ -560,240 +542,6 @@ export class FinanceService implements OnModuleInit {
         grossCashCollected,
         unappliedCashCollected,
       };
-    });
-  }
-
-  // ─── Send reminders (email + SMS) ──────────────────────────────────────────
-  //
-  // Phase 4 / Slice 6 extends this Phase 3 Slice 10 cron/admin-triggered
-  // action two ways (docs/modules/phase-4.md §8 D2): (1) both channels are
-  // now gated by the school's NotificationPreference — the acceptance
-  // criterion this whole slice hinges on ("a school with SMS disabled sends
-  // no Termii messages regardless of event type") applies here as much as
-  // to guardian invites; (2) SMS is a real second channel, not just email.
-  //
-  // A student counts as "sent" if AT LEAST ONE enabled channel reached the
-  // guardian; "skipped" covers no-invoice, no-contact-info-on-the-enabled-
-  // channels, and every-attempted-channel-failed. SendRemindersResult's
-  // {sent, skipped} shape is unchanged — deliberately coarse, matching its
-  // pre-existing per-student (not per-channel) granularity.
-  async sendReminders(
-    authCtx: AuthContext,
-    dto: SendRemindersInput,
-  ): Promise<SendRemindersResult> {
-    const channels = await this.notificationPreferences.getEnabledChannels(authCtx.schoolId);
-    const emailAttemptable = channels.email && this.email.isConfigured;
-    const smsAttemptable = channels.sms && (await this.termii.legacyReadiness(authCtx.schoolId, "FEE_REMINDER")).ready;
-    // Phase 6 / Slice 5. Push needs no configuration check of its own: Expo
-    // requires no API key (possession of a token is the authorization), so
-    // unlike email and SMS there is no "configured" state that can be false.
-    const pushAttemptable = channels.push;
-
-    // Push is part of this test as of slice 5. Without it, a school that
-    // turned SMS OFF and push ON — the exact configuration the push work
-    // exists to make attractive, since it replaces messages they pay for —
-    // would return {sent: 0} here and reach nobody, while the settings page
-    // showed a channel enabled. The failure would be silent to the school.
-    if (!emailAttemptable && !smsAttemptable && !pushAttemptable) {
-      this.logger.warn(
-        `Reminders skipped for school ${authCtx.schoolId} — no enabled/configured channel ` +
-          `(emailEnabled=${channels.email}, emailConfigured=${this.email.isConfigured}, ` +
-          `smsEnabled=${channels.sms}, smsReady=${smsAttemptable}, ` +
-          `pushEnabled=${channels.push})`,
-      );
-      return { sent: 0, skipped: dto.studentIds.length, skippedBy: { ...NO_SKIPS }, noChannel: true };
-    }
-
-    return withTenant(authCtx.schoolId, async (db) => {
-      const school = await db.school.findUniqueOrThrow({
-        where: { id: authCtx.schoolId },
-        select: { name: true, smsSenderId: true, smsSenderStatus: true },
-      });
-      // The school's own approved sender name, else SchoolKit's
-      // (docs/modules/school-identity.md slice 2).
-      const smsSender = smsSenderFor(school);
-
-      let sent = 0;
-      let skipped = 0;
-      const skippedBy = { ...NO_SKIPS };
-      const skip = (reason: ReminderSkipReason) => {
-        skipped++;
-        skippedBy[reason]++;
-      };
-
-      for (const studentId of dto.studentIds) {
-        // Load the outstanding invoices for this student in the specified
-        // term. Phase 9 / CP5.1: a student can hold a supplementary invoice
-        // beside the term one, so the reminder quotes the balance across all
-        // of them, and the earliest due date set on any.
-        const outstanding = await db.invoice.findMany({
-          where: {
-            studentId,
-            termId: dto.termId,
-            status: { in: ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] },
-          },
-          select: { totalDue: true, totalPaid: true, dueDate: true },
-          orderBy: { sequence: "asc" },
-        });
-        if (outstanding.length === 0) {
-          skip("NO_BALANCE");
-          continue;
-        }
-        const dueDates = outstanding.flatMap((i) => (i.dueDate ? [i.dueDate] : []));
-        const invoice = {
-          totalDue: outstanding.reduce((sum, i) => sum + i.totalDue, 0),
-          totalPaid: outstanding.reduce((sum, i) => sum + i.totalPaid, 0),
-          dueDate: dueDates.length ? new Date(Math.min(...dueDates.map((d) => d.getTime()))) : null,
-        };
-
-        // Load the student name for the message body.
-        const student = await db.student.findUnique({
-          where: { id: studentId },
-          select: { firstName: true, lastName: true },
-        });
-
-        // Every guardian linked to the child, primary first (2026-10-19).
-        // This read only the PRIMARY guardian, and a guardian added from the
-        // student's Guardians tab or the guardians import is not primary
-        // unless someone ticks the box — so most children with a guardian
-        // and an email got no reminder, reported as "no guardian email".
-        //   * Email goes to every linked guardian with an address that has
-        //     not bounced or been reported as spam (a fee reminder is the
-        //     school's own business, so an announcements unsubscribe does not
-        //     stop it).
-        //   * Push and SMS go to one guardian only — the first with a phone,
-        //     else the first — so the school pays for one text, not three.
-        const links = await db.studentGuardian.findMany({
-          where: { studentId },
-          orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
-          select: {
-            guardian: { select: { id: true, email: true, phone: true, firstName: true } },
-          },
-        });
-        if (links.length === 0) {
-          skip("NO_GUARDIAN");
-          continue;
-        }
-        const guardians = links.map((l) => l.guardian);
-        const lead = guardians.find((g) => g.phone) ?? guardians[0]!;
-        const addressed = guardians.flatMap((g) => {
-          const email = g.email?.trim().toLowerCase();
-          return email ? [{ email, firstName: g.firstName }] : [];
-        });
-        const blocked = emailAttemptable
-          ? await blockedAddresses(db, authCtx.schoolId, addressed.map((a) => a.email))
-          : new Map<string, string>();
-        const emailTo = [...new Map(addressed.filter((a) => blocked.get(a.email) !== "SUPPRESSED").map((a) => [a.email, a])).values()];
-        const guardianPhone = lead.phone;
-        const guardianId = lead.id;
-        // Push is reachable whenever a guardian exists — it needs no contact
-        // detail on the row, because the address is a device token the parent
-        // registered themselves. That is why it is not part of the
-        // "no usable contact info" test below.
-        const pushReachable = pushAttemptable && !!guardianId;
-
-        if (
-          (!emailAttemptable || emailTo.length === 0) &&
-          (!smsAttemptable || !guardianPhone) &&
-          !pushReachable
-        ) {
-          this.logger.warn(
-            `No usable guardian contact info on an enabled channel for student ${studentId} — skipping`,
-          );
-          skip("NO_CONTACT");
-          continue;
-        }
-
-        const balance = invoice.totalDue - invoice.totalPaid;
-        const dueDateStr = invoice.dueDate
-          ? (invoice.dueDate instanceof Date
-              ? invoice.dueDate.toISOString()
-              : String(invoice.dueDate)
-            ).slice(0, 10)
-          : null;
-
-        const studentName = student
-          ? `${student.firstName} ${student.lastName}`
-          : "your child";
-        let sentAny = false;
-
-        for (const to of emailAttemptable ? emailTo : []) {
-          try {
-            await this.email.send({
-              to: to.email,
-              subject: `Fee reminder from ${school.name}`,
-              schoolName: school.name,
-              html: buildReminderHtml({
-                guardianFirstName: to.firstName ?? "Parent/Guardian",
-                studentName,
-                schoolName: school.name,
-                balance,
-                dueDate: dueDateStr,
-              }),
-            });
-            sentAny = true;
-          } catch (err) {
-            this.logger.error(`Failed to email a fee reminder for student ${studentId}: ${String(err)}`);
-          }
-        }
-
-        // D37 — decide the mobile channel ONCE, before either is attempted.
-        // Email is untouched and still runs in parallel above: it is free and
-        // it is a different medium. The exclusivity being bought here is
-        // between push and SMS, because SMS is the one that costs money per
-        // message.
-        //
-        // The dispatch service answers with a channel rather than sending,
-        // so the Termii call below remains the single place an SMS is sent.
-        const channel = pushReachable
-          ? await this.dispatch.notifyGuardian({
-              schoolId: authCtx.schoolId,
-              guardianId: guardianId as string,
-              title: school.name,
-              // D36 — lockscreen-safe. NOT the student's name, NOT the
-              // balance, NOT the due date, all of which the SMS below does
-              // carry. A fee reminder on a locked screen would otherwise
-              // publish a family's debt to anyone holding the phone.
-              body: "You have a new fee reminder.",
-              data: { kind: "fee-reminder" },
-              smsAvailable: smsAttemptable && !!guardianPhone,
-            })
-          : "SMS";
-
-        if (channel === "PUSH") {
-          sentAny = true;
-        }
-
-        // Reached only when push was unavailable — either the school has it
-        // off, or this guardian has no live device. Behaviour when push is
-        // off is byte-for-byte what it was before slice 5.
-        if (channel === "SMS" && smsAttemptable && guardianPhone) {
-          const normalized = normalizeNigerianPhone(guardianPhone);
-          if (!normalized) {
-            this.logger.warn(
-              `Reminder SMS skipped — unrecognized phone format (${redactPhone(guardianPhone)})`,
-            );
-          } else {
-            try {
-              await this.termii.sendSms(
-                normalized,
-                buildReminderSms({ studentName, schoolName: school.name, balance, dueDate: dueDateStr }),
-                smsSender,
-                { schoolId: authCtx.schoolId, eventType: "FEE_REMINDER", eventId: studentId },
-              );
-              sentAny = true;
-            } catch (err) {
-              this.logger.error(`Failed to SMS reminder to ${redactPhone(guardianPhone)}: ${String(err)}`);
-            }
-          }
-        }
-
-        if (sentAny) sent++;
-        else skip("NOT_DELIVERED");
-      }
-
-      this.logger.log(`Reminders: sent=${sent} skipped=${skipped} school=${authCtx.schoolId}`);
-      return { sent, skipped, skippedBy, noChannel: false };
     });
   }
 

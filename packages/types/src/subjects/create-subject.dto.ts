@@ -24,3 +24,34 @@ export const createSubjectSchema = z
   .strict();
 
 export type CreateSubjectInput = z.infer<typeof createSubjectSchema>;
+
+// POST /subjects/bulk — guided-setup pruning in one call (#632). The
+// Subjects and Subjects-by-class screens used to save a bulk selection as
+// one PATCH per subject, fired in parallel: slow on a big school, and a
+// failure halfway left the list half-pruned with no way to tell which half.
+// One request, one transaction, all or nothing. Only the two fields bulk
+// setup changes are accepted; renaming stays on the single-subject PATCH.
+export const bulkUpdateSubjectsSchema = z
+  .object({
+    updates: z
+      .array(
+        z
+          .object({
+            id: z.string().uuid(),
+            isActive: z.boolean().optional(),
+            stages: z.array(z.enum(["NURSERY", "KG", "PRIMARY", "JSS", "SSS"])).max(5).optional(),
+          })
+          .strict()
+          .refine((u) => u.isActive !== undefined || u.stages !== undefined, {
+            message: "Each update must change isActive, stages, or both",
+          }),
+      )
+      .min(1)
+      .max(200),
+  })
+  .strict()
+  .refine((body) => new Set(body.updates.map((u) => u.id)).size === body.updates.length, {
+    message: "Each subject may appear only once",
+  });
+
+export type BulkUpdateSubjectsInput = z.infer<typeof bulkUpdateSubjectsSchema>;

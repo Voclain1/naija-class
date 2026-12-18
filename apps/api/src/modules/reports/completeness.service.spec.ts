@@ -405,41 +405,80 @@ describe("CompletenessService (Phase 8 CP2) — real database", () => {
   describe("term health", () => {
     it("school A: current term ended, a later term not made current, arm 2 has no form teacher and no effective subject teacher", async () => {
       const r = await service().getCompleteness(A.owner, A.termId);
+      // #627: with a next term already created, CURRENT_TERM_ENDED links
+      // straight to the rollover for the exact source/target pair instead
+      // of generic settings, and carries the lifecycle data behind it.
       expect(r.health.map((h) => [h.code, h.arms, h.href])).toEqual([
-        ["CURRENT_TERM_ENDED", [], "/settings/academic"],
+        [
+          "CURRENT_TERM_ENDED",
+          [],
+          `/enrollments/promote?sourceTermId=${A.termId}&targetTermId=${A.otherTermId}`,
+        ],
         ["NEXT_TERM_NOT_CURRENT", [], "/settings/academic"],
         ["ARMS_WITHOUT_FORM_TEACHER", ["Arm-Two"], "/settings/academic"],
         ["ARMS_WITHOUT_SUBJECT_TEACHERS", ["Arm-Two"], "/staff"],
       ]);
       expect(r.health[0].message).toContain("Fri 27 Mar 2026");
+      expect(r.health[0]).toMatchObject({
+        daysSinceEnd: 4, // ended 27 Mar, "today" is pinned to 31 Mar
+        daysUntilEnd: null,
+        term: { id: A.termId, name: "Spring Term" },
+        nextTerm: { id: A.otherTermId, name: "Summer Term" },
+      });
+      expect(r.health[1].message).toContain("Summer Term");
+      expect(r.health[1].nextTerm).toMatchObject({ id: A.otherTermId, name: "Summer Term" });
     });
 
-    it("the same term viewed while it is still running raises no term-ended signals", async () => {
+    it("the same term viewed while it is still running raises no term-ended signals, but warns it ends soon (#627)", async () => {
       const s = service();
       s.todayFn = () => "2026-03-20";
       const r = await s.getCompleteness(A.owner, A.termId);
-      expect(r.health.map((h) => h.code)).toEqual(["ARMS_WITHOUT_FORM_TEACHER", "ARMS_WITHOUT_SUBJECT_TEACHERS"]);
+      // 20 Mar is 7 days before the 27 Mar end — inside the 14-day
+      // ending-soon window, so the rollover warning fires (with the exact
+      // promote link); the ended/not-current signals must not.
+      expect(r.health.map((h) => h.code)).toEqual([
+        "CURRENT_TERM_ENDING_SOON",
+        "ARMS_WITHOUT_FORM_TEACHER",
+        "ARMS_WITHOUT_SUBJECT_TEACHERS",
+      ]);
+      expect(r.health[0]).toMatchObject({
+        daysUntilEnd: 7,
+        daysSinceEnd: null,
+        href: `/enrollments/promote?sourceTermId=${A.termId}&targetTermId=${A.otherTermId}`,
+        term: { id: A.termId, name: "Spring Term" },
+        nextTerm: { id: A.otherTermId, name: "Summer Term" },
+      });
+      expect(r.health[0].message).toContain("ends in 7 days");
     });
 
     it("a school with no terms at all: NO_CURRENT_TERM, every section null — never an error", async () => {
       const z = await createSchool("zero");
       const r = await service().getCompleteness(z.owner, undefined);
       expect(r).toEqual({ term: null, health: [expect.objectContaining({ code: "NO_CURRENT_TERM" })], schoolDays: null, attendance: null, scores: null, reportCards: null });
+      // #627 lifecycle fields are present and explicitly null, never undefined.
+      expect(r.health[0]).toMatchObject({ term: null, nextTerm: null, daysUntilEnd: null, daysSinceEnd: null, href: "/settings/academic" });
     });
 
     it("students enrolled last term but not this one: ENROLLMENT_NOT_ROLLED_OVER (not the generic no-enrollment signal)", async () => {
       const c = await createSchool("roll");
-      await withTenant(c.schoolId, async (db) => {
+      const termIds = await withTenant(c.schoolId, async (db) => {
         const y = await db.academicYear.create({ data: { schoolId: c.schoolId, label: `R-${runId}`, startDate: d("2026-01-05"), endDate: d("2026-07-24") }, select: { id: true } });
         const prev = await db.term.create({ data: { schoolId: c.schoolId, academicYearId: y.id, sequence: 1, name: "T1", startDate: d("2026-01-05"), endDate: d("2026-02-27") }, select: { id: true } });
-        await db.term.create({ data: { schoolId: c.schoolId, academicYearId: y.id, sequence: 2, name: "T2", startDate: d("2026-03-02"), endDate: d("2026-04-30"), isCurrent: true } });
+        const curr = await db.term.create({ data: { schoolId: c.schoolId, academicYearId: y.id, sequence: 2, name: "T2", startDate: d("2026-03-02"), endDate: d("2026-04-30"), isCurrent: true }, select: { id: true } });
         const level = await db.classLevel.findFirst({ where: { schoolId: c.schoolId }, select: { id: true } });
         const arm = await db.classArm.create({ data: { schoolId: c.schoolId, classLevelId: level!.id, name: "R-Arm", code: `r-${runId}` }, select: { id: true } });
         const st = await db.student.create({ data: { schoolId: c.schoolId, admissionNumber: `R-${runId}`, firstName: "R", lastName: "S", dateOfBirth: d("2014-01-01"), gender: "MALE" }, select: { id: true } });
         await db.enrollment.create({ data: { schoolId: c.schoolId, studentId: st.id, termId: prev.id, academicYearId: y.id, classArmId: arm.id } });
+        return { prevId: prev.id, currId: curr.id };
       });
       const r = await service().getCompleteness(c.owner, undefined);
       expect(r.health.map((h) => h.code)).toEqual(["ENROLLMENT_NOT_ROLLED_OVER"]);
+      // #627: the signal links the exact source/target rollover pair.
+      expect(r.health[0]).toMatchObject({
+        href: `/enrollments/promote?sourceTermId=${termIds.prevId}&targetTermId=${termIds.currId}`,
+        term: { id: termIds.currId, name: "T2" },
+        previousTerm: { id: termIds.prevId, name: "T1" },
+      });
       expect(r.attendance).toEqual({ rows: [], totals: { registersExpected: 0, registersTaken: 0, registersOnNonSchoolDays: 0 } });
     });
   });

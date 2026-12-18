@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { ConflictError, ForbiddenError, createDisciplineActionSchema, decideDisciplineActionSchema } from "@school-kit/types";
+import { ConflictError, ForbiddenError, ValidationError, createDisciplineActionSchema, decideDisciplineActionSchema, passDisciplineActionSchema } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
 import type { NotificationRequest } from "../notifications/notification-dispatch.service";
@@ -440,4 +440,115 @@ describe("DisciplineService (integration)", () => {
       expect(JSON.stringify(rows.map((r) => r.metadata))).not.toMatch(/playground|Not enough/);
     });
   });
+
+  // Sprint 3 deputy gates: a fresh user holding exactly these role keys.
+  const userWithRoles = async (schoolId: string, keys: string[]) =>
+    withTenant(schoolId, async (db) => {
+      const user = await db.user.create({
+        data: { schoolId, email: `sprint3-${keys.join("-")}-${runId}-${Math.random().toString(36).slice(2, 7)}@example.test`, firstName: "Sprint", lastName: "Three" },
+        select: { id: true },
+      });
+      for (const key of keys) {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+      }
+      return user.id;
+    });
+
+  describe("Sprint 3 deputies and counsellor", () => {
+    it("a counsellor proposes without teaching; a deputy and the counsellor decide others' proposals", async () => {
+      const counsellor = await userWithRoles(A.schoolId, ["guidance_counsellor"]);
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      const mine = await propose(counsellor);
+      expect(mine.status).toBe("PROPOSED");
+      // Deputy decides (confirmed leadership function), never their own.
+      const deputyDecided = await service.decide(ctx(A.schoolId, vice), mine.id, { decision: "APPROVE" }, reqCtx);
+      expect(deputyDecided.status).toBe("APPROVED");
+      const teachers = await propose(A.teacherId);
+      const decided = await service.decide(ctx(A.schoolId, counsellor), teachers.id, { decision: "REJECT", reason: "Not enough." }, reqCtx);
+      expect(decided.status).toBe("REJECTED");
+      // Withdraw-others is owner/admin only, counsellor included.
+      const another = await propose(A.teacherId);
+      await expect(service.withdraw(ctx(A.schoolId, counsellor), another.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      const list = await service.list(ctx(A.schoolId, vice), {}, reqCtx);
+      // The deputy can decide proposals still awaiting a decision.
+      expect(list.data.filter((d) => d.status === "PROPOSED").every((d) => d.canDecide)).toBe(true);
+    });
+
+    it("counsellor pass-to: only Principal/Head/deputy/class teacher, reason recorded", async () => {
+      const counsellor = await userWithRoles(A.schoolId, ["guidance_counsellor"]);
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const head = await userWithRoles(A.schoolId, ["head_teacher"]);
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      // A.teacherId is the form (class) teacher of A.child's arm.
+      await withTenant(A.schoolId, async (db) => {
+        const enrolment = await db.enrollment.findFirstOrThrow({
+          where: { studentId: A.child, status: "ENROLLED" },
+          select: { classArmId: true },
+        });
+        await db.classArm.update({ where: { id: enrolment.classArmId }, data: { classTeacherId: A.teacherId } });
+      });
+      const action = await propose(counsellor);
+      expect(action.canPass).toBe(true);
+      // The pass-to picker offers exactly the live duty holders + the
+      // child's class teacher, never the counsellor themself.
+      expect(action.passOptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "PRINCIPAL", userId: principal }),
+          expect.objectContaining({ kind: "HEAD_TEACHER", userId: head }),
+          expect.objectContaining({ kind: "DEPUTY", userId: vice }),
+          expect.objectContaining({ kind: "CLASS_TEACHER", userId: A.teacherId }),
+        ]),
+      );
+      expect(action.passOptions.map((o) => o.userId)).not.toContain(counsellor);
+      // A non-counsellor viewer gets no picker options.
+      const deputyView = (await service.list(ctx(A.schoolId, vice), {}, reqCtx)).data.find((d) => d.id === action.id);
+      expect(deputyView?.canPass).toBe(false);
+      expect(deputyView?.passOptions).toEqual([]);
+
+      // Each allowed recipient kind, with the reason recorded on the case.
+      for (const [recipientKind, recipientUserId] of [
+        ["PRINCIPAL", principal],
+        ["HEAD_TEACHER", head],
+        ["DEPUTY", vice],
+        ["CLASS_TEACHER", A.teacherId],
+      ] as const) {
+        const passed = await service.passTo(
+          ctx(A.schoolId, counsellor), action.id,
+          { recipientKind, recipientUserId, reason: `Needs ${recipientKind} follow-up.` }, reqCtx,
+        );
+        expect(passed.passedToKind).toBe(recipientKind);
+        expect(passed.passReason).toBe(`Needs ${recipientKind} follow-up.`);
+        expect(passed.passedAt).toBeTruthy();
+        expect(passed.status).toBe("PROPOSED"); // passing neither decides nor withdraws
+      }
+      const audits = await withTenant(A.schoolId, (db) =>
+        db.auditLog.findMany({ where: { action: "discipline.pass", entityId: action.id }, orderBy: { createdAt: "asc" } }),
+      );
+      expect(audits).toHaveLength(4);
+      expect(JSON.stringify(audits.map((a) => a.metadata))).toContain("Needs CLASS_TEACHER follow-up.");
+
+      // A teacher is not a Principal; the other arm's teacher is not this
+      // child's class teacher; the counsellor cannot pass to themselves.
+      await expect(service.passTo(ctx(A.schoolId, counsellor), action.id,
+        { recipientKind: "PRINCIPAL", recipientUserId: A.teacherId, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ValidationError);
+      await expect(service.passTo(ctx(A.schoolId, counsellor), action.id,
+        { recipientKind: "CLASS_TEACHER", recipientUserId: A.otherTeacherId, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ValidationError);
+      await expect(service.passTo(ctx(A.schoolId, counsellor), action.id,
+        { recipientKind: "DEPUTY", recipientUserId: counsellor, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ValidationError);
+      // Only the counsellor passes: a deputy (who may decide) may not.
+      await expect(service.passTo(ctx(A.schoolId, vice), action.id,
+        { recipientKind: "PRINCIPAL", recipientUserId: principal, reason: "x" }, reqCtx),
+      ).rejects.toBeInstanceOf(ForbiddenError);
+      // The enum + reason are enforced at the DTO boundary too.
+      expect(() => passDisciplineActionSchema.parse(
+        { recipientKind: "BURSAR", recipientUserId: principal, reason: "x" })).toThrow();
+      expect(() => passDisciplineActionSchema.parse(
+        { recipientKind: "PRINCIPAL", recipientUserId: principal, reason: "  " })).toThrow();
+    });
+  });
+
 });

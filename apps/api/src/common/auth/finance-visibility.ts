@@ -1,0 +1,121 @@
+import { SetMetadata } from "@nestjs/common";
+
+import { withTenant, type PrismaClient } from "@school-kit/db";
+import {
+  ForbiddenError,
+  UnauthorizedError,
+  resolveFinanceVisibility,
+  type FinanceVisibilityGrantLike,
+  type FinanceVisibilityLevel,
+  type FinanceVisibilityOption,
+  type ResolvedFinanceVisibility,
+} from "@school-kit/types";
+
+// Finance visibility gate (2026-12-19, Voclain — see
+// packages/types/src/finance/finance-visibility.dto.ts for the levels).
+//
+// A handler that a finance-visibility grant may open carries
+// @FinanceOption("invoices") (etc.) beside its ordinary @Permissions.
+// PermissionsGuard then allows the request when EITHER the person's roles
+// carry the permission (owner/admin/bursar as today) OR their resolved
+// grant includes that exact option and the option covers the declared
+// permission. A grant never satisfies a handler with no @FinanceOption, so
+// invoice.issue, finance.debtors.remind, payment-link creation and every
+// other finance write stay with the roles that hold them today.
+
+export const FINANCE_OPTION_METADATA_KEY = "finance-visibility-option";
+
+export const FinanceOption = (option: FinanceVisibilityOption) =>
+  SetMetadata(FINANCE_OPTION_METADATA_KEY, option);
+
+const LEVELS: readonly string[] = ["OFF", "SUMMARY", "READ_ONLY", "CUSTOM", "FULL"];
+const OPTIONS: readonly string[] = [
+  "dashboard_summary",
+  "debtors",
+  "invoices",
+  "payments",
+  "receipts",
+  "reports_export",
+  "record_payment",
+  "refunds",
+];
+
+/** Defensive coercion of a grant row: unknown level/option values (a future
+ *  vocabulary, a hand-edited row) resolve to OFF / dropped, never open. */
+export function coerceFinanceGrant(row: {
+  subjectType: string;
+  roleKey: string | null;
+  userId: string | null;
+  level: string;
+  options: unknown;
+}): FinanceVisibilityGrantLike {
+  return {
+    subjectType: row.subjectType === "USER" ? "USER" : "ROLE",
+    roleKey: row.roleKey,
+    userId: row.userId,
+    level: (LEVELS.includes(row.level) ? row.level : "OFF") as FinanceVisibilityLevel,
+    options: (Array.isArray(row.options) ? row.options : []).filter(
+      (o): o is FinanceVisibilityOption => typeof o === "string" && OPTIONS.includes(o),
+    ),
+  };
+}
+
+/**
+ * Resolve one person's finance visibility inside the caller's tenant
+ * transaction (no second withTenant — dashboard pool lesson). One bounded
+ * read: this school's grants for the person's leadership roles plus their
+ * own person grant.
+ */
+export async function financeVisibilityFor(
+  db: PrismaClient,
+  args: { schoolId: string; userId: string; roleKeys: readonly string[] },
+): Promise<ResolvedFinanceVisibility> {
+  const rows = await db.financeVisibilityGrant.findMany({
+    where: {
+      schoolId: args.schoolId,
+      OR: [
+        { subjectType: "USER", userId: args.userId },
+        { subjectType: "ROLE", roleKey: { in: [...args.roleKeys] } },
+      ],
+    },
+    select: { subjectType: true, roleKey: true, userId: true, level: true, options: true },
+  });
+  return resolveFinanceVisibility(args.roleKeys, args.userId, rows.map(coerceFinanceGrant));
+}
+
+/**
+ * Service-layer second gate for finance reads whose service re-checked the
+ * owner/admin/bursar role: default finance viewers pass, and so does a
+ * person an admin granted this exact option. Everyone else is refused,
+ * whatever permission a custom role handed them.
+ */
+export async function assertFinanceOption(
+  authCtx: { schoolId: string; userId: string },
+  option: FinanceVisibilityOption,
+): Promise<void> {
+  const allowed = await withTenant(authCtx.schoolId, async (db) => {
+    const user = await db.user.findUnique({
+      where: { id: authCtx.userId },
+      select: { isActive: true },
+    });
+    if (!user?.isActive) return "inactive" as const;
+    const grants = await db.userRole.findMany({
+      where: { userId: authCtx.userId },
+      select: { role: { select: { key: true } } },
+    });
+    const visibility = await financeVisibilityFor(db, {
+      schoolId: authCtx.schoolId,
+      userId: authCtx.userId,
+      roleKeys: grants.map((g) => g.role.key),
+    });
+    return visibility.isDefaultFinanceViewer || visibility.explicitOptions.includes(option)
+      ? ("allowed" as const)
+      : ("denied" as const);
+  });
+  if (allowed === "inactive") {
+    throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
+  }
+  if (allowed === "denied") {
+    throw new ForbiddenError("Finance figures are not enabled for your role.");
+  }
+}

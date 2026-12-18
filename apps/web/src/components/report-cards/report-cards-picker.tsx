@@ -13,6 +13,7 @@ import { ApiError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth/use-auth";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { getMyScope } from "@/lib/teacher/teacher-scope-api";
+import { reportCardRoleFlags } from "@/lib/report-cards/report-card-roles";
 
 interface ArmOption {
   id: string;
@@ -22,7 +23,7 @@ interface ArmOption {
 interface Loaded {
   terms: TermDto[]; // selectable terms (managers); single current term for form teachers
   arms: ArmOption[]; // arms the viewer may open
-  isManager: boolean;
+  canPickAnyTerm: boolean;
 }
 
 // The report-cards picker, shared between the admin route (/report-cards,
@@ -41,6 +42,12 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
     () => roles.some((r) => r.key === "owner" || r.key === "admin"),
     [roles],
   );
+  // Oversight appointments, HOD and Exam Officer read any arm (API
+  // assertCanReadArm); only a plain teacher is scoped to their own arms.
+  const canReadWholeSchool = useMemo(
+    () => reportCardRoleFlags(roles.map((r) => r.key)).canReadWholeSchool,
+    [roles],
+  );
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,7 +58,7 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
     setLoading(true);
     setError(null);
     try {
-      if (isManager) {
+      if (canReadWholeSchool) {
         const years = await listAcademicYears();
         const currentYear = years.find((y) => y.isCurrent) ?? years[0] ?? null;
         const terms = currentYear ? await listTerms(currentYear.id) : [];
@@ -60,7 +67,7 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
           .map((a: ClassArmDto) => ({ id: a.id, name: a.name }))
           .sort((a, b) => a.name.localeCompare(b.name));
         const currentTerm = terms.find((t) => t.isCurrent) ?? terms[0] ?? null;
-        setLoaded({ terms, arms: armOptions, isManager: true });
+        setLoaded({ terms, arms: armOptions, canPickAnyTerm: true });
         setTermId(currentTerm?.id ?? null);
       } else {
         const scope = await getMyScope();
@@ -85,7 +92,7 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
               },
             ]
           : [];
-        setLoaded({ terms, arms, isManager: false });
+        setLoaded({ terms, arms, canPickAnyTerm: false });
         setTermId(scope.currentTerm?.id ?? null);
       }
     } catch (e) {
@@ -93,7 +100,7 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
     } finally {
       setLoading(false);
     }
-  }, [isManager]);
+  }, [canReadWholeSchool]);
 
   useEffect(() => {
     void load();
@@ -146,7 +153,7 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
       ) : (
         <>
           {/* Term selector — a real picker for managers, fixed for form teachers. */}
-          {loaded.isManager ? (
+          {loaded.canPickAnyTerm ? (
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">Term</span>
               <select
@@ -174,14 +181,16 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
           {loaded.arms.length === 0 ? (
             <div className="rounded-md border border-dashed bg-muted/20 p-8 text-sm text-muted-foreground">
               <p className="font-medium text-foreground">
-                {loaded.isManager ? "No classes set up yet." : "No classes assigned to you."}
+                {loaded.canPickAnyTerm ? "No classes set up yet." : "No classes assigned to you."}
               </p>
               <p className="mt-1">
-                {loaded.isManager
+                {isManager
                   ? "Create class arms under Academics before building report cards."
-                  : "Report cards are available to the form teacher of a class. You are not currently a form teacher of any class."}
+                  : loaded.canPickAnyTerm
+                    ? "Ask an administrator to set up class arms before report cards can be built."
+                    : "Report cards are available to the form teacher of a class. You are not currently a form teacher of any class."}
               </p>
-              {loaded.isManager && <Link href="/settings/academic/class-arms" className="mt-3 inline-block font-medium text-primary underline">Set up classes</Link>}
+              {isManager && <Link href="/settings/academic/class-arms" className="mt-3 inline-block font-medium text-primary underline">Set up classes</Link>}
             </div>
           ) : (
             <ul className="flex flex-col divide-y rounded-md border">

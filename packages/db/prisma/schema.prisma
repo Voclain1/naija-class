@@ -33,6 +33,12 @@ model School {
   name                      String
   slug                      String       @unique // for subdomains: <slug>.schoolkit.ng
   academicWorkPending       Boolean      @default(false) @map("academic_work_pending") // background academic change queued or running
+  // A reminder campaign is RUNNING for this school (2026-12-18). Set in the
+  // transaction that queues/confirms/resumes a campaign, cleared by the
+  // runner when none is running. Lets the runner find schools with queued
+  // legacy reminders without reading RLS tables cross-tenant and without
+  // the reminder-campaigns switch (which gates only the reviewed flow).
+  reminderWorkPending       Boolean      @default(false) @map("reminder_work_pending")
   motto                     String?
   logoUrl                   String?      @map("logo_url")
   address                   String?
@@ -653,6 +659,10 @@ model Invitation {
   // Kobo. A monthly salary typed on the invite form, moved into
   // staff_salaries when the person accepts (migration 20261112120000).
   pendingMonthlyGross Int?      @map("pending_monthly_gross")
+  // Sprint 3 (#626): appointment roles (principal / head_teacher) to grant
+  // alongside roleKey when the invitation is accepted. Empty for ordinary
+  // invitations. Additive; existing rows default to no appointment.
+  appointmentRoleKeys String[]  @default([]) @map("appointment_role_keys")
 
   school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
 
@@ -686,6 +696,31 @@ model PasswordResetToken {
   @@index([schoolId])
   @@index([userId])
   @@map("password_reset_tokens")
+}
+
+// Finance visibility grants (2026-12-19, Voclain): per-school choice of who
+// beyond owner/admin/bursar may see the school's money, set by an owner/admin
+// per leadership role (principal / head_teacher / vice_principal /
+// assistant_head_teacher) or per person. System roles are global rows shared
+// by every school, so this cannot be a role-permission edit; the API guard
+// resolves these rows per request (packages/types finance-visibility.dto.ts).
+// No row = OFF for that role/person. A USER row overrides ROLE rows for that
+// person completely. level: OFF | SUMMARY | READ_ONLY | CUSTOM | FULL;
+// options is the ticked set, read only for CUSTOM (other levels derive).
+model FinanceVisibilityGrant {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  subjectType String   @map("subject_type") // ROLE | USER
+  roleKey     String?  @map("role_key")
+  userId      String?  @map("user_id")
+  level       String   @default("OFF")
+  options     Json     @default("[]") // FinanceVisibilityOption[]
+  updatedBy   String?  @map("updated_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([schoolId])
+  @@map("finance_visibility_grants")
 }
 
 model AuditLog {
@@ -4145,6 +4180,17 @@ model DisciplineAction {
   withdrawnBy    String?   @map("withdrawn_by")
   withdrawnAt    DateTime? @map("withdrawn_at")
 
+  // Counsellor pass-to (Sprint 3 defaults, 2026-12-18): the Guidance
+  // Counsellor passes a case only to the Principal, Head Teacher, a deputy
+  // or the student's class teacher, with the reason recorded. Kind is a
+  // CHECK-constrained text enum (see migration 20270312120000_counsellor_pass_to), verified
+  // against the recipient's live roles in the service.
+  passedToKind   String?   @map("passed_to_kind")
+  passedToUserId String?   @map("passed_to_user_id")
+  passedBy       String?   @map("passed_by")
+  passedAt       DateTime? @map("passed_at")
+  passReason     String?   @map("pass_reason")
+
   notices DisciplineNotice[]
 
   @@index([schoolId, studentId])
@@ -4713,7 +4759,17 @@ model HealthProfile {
   gpClinic       String?  @map("gp_clinic")
   emergencyNotes String?  @map("emergency_notes")
   bloodGroup     String?  @map("blood_group")
-  // The ONE field a teacher of the child sees ("For teachers").
+  // #630: emergency contact + doctor notes, captured at admission.
+  emergencyContactName         String? @map("emergency_contact_name")
+  emergencyContactPhone        String? @map("emergency_contact_phone")
+  emergencyContactRelationship String? @map("emergency_contact_relationship")
+  doctorNotes                  String? @map("doctor_notes")
+  // #630 consent state: NOT_ASKED | GIVEN | DECLINED (CHECK in migration).
+  consentStatus     String    @default("NOT_ASKED") @map("consent_status")
+  consentRecordedAt DateTime? @map("consent_recorded_at")
+  consentRecordedBy String?   @map("consent_recorded_by")
+  // Internal safety note. #630: owner/admin/health-officer only, like the
+  // rest of the record — teachers no longer read it.
   teacherNote    String?  @map("teacher_note")
   updatedBy      String?  @map("updated_by")
   createdAt      DateTime @default(now()) @map("created_at")
@@ -5485,6 +5541,14 @@ model MessageThread {
   flagNote        String?          @map("flag_note")
   flaggedByKind   String?          @map("flagged_by_kind")
   flaggedById     String?          @map("flagged_by_id")
+  /// Sprint 3: the member of staff a flag is about, when identifiable at
+  /// flag time (sole staff author / named or sole-holder recipient /
+  /// safeguarding-word author; NULL when ambiguous — the report flow does
+  /// not ask the reporter to name a person). While flagged, a reported
+  /// owner/admin/Principal/Head/deputy cannot see the thread, its flagged
+  /// count or its safeguarding matches. Cleared with the flag. Plain id,
+  /// no FK, like flagged_by_id.
+  reportedUserId  String?          @map("reported_user_id")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
   guardian        Guardian         @relation(fields: [guardianId], references: [id], onDelete: Cascade)
@@ -5498,6 +5562,7 @@ model MessageThread {
   @@index([schoolId, recipient])
   @@index([recipientUserId])
   @@index([schoolId, flaggedAt])
+  @@index([reportedUserId])
   @@map("message_threads")
 }
 
@@ -6155,14 +6220,17 @@ model WorkflowProposal {
 }
 
 // Durable fee reminder campaigns (2026-11-09, docs/modules/reminder-campaigns.md).
-// Created by confirming a reviewed workflow proposal; its sends are an outbox
-// holding ids and states only, never contact details, text or amounts.
+// REVIEWED campaigns are created by confirming a reviewed workflow proposal;
+// LEGACY_REMIND campaigns (2026-12-18) are queued directly by
+// POST /finance/debtors/remind and have no proposal. Either way its sends are
+// an outbox holding ids and states only, never contact details, text or amounts.
 model ReminderCampaign {
   approvedSmsUnitKobo Int? @map("approved_sms_unit_kobo")
   approvedWhatsAppUnitKobo Int? @map("approved_whatsapp_unit_kobo")
   id                  String                 @id @default(uuid())
   schoolId            String                 @map("school_id")
-  proposalId          String                 @unique @map("proposal_id")
+  proposalId          String?                @unique @map("proposal_id")
+  origin              String                 @default("REVIEWED")
   termId              String                 @map("term_id")
   requestedBy         String                 @map("requested_by")
   confirmedBy         String                 @map("confirmed_by")

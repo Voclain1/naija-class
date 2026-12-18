@@ -19,6 +19,7 @@ export type CompletenessQuery = z.infer<typeof completenessQuerySchema>;
 export const TERM_HEALTH_SIGNALS = [
   "NO_CURRENT_TERM",
   "CURRENT_TERM_ENDED",
+  "CURRENT_TERM_ENDING_SOON",
   "NEXT_TERM_NOT_CURRENT",
   "NO_ENROLLMENT_THIS_TERM",
   "ENROLLMENT_NOT_ROLLED_OVER",
@@ -26,6 +27,17 @@ export const TERM_HEALTH_SIGNALS = [
   "ARMS_WITHOUT_SUBJECT_TEACHERS",
 ] as const;
 export type TermHealthSignalCode = (typeof TERM_HEALTH_SIGNALS)[number];
+
+/** A term named by a health signal, so a UI can build the exact next step
+ *  (e.g. /enrollments/promote?sourceTermId=…&targetTermId=…) without
+ *  re-querying or parsing the message. Dates are YYYY-MM-DD. */
+export interface TermHealthTermRefDto {
+  id: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  academicYearId: string;
+}
 
 export interface TermHealthSignalDto {
   code: TermHealthSignalCode;
@@ -35,6 +47,17 @@ export interface TermHealthSignalDto {
   href: string;
   /** Class arm names, for the two per-arm signals; empty otherwise. */
   arms: string[];
+  /** #627 actionable data (additive, optional): the term the signal is about
+   *  (the current term for lifecycle signals, the selected term otherwise). */
+  term?: TermHealthTermRefDto | null;
+  /** The next term after `term`, when one already exists. */
+  nextTerm?: TermHealthTermRefDto | null;
+  /** The term before `term`, for rollover signals. */
+  previousTerm?: TermHealthTermRefDto | null;
+  /** Whole days until `term` ends (0 = ends today); null when not applicable. */
+  daysUntilEnd?: number | null;
+  /** Whole days since `term` ended; null when it has not ended. */
+  daysSinceEnd?: number | null;
 }
 
 export interface CompletenessTermDto {
@@ -169,6 +192,7 @@ export interface TeacherActivityReportDto {
 export const TERM_HEALTH_HREFS: Record<TermHealthSignalCode, string> = {
   NO_CURRENT_TERM: "/settings/academic",
   CURRENT_TERM_ENDED: "/settings/academic",
+  CURRENT_TERM_ENDING_SOON: "/enrollments/promote",
   NEXT_TERM_NOT_CURRENT: "/settings/academic",
   NO_ENROLLMENT_THIS_TERM: "/enrollments",
   ENROLLMENT_NOT_ROLLED_OVER: "/enrollments",

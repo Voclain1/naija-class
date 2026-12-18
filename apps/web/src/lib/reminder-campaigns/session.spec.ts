@@ -3,7 +3,7 @@ import type { DebtorDto, SendRemindersResult } from "@school-kit/types";
 import { ReminderCampaignSession, type CampaignRequest } from "./session";
 import { DEFAULT_REMINDER_FILTERS } from "./audience";
 const rows = (n: number): DebtorDto[] => Array.from({ length: n }, (_, i) => ({ studentId: `${i}`, invoiceId: `invoice-${i}`, studentName: `Student ${i}`, admissionNumber: `${i}`, classArm: "JSS 2 A", classArmId: "arm-a", classLevel: "JSS 2", totalDue: 5000000, totalPaid: 0, balance: 5000000, status: "OVERDUE", dueDate: null, hasPaymentPlan: false, supplementary: false, risk: { level: "LOW", reasons: [] } }));
-const response = (n: number): SendRemindersResult => ({ sent: n, skipped: 0, skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_DELIVERED: 0 }, noChannel: false });
+const response = (n: number): SendRemindersResult => ({ queued: n, queuedSends: n, campaignId: n ? "campaign-1" : null, skipped: 0, skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 0, NO_CHANNEL: 0 }, noChannel: false });
 function fixture(n = 51, canReadChannels = true) {
   const api = { list: vi.fn().mockResolvedValue(rows(n)), send: vi.fn().mockImplementation(async (input) => response(input.studentIds.length)), channels: vi.fn().mockResolvedValue({ emailEnabled: true, smsEnabled: false, pushEnabled: false, updatedBy: null, updatedAt: null }) };
   const request: CampaignRequest = { termId: "term", termLabel: "First term", studentIds: rows(n).map((r) => r.studentId), filters: { ...DEFAULT_REMINDER_FILTERS }, canReadChannels };
@@ -24,15 +24,15 @@ describe("reminder run lifecycle", () => {
     await session.open(request); await session.send(); await session.send(); session.close(); await session.open(request);
     expect(api.send).toHaveBeenCalledTimes(2); expect(session.snapshot().phase).toBe("uncertain");
     expect(session.snapshot().batches.map((b) => b.status)).toEqual(["confirmed", "uncertain", "waiting"]);
-    expect(session.snapshot().batches[0]!.result?.sent).toBe(50);
+    expect(session.snapshot().batches[0]!.result?.queued).toBe(50);
   });
   it("malformed success also stops as uncertain", async () => {
     const { api, request, session } = fixture(1); api.send.mockResolvedValueOnce(response(0)); await session.open(request); await session.send(); expect(session.snapshot().phase).toBe("uncertain");
   });
   it("stops remaining batches when the server says no channel is available", async () => {
-    const { api, request, session } = fixture(); api.send.mockResolvedValueOnce({ sent: 0, skipped: 50, skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_DELIVERED: 0 }, noChannel: true });
-    // Existing no-channel response does not classify skips; the validator must
-    // accept this documented special case without pretending any send succeeded.
+    const { api, request, session } = fixture(); api.send.mockResolvedValueOnce({ queued: 0, queuedSends: 0, campaignId: null, skipped: 50, skippedBy: { NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 0, NO_CHANNEL: 50 }, noChannel: true });
+    // The no-channel response classifies its skips as NO_CHANNEL and queues
+    // nothing; the run stops instead of requesting the remaining batches.
     await session.open(request); await session.send(); expect(api.send).toHaveBeenCalledTimes(1); expect(session.snapshot().phase).toBe("done");
   });
   it("does not fetch settings that the user cannot read", async () => {

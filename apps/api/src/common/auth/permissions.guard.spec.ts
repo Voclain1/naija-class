@@ -7,6 +7,7 @@ import { ForbiddenError, UnauthorizedError } from "@school-kit/types";
 
 import { AuthService } from "../../modules/auth/auth.service";
 import type { AuthContext } from "./auth-context";
+import { FinanceOption } from "./finance-visibility";
 import { Permissions } from "./permissions.decorator";
 import { PermissionsGuard } from "./permissions.guard";
 
@@ -34,6 +35,22 @@ class FakeController {
 
   @Permissions("academic-year.delete")
   ownerOnlyDelete(): void {}
+
+  // Finance visibility handlers (2026-12-19).
+  @Permissions("finance.dashboard.read")
+  @FinanceOption("dashboard_summary")
+  financeDashboard(): void {}
+
+  @Permissions("invoice.read")
+  @FinanceOption("invoices")
+  invoices(): void {}
+
+  @Permissions("invoice.issue")
+  invoiceIssue(): void {}
+
+  @Permissions("payment.refund")
+  @FinanceOption("refunds")
+  refund(): void {}
 
   // Deliberately undecorated — exercises the fail-closed branch.
   undeclared(): void {}
@@ -95,7 +112,7 @@ describe("PermissionsGuard", () => {
   async function createUser(
     schoolId: string,
     suffix: string,
-    roleKey: "admin" | "teacher" | null,
+    roleKey: string | null,
   ): Promise<AuthContext> {
     return withTenant(schoolId, async (db) => {
       const u = await db.user.create({
@@ -180,6 +197,97 @@ describe("PermissionsGuard", () => {
     await expect(
       guard.canActivate(makeCtx(FakeController.prototype.create, admin)),
     ).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
+  // ─── Finance visibility (2026-12-19) ────────────────────────────────────
+  // Principal/Head/deputies: no finance by default. An admin grant opens
+  // exactly the marked handlers; SUMMARY opens none of them.
+
+  async function grant(
+    schoolId: string,
+    data: { subjectType: string; roleKey?: string; userId?: string; level: string; options?: string[] },
+  ) {
+    await withTenant(schoolId, (db) =>
+      db.financeVisibilityGrant.create({ data: { schoolId, options: [], ...data } }),
+    );
+  }
+
+  it("principal with no grant is denied finance; SUMMARY still denies endpoints", async () => {
+    const { schoolId } = await createSchoolWithOwner("fv-off");
+    const principal = await createUser(schoolId, "fv-off", "principal");
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.financeDashboard, principal)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await grant(schoolId, { subjectType: "ROLE", roleKey: "principal", level: "SUMMARY" });
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.financeDashboard, principal)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.invoices, principal)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("READ_ONLY role grant opens marked reads, never invoice.issue or refunds", async () => {
+    const { schoolId } = await createSchoolWithOwner("fv-ro");
+    const head = await createUser(schoolId, "fv-ro", "head_teacher");
+    await grant(schoolId, { subjectType: "ROLE", roleKey: "head_teacher", level: "READ_ONLY" });
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.financeDashboard, head)),
+    ).resolves.toBe(true);
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.invoices, head)),
+    ).resolves.toBe(true);
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.invoiceIssue, head)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.refund, head)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("person OFF overrides a FULL role grant; person CUSTOM opens only its option", async () => {
+    const { schoolId } = await createSchoolWithOwner("fv-person");
+    const vice = await createUser(schoolId, "fv-person", "vice_principal");
+    await grant(schoolId, { subjectType: "ROLE", roleKey: "vice_principal", level: "FULL" });
+    await grant(schoolId, { subjectType: "USER", userId: vice.userId, level: "OFF" });
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.invoices, vice)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+
+    const { schoolId: school2 } = await createSchoolWithOwner("fv-custom");
+    const deputy = await createUser(school2, "fv-custom", "assistant_head_teacher");
+    await grant(school2, {
+      subjectType: "USER",
+      userId: deputy.userId,
+      level: "CUSTOM",
+      options: ["invoices"],
+    });
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.invoices, deputy)),
+    ).resolves.toBe(true);
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.financeDashboard, deputy)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("bursar cannot refund by default; an explicit refunds grant opens it", async () => {
+    const { schoolId } = await createSchoolWithOwner("fv-bursar");
+    const bursar = await createUser(schoolId, "fv-bursar", "bursar");
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.financeDashboard, bursar)),
+    ).resolves.toBe(true);
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.refund, bursar)),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await grant(schoolId, {
+      subjectType: "USER",
+      userId: bursar.userId,
+      level: "CUSTOM",
+      options: ["refunds"],
+    });
+    await expect(
+      guard.canActivate(makeCtx(FakeController.prototype.refund, bursar)),
+    ).resolves.toBe(true);
   });
 
   it("rejects when req.user is absent (AuthGuard not run)", async () => {

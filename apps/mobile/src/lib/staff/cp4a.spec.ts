@@ -57,9 +57,10 @@ describe("tab bar by person", () => {
     expect(visibleStaffTabs(TEACHER, ["assessment-score.create"]).has("approvals")).toBe(false);
   });
 
-  it("needs the admin ROLE as well as the permission, as the server does", () => {
+  it("needs an approver ROLE as well as the permission, as the server does", () => {
     // A custom role granted report-card.principal-approve alone would still be
-    // refused by the workflow service's owner/admin check.
+    // refused by the workflow service's approver role list (Sprint 3:
+    // owner/admin + Principal/Head/Vice/Assistant).
     expect(
       visibleStaffTabs([{ key: "deputy" }], ["report-card.principal-approve"]).has("approvals"),
     ).toBe(false);
@@ -113,7 +114,7 @@ describe("web handoff (D36)", () => {
 // fails typecheck here — the curriculum-crash rule.
 type OverviewFields = Pick<
   AdminDashboardDto,
-  "termId" | "termName" | "enrolled" | "fees" | "attendanceToday" | "outstanding" | "needsYouToday"
+  "termId" | "termName" | "enrolled" | "fees" | "financeSummary" | "attendanceToday" | "outstanding" | "needsYouToday"
 >;
 
 const OVERVIEW: OverviewFields = {
@@ -121,12 +122,15 @@ const OVERVIEW: OverviewFields = {
   termName: "First Term",
   enrolled: { count: 412, previousTermCount: 398 },
   fees: { collected: 1_250_000_00, billed: 2_000_000_00, percent: 63 },
+  financeSummary: { paidCount: 300, debtorCount: 41 },
   attendanceToday: {
     date: "2026-09-21",
     presentCount: 380,
     absentCount: 20,
     totalMarked: 400,
     percentPresent: 95,
+    inSelectedTerm: true,
+    selectedTermName: "First Term",
   },
   outstanding: { amount: 750_000_00, debtorCount: 41 },
   needsYouToday: [{ type: "pending_report_card_approval", count: 3, href: "/report-cards" }],
@@ -161,7 +165,7 @@ describe("school overview binding", () => {
     expect(new URL(url).searchParams.get("termId")).toBe("term-1");
     expect(result.enrolled.count).toBe(412);
     // Money arrives in kobo and stays in kobo: the phone never computes it.
-    expect(result.fees.collected).toBe(125_000_000);
+    expect(result.fees?.collected).toBe(125_000_000);
   });
 
   it("carries the alerts with the website path each one points at", async () => {
@@ -171,5 +175,39 @@ describe("school overview binding", () => {
       count: 3,
       href: "/report-cards",
     });
+  });
+});
+
+describe("tab bar for Sprint 3 leadership roles", () => {
+  it("gives Principal/Head/Vice/Assistant the approvals tab with the permission", () => {
+    for (const key of ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
+      expect(
+        visibleStaffTabs([{ key }], ["report-card.principal-approve"]).has("approvals"),
+        key,
+      ).toBe(true);
+    }
+  });
+
+  it("needs the permission as well as the leadership role", () => {
+    expect(visibleStaffTabs([{ key: "vice_principal" }], []).has("approvals")).toBe(false);
+  });
+
+  it("gives a Teacher who is also Vice Principal teaching tabs plus approvals", () => {
+    const visible = visibleStaffTabs(
+      [{ key: "teacher" }, { key: "vice_principal" }],
+      ["report-card.principal-approve"],
+    );
+    expect([...visible].sort()).toEqual(
+      ["approvals", "classes", "gradebook", "index", "lesson-notes"].sort(),
+    );
+  });
+
+  it("does not give HOD, Exam Officer, Counsellor or Secretary the approvals tab", () => {
+    for (const key of ["hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]) {
+      expect(
+        visibleStaffTabs([{ key }], ["report-card.principal-approve"]).has("approvals"),
+        key,
+      ).toBe(false);
+    }
   });
 });

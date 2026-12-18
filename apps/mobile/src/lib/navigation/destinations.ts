@@ -1,6 +1,14 @@
 import type { IconName } from "../../components/layout";
 import { hasPermission } from "../auth/permissions";
-import { hasRole, isSchoolAdmin, isTeacher } from "../auth/roles";
+import {
+  canReadCompleteness,
+  canReadStudents,
+  hasRole,
+  isDisciplineDecider,
+  isReportCardApprover,
+  isSchoolAdmin,
+  isTeacher,
+} from "../auth/roles";
 import type { AuthMeRoleDto } from "@school-kit/types";
 
 // Everywhere a person can go, in ONE place, per role.
@@ -82,8 +90,9 @@ export function staffDestinations(ctx: StaffContext): Destination[] {
     out.push({ key: "classes", label: "My classes", icon: "people-outline", group: "Teaching", route: "/staff/classes" });
   }
 
-  // --- School (owner/admin ROLE and the endpoint's permission) ---
-  if (admin && can("report-card.principal-approve")) {
+  // --- School (the service's ROLE list and the endpoint's permission) ----
+  // Sprint 3: approver roles are owner/admin + Principal/Head/Vice/Assistant.
+  if (isReportCardApprover(ctx.roles) && can("report-card.principal-approve")) {
     out.push({ key: "approvals", label: "Report cards", hint: "Approve and release", icon: "ribbon-outline", group: "School", route: "/staff/approvals" });
   }
   // Result PIN cards (phase-8.md §21.3), the website's /report-cards/pins.
@@ -91,17 +100,21 @@ export function staffDestinations(ctx: StaffContext): Destination[] {
   if (admin && can("result-pin.read")) {
     out.push({ key: "result-pins", label: "Result PINs", hint: "Cards for checking results", icon: "key-outline", group: "School", route: "/staff/report-cards/pins" });
   }
-  if (admin) {
-    out.push({ key: "students", label: "Students", hint: "Find, add, update", icon: "people-circle-outline", group: "School", route: "/staff/students" });
+  // Student READ widened in Sprint 3 (STUDENT_READ_ROLES: oversight/deputies,
+  // Exam Officer, Guidance Counsellor, Secretary); adding/editing inside the
+  // screen stays owner/admin, and the hint says so for non-admins.
+  if (canReadStudents(ctx.roles) && can("student.read")) {
+    out.push({ key: "students", label: "Students", hint: admin ? "Find, add, update" : "Find a student", icon: "people-circle-outline", group: "School", route: "/staff/students" });
   }
   // Phase 9 / CP2.3 — proposed discipline actions to approve or reject. The
-  // service checks the owner/admin role behind behaviour.decide.
+  // service checks its decider role list behind behaviour.decide (Sprint 3:
+  // owner/admin, oversight/deputies, Guidance Counsellor).
   // Phase 9 / CP11.2 — incidents, read-only. The service shows a teacher
   // their own classes and an owner or admin everything.
   if (can("behaviour.read")) {
     out.push({ key: "incidents", label: "Incidents", hint: "Behaviour incidents recorded", icon: "alert-circle-outline", group: teacher ? "Teaching" : "School", route: "/staff/behaviour" });
   }
-  if (admin && can("behaviour.decide")) {
+  if (isDisciplineDecider(ctx.roles) && can("behaviour.decide")) {
     out.push({ key: "discipline", label: "Behaviour decisions", hint: "Approve or reject", icon: "shield-checkmark-outline", group: "School", route: "/staff/discipline" });
   }
   // Phase 9 / CP3.1 — health records. The service checks the owner, admin or
@@ -138,7 +151,8 @@ export function staffDestinations(ctx: StaffContext): Destination[] {
   if (can("messages.read")) {
     out.push({ key: "messages", label: "Messages", hint: "From parents", icon: "chatbubbles-outline", group: "School", route: "/staff/messages" });
   }
-  if (admin && can("reports.completeness.read")) {
+  // Completeness read: approvers + HOD + Exam Officer (Sprint 3).
+  if (canReadCompleteness(ctx.roles) && can("reports.completeness.read")) {
     out.push({ key: "reports", label: "Reports", hint: "What's behind", icon: "bar-chart-outline", group: "School", route: "/staff/reports" });
   }
 
@@ -250,17 +264,27 @@ export function guardianDestinations(): Destination[] {
 }
 
 export function studentDestinations(): Destination[] {
+  // The standard student app (2026-12-19 audit): timetable, homework,
+  // results, announcements and attendance first; calendar, library and ID
+  // card after; Help (safeguarding guidance + call the school) always
+  // present. Library and ID card were home-screen rows only before this —
+  // a menu that omits screens the home offers is how a child concludes a
+  // feature does not exist.
+  // No fees and no health for students: fees belong to the
+  // parent/guardian surface; health is owner/admin/health-officer only.
   return [
     { key: "home", label: "Home", icon: "home-outline", group: "Your school work", route: "/me" },
-    { key: "results", label: "My results", icon: "ribbon-outline", group: "Your school work", route: "/me/results" },
-    { key: "attendance", label: "My attendance", icon: "checkbox-outline", group: "Your school work", route: "/me/attendance" },
-    { key: "fees", label: "My fees", icon: "cash-outline", group: "Your school work", route: "/me/fees" },
+    { key: "timetable", label: "My timetable", icon: "calendar-outline", group: "Your school work", route: "/me/timetable" },
     { key: "homework", label: "My homework", hint: "What is due", icon: "book-outline", group: "Your school work", route: "/me/homework" },
+    { key: "results", label: "My results", icon: "ribbon-outline", group: "Your school work", route: "/me/results" },
     { key: "announcements", label: "From the school", hint: "Announcements", icon: "megaphone-outline", group: "Your school work", route: "/me/announcements" },
-    { key: "timetable", label: "My timetable", icon: "calendar-outline", group: "Calendar", route: "/me/timetable" },
+    { key: "attendance", label: "My attendance", icon: "checkbox-outline", group: "Your school work", route: "/me/attendance" },
     { key: "calendar", label: "School calendar", icon: "today-outline", group: "Calendar", route: "/me/calendar" },
+    { key: "library", label: "My library", icon: "library-outline", group: "Your school work", route: "/me/library" },
+    { key: "id-card", label: "My ID card", icon: "id-card-outline", group: "Your school work", route: "/me/id-card" },
     // Phase 7's tutor, honestly labelled until it exists (C2).
     { key: "tutor", label: "Ask about your work", hint: "Coming soon", icon: "sparkles-outline", group: "Your school work", route: "/me/tutor" },
+    { key: "help", label: "Help", hint: "Talk to someone, call the school", icon: "help-circle-outline", group: "Account", route: "/me/help" },
   ];
 }
 

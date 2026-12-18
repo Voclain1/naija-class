@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { Link, Redirect, Stack } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import type { ReleasedResultSummaryDto } from "@school-kit/types";
@@ -10,6 +10,7 @@ import { useSession } from "../../../src/lib/auth/session";
 import { spacing } from "../../../src/theme/tokens";
 import {
   Body,
+  Button,
   Card,
   CenteredMessage,
   Heading,
@@ -17,6 +18,7 @@ import {
   Notice,
   Screen,
 } from "../../../src/components/ui";
+import { useTheme } from "../../../src/theme/theme-provider";
 import { FreshnessLabel } from "../../../src/components/freshness-label";
 
 // Phase 6 — a student's own released results.
@@ -43,6 +45,7 @@ const ONE_DAY_MS = 1000 * 60 * 60 * 24;
 
 export default function MyResultsScreen() {
   const { status, principal } = useSession();
+  const { colors } = useTheme();
 
   const resultsQuery = useQuery({
     queryKey: queryKeys.myResults,
@@ -64,7 +67,12 @@ export default function MyResultsScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: true, title: "My results" }} />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={resultsQuery.isRefetching} onRefresh={() => void resultsQuery.refetch()} tintColor={colors.primary} />
+        }
+      >
         {resultsQuery.isPending && (
           <CenteredMessage>
             <Body muted>Loading your results…</Body>
@@ -74,9 +82,10 @@ export default function MyResultsScreen() {
         {resultsQuery.isError && !resultsQuery.data && (
           <CenteredMessage>
             <Notice tone="danger">
-              We couldn&apos;t load your results. Pull down or try again
-              shortly.
+              We couldn&apos;t load your results. Check your connection and
+              try again.
             </Notice>
+            <Button title="Try again" variant="secondary" onPress={() => void resultsQuery.refetch()} />
           </CenteredMessage>
         )}
 

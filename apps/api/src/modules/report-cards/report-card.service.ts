@@ -14,6 +14,7 @@ import {
   planFeatureAvailable,
   readCumulativeSubjects,
   readReportProfile,
+  withDerivedReportLevel,
   readReportCardDesign,
   type CumulativeSubject,
   type PlanEnforcement,
@@ -338,7 +339,7 @@ export class ReportCardService {
 
   // GET /report-cards?termId=&classArmId=&status= — the workflow board.
   async getBoard(authCtx: AuthContext, query: ReportCardBoardQuery): Promise<ReportCardBoardResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await this.assertCanReadArm(db, authCtx, query.classArmId);
@@ -388,7 +389,7 @@ export class ReportCardService {
 
   // GET /report-cards/:id — single card with the per-subject breakdown.
   async getById(authCtx: AuthContext, id: string): Promise<ReportCardDetailDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({ where: { id }, select: REPORT_CARD_SELECT });
@@ -410,9 +411,20 @@ export class ReportCardService {
         card.gradingRevisionId,
       );
       const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, reportCardDesign: true } });
+      // #628: the report level comes from the pupil's class stage, never the
+      // stored profile default (which said Secondary for a Primary pupil).
+      const armStage = await db.classArm.findUnique({
+        where: { id: card.classArmId },
+        select: { classLevel: { select: { stage: true } } },
+      });
       const customFieldDefinitions = planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement())
         ? readReportCardDesign(school.reportCardDesign).customFields : [];
-      return { reportCard: toReportCardDto(card), student: toStudentDto(student), subjects, customFieldDefinitions };
+      const dto = toReportCardDto(card);
+      dto.reportProfile = withDerivedReportLevel(
+        readReportProfile(card.reportProfile),
+        armStage?.classLevel.stage,
+      );
+      return { reportCard: dto, student: toStudentDto(student), subjects, customFieldDefinitions };
     });
   }
 
@@ -520,7 +532,7 @@ export class ReportCardService {
 
   // GET /report-cards/:id/pdf — fresh short-lived signed URL once GENERATED.
   async getPdfUrl(authCtx: AuthContext, id: string): Promise<ReportCardPdfUrlDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({
@@ -547,7 +559,7 @@ export class ReportCardService {
   // version is the card's current file. 404 when that revision never had a PDF:
   // nothing is regenerated or made up for a version that no longer exists.
   async getRevisionPdfUrl(authCtx: AuthContext, id: string, revision: number): Promise<ReportCardPdfUrlDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const card = await db.reportCard.findUnique({ where: { id }, select: { studentId: true, termId: true, pdfStatus: true, pdfRevision: true, revisionNumber: true } });
       if (!card) throw new NotFoundError("Report card not found.");
@@ -619,7 +631,7 @@ export class ReportCardService {
       }),
       db.term.findUnique({ where: { id: card.termId }, select: { name: true, startDate: true, endDate: true } }),
       db.academicYear.findUnique({ where: { id: card.academicYearId }, select: { label: true } }),
-      db.classArm.findUnique({ where: { id: card.classArmId }, select: { name: true } }),
+      db.classArm.findUnique({ where: { id: card.classArmId }, select: { name: true, classLevel: { select: { stage: true } } } }),
       db.student.findUnique({ where: { id: card.studentId }, select: STUDENT_BIO_SELECT }),
     ]);
     if (!school || !term || !year || !arm || !student) return null;
@@ -643,7 +655,9 @@ export class ReportCardService {
       db.reportCard.count({ where: { termId: card.termId, classArmId: card.classArmId } }),
       db.term.findFirst({ where: { startDate: { gt: term.endDate } }, orderBy: { startDate: "asc" }, select: { startDate: true } }),
     ]);
-    const profile = readReportProfile(card.reportProfile);
+    // #628: derive the level from the class stage so the printed card (and
+    // Principal vs Head teacher) matches the pupil's class.
+    const profile = withDerivedReportLevel(readReportProfile(card.reportProfile), arm.classLevel.stage);
     return {
       profile: { ...profile, customFields: branded ? profile.customFields : [] },
       gradeKey,
@@ -718,6 +732,7 @@ export class ReportCardService {
     ).map((g) => g.role.key);
 
     if (roleKeys.includes("owner") || roleKeys.includes("admin")) return;
+    if (roleKeys.some((k) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer"].includes(k))) return;
     if (roleKeys.includes("teacher") && arm.classTeacherId === authCtx.userId) return;
     throw new NotFoundError("Class arm not found.");
   }

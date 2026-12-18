@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api-client";
 import { getRegister, markAttendance } from "@/lib/attendance/attendance-api";
+import { termDateErrorCopy, type TermDateErrorCopy } from "@/lib/attendance/term-date-error";
 import { cn } from "@/lib/utils";
 
 import { STATUS_META, STATUS_ORDER } from "./status-meta";
@@ -46,7 +47,7 @@ type Loaded = {
 type Status =
   | { kind: "loading" }
   | { kind: "error"; message: string }
-  | { kind: "no-term" } // server 400 — date in the future or outside any term
+  | { kind: "no-term"; copy: TermDateErrorCopy } // #627 coded 400 — future / outside any term, with the reason
   | { kind: "ready"; data: Loaded };
 
 type SaveFeedback =
@@ -90,8 +91,9 @@ export function RegisterEditor({ classArmId, date, onLoaded, onDirtyChange }: Pr
       onLoaded?.({ lastMarkedAt: data.lastMarkedAt });
     } catch (e) {
       onLoaded?.({ lastMarkedAt: null });
-      if (e instanceof ApiError && e.status === 400) {
-        setStatus({ kind: "no-term" });
+      const dateCopy = termDateErrorCopy(e);
+      if (dateCopy) {
+        setStatus({ kind: "no-term", copy: dateCopy });
         return;
       }
       setStatus({
@@ -214,7 +216,17 @@ export function RegisterEditor({ classArmId, date, onLoaded, onDirtyChange }: Pr
   if (status.kind === "no-term") {
     return (
       <div className="rounded-md border border-amber-300/60 bg-amber-50 p-4 text-sm text-amber-800">
-        This date isn&apos;t within any term. Pick a date during a term.
+        <p className="font-medium">{status.copy.title}</p>
+        <p className="mt-1">{status.copy.body}</p>
+        {status.copy.links.length > 0 && (
+          <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+            {status.copy.links.map((link) => (
+              <Link key={link.href + link.label} href={link.href} className="font-medium underline">
+                {link.label}
+              </Link>
+            ))}
+          </p>
+        )}
       </div>
     );
   }
@@ -223,8 +235,11 @@ export function RegisterEditor({ classArmId, date, onLoaded, onDirtyChange }: Pr
     return (
       <div className="rounded-md border border-dashed bg-muted/20 p-8 text-sm text-muted-foreground">
         <p className="font-medium text-foreground">No students enrolled.</p>
-        <p className="mt-1">No students are enrolled in this arm for this date. Add students and enrol them into the class to start marking attendance.</p>
-        <Link href="/enrollments" className="mt-3 inline-block font-medium text-primary underline">Enrol students</Link>
+        <p className="mt-1">No students are enrolled in this arm for this date. Add students and enrol them into the class to start marking attendance. If a new term has just started, students may not have been rolled over yet.</p>
+        <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+          <Link href="/enrollments" className="font-medium text-primary underline">Enrol students</Link>
+          <Link href="/enrollments/promote" className="font-medium text-primary underline">Roll students into this term</Link>
+        </p>
       </div>
     );
   }

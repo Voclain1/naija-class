@@ -25,7 +25,7 @@ import { ApiError } from "@/lib/api-client";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 import { listSubjectHides, unhideSubject } from "@/lib/subject-hides/subject-hides-api";
-import { createSubject, listSubjects, updateSubject } from "@/lib/subjects/subjects-api";
+import { bulkUpdateSubjects, createSubject, listSubjects, updateSubject } from "@/lib/subjects/subjects-api";
 import { newSubjectCode } from "@/lib/subjects/subject-code";
 
 // /settings/academic/class-subjects — Subjects by class (2026-11-02,
@@ -51,6 +51,10 @@ export default function SubjectsByClassPage() {
   const [addFor, setAddFor] = useState<Stage | null>(null);
   const [hideOpen, setHideOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // Bulk prune (#632): tick several subjects in one stage, remove them in
+  // one call, instead of confirming the × one subject at a time.
+  const [pruneStage, setPruneStage] = useState<Stage | null>(null);
+  const [pruneIds, setPruneIds] = useState<string[]>([]);
 
   const loadHides = useCallback(async (past: boolean) => {
     setHides(await listSubjectHides({ current: !past }));
@@ -101,6 +105,35 @@ export default function SubjectsByClassPage() {
       toast.success(`${subject.name} taken off ${stageLabel}.`);
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not update the subject.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function removeSelectedFromStage(stage: Stage, stageLabel: string) {
+    const chosen = subjects.filter((subject) => pruneIds.includes(subject.id));
+    if (chosen.length === 0) return;
+    if (
+      !window.confirm(
+        `Take ${chosen.length} ${chosen.length === 1 ? "subject" : "subjects"} off ${stageLabel} classes? Scores already recorded are kept.`,
+      )
+    )
+      return;
+    setBusy(`prune-${stage}`);
+    try {
+      const saved = await bulkUpdateSubjects({
+        updates: chosen.map((subject) => ({
+          id: subject.id,
+          stages: subject.stages.filter((s) => s !== stage),
+        })),
+      });
+      const byId = new Map(saved.map((subject) => [subject.id, subject]));
+      setSubjects((prev) => prev.map((subject) => byId.get(subject.id) ?? subject));
+      setPruneIds([]);
+      setPruneStage(null);
+      toast.success(`${chosen.length} subjects taken off ${stageLabel}.`);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not update those subjects.");
     } finally {
       setBusy(null);
     }
@@ -231,17 +264,71 @@ export default function SubjectsByClassPage() {
                         {classNames.join(", ")} · {stageSubjects.length} {stageSubjects.length === 1 ? "subject" : "subjects"}
                       </p>
                     </div>
-                    <Button size="sm" variant="outline" onClick={() => setAddFor(stage.value)}>
-                      <Plus className="mr-1 h-4 w-4" />
-                      Add a subject
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" onClick={() => setAddFor(stage.value)}>
+                        <Plus className="mr-1 h-4 w-4" />
+                        Add subjects
+                      </Button>
+                      {stageSubjects.length > 1 && (
+                        <Button
+                          size="sm"
+                          variant={pruneStage === stage.value ? "default" : "outline"}
+                          onClick={() => {
+                            setPruneStage(pruneStage === stage.value ? null : stage.value);
+                            setPruneIds([]);
+                          }}
+                        >
+                          {pruneStage === stage.value ? "Done selecting" : "Remove several"}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   {stageSubjects.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No subjects yet.</p>
                   ) : (
+                    <>
+                    {pruneStage === stage.value && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 p-3 text-sm">
+                        <span>
+                          Tick the subjects to take off {stage.label}. {pruneIds.length} selected.
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setPruneIds(stageSubjects.map((subject) => subject.id))}
+                        >
+                          Select all
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setPruneIds([])}>
+                          Clear
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={pruneIds.length === 0 || busy === `prune-${stage.value}`}
+                          onClick={() => void removeSelectedFromStage(stage.value, stage.label)}
+                        >
+                          Remove selected
+                        </Button>
+                      </div>
+                    )}
                     <ul className="flex flex-wrap gap-2">
                       {stageSubjects.map((s) => (
                         <li key={s.id} className="flex items-center gap-1 rounded-full bg-muted px-3 py-1 text-sm">
+                          {pruneStage === stage.value && (
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4"
+                              aria-label={`Select ${s.name} to remove from ${stage.label}`}
+                              checked={pruneIds.includes(s.id)}
+                              onChange={(e) =>
+                                setPruneIds((current) =>
+                                  e.target.checked
+                                    ? [...current, s.id]
+                                    : current.filter((id) => id !== s.id),
+                                )
+                              }
+                            />
+                          )}
                           {s.name}
                           <button
                             type="button"
@@ -255,6 +342,7 @@ export default function SubjectsByClassPage() {
                         </li>
                       ))}
                     </ul>
+                    </>
                   )}
                 </section>
               );
@@ -312,13 +400,13 @@ function AddSubjectDialog({
   onClose: () => void;
   onSaved: (s: SubjectDto) => void;
 }) {
-  const [existingId, setExistingId] = useState("");
+  const [existingIds, setExistingIds] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const label = CLASS_STAGES.find((s) => s.value === stage)?.label ?? "";
 
   useEffect(() => {
-    setExistingId("");
+    setExistingIds([]);
     setName("");
   }, [stage]);
 
@@ -332,9 +420,16 @@ function AddSubjectDialog({
     setSaving(true);
     try {
       let saved: SubjectDto;
-      if (existingId) {
-        const s = subjects.find((x) => x.id === existingId)!;
-        saved = await updateSubject(s.id, { stages: [...s.stages, stage] });
+      if (existingIds.length > 0) {
+        // Bulk add (#632): tick several, one call.
+        const chosen = subjects.filter((x) => existingIds.includes(x.id));
+        const savedAll = await bulkUpdateSubjects({
+          updates: chosen.map((x) => ({ id: x.id, stages: [...new Set([...x.stages, stage])] })),
+        });
+        savedAll.forEach(onSaved);
+        toast.success(`${savedAll.length} subjects added to ${label}.`);
+        onClose();
+        return;
       } else {
         const trimmed = name.trim();
         const clash = subjects.find((s) => s.name.toLowerCase() === trimmed.toLowerCase());
@@ -360,30 +455,32 @@ function AddSubjectDialog({
     <Dialog open={stage !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Add a subject to {label}</DialogTitle>
+          <DialogTitle>Add subjects to {label}</DialogTitle>
           <DialogDescription>Every {label} class will take it.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">
           {others.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="add-existing">One of your subjects</Label>
-              <select
-                id="add-existing"
-                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-                value={existingId}
-                onChange={(e) => {
-                  setExistingId(e.target.value);
-                  if (e.target.value) setName("");
-                }}
-              >
-                <option value="">Choose…</option>
+            <fieldset className="flex flex-col gap-1">
+              <legend className="mb-1 text-sm font-medium">Your subjects — tick as many as you need</legend>
+              <div className="max-h-48 overflow-y-auto rounded-md border p-2">
                 {others.map((s) => (
-                  <option key={s.id} value={s.id}>
+                  <label key={s.id} className="flex items-center gap-2 py-1 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={existingIds.includes(s.id)}
+                      onChange={(e) => {
+                        setExistingIds((current) =>
+                          e.target.checked ? [...current, s.id] : current.filter((id) => id !== s.id),
+                        );
+                        if (e.target.checked) setName("");
+                      }}
+                    />
                     {s.name}
-                  </option>
+                  </label>
                 ))}
-              </select>
-            </div>
+              </div>
+            </fieldset>
           )}
           <div className="flex flex-col gap-1">
             <Label htmlFor="add-new">{others.length > 0 ? "Or a new subject" : "Subject name"}</Label>
@@ -394,7 +491,7 @@ function AddSubjectDialog({
               placeholder="e.g. Diction"
               onChange={(e) => {
                 setName(e.target.value);
-                if (e.target.value) setExistingId("");
+                if (e.target.value) setExistingIds([]);
               }}
             />
           </div>
@@ -402,7 +499,7 @@ function AddSubjectDialog({
             <Button variant="outline" onClick={onClose} disabled={saving}>
               Cancel
             </Button>
-            <Button onClick={() => void save()} disabled={saving || (!existingId && name.trim().length === 0)}>
+            <Button onClick={() => void save()} disabled={saving || (existingIds.length === 0 && name.trim().length === 0)}>
               Add subject
             </Button>
           </div>

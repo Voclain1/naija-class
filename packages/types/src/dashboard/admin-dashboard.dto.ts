@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { TermHealthSignalDto, TermHealthTermRefDto } from "../reports/completeness.dto.js";
 import type { DashboardSchoolProfileDto } from "./school-profile.dto.js";
 
 // Admin dashboard — the "visual/UX overhaul" initiative's first slice
@@ -97,6 +98,36 @@ export interface DashboardAttendanceWeekDto {
   percentPresent: number | null;
 }
 
+/**
+ * #627 — where the school's current term is in its lifecycle, so the
+ * dashboard can say "this term ended / ends soon, here is the rollover"
+ * instead of quietly presenting a finished term as live. Nothing here
+ * auto-promotes or flips isCurrent: every next step is a link an admin
+ * chooses to follow.
+ */
+export type DashboardTermLifecycleState =
+  | "NO_CURRENT_TERM"
+  | "CURRENT_TERM_ACTIVE"
+  | "CURRENT_TERM_ENDING_SOON"
+  | "CURRENT_TERM_ENDED";
+
+export interface DashboardTermLifecycleDto {
+  state: DashboardTermLifecycleState;
+  currentTerm: TermHealthTermRefDto | null;
+  /** First term starting after the current term ends, when one exists. */
+  nextTerm: TermHealthTermRefDto | null;
+  /** Whole days until the current term ends (0 = today); null if ended/none. */
+  daysUntilEnd: number | null;
+  /** Whole days since the current term ended; null if it has not ended. */
+  daysSinceEnd: number | null;
+  /** The same term-health signals /reports shows (one computation). */
+  signals: TermHealthSignalDto[];
+  /** /enrollments/promote?sourceTermId=…&targetTermId=… when both terms exist. */
+  promoteHref: string | null;
+  /** Where "make next term current" and "edit term dates" both live. */
+  settingsHref: string;
+}
+
 export interface AdminDashboardDto {
   termId: string;
   termName: string;
@@ -107,11 +138,26 @@ export interface AdminDashboardDto {
     previousTermCount: number | null; // null when there is no earlier term to compare against
   };
 
+  /**
+   * Null when the viewer may not see finance figures (2026-12-19 finance
+   * visibility: owner/admin/bursar by default; Principal/Head/deputies only
+   * when an admin enables dashboard figures for their role or them).
+   * SUMMARY-level viewers get financeSummary counts instead, no amounts.
+   */
   fees: {
     collected: number; // kobo
     billed: number; // kobo
     percent: number; // same definition as FinanceDashboardDto.collectionRatePercent
-  };
+  } | null;
+
+  /** Counts only, no amounts. Present for SUMMARY-level viewers (and for
+   *  figure viewers, who may ignore it); null when finance is off. */
+  financeSummary: {
+    /** Invoices fully paid this term. */
+    paidCount: number;
+    /** Distinct students still owing this term. */
+    debtorCount: number;
+  } | null;
 
   attendanceToday: {
     date: string; // ISO date
@@ -119,13 +165,23 @@ export interface AdminDashboardDto {
     absentCount: number;
     totalMarked: number;
     percentPresent: number; // 0 if totalMarked is 0 (nothing marked yet today)
+    /**
+     * #627: false when today falls outside the SELECTED term's dates. The
+     * counts above are then zeroed rather than showing another term's
+     * register as if it belonged to the term on screen; UIs must render an
+     * honest "today is outside <term>" state, not 0%.
+     */
+    inSelectedTerm: boolean;
+    selectedTermName: string;
   };
 
+  /** Null with `fees` when finance figures are not visible to the viewer. */
   outstanding: {
     amount: number; // kobo
     debtorCount: number;
-  };
+  } | null;
 
+  /** Empty when finance figures are not visible to the viewer. */
   collectionByGroup: DashboardCollectionGroupDto[];
 
   needsYouToday: DashboardAlertDto[];
@@ -140,4 +196,7 @@ export interface AdminDashboardDto {
    * health/uptime indicator; see school-profile.dto.ts for why.
    */
   schoolProfile: DashboardSchoolProfileDto;
+
+  /** #627 term lifecycle + health signals. Optional for older API payloads. */
+  termLifecycle?: DashboardTermLifecycleDto;
 }

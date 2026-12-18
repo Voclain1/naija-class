@@ -3,6 +3,10 @@
 // Returns only what the accept page needs to render:
 //   - schoolName, schoolSlug      → headline "Join {schoolName} as admin"
 //   - roleKey                     → label the role being offered
+//   - appointmentRoleKeys         → extra duties promised alongside the
+//                                   main role, so the accept page can show
+//                                   "Teacher + Exam Officer", not just
+//                                   "Teacher"
 //   - email                       → shown read-only on the form so the
 //                                   invitee sees which address this is for
 //   - firstName, lastName         → pre-fill values for the form
@@ -20,6 +24,7 @@ export interface PublicInvitationDto {
   schoolName: string;
   schoolSlug: string;
   roleKey: string;
+  appointmentRoleKeys: string[];
   email: string;
   firstName: string | null;
   lastName: string | null;

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import type { ClassStageDto } from "../class-levels/class-level.dto.js";
+
 export const AFFECTIVE_TRAITS = [
   "Punctuality",
   "Honesty",
@@ -84,6 +86,30 @@ export const reportProfileSchema = z
     "Field keys must be unique.",
   );
 export type ReportProfile = z.infer<typeof reportProfileSchema>;
+export type ReportLevel = ReportProfile["level"];
+export const REPORT_LEVEL_LABELS: Record<ReportLevel, string> = {
+  NURSERY: "Nursery",
+  PRIMARY: "Primary",
+  SECONDARY: "Secondary",
+};
+/**
+ * The report level for a pupil is a fact about their class, not a choice on
+ * the card (#628): a Primary 3 pupil's report said "Secondary" because the
+ * stored profile defaulted to SECONDARY and nothing derived it. KG reports
+ * use the nursery format. Callers that know the class stage override the
+ * stored value with this; the stored field stays for shape compatibility.
+ */
+export function reportLevelForClassStage(stage: ClassStageDto): ReportLevel {
+  if (stage === "NURSERY" || stage === "KG") return "NURSERY";
+  if (stage === "PRIMARY") return "PRIMARY";
+  return "SECONDARY";
+}
+export function withDerivedReportLevel(
+  profile: ReportProfile,
+  stage: ClassStageDto | null | undefined,
+): ReportProfile {
+  return stage ? { ...profile, level: reportLevelForClassStage(stage) } : profile;
+}
 export function readReportProfile(value: unknown): ReportProfile {
   const parsed = reportProfileSchema.safeParse(value);
   return parsed.success ? parsed.data : reportProfileSchema.parse({});

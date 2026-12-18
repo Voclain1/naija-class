@@ -13,6 +13,7 @@ import type { PortalEmailPreferencesDto } from "@school-kit/types";
 import { PageHeader, PageSkeleton } from "@school-kit/ui";
 
 import { SchoolBanner } from "@/components/school-banner";
+import { PortalNav } from "@/components/portal-nav";
 import { WhatsAppConsent } from "@/components/whatsapp-consent";
 import { portalJson } from "@/lib/portal-api";
 import { usePortalRouter } from "@/lib/portal-router";
@@ -41,8 +42,9 @@ export default function SettingsPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
       <SchoolBanner />
+      <PortalNav />
       <div className="flex flex-col gap-2">
         <Link href="/" className="self-start text-sm text-muted-foreground hover:underline">
           ← Home

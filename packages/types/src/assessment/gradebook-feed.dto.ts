@@ -36,4 +36,12 @@ export interface AssessmentFeedRowDto {
 
 export interface AssessmentFeedResponse {
   data: AssessmentFeedRowDto[];
+  /**
+   * The grade scale this column's letter grades are worked out with — the
+   * same boundary set the report card prints (#628), resolved for this
+   * term/class/subject by the server. Optional so an older API during a
+   * rolling deploy still parses; absent means "scale not shown", never a
+   * different scale invented in the browser.
+   */
+  gradingScale?: { letter: string; minScore: number; maxScore: number; remark: string | null }[];
 }

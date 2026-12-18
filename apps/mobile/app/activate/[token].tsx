@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from "react-native";
-import { Redirect, Stack, useLocalSearchParams } from "expo-router";
+import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 
 import {
@@ -37,6 +37,7 @@ export default function AcceptInvitationScreen() {
   const { token } = useLocalSearchParams<{ token: string }>();
   const { status, principal, adoptStudentSession } = useSession();
   const { colors } = useTheme();
+  const router = useRouter();
   const raw = typeof token === "string" ? token.trim() : "";
 
   const [password, setPassword] = useState("");
@@ -52,6 +53,11 @@ export default function AcceptInvitationScreen() {
     // will resolve again, and if it did not, hammering it just delays the
     // "this link is no longer valid" the child needs to see.
     retry: false,
+    // The query key carries the raw invitation token. It must never reach
+    // the persisted offline cache (persist-policy.ts also refuses the whole
+    // "invitation" subtree; this is the second lock on the same door).
+    meta: { persist: false },
+    gcTime: 0,
   });
 
   // Already signed in as a student — the accept below has just succeeded, or
@@ -117,9 +123,34 @@ export default function AcceptInvitationScreen() {
 
         {invitationQuery.isError && (
           <CenteredMessage>
-            <Notice tone="danger">
-              This link is no longer valid. Ask your parent for a new one.
-            </Notice>
+            {/* A dead connection is not a dead link (2026-12-19 audit):
+                telling a child their invitation is invalid when the request
+                never reached the school sends them to ask for a new link —
+                which revokes the perfectly good one they are holding. */}
+            {invitationQuery.error instanceof ApiNetworkError ? (
+              <>
+                <Notice tone="danger">
+                  Can&apos;t reach SchoolKit. Check your connection and try
+                  again — your link has not been used.
+                </Notice>
+                <Button
+                  title="Try again"
+                  variant="secondary"
+                  onPress={() => void invitationQuery.refetch()}
+                />
+              </>
+            ) : (
+              <>
+                <Notice tone="danger">
+                  This link is no longer valid. Ask your parent for a new one.
+                </Notice>
+                <Button
+                  title="Enter a different link"
+                  variant="secondary"
+                  onPress={() => router.replace("/activate")}
+                />
+              </>
+            )}
           </CenteredMessage>
         )}
 
@@ -130,7 +161,13 @@ export default function AcceptInvitationScreen() {
               <Body muted>
                 You&apos;re joining {invitationQuery.data.schoolName}. Choose a
                 password only you know — you&apos;ll use it to sign in from now
-                on.
+                on. This link works once and expires on{" "}
+                {new Date(invitationQuery.data.expiresAt).toLocaleDateString("en-NG", {
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                })}
+                .
               </Body>
             </View>
 
@@ -138,6 +175,7 @@ export default function AcceptInvitationScreen() {
               value={password}
               onChangeText={setPassword}
               placeholder={`Password (at least ${MIN_PASSWORD} characters)`}
+              accessibilityLabel="Choose a password"
               placeholderTextColor={colors.mutedForeground}
               secureTextEntry
               autoCapitalize="none"
@@ -151,6 +189,7 @@ export default function AcceptInvitationScreen() {
               value={confirm}
               onChangeText={setConfirm}
               placeholder="Type it again"
+              accessibilityLabel="Type your password again"
               placeholderTextColor={colors.mutedForeground}
               secureTextEntry
               autoCapitalize="none"

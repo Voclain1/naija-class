@@ -107,9 +107,22 @@ export interface MessageThreadSummaryDto {
   unread: boolean;
 }
 
+/** A person a reporter may name as whom a flag/report is about. */
+export interface ReportablePersonDto {
+  userId: string;
+  name: string;
+}
+
 export interface PortalMessageThreadDto extends MessageThreadSummaryDto {
   /** CP8.2: the parent has reported this conversation to the school's admins. */
   reported: boolean;
+  /**
+   * People connected to this conversation whom the family may name when
+   * reporting it (staff authors, the named recipient, Principal/Head
+   * holders). Empty once reported. Naming one excludes that person from
+   * the flagged thread; naming nobody keeps the old inference.
+   */
+  reportablePeople: ReportablePersonDto[];
   messages: MessageDto[];
   /** The school has opened the family's latest message. */
   seen: boolean;
@@ -164,6 +177,12 @@ export interface StaffMessageThreadDto extends StaffMessageThreadSummaryDto {
   canClearFlag: boolean;
   /** Messages that matched a safeguarding word (owner and admins only). */
   safeguardingMessageIds: string[];
+  /**
+   * People connected to this conversation whom a staff flagger may name
+   * as whom the flag is about (never the flagger themself). Empty once
+   * flagged. Naming one excludes that person from the flagged thread.
+   */
+  reportablePeople: ReportablePersonDto[];
 }
 
 export const passMessageSchema = z.object({ recipient: z.enum(messageRecipientValues) });
@@ -226,5 +245,11 @@ export const flagMessageSchema = z.object({
     .max(MESSAGE_LIMITS.flagNote)
     .optional()
     .transform((v) => (v ? v : undefined)),
+  /**
+   * Whom the flag/report is about, named by the reporter from the
+   * thread's reportablePeople. Optional: omitted keeps inference. The
+   * API rejects anyone not connected to the conversation.
+   */
+  reportedUserId: z.string().uuid().optional(),
 });
 export type FlagMessageInput = z.infer<typeof flagMessageSchema>;

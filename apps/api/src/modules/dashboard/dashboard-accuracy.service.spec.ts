@@ -34,6 +34,11 @@ const TODAY = new Date(
 );
 const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (n: number) => new Date(TODAY.getTime() - n * DAY);
+// #627: the scaffold term must contain TODAY whenever the suite runs —
+// attendanceToday/trend are now scoped to the selected term's dates, so a
+// fixed Jan–Apr 2026 term silently turned "marked today" into a register
+// filed after the term ended (correctly excluded) once real time passed it.
+const daysFromToday = (n: number) => new Date(TODAY.getTime() + n * DAY);
 
 describe("DashboardService accuracy fixes (integration)", () => {
   const runId = Math.random().toString(36).slice(2, 8);
@@ -84,8 +89,8 @@ describe("DashboardService accuracy fixes (integration)", () => {
         data: {
           schoolId,
           label: `Y-${tag}`,
-          startDate: new Date(Date.UTC(2026, 0, 1)),
-          endDate: new Date(Date.UTC(2026, 11, 31)),
+          startDate: daysFromToday(-180),
+          endDate: daysFromToday(180),
           isCurrent: true,
         },
         select: { id: true },
@@ -96,8 +101,8 @@ describe("DashboardService accuracy fixes (integration)", () => {
           academicYearId: year.id,
           sequence: 1,
           name: "First Term",
-          startDate: new Date(Date.UTC(2026, 0, 5)),
-          endDate: new Date(Date.UTC(2026, 3, 1)),
+          startDate: daysFromToday(-50),
+          endDate: daysFromToday(50),
           isCurrent: true,
         },
         select: { id: true },
@@ -168,6 +173,9 @@ describe("DashboardService accuracy fixes (integration)", () => {
       const res = await svc.getAdminDashboard(ctx(schoolId, ownerId), sc.termId);
       const trend = res.attendanceTrend;
 
+      // #627: today is inside the selected (scaffold) term, so today's
+      // register belongs to it and must appear in the trend.
+      expect(res.attendanceToday.inSelectedTerm).toBe(true);
       const marked = trend.filter((w) => w.totalMarked > 0);
       const unmarked = trend.filter((w) => w.totalMarked === 0);
 
@@ -286,8 +294,8 @@ describe("DashboardService accuracy fixes (integration)", () => {
       // THE assertion: the breakdown reconciles with the card above it.
       const billedSum = res.collectionByGroup.reduce((t, g) => t + g.billed, 0);
       const collectedSum = res.collectionByGroup.reduce((t, g) => t + g.collected, 0);
-      expect(billedSum).toBe(res.fees.billed);
-      expect(collectedSum).toBe(res.fees.collected);
+      expect(billedSum).toBe(res.fees?.billed);
+      expect(collectedSum).toBe(res.fees?.collected);
       expect(billedSum).toBe(500_000);
       expect(collectedSum).toBe(150_000);
     });

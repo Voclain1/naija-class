@@ -3,10 +3,6 @@ import { afterAll, describe, expect, it } from "vitest";
 import { basePrisma, withTenant } from "@school-kit/db";
 import { NotFoundError } from "@school-kit/types";
 
-import type { EmailService } from "../../common/email/email.service.js";
-import type { TermiiService } from "../../common/termii/termii.service.js";
-import type { NotificationPreferencesService } from "../notifications/notification-preferences.service.js";
-import type { NotificationDispatchService } from "../notifications/notification-dispatch.service.js";
 import { AuthService } from "../auth/auth.service.js";
 import { FinanceService } from "./finance.service.js";
 
@@ -24,15 +20,7 @@ import { FinanceService } from "./finance.service.js";
 // deliberate, so the spec has to be able to fail if someone changes it.
 
 function makeFinanceService(): FinanceService {
-  const email = { isConfigured: false, send: async () => undefined } as unknown as EmailService;
-  const termii = { isConfigured: false, sendSms: async () => undefined } as unknown as TermiiService;
-  const notificationPreferences = {
-    getEnabledChannels: async () => ({ email: true, sms: false, push: false }),
-  } as unknown as NotificationPreferencesService;
-  const dispatch = {
-    notifyGuardian: async () => "SMS" as const,
-  } as unknown as NotificationDispatchService;
-  return new FinanceService(email, termii, notificationPreferences, dispatch);
+  return new FinanceService();
 }
 
 let phoneCounter = 0;
@@ -142,13 +130,17 @@ describe("FinanceService.getRevenueTrajectory (integration)", () => {
     },
   ) {
     studentSeq += 1;
+    // Capture before withTenant: its callback runs after an await, so reading
+    // studentSeq inside it makes parallel calls share the final value and
+    // collide on the admission-number unique constraint (P2002).
+    const seq = studentSeq;
     return withTenant(schoolId, async (db) => {
       const student = await db.student.create({
         data: {
           schoolId,
-          admissionNumber: `ADM-TRJ-${runId}-${studentSeq}`,
+          admissionNumber: `ADM-TRJ-${runId}-${seq}`,
           firstName: "Ada",
-          lastName: `Test${studentSeq}`,
+          lastName: `Test${seq}`,
           dateOfBirth: new Date(Date.UTC(2012, 0, 1)),
           gender: "FEMALE",
         },

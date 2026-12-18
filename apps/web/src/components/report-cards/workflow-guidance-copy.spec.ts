@@ -18,6 +18,13 @@ describe("getWorkflowGuidance", () => {
     expect(guidance.detail).toContain(detail);
   });
 
+  it("tells a deputy to approve, not to set promotion or the principal's remark", () => {
+    const copy = getWorkflowGuidance("FORM_REVIEWED", false, false, true, false);
+    expect(copy.detail).toContain("choose “Approve report cards”");
+    expect(copy.detail).toContain("Principal or Head Teacher sets");
+    expect(getWorkflowGuidance("PRINCIPAL_APPROVED", false, false, true, false).detail).toContain("Release results");
+  });
+
   it("does not ask a teacher to carry out management approval", () => {
     const copy = getWorkflowGuidance("FORM_REVIEWED", false, false);
     expect(copy.detail).toContain("You do not need to take action now");

@@ -66,6 +66,28 @@ What does **not** change:
   properly (`docs/deferred.md`: production's `connection_limit` is still
   unverified). Changing the number is a separate decision, not part of this
   upgrade.
+
+  **Update 2026-12-18 (big-school readiness, Sprint A): that separate
+  decision is now taken.** The database is Postgres on the VPS beside the
+  API (`infra/vps/docker-compose.yml`: `max_connections=200`, 6 vCPU /
+  12 GB), not the 1-vCPU Fly machine the 3 came from, and every tenant
+  request holds a pooled connection for a whole `withTenant` transaction.
+  Default pool is now **10 per process, clamped to 50**
+  (`DATABASE_POOL_MAX`); production spends it twice (API + render worker
+  share `api.env`), i.e. 20 of 200 at the default, leaving migrations,
+  ops/backup and admin sessions ample room. Raise stepwise (15, then 20)
+  only against the new `db pool saturated` warnings (sampled every 30 s
+  while callers wait, `DATABASE_POOL_METRICS_INTERVAL_MS`) and VPS CPU/RAM.
+  Session timeouts now ride the startup packet on every pooled connection:
+  `statement_timeout` 30 s (`DATABASE_STATEMENT_TIMEOUT_MS`),
+  `lock_timeout` 15 s (`DATABASE_LOCK_TIMEOUT_MS`),
+  `idle_in_transaction_session_timeout` 60 s
+  (`DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS`); 0 disables one (seed/census
+  runs), a transaction may `SET LOCAL` a longer value, and migrations via
+  `DIRECT_URL` are unaffected. Keep timeout parameters out of
+  `DATABASE_URL` — pg lets the URL override the config. Rationale and
+  clamps live with the code in `packages/db/src/prisma-client.ts`; parsing
+  is pinned in `apps/api/src/__tests__/db-pool-config.spec.ts`.
 - **D4. No deploy until each error mapping is proven**: a duplicate email,
   phone and slug at signup, and a never-started transaction (pool of 1,
   connection held). If 7.10.0 maps any of them differently, the fix goes in

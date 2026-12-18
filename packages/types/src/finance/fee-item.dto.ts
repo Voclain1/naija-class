@@ -62,3 +62,41 @@ export interface FeeItemDto {
   createdAt: Date;
   updatedAt: Date;
 }
+
+// ---------------------------------------------------------------------------
+// Band pricing (#634) — one fee for a whole stage (e.g. all of Primary)
+// ---------------------------------------------------------------------------
+
+/** Stages a band can cover; mirrors ClassStage / CLASS_STAGE_VALUES. */
+export const feeBandStageValues = ["NURSERY", "KG", "PRIMARY", "JSS", "SSS"] as const;
+export type FeeBandStage = (typeof feeBandStageValues)[number];
+
+/**
+ * Create the same fee for every active class level in a stage. There is no
+ * band column and no migration: the server writes one ordinary fee item per
+ * level in a single transaction, so invoice generation, snapshots and
+ * discounts behave exactly as they do for hand-created per-level fees.
+ * Amount is kobo (Int), validated here and never computed in the frontend.
+ */
+export const createFeeBandSchema = z.object({
+  categoryId: z.string().uuid(),
+  name: z.string().min(1, "Name is required").max(200),
+  amount: z.number().int("Amount must be a whole number of kobo").positive("Amount must be positive"),
+  stage: z.enum(feeBandStageValues),
+  termId: z.string().uuid().optional(),
+  academicYearId: z.string().uuid().optional(),
+});
+export type CreateFeeBandInput = z.infer<typeof createFeeBandSchema>;
+
+export interface FeeBandSkippedDto {
+  classLevelId: string;
+  levelName: string;
+  /** Plain words: why this level got no new fee (never a raw code). */
+  reason: string;
+}
+
+export interface CreateFeeBandResponseDto {
+  stage: FeeBandStage;
+  created: FeeItemDto[];
+  skipped: FeeBandSkippedDto[];
+}

@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { Redirect, Stack, useLocalSearchParams } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -8,6 +8,7 @@ import { queryKeys } from "../../../src/lib/query/keys";
 import { useSession } from "../../../src/lib/auth/session";
 import { spacing } from "../../../src/theme/tokens";
 import { Body, Caption, Card, CenteredMessage, Heading, Label, Screen } from "../../../src/components/ui";
+import { useTheme } from "../../../src/theme/theme-provider";
 import { FreshnessLabel } from "../../../src/components/freshness-label";
 import { PrincipalRemark, ResultStanding, ResultDevelopment } from "../../../src/components/result-extras";
 import { ResultPinUnlock, isResultLocked } from "../../../src/components/result-pin-unlock";
@@ -30,6 +31,7 @@ const ONE_DAY_MS = 1000 * 60 * 60 * 24;
 export default function MyResultDetailScreen() {
   const { termId } = useLocalSearchParams<{ termId: string }>();
   const { status, principal } = useSession();
+  const { colors } = useTheme();
   const term = typeof termId === "string" ? termId : "";
 
   const queryClient = useQueryClient();
@@ -53,7 +55,12 @@ export default function MyResultDetailScreen() {
       <Stack.Screen
         options={{ headerShown: true, title: result?.termName ?? "Results" }}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={resultQuery.isRefetching} onRefresh={() => void resultQuery.refetch()} tintColor={colors.primary} />
+        }
+      >
         {resultQuery.isPending && (
           <CenteredMessage>
             <Body muted>Loading…</Body>
@@ -75,7 +82,7 @@ export default function MyResultDetailScreen() {
 
         {resultQuery.isError && !result && !isResultLocked(resultQuery.error) && (
           <CenteredMessage>
-            <LoadError error={resultQuery.error} what="this report card" notFound="This report card isn't available. It may not have been released yet." />
+            <LoadError error={resultQuery.error} what="this report card" notFound="This report card isn't available. It may not have been released yet." onRetry={() => void resultQuery.refetch()} />
           </CenteredMessage>
         )}
 

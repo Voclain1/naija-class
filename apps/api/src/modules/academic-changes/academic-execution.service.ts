@@ -8,7 +8,7 @@ import { BaseError, ConflictError, ForbiddenError, NotFoundError, type AcademicO
 
 import type { AuthContext } from "../../common/auth/auth-context";
 import { getActiveUserRoleKeys } from "../../common/auth/role-check";
-import { AcademicChangesService, toOperationDto } from "./academic-changes.service";
+import { AcademicChangesService, canRunAcademicChangeKind, toOperationDto } from "./academic-changes.service";
 
 // Durable, restartable execution of academic changes (docs/modules/academic-execution.md).
 //
@@ -151,10 +151,12 @@ export class AcademicExecutionService {
 
   async cancel(authCtx: AuthContext, operationId: string): Promise<AcademicOperationDto> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    if (!roles.includes("owner") && !roles.includes("admin")) throw new ForbiddenError("You do not have permission to change the school's academic configuration.");
     const res = await withTenant(authCtx.schoolId, async (db) => {
       const op = await db.academicChangeOperation.findUnique({ where: { id: operationId } });
       if (!op) throw new NotFoundError("That change could not be found.");
+      // Kind-aware, like preview/execute: a Principal/Head/Exam Officer may
+      // cancel a grading change; other kinds stay owner/admin.
+      if (!canRunAcademicChangeKind(roles, op.kind)) throw new ForbiddenError("You do not have permission to change the school's academic configuration.");
       // Atomic: wins only if the operation has not started its commit transaction.
       const flipped = await db.academicChangeOperation.updateMany({
         where: { id: operationId, status: { in: ["QUEUED", "STAGING", "READY"] } },
@@ -252,13 +254,15 @@ export class AcademicExecutionService {
           throw seen?.status === "CANCELLED" || seen?.cancelRequestedAt ? new Cancelled() : new LeaseLost();
         }
         const fresh = await db.academicChangeOperation.findUniqueOrThrow({ where: { id: operationId } });
-        // Permission is judged at commit time too: whoever confirmed must still be an active owner or admin.
+        // Permission is judged at commit time too: whoever confirmed must
+        // still be active and still hold a role allowed for this kind
+        // (grading kinds: owner/admin/Principal/Head/Exam; else owner/admin).
         const confirmer = fresh.confirmedBy ?? fresh.actorId;
         const person = await db.user.findUnique({ where: { id: confirmer }, select: { isActive: true } });
         const grants = await db.userRole.findMany({ where: { userId: confirmer }, select: { role: { select: { key: true } } } });
         const keys = grants.map((g) => g.role.key);
-        if (!person?.isActive || !(keys.includes("owner") || keys.includes("admin"))) {
-          throw new ForbiddenError("The person who confirmed this change no longer has permission to make it, so nothing was changed. Start it again from a current owner or administrator account.");
+        if (!person?.isActive || !canRunAcademicChangeKind(keys, fresh.kind)) {
+          throw new ForbiddenError("The person who confirmed this change no longer has permission to make it, so nothing was changed. Start it again from an account that still holds that duty.");
         }
         const { result, snapshotId } = await this.changes.commitOperation(
           db,

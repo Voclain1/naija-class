@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 
 import { withTenant, type PrismaClient } from "@school-kit/db";
-import { INVOICE_STATUSES_HIDDEN_FROM_FAMILIES, NotFoundError, PayloadTooLargeError, type InvoiceLineItemDto } from "@school-kit/types";
+import { INVOICE_STATUSES_HIDDEN_FROM_FAMILIES, NotFoundError, PayloadTooLargeError, invoiceReferenceFor, type InvoiceLineItemDto } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { buildInvoicePdf, type InvoicePdfData } from "./invoice-pdf.js";
@@ -138,7 +138,7 @@ export class InvoicePdfService {
         const term = termById.get(row.termId);
         const items = row.items as unknown as InvoiceLineItemDto[];
         return {
-          reference: `INV-${row.id.slice(0, 8).toUpperCase()}`,
+          reference: invoiceReferenceFor(row.id),
           status: row.status,
           supplementary: row.sequence > 0,
           school,
