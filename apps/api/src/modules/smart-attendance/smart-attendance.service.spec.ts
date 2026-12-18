@@ -1062,13 +1062,23 @@ describe("Smart Attendance against PostgreSQL and runtime RLS", () => {
     // 23:30 UTC on 15 Dec is 00:30 Lagos on 16 Dec: the Lagos day is today,
     // the next Lagos day is still future.
     const now = new Date("2026-12-15T23:30:00.000Z");
+    // Mock only the containing-term lookup resolveTermForDate makes for the
+    // Lagos today; every other term query (the coded-error classifier's
+    // containing/previous/next/current lookups for the future day) finds
+    // nothing, so the future day classifies as FUTURE_DATE (#627 codes
+    // replaced the generic VALIDATION_ERROR for date refusals).
     const db = {
-      term: { findFirst: async () => ({ id: "term-1" }) },
+      term: {
+        findFirst: async (args: { where?: { startDate?: { lte?: Date } } }) =>
+          args.where?.startDate?.lte?.toISOString().slice(0, 10) === "2026-12-16"
+            ? { id: "term-1" }
+            : null,
+      },
     } as never;
     await expect(resolveTermForDate(db, new Date("2026-12-16T00:00:00.000Z"), now))
       .resolves.toEqual({ id: "term-1" });
     await expect(resolveTermForDate(db, new Date("2026-12-17T00:00:00.000Z"), now))
-      .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      .rejects.toMatchObject({ code: "FUTURE_DATE" });
   });
 
   it("samples 100 accepted scans at ten per second across two concurrent stations", async () => {
