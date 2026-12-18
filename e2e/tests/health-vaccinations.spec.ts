@@ -8,8 +8,8 @@ import { uniqueSuffix } from "../fixtures/unique.js";
 
 // Phase 9 / CP3.2 — vaccinations with a document (docs/modules/phase-9.md
 // §10, F1). Through the real UI: the Health officer records a vaccination and
-// attaches a PDF of the card; the parent sees it in the portal and opens the
-// document through its short-lived link.
+// attaches a PDF of the card; the parent portal shows none of it (#630:
+// owner/admin/health officer only).
 test("the health officer attaches a vaccination card; parent portal shows none (#630)", async ({ browser }) => {
   test.setTimeout(6 * 60 * 1000);
   const suffix = uniqueSuffix();
@@ -54,7 +54,7 @@ test("the health officer attaches a vaccination card; parent portal shows none (
     });
     await expect(row.getByRole("button", { name: "View PDF" })).toBeVisible({ timeout: 30_000 });
 
-    // 2. The parent sees it and opens the document.
+    // 2. The parent portal shows none of it.
     const parent = await parentContext.newPage();
     await parent.goto(`${PORTAL_BASE_URL}/login`);
     await parent.getByLabel("Email").fill(guardian.email);
@@ -62,17 +62,13 @@ test("the health officer attaches a vaccination card; parent portal shows none (
     await parent.getByRole("button", { name: "Log in" }).click();
     await expect(parent.getByRole("heading", { name: "Your children" })).toBeVisible({ timeout: 60_000 });
     await parent.goto(`${PORTAL_BASE_URL}/students/${guardian.studentId}`);
-    await expect(parent.getByText(vaccine)).toBeVisible({ timeout: 60_000 });
-    // The portal asks for a short-lived link and opens it in a new tab. (In
-    // local development a PDF link downloads rather than displays, so the
-    // check is on the link the API handed back, not on the tab's address.)
-    const [linkResponse] = await Promise.all([
-      parent.waitForResponse((r) => /\/vaccinations\/[0-9a-f-]+\/document$/.test(new URL(r.url()).pathname)),
-      parentContext.waitForEvent("page"),
-      parent.getByRole("button", { name: "View PDF" }).click(),
-    ]);
-    expect(linkResponse.status()).toBe(200);
-    expect(((await linkResponse.json()) as { url: string }).url).toMatch(/health\/[0-9a-f-]+\.pdf/);
+    // Wait for the student page itself, then assert absence: #630 health
+    // access is owner/admin/health officer only, so the portal shows no
+    // vaccination record or document link.
+    await expect(parent.getByRole("link", { name: /Back to your children/ })).toBeVisible({ timeout: 60_000 });
+    await expect(parent.getByText(vaccine)).toHaveCount(0);
+    await expect(parent.getByRole("heading", { name: "Vaccinations" })).toHaveCount(0);
+    await expect(parent.getByRole("button", { name: "View PDF" })).toHaveCount(0);
   } finally {
     await parentContext.close();
     await officer.context.close();
