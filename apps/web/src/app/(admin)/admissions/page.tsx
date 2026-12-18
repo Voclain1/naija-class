@@ -2,6 +2,7 @@
 
 import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
 
+import { RoleQueueHome } from "@/components/admin/role-queue-home";
 import { AdmissionsList } from "@/components/admissions/admissions-list";
 
 // Phase 9 / CP7.1 — applicants, apart from students until admitted
@@ -13,6 +14,7 @@ export default function AdmissionsPage() {
         title="Admissions"
         subtitle="Review applications from your online form. Applicants become students when you admit them."
       />
+      <RoleQueueHome />
       <AdmissionsList basePath="/admissions" />
     </div>
   );

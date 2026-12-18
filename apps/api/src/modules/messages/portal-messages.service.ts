@@ -21,7 +21,7 @@ import {
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import { MessageAlertsService } from "./message-alerts.service.js";
-import { attachMessageImages, checkSafeguarding, flagThread, inferReportedUserId, messageImageLinks, stageMessageImage } from "./message-safety.js";
+import { attachMessageImages, checkSafeguarding, flagThread, messageImageLinks, reportablePeople, resolveReportedUserId, stageMessageImage } from "./message-safety.js";
 import { childPlacement, holdersOf, lagosDayStart, staffAuthorLabel } from "./messages.shared.js";
 
 // Phase 9 / CP8.1 — the family's side of messaging (docs/modules/phase-9.md
@@ -60,9 +60,9 @@ export class PortalMessagesService {
     const result = await withTenant(guardianCtx.schoolId, async (db) => {
       const thread = await ownThread(db, guardianCtx, id);
       if (thread.flaggedAt && thread.flaggedByKind === "GUARDIAN") throw new ConflictError("MESSAGE_REPORTED", "You have already reported this conversation.");
-      // The family is not asked to name a person; record whom the report
-      // is about only when identifiable (sole staff author / recipient).
-      const reportedUserId = await inferReportedUserId(db, guardianCtx.schoolId, id, null);
+      // The family may name whom the report is about (from the thread's
+      // reportablePeople); unnamed keeps the identifiable-only inference.
+      const reportedUserId = await resolveReportedUserId(db, guardianCtx.schoolId, id, null, input.reportedUserId);
       const flag = { reason: "REPORTED" as const, note: input.note ?? null, byKind: "GUARDIAN" as const, byId: guardianCtx.guardianId, reportedUserId };
       let fresh = await flagThread(db, guardianCtx.schoolId, id, flag);
       if (!fresh) {
@@ -208,6 +208,10 @@ export class PortalMessagesService {
         sentAt: m.createdAt,
       })),
       reported: thread.flaggedAt !== null && thread.flaggedByKind === "GUARDIAN",
+      reportablePeople:
+        thread.flaggedAt !== null && thread.flaggedByKind === "GUARDIAN"
+          ? []
+          : await reportablePeople(db, guardianCtx.schoolId, thread.id, null),
       seen: Boolean(lastFamily) && seenBy > 0,
       closedAt: thread.closedAt,
     };

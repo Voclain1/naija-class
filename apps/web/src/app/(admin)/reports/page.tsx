@@ -14,6 +14,7 @@ import {
   type TeacherTrendReportDto,
 } from "@school-kit/types";
 
+import { RoleQueueHome } from "@/components/admin/role-queue-home";
 import { ExportMenu } from "@/components/shared/export-menu";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { Button } from "@/components/ui/button";
@@ -103,6 +104,8 @@ export default function ReportsPage() {
           counts records, not results.
         </p>
       </header>
+
+      <RoleQueueHome />
 
       {error && <InlineAlert action={{ label: "Try again", onClick: () => void load() }}>{error}</InlineAlert>}
 

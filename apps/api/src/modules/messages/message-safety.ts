@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { withTenant, type PrismaClient } from "@school-kit/db";
-import { MESSAGE_LIMITS, RateLimitError, ValidationError, type MessageFlagReason, type MessageImageDto, type StagedMessageImageDto } from "@school-kit/types";
+import { MESSAGE_LIMITS, RateLimitError, ValidationError, type MessageFlagReason, type MessageImageDto, type ReportablePersonDto, type StagedMessageImageDto } from "@school-kit/types";
 
 import { PRIVATE_FILE_URL_TTL_SECONDS, sniffPrivateFile } from "../../common/storage/private-file.js";
 import type { StorageService } from "../../common/storage/storage.service.js";
@@ -143,8 +143,8 @@ async function reportedUnlessSoleOverseer(db: Db, schoolId: string, candidate: s
  * subject — in a small school that holder is the owner the family is
  * asking for help, and excluding them hides the flag from everyone.
  * Several staff authors, or several holders and no reply, is likewise
- * ambiguous: NULL, and no reported-person exclusion applies. Closing
- * that gap needs the reporter to name the person (DTO/UI follow-up).
+ * ambiguous: NULL, and no reported-person exclusion applies — unless the
+ * reporter names the person (resolveReportedUserId below).
  */
 export async function inferReportedUserId(db: Db, schoolId: string, threadId: string, excludeUserId: string | null): Promise<string | null> {
   const thread = await db.messageThread.findFirst({
@@ -168,6 +168,78 @@ export async function inferReportedUserId(db: Db, schoolId: string, threadId: st
   if (thread.recipient !== "PRINCIPAL" && thread.recipient !== "HEAD_TEACHER") return null;
   const holders = (await holdersOf(db, schoolId, thread.recipient)).filter((id) => id !== excludeUserId);
   return reportedUnlessSoleOverseer(db, schoolId, holders.length === 1 ? holders[0]! : null);
+}
+
+/**
+ * People a reporter may name as whom a flag/report is about: everyone
+ * connected to the conversation as a person — staff authors, the named
+ * recipient, anyone it was passed to by name, whoever started it, and
+ * the live holders of a Principal/Head Teacher target (deputies
+ * included). A generic office/admin/bursar inbox is NOT listed: those
+ * holders are who a family asks for help, and listing the whole office
+ * to a parent would spray staff names. The flagger themself is excluded
+ * for staff flags (flagging is not reporting yourself).
+ */
+export async function reportablePeople(
+  db: Db,
+  schoolId: string,
+  threadId: string,
+  excludeUserId: string | null,
+): Promise<ReportablePersonDto[]> {
+  const thread = await db.messageThread.findFirst({
+    where: { id: threadId, schoolId },
+    select: {
+      recipient: true,
+      recipientUserId: true,
+      startedByUserId: true,
+      passes: { select: { recipient: true, recipientUserId: true } },
+    },
+  });
+  if (!thread) return [];
+  const ids = new Set<string>();
+  const authors = await db.message.findMany({
+    where: { schoolId, threadId, authorKind: "STAFF", userId: { not: null } },
+    select: { userId: true },
+    distinct: ["userId"],
+  });
+  for (const a of authors) ids.add(a.userId!);
+  if (thread.recipientUserId) ids.add(thread.recipientUserId);
+  if (thread.startedByUserId) ids.add(thread.startedByUserId);
+  for (const target of [{ recipient: thread.recipient, recipientUserId: thread.recipientUserId }, ...thread.passes]) {
+    if (target.recipientUserId) ids.add(target.recipientUserId);
+    else if (target.recipient === "PRINCIPAL" || target.recipient === "HEAD_TEACHER") {
+      for (const id of await holdersOf(db, schoolId, target.recipient)) ids.add(id);
+    }
+  }
+  if (excludeUserId) ids.delete(excludeUserId);
+  if (ids.size === 0) return [];
+  const users = await db.user.findMany({
+    where: { schoolId, id: { in: [...ids] } },
+    select: { id: true, firstName: true, lastName: true },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+  });
+  return users.map((u) => ({ userId: u.id, name: `${u.firstName} ${u.lastName}`.trim() }));
+}
+
+/**
+ * The reported person for a flag/report: the person the reporter named
+ * (validated against reportablePeople, so an arbitrary user id can never
+ * be excluded from a thread they have nothing to do with), else the old
+ * inference. The sole-overseer guard applies either way.
+ */
+export async function resolveReportedUserId(
+  db: Db,
+  schoolId: string,
+  threadId: string,
+  excludeUserId: string | null,
+  namedUserId: string | undefined,
+): Promise<string | null> {
+  if (!namedUserId) return inferReportedUserId(db, schoolId, threadId, excludeUserId);
+  const people = await reportablePeople(db, schoolId, threadId, excludeUserId);
+  if (!people.some((p) => p.userId === namedUserId)) {
+    throw new ValidationError("REPORTED_PERSON_NOT_CONNECTED", "Choose a person connected to this conversation, or leave it blank.");
+  }
+  return reportedUnlessSoleOverseer(db, schoolId, namedUserId);
 }
 
 /** Flags a conversation for the owner and admins. True when it was not flagged before. */

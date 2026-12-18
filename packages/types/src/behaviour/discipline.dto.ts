@@ -109,6 +109,15 @@ export const passDisciplineActionSchema = z
   .strict();
 export type PassDisciplineActionInput = z.infer<typeof passDisciplineActionSchema>;
 
+/** One person a counsellor may pass this case to (live duty holders only). */
+export interface CounsellorPassOptionDto {
+  kind: CounsellorPassToKind;
+  userId: string;
+  name: string;
+  /** "Principal", "Head Teacher", "Deputy", "Class teacher". */
+  label: string;
+}
+
 export const disciplineListQuerySchema = z
   .object({
     studentId: z.string().uuid().optional(),
@@ -156,6 +165,12 @@ export interface DisciplineActionDto {
   passedAt: string | Date | null;
   /** The viewer is the Guidance Counsellor and may pass this case on now. */
   canPass: boolean;
+  /**
+   * Who this case may be passed to, for the pass-to picker. Empty unless
+   * canPass. The service re-verifies the named person on submit, so this
+   * list is a picker, never the authority.
+   */
+  passOptions: CounsellorPassOptionDto[];
 }
 
 export interface DisciplineListResponse {

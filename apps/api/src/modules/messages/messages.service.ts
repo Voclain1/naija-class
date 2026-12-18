@@ -28,7 +28,7 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import { MessageAlertsService } from "./message-alerts.service.js";
-import { attachMessageImages, checkSafeguarding, flagThread, inferReportedUserId, messageImageLinks, stageMessageImage } from "./message-safety.js";
+import { attachMessageImages, checkSafeguarding, flagThread, messageImageLinks, reportablePeople, resolveReportedUserId, stageMessageImage } from "./message-safety.js";
 import { childPlacement, holdersOf, messagingIdentity, staffAuthorLabel, visibleTo, type StaffMessagingIdentity } from "./messages.shared.js";
 
 // Phase 9 / CP8.1 — the school's side of messaging (docs/modules/phase-9.md
@@ -200,7 +200,7 @@ export class MessagesService {
     const flagged = await withTenant(authCtx.schoolId, async (db) => {
       const me = await messagingIdentity(db, authCtx.schoolId, authCtx.userId);
       await loadVisible(db, me, authCtx.schoolId, id);
-      const reportedUserId = await inferReportedUserId(db, authCtx.schoolId, id, authCtx.userId);
+      const reportedUserId = await resolveReportedUserId(db, authCtx.schoolId, id, authCtx.userId, input.reportedUserId);
       const fresh = await flagThread(db, authCtx.schoolId, id, { reason: "STAFF_FLAG", note: input.note ?? null, byKind: "STAFF", byId: authCtx.userId, reportedUserId });
       if (fresh) await audit(db, authCtx, req, "message.flag", id, { note: input.note !== undefined });
       return fresh;
@@ -380,6 +380,7 @@ export class MessagesService {
       canClose: thread.status === "OPEN",
       canClearFlag: overseer && thread.flaggedAt !== null,
       safeguardingMessageIds: overseer ? messages.filter((m) => m.safeguardingMatch).map((m) => m.id) : [],
+      reportablePeople: thread.flaggedAt ? [] : await reportablePeople(db, authCtx.schoolId, thread.id, authCtx.userId),
     };
   }
 }

@@ -692,7 +692,7 @@ describe("Messaging (integration)", () => {
       expect(adminSeen.safeguardingMessageIds).toEqual([matchedId]);
     });
 
-    it("several staff authors is ambiguous: nobody is recorded as reported and no exclusion applies (reporter cannot name a person yet)", async () => {
+    it("several staff authors unnamed is ambiguous: nobody is recorded as reported and no exclusion applies", async () => {
       const principal = await userWithRoles(A.schoolId, ["principal"]);
       const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
       const t = await write(A, { recipient: "PRINCIPAL" });
@@ -702,6 +702,41 @@ describe("Messaging (integration)", () => {
       expect(await reportedOf(t.id)).toBeNull();
       expect(await sees(A, principal, t.id)).toBe(true);
       expect((await staff.get(ctx(A.schoolId, principal), t.id)).flag).toBeNull();
+    });
+
+    it("naming the reported person resolves the several-authors ambiguity", async () => {
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      const t = await write(A, { recipient: "PRINCIPAL" });
+      await staff.reply(ctx(A.schoolId, principal), t.id, { body: "One.", imageIds: [] }, reqCtx);
+      await staff.reply(ctx(A.schoolId, vice), t.id, { body: "Two.", imageIds: [] }, reqCtx);
+      // The family is offered the connected people to name.
+      const familyView = await portal.get(g(A), t.id);
+      expect(familyView.reportablePeople.map((p) => p.userId)).toEqual(expect.arrayContaining([principal, vice]));
+      await portal.report(g(A), t.id, { reportedUserId: vice }, reqCtx);
+      expect(await reportedOf(t.id)).toBe(vice);
+      expect(await sees(A, vice, t.id)).toBe(false);
+      expect(await sees(A, principal, t.id)).toBe(true);
+      await staff.clearFlag(ctx(A.schoolId, A.adminId), t.id, reqCtx);
+    });
+
+    it("a staff flagger may name a connected person, never themself or a stranger", async () => {
+      const principal = await userWithRoles(A.schoolId, ["principal"]);
+      const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+      const stranger = await userWithRoles(A.schoolId, ["teacher"]);
+      const t = await write(A, { recipient: "PRINCIPAL" });
+      await staff.reply(ctx(A.schoolId, principal), t.id, { body: "One.", imageIds: [] }, reqCtx);
+      await staff.reply(ctx(A.schoolId, vice), t.id, { body: "Two.", imageIds: [] }, reqCtx);
+      await staff.pass(ctx(A.schoolId, principal), t.id, { recipient: "BURSAR" }, reqCtx);
+      const bursarView = await staff.get(ctx(A.schoolId, A.bursarId), t.id);
+      expect(bursarView.reportablePeople.map((p) => p.userId)).not.toContain(A.bursarId);
+      await expect(staff.flag(ctx(A.schoolId, A.bursarId), t.id, { reportedUserId: stranger }, reqCtx)).rejects.toBeInstanceOf(ValidationError);
+      await expect(staff.flag(ctx(A.schoolId, A.bursarId), t.id, { reportedUserId: A.bursarId }, reqCtx)).rejects.toBeInstanceOf(ValidationError);
+      await staff.flag(ctx(A.schoolId, A.bursarId), t.id, { reportedUserId: principal }, reqCtx);
+      expect(await reportedOf(t.id)).toBe(principal);
+      expect(await sees(A, principal, t.id)).toBe(false);
+      expect(await sees(A, vice, t.id)).toBe(true);
+      await staff.clearFlag(ctx(A.schoolId, A.adminId), t.id, reqCtx);
     });
 
     it("a guardian's safeguarding word to the office reports nobody; the admin sees, clears, and still sees the parent's later report", async () => {
