@@ -6829,6 +6829,57 @@ model BankTransferClaim {
 
 // A tokenised, sign-in-free payment page for one invoice (or one instalment).
 // The token is "<schoolId>.<random>"; only its SHA-256 is stored.
+model PublicPaymentLink {
+  id            String    @id @default(uuid())
+  schoolId      String    @map("school_id")
+  invoiceId     String    @map("invoice_id")
+  installmentId String?   @map("installment_id")
+  studentId     String    @map("student_id")
+  tokenHash     String    @unique @map("token_hash")
+  createdBy     String    @map("created_by")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  lastUsedAt    DateTime? @map("last_used_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  checkouts BankTransferCheckout[]
+  claims    BankTransferClaim[]
+
+  @@index([schoolId, invoiceId])
+  @@map("public_payment_links")
+}
+
+// Staff attendance (2026-12-19) — employee clock-in/out, one row per
+// (staff member x Lagos calendar day). NOT student attendance
+// (AttendanceRecord) and NOT Smart Attendance gate presence (#619/#621).
+// status is PRESENT | LATE | ABSENT | EXCUSED; NOT_CLOCKED_OUT and
+// NOT_CLOCKED_IN_YET are derived in the service, never stored.
+// expectedStartMinute/lateGraceMinutes snapshot the school setting at
+// clock-in (or correction) so settings changes are not retroactive.
+// Plain-FK convention: userId/correctedBy are TEXT referencing users.id,
+// validated in the service under withTenant.
+model StaffAttendanceRecord {
+  id                  String    @id @default(uuid())
+  schoolId            String    @map("school_id")
+  userId              String    @map("user_id")
+  date                DateTime  @db.Date
+  status              String    @default("PRESENT")
+  clockInAt           DateTime? @map("clock_in_at")
+  clockOutAt          DateTime? @map("clock_out_at")
+  expectedStartMinute Int       @default(450) @map("expected_start_minute")
+  lateGraceMinutes    Int       @default(15) @map("late_grace_minutes")
+  note                String?
+  correctedBy         String?   @map("corrected_by")
+  correctedAt         DateTime? @map("corrected_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@unique([schoolId, userId, date])
+  @@index([schoolId, date])
+  @@index([schoolId, userId, date])
+  @@map("staff_attendance_records")
+}
+
 // Gate presence is independent of academic attendance and payroll.
 model PresencePolicy {
   schoolId       String @id @map("school_id")
@@ -7042,53 +7093,4 @@ model ClassroomConfirmationEvent {
   @@index([schoolId, classArmId, schoolDay, ordinal], map: "classroom_confirmation_events_arm_day_idx")
   @@index([schoolId, studentId, schoolDay, ordinal], map: "classroom_confirmation_events_student_day_idx")
   @@map("classroom_confirmation_events")
-model PublicPaymentLink {
-  id            String    @id @default(uuid())
-  schoolId      String    @map("school_id")
-  invoiceId     String    @map("invoice_id")
-  installmentId String?   @map("installment_id")
-  studentId     String    @map("student_id")
-  tokenHash     String    @unique @map("token_hash")
-  createdBy     String    @map("created_by")
-  expiresAt     DateTime  @map("expires_at")
-  revokedAt     DateTime? @map("revoked_at")
-  lastUsedAt    DateTime? @map("last_used_at")
-  createdAt     DateTime  @default(now()) @map("created_at")
-
-  checkouts BankTransferCheckout[]
-  claims    BankTransferClaim[]
-
-  @@index([schoolId, invoiceId])
-  @@map("public_payment_links")
-}
-
-// Staff attendance (2026-12-19) — employee clock-in/out, one row per
-// (staff member x Lagos calendar day). NOT student attendance
-// (AttendanceRecord) and NOT Smart Attendance gate presence (#619/#621).
-// status is PRESENT | LATE | ABSENT | EXCUSED; NOT_CLOCKED_OUT and
-// NOT_CLOCKED_IN_YET are derived in the service, never stored.
-// expectedStartMinute/lateGraceMinutes snapshot the school setting at
-// clock-in (or correction) so settings changes are not retroactive.
-// Plain-FK convention: userId/correctedBy are TEXT referencing users.id,
-// validated in the service under withTenant.
-model StaffAttendanceRecord {
-  id                  String    @id @default(uuid())
-  schoolId            String    @map("school_id")
-  userId              String    @map("user_id")
-  date                DateTime  @db.Date
-  status              String    @default("PRESENT")
-  clockInAt           DateTime? @map("clock_in_at")
-  clockOutAt          DateTime? @map("clock_out_at")
-  expectedStartMinute Int       @default(450) @map("expected_start_minute")
-  lateGraceMinutes    Int       @default(15) @map("late_grace_minutes")
-  note                String?
-  correctedBy         String?   @map("corrected_by")
-  correctedAt         DateTime? @map("corrected_at")
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @updatedAt @map("updated_at")
-
-  @@unique([schoolId, userId, date])
-  @@index([schoolId, date])
-  @@index([schoolId, userId, date])
-  @@map("staff_attendance_records")
 }
