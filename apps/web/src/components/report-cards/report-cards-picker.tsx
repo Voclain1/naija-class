@@ -100,7 +100,7 @@ export function ReportCardsPicker({ basePath }: { basePath: string }) {
     } finally {
       setLoading(false);
     }
-  }, [canReadWholeSchool, isManager]);
+  }, [canReadWholeSchool]);
 
   useEffect(() => {
     void load();
