@@ -425,7 +425,7 @@ For cash, POS or bank transfer paid to the school:
 2. Type the child's name or admission number. Children with unpaid bills appear as you type, with what each owes.
 3. Choose the child. Their unpaid bills are listed, oldest first, and the oldest is already chosen. Choose another if they are paying that one.
 4. Type the **Amount (₦)**, or press **Paid in full** to fill in the whole balance. Choose how they paid (cash, POS or bank transfer), the **Date paid**, and a **Reference** if you have one (for example the teller or POS number).
-5. Press **Record payment**. Press **Open receipt** to print it, or **Record another** for the next parent.
+5. Press **Record payment**. Press **View receipt** to print it, or **Record another** for the next parent.
 
 The balance updates straight away, and the parent sees it too. You can also record a payment from inside the invoice itself, under **Record payment**.
 

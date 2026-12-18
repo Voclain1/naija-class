@@ -349,6 +349,7 @@ describe("SetupStateService", () => {
       "teacher-assignments": "/staff",
       "class-subjects": "/settings/academic/class-subjects",
       guardians: "/guardians/import",
+      "school-profile": "/settings/school",
     };
     for (const s of state.steps) {
       expect(s.href).toBe(expected[s.key]);

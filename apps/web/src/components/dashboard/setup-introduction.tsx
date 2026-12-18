@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { SetupChecklist } from "@/components/setup/setup-checklist";
 import type { useSetupState } from "@/lib/setup-state/use-setup-state";
 
 // Non-sensitive, school-scoped UX preference: the introduction appears once
@@ -28,7 +27,7 @@ export function SetupIntroduction({ setup, schoolId }: { setup: ReturnType<typeo
           <button type="button" onClick={() => setVisible(false)} className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Go to dashboard now</button>
         </div>
         <p role="timer" aria-live="off" className="mb-3 text-sm text-muted-foreground">Dashboard opens in <span className="font-semibold tabular-nums">{remaining}</span> seconds</p>
-        <SetupChecklist setup={setup} />
+        <p className="text-sm text-muted-foreground">Your setup checklist is on the dashboard below — work through it in order, and come back to it any time.</p>
       </div>
     </div>
   );

@@ -40,9 +40,9 @@ test("Free report details save through the staff editor and survive a draft rebu
     );
     const id = (await board.json()).data[0].reportCard.id as string;
     await admin.page.goto(`/report-cards/${input.classArmId}/${id}`);
-    await admin.page
-      .getByLabel("Report level", { exact: true })
-      .selectOption("PRIMARY");
+    // #628: report level is read-only, set from the pupil's class.
+    await expect(admin.page.getByText("Report level", { exact: true })).toBeVisible();
+    await expect(admin.page.getByText(/Set from the pupil/)).toBeVisible();
     await admin.page
       .getByLabel("Character & attitude: Honesty", { exact: true })
       .selectOption("5");
