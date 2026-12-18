@@ -40,6 +40,8 @@ import { DisciplineNotices } from "@/components/discipline-notices";
 import { HealthRecord } from "@/components/health-record";
 import { HostelCard } from "@/components/hostel-card";
 import { HomeworkCard } from "@/components/homework-card";
+import { PortalNav } from "@/components/portal-nav";
+import { dueDateLabel, familyBalanceKobo, lagosTodayIso } from "@/lib/parent-home";
 import { LibraryCard } from "@/components/library-card";
 import { TransportCard } from "@/components/transport-card";
 import { StudentPortalAccess } from "@/components/student-portal-access";
@@ -283,8 +285,9 @@ export default function StudentDetailPage() {
   }, [params.id, router, invoiceRefresh]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
       <SchoolBanner />
+      <PortalNav />
       {/* Sign out is reachable from EVERY authenticated surface, not just
           the home page — a guardian who lands here from an emailed link
           should not have to navigate back to find it (F-06). */}
@@ -334,6 +337,19 @@ export default function StudentDetailPage() {
           {/* Phase 9 / CP2.3: approved suspensions and exclusions. Absent when
               there are none. */}
           <DisciplineNotices studentId={state.student.id} />
+
+          <section className="flex flex-col gap-2 rounded-lg border bg-card p-4 shadow-sm">
+            <h2 className="text-lg font-semibold tracking-tight">Attendance</h2>
+            <p className="text-sm text-muted-foreground">
+              Today and recent school days, as marked in the class register.
+            </p>
+            <Link
+              href={`/students/${state.student.id}/attendance`}
+              className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline"
+            >
+              View attendance
+            </Link>
+          </section>
 
           {/* Phase 9 / CP4.1: homework, handed-in work and released marks. */}
           <HomeworkCard studentId={state.student.id} />
@@ -393,7 +409,14 @@ export default function StudentDetailPage() {
           )}
 
           <section className="flex flex-col gap-3">
-            <SectionHeader title="Invoices" />
+            <SectionHeader title="Fees and invoices" />
+            {state.invoices.length > 0 && (
+              <p className="text-sm text-muted-foreground">
+                {familyBalanceKobo(state.invoices) > 0
+                  ? `Balance for ${state.student.firstName}: ${formatNaira(familyBalanceKobo(state.invoices))}. Each invoice below shows what it is for, what you have paid, and when it is due.`
+                  : `No balance outstanding for ${state.student.firstName}. Receipts stay below for your records.`}
+              </p>
+            )}
 
             {state.invoices.length === 0 && (
               <EmptyState
@@ -688,7 +711,11 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
             <span className="text-xs text-muted-foreground">Supplementary invoice</span>
           )}
           {invoice.dueDate && (
-            <span className="text-xs text-muted-foreground">Due {invoice.dueDate}</span>
+            <span className="text-xs text-muted-foreground">
+              <time dateTime={invoice.dueDate.slice(0, 10)}>
+                {dueDateLabel(invoice.dueDate, lagosTodayIso(), balance > 0)}
+              </time>
+            </span>
           )}
         </div>
         <span
@@ -750,11 +777,11 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
           <ol className="space-y-2 text-sm">
             {invoice.installments?.map((item, index) => (
               <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-1">
-                <span>Instalment {index + 1} · <time dateTime={item.dueDate}>{item.dueDate}</time></span>
+                <span>Instalment {index + 1} · <time dateTime={item.dueDate.slice(0, 10)}>{dueDateLabel(item.dueDate, lagosTodayIso(), item.outstanding > 0)}</time></span>
                 <span className="tabular-nums">
                   {item.outstanding === 0 ? "Paid" : canPay ? (
-                    <button type="button" className="rounded-md border px-3 py-1.5 font-medium"
-                      disabled={payState.kind === "starting" || methodSelection.kind !== "methods" || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
+                    <button type="button" className="min-h-11 rounded-md border px-3 py-1.5 font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={methodSelection.kind !== "methods" || payState.kind === "starting" || Boolean(selection)} onClick={() => choosePayment({ installmentId: item.id, amount: item.outstanding, label: `Instalment ${index + 1}` })}>
                       Pay {formatNaira(item.outstanding)}
                     </button>
                   ) : "Closed"}
@@ -809,17 +836,21 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
         </p>
       )}
 
+      {/* Pay stays visible but disabled until the server confirms a method
+          exists (Checkout 2.0 contract); online-payment copy only shows
+          with a real method, so it never implies Paystack is available
+          when the school enabled nothing (2026-12-19 audit). */}
       {canPay && !selection && (
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
             onClick={() => choosePayment({ installmentId: null, amount: balance, label: "Whole invoice" })}
-            disabled={payState.kind === "starting" || methodSelection.kind !== "methods"}
-            className="h-10 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={methodSelection.kind !== "methods" || payState.kind === "starting"}
+            className="h-11 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             {payState.kind === "starting" ? "Starting payment…" : `Pay full balance · ${formatNaira(balance)}`}
           </button>
-          <p className="text-xs text-muted-foreground">{ONLINE_PAYMENT_NOTE}</p>
+          {methodSelection.kind === "methods" && <p className="text-xs text-muted-foreground">{ONLINE_PAYMENT_NOTE}</p>}
         </div>
       )}
     </div>

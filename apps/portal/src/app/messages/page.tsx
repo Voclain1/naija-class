@@ -12,6 +12,7 @@ import type { PortalMessageListDto } from "@school-kit/types";
 import { Appear, EmptyState, PageHeader, PageSkeleton } from "@school-kit/ui";
 
 import { SchoolBanner } from "@/components/school-banner";
+import { PortalNav } from "@/components/portal-nav";
 import { SignOutButton } from "@/components/sign-out-button";
 import { messageTime, portalJson } from "@/lib/portal-api";
 import { usePortalRouter } from "@/lib/portal-router";
@@ -34,17 +35,25 @@ export default function MessagesPage() {
   }, [router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
       <SchoolBanner />
+      <PortalNav />
       <div className="flex flex-col gap-2">
         <Link href="/" className="self-start text-sm text-muted-foreground hover:underline">
           ← Your children
         </Link>
         <PageHeader title="Messages" subtitle="Private conversations with your children's teachers and the school." actions={<SignOutButton />} />
       </div>
-      <Link href="/messages/new" className="self-start rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
-        Write a message
-      </Link>
+      <div className="flex flex-col gap-2">
+        <Link href="/messages/new" className="flex min-h-11 self-start items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+          Write a message
+        </Link>
+        <p className="text-sm text-muted-foreground">
+          Choose your child first, then who to write to — their teacher, the
+          bursar or the school office. You can attach photos. Replies appear
+          here; for anything urgent, call the school instead.
+        </p>
+      </div>
 
       {state.kind === "loading" && <PageSkeleton rows={3} />}
       {state.kind === "error" && (

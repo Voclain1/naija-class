@@ -14,6 +14,7 @@ import { PageHeader } from "@school-kit/ui";
 
 import { PhotoPicker, type PickedPhoto } from "@/components/message-photos";
 import { SchoolBanner } from "@/components/school-banner";
+import { PortalNav } from "@/components/portal-nav";
 import { portalJson } from "@/lib/portal-api";
 import { usePortalRouter } from "@/lib/portal-router";
 
@@ -67,13 +68,14 @@ export default function NewMessagePage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
       <SchoolBanner />
+      <PortalNav />
       <div className="flex flex-col gap-2">
         <Link href="/messages" className="self-start text-sm text-muted-foreground hover:underline">
           ← Messages
         </Link>
-        <PageHeader title="Write a message" subtitle="Only the person or office you choose will see it." />
+        <PageHeader title="Write a message" subtitle="First choose who the message is about, then who to send it to. Only that person or office will see it." />
       </div>
       <form onSubmit={send} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5" aria-label="New message">
         <label className="flex flex-col gap-1 text-sm">
@@ -88,10 +90,22 @@ export default function NewMessagePage() {
             <option value="general">General, not about one child</option>
           </select>
         </label>
+        {!studentId && (
+          <p className="rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
+            Choose a child (or “General”) above and the people you can write
+            to will appear here — for a child, that includes their teacher.
+          </p>
+        )}
         {studentId && (
           <fieldset className="flex min-w-0 flex-col gap-2 text-sm">
             <legend className="mb-1 font-medium">To</legend>
-            {options === null && <p className="text-muted-foreground">Loading…</p>}
+            {options === null && <p className="text-muted-foreground">Loading who you can write to…</p>}
+            {options !== null && options.length === 0 && (
+              <p className="text-muted-foreground">
+                Nobody is available to message for this choice yet. Try
+                “General”, or call the school.
+              </p>
+            )}
             {options?.map((o) => (
               <label key={o.recipient} className="flex items-start gap-2">
                 <input type="radio" name="recipient" className="mt-1" checked={recipient === o.recipient} onChange={() => setRecipient(o.recipient)} />
@@ -113,7 +127,11 @@ export default function NewMessagePage() {
         </label>
         <PhotoPicker photos={photos} onChange={setPhotos} onError={setError} />
         <p className="text-xs text-muted-foreground">
-          Conversations close after {MESSAGE_LIMITS.closeAfterDays} days without a new message, and the school keeps them for two years after that.
+          You can attach photos above. The reply will appear in Messages —
+          the school answers during school hours, so for anything urgent
+          please call the school. Conversations close after{" "}
+          {MESSAGE_LIMITS.closeAfterDays} days without a new message, and
+          the school keeps them for two years after that.
         </p>
         {error && (
           <p role="alert" className="text-sm text-destructive">
