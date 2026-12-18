@@ -72,7 +72,9 @@ RULES = [
     (r"\bDROP\s+COLUMN\b", "breaking", True, "DROP COLUMN"),
     (r"\bDROP\s+TYPE\b", "breaking", True, "DROP TYPE"),
     (r"\bDROP\s+SCHEMA\b", "breaking", True, "DROP SCHEMA"),
-    (r"\bTRUNCATE\b", "breaking", True, "TRUNCATE"),
+    # Statement-initial only: TRUNCATE is also a privilege name in GRANT/REVOKE lists
+    # (e.g. REVOKE UPDATE, DELETE, TRUNCATE ON t FROM app_user), which removes no rows.
+    (r"^\s*TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?", "breaking", True, "TRUNCATE"),
     (r"\bDELETE\s+FROM\b", "data", True, "DELETE FROM"),
     (r"\bDROP\s+FUNCTION\b", "breaking", False, "DROP FUNCTION (an older release may still call it)"),
     (r"\bDROP\s+VIEW\b", "breaking", False, "DROP VIEW"),
