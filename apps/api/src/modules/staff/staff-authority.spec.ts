@@ -338,13 +338,13 @@ describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", ()
   // grading-scheme writes excluded (deputies read the scheme; changing it
   // is Exam Officer/Principal/Head, as are promotion/principal-note).
   const excluded = [
-    "insight.read", "messages.oversee",
+    "insight.read", "messages.oversee", "staff-attendance.manage",
     "grading-scheme.update", "grading-component.create",
     "grading-component.update", "grading-component.delete",
     "grade-boundary.update",
   ];
 
-  it("is exactly oversight minus Insights, flagged messages and grading writes", () => {
+  it("is exactly oversight minus Insights, flagged messages, staff-attendance corrections and grading writes", () => {
     expect([...DEPUTY_OVERSIGHT_PERMISSIONS].sort()).toEqual(
       SCHOOL_OVERSIGHT_PERMISSIONS.filter((p) => !excluded.includes(p)).sort(),
     );
@@ -378,6 +378,7 @@ describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", ()
     for (const p of [
       "insight.read",
       "messages.oversee",
+      "staff-attendance.manage",
       "admission.manage",
       "admission.admit",
       "admission.settings",

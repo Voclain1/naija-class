@@ -71,6 +71,7 @@ import { FeeItemsController } from "../modules/fee-catalog/fee-items.controller"
 import { InvoicesController } from "../modules/invoices/invoices.controller";
 import { FinanceController } from "../modules/finance/finance.controller";
 import { FinanceVisibilityController } from "../modules/finance/finance-visibility.controller";
+import { StaffAttendanceController } from "../modules/staff-attendance/staff-attendance.controller";
 import { PaymentPlansController } from "../modules/payments/payment-plans.controller";
 import { PaymentsController } from "../modules/payments/payments.controller";
 import { PaystackController } from "../modules/payments/paystack.controller";
@@ -834,7 +835,9 @@ describe("Phase 3 RBAC close-out: seeded role grants", () => {
         // The Store (2026-10-19, owner's answer 5): sees stock and the asset
         // register, sells to students and approves stock takes; never edits
         // items or assets (store.manage, asset.manage).
-        4,
+        4 +
+        // Staff attendance (2026-12-19): clock own record only.
+        1,
     );
     for (const p of ["store.read", "store.sell", "store.approve", "asset.read"]) expect(bursarPerms.has(p)).toBe(true);
     expect(bursarPerms.has("store.manage")).toBe(false);
@@ -1557,7 +1560,7 @@ describe("health records RBAC coverage (#630)", () => {
 
   it("the Health officer holds only the health permissions", () => {
     expect([...roleSeed("health_officer").permissions].sort()).toEqual(
-      ["health.manage", "health.read", "health.write", "sickbay.manage"],
+      ["health.manage", "health.read", "health.write", "sickbay.manage", "staff-attendance.clock"],
     );
   });
 
@@ -1652,6 +1655,7 @@ describe("Phase 9 CP6.1 RBAC coverage: the library", () => {
       "library.read",
       "library.resource.read",
       "library.resource.write",
+      "staff-attendance.clock",
     ]);
   });
 
@@ -1704,7 +1708,7 @@ describe("Phase 9 CP6b.1 RBAC coverage: hostels", () => {
   });
 
   it("the House master holds hostel.house and nothing else", () => {
-    expect([...roleSeed("house_master").permissions]).toEqual(["hostel.house"]);
+    expect([...roleSeed("house_master").permissions].sort()).toEqual(["hostel.house", "staff-attendance.clock"]);
   });
 
   it("admin holds all three; the bursar reads; a teacher holds hostel.house only", () => {
@@ -1767,7 +1771,7 @@ describe("Phase 9 CP7.1 RBAC coverage: admissions", () => {
   });
 
   it("the Admissions officer holds read/review/manage and nothing else; leadership reviews, never manages", () => {
-    expect([...roleSeed("admission_officer").permissions].sort()).toEqual(["admission.manage", "admission.read", "admission.review"]);
+    expect([...roleSeed("admission_officer").permissions].sort()).toEqual(["admission.manage", "admission.read", "admission.review", "staff-attendance.clock"]);
     const admin = new Set(roleSeed("admin").permissions);
     for (const p of ["admission.read", "admission.review", "admission.manage", "admission.settings"]) expect(admin.has(p), p).toBe(true);
     // Sprint 3 confirmed deputy scope: Principal/Head/Vice/Assistant review
@@ -1900,7 +1904,7 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
       for (const perm of exp.has) expect(held.has(perm), `${key} must hold ${perm}`).toBe(true);
       for (const perm of exp.not) expect(held.has(perm), `${key} must not hold ${perm}`).toBe(false);
     }
-    expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["messages.read", "messages.reply", "messages.start"]);
+    expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["messages.read", "messages.reply", "messages.start", "staff-attendance.clock"]);
     const admin = new Set(roleSeed("admin").permissions);
     for (const p of ["messages.read", "messages.reply", "messages.start", "messages.settings"]) expect(admin.has(p), p).toBe(true);
     for (const key of ["teacher", "bursar"]) {
@@ -1911,6 +1915,48 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
     for (const key of ["health_officer", "librarian", "house_master", "admission_officer"]) {
       const held = new Set(roleSeed(key).permissions);
       for (const p of ["messages.read", "messages.reply", "messages.start", "messages.settings"]) expect(held.has(p), `${key} must not hold ${p}`).toBe(false);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Staff attendance (2026-12-19): own clock-in/out for every staff role;
+// whole-school list for owner/admin/Principal/Head Teacher/deputies;
+// corrections owner/admin/Principal/Head Teacher only (deputies read).
+// ---------------------------------------------------------------------------
+describe("staff attendance RBAC coverage", () => {
+  const perms = (handler: string): string[] =>
+    Reflect.getMetadata(
+      PERMISSIONS_METADATA_KEY,
+      (StaffAttendanceController.prototype as unknown as Record<string, object>)[handler]!,
+    ) as string[];
+
+  it("own record needs clock; day list needs read; correction needs manage; settings school.update", () => {
+    for (const handler of ["mine", "clockIn", "clockOut", "getSettings"]) {
+      expect(perms(handler), handler).toEqual(["staff-attendance.clock"]);
+    }
+    expect(perms("day")).toEqual(["staff-attendance.read"]);
+    expect(perms("correct")).toEqual(["staff-attendance.manage"]);
+    expect(perms("updateSettings")).toEqual(["school.update"]);
+  });
+
+  it("every staff role clocks; only leadership reads; deputies cannot correct", () => {
+    for (const seed of SYSTEM_ROLE_SEEDS) {
+      if (seed.key === "owner") continue; // wildcard
+      expect(seed.permissions, seed.key).toContain("staff-attendance.clock");
+    }
+    for (const key of ["admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
+      expect(new Set(roleSeed(key).permissions).has("staff-attendance.read"), key).toBe(true);
+    }
+    for (const key of ["admin", "principal", "head_teacher"]) {
+      expect(new Set(roleSeed(key).permissions).has("staff-attendance.manage"), key).toBe(true);
+    }
+    for (const key of ["vice_principal", "assistant_head_teacher", "teacher", "bursar", "secretary", "guidance_counsellor", "hod_coordinator", "exam_officer"]) {
+      const held = new Set(roleSeed(key).permissions);
+      expect(held.has("staff-attendance.manage"), `${key} must not correct`).toBe(false);
+      if (key !== "vice_principal" && key !== "assistant_head_teacher") {
+        expect(held.has("staff-attendance.read"), `${key} must not read whole school`).toBe(false);
+      }
     }
   });
 });

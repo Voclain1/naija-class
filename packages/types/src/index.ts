@@ -83,3 +83,4 @@ export * from "./assistant/governance.js";
 export * from "./messaging/contract.js";
 
 export * from "./staff/index.js";
+export * from "./staff-attendance/index.js";
