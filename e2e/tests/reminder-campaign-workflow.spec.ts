@@ -78,7 +78,7 @@ test("an unconfirmed queue stops the run, keeps the warning open, and fits a pho
     const dialog = await reviewAll(page); await dialog.getByRole("checkbox", { name: /I checked the term/ }).check();
     await dialog.getByRole("button", { name: "Confirm and send reminders" }).click();
     await expect(dialog.getByRole("heading", { name: "Stop: the last send is unconfirmed" })).toBeVisible();
-    await expect(dialog.getByRole("alert")).toContainText("Some reminders may already have been sent");
+    await expect(dialog.getByRole("alert")).toContainText("It may already be queued on the server");
     await page.keyboard.press("Escape"); await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: /Confirm and send|Retry|Back to selection/ })).toHaveCount(0);
     expect(sends).toBe(1); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

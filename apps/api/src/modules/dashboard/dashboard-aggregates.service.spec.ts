@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
@@ -54,7 +55,10 @@ const TREND_WEEKS = 8;
 const WINDOW_START = weekStart(new Date(TODAY.getTime() - (TREND_WEEKS - 1) * 7 * MS_PER_DAY));
 
 describe("DashboardService SQL aggregates (integration)", () => {
-  const runId = Math.random().toString(36).slice(2, 8);
+  // runId must be collision-proof across parallel shards sharing one DB:
+  // school slug and class-level/arm codes are unique-constrained, and a
+  // short random suffix collided (P2002 on code) between concurrent runs.
+  const runId = randomUUID().replaceAll("-", "").slice(0, 16);
   const auth = new AuthService();
   const svc = new DashboardService();
   const schoolIds = new Set<string>();
