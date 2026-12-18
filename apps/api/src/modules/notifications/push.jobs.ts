@@ -26,7 +26,9 @@ export interface PushSendJobData {
    * queued job cannot carry a function, and "re-run this query" is exactly
    * the kind of thing that must be readable in a payload.
    */
-  verify?: { kind: "guardian-child-absent"; guardianId: string; date: string };
+  verify?:
+    | { kind: "guardian-child-absent"; guardianId: string; date: string }
+    | { kind: "guardian-gate-presence"; guardianId: string; eventId: string };
 }
 
 /**
