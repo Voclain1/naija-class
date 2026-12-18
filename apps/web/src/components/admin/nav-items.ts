@@ -111,6 +111,11 @@ export const NAV_ITEMS: NavItem[] = [
   // time. Gated on guardian.read, which owner and admin hold.
   { label: "Parents & guardians", href: "/guardians", icon: Contact, group: "students", module: "parent-communication", keywords: ["guardians", "parents", "families"], enabled: true, requiredPermission: "guardian.read" },
   { label: "Staff", href: "/staff", icon: Users, group: "staff", keywords: ["teachers", "employees", "salary", "invite"], enabled: true, requiredPermission: "user.read" },
+  // Staff attendance (2026-12-19): employee clock-in/out. Leadership
+  // (staff-attendance.read) sees the whole school; any staff member in
+  // this shell (bursar, secretary…) clocks themselves in. Student
+  // registers stay under "Attendance" below.
+  { label: "Staff attendance", href: "/staff-attendance", icon: CalendarClock, group: "staff", keywords: ["clock in", "clock out", "staff present", "late", "absent staff"], enabled: true, requiredAnyPermission: ["staff-attendance.read", "staff-attendance.clock"] },
   { label: "Students in classes", href: "/enrollments", icon: UserPlus, group: "students", module: "students", keywords: ["enrollments", "classes", "placement", "promote", "term"], enabled: true, requiredPermission: "enrollment.read" },
   {
     id: "attendance",
