@@ -14,7 +14,8 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { financeErrorMessage } from "@/lib/finance/error-copy";
 import { formatKobo } from "@/lib/finance/format";
 import { listInvoices } from "@/lib/finance/invoices-api";
-import { getPaymentReceiptUrl, recordManualPayment } from "@/lib/finance/payments-api";
+import { ReceiptActions } from "@/components/finance/receipt-actions";
+import { recordManualPayment } from "@/lib/finance/payments-api";
 import {
   balanceOf,
   billLabel,
@@ -407,24 +408,6 @@ function PayForm({
 }
 
 function Done({ recorded, onAnother }: { recorded: Recorded; onAnother: () => void }) {
-  const [receiptError, setReceiptError] = useState<string | null>(null);
-
-  async function openReceipt() {
-    setReceiptError(null);
-    // Open the tab inside the click; a window.open after an await is blocked
-    // as a pop-up by most browsers.
-    const tab = window.open("", "_blank");
-    if (tab) tab.opener = null;
-    try {
-      const { url } = await getPaymentReceiptUrl(recorded.paymentId);
-      if (tab) tab.location.href = url;
-      else window.location.href = url;
-    } catch (e) {
-      tab?.close();
-      setReceiptError(financeErrorMessage(e));
-    }
-  }
-
   return (
     <section className="flex flex-col gap-4 rounded-lg bg-emerald-50 p-5 dark:bg-emerald-950/30" role="status">
       <div className="flex items-start gap-3">
@@ -441,12 +424,15 @@ function Done({ recorded, onAnother }: { recorded: Recorded; onAnother: () => vo
           </p>
         </div>
       </div>
-      {receiptError && <InlineAlert>{receiptError}</InlineAlert>}
+      {/* View / print / share straight after recording (#634) — the parent
+          is usually still at the desk or on the phone. */}
+      <ReceiptActions
+        paymentId={recorded.paymentId}
+        receiptNumber={recorded.receiptNumber}
+        studentName={recorded.name}
+        amountLabel={formatKobo(recorded.amount)}
+      />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" onClick={() => void openReceipt()}>
-          <Receipt className="h-4 w-4" />
-          Open receipt
-        </Button>
         <Button type="button" onClick={onAnother}>
           Record another
         </Button>

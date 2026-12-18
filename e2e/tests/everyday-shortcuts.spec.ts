@@ -113,7 +113,7 @@ test("Record payment: search the student, Paid in full, receipt", async ({ brows
 
     await expect(page.getByRole("status")).toContainText("₦45,000.00 recorded");
     await expect(page.getByRole("status")).toContainText("paid in full");
-    await expect(page.getByRole("button", { name: "Open receipt" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "View receipt" })).toBeVisible();
 
     // The bill is paid, by the API's own account.
     const after = await admin.api.get(`invoices?studentId=${child.id}`);

@@ -195,8 +195,10 @@ export interface TimetableOptionsDto {
     isCurrent: boolean;
     terms: Array<{ id: string; name: string; sequence: number; isCurrent: boolean }>;
   }>;
-  /** Active classes only (§17.4 rule 5). */
-  classArms: Array<{ id: string; name: string }>;
+  /** Active classes only (§17.4 rule 5). `stage` filters the lesson
+   *  editor's subject list to the class's subjects (#632); optional so an
+   *  older API response still parses during a rolling deploy. */
+  classArms: Array<{ id: string; name: string; stage?: string }>;
 }
 
 /** One clash (D30), named precisely enough to act on. */

@@ -571,6 +571,16 @@ export function GradebookGrid({
         </div>
       </div>
 
+      {feed.gradingScale && feed.gradingScale.length > 0 && (
+        <p className="rounded-md border bg-muted/30 px-3 py-2 text-sm text-muted-foreground" role="note">
+          <span className="font-medium text-foreground">Grading scale:</span>{" "}
+          {feed.gradingScale.map((g) => `${g.letter} ${g.minScore}–${g.maxScore}${g.remark ? ` (${g.remark})` : ""}`).join(" · ")}
+          <span className="block text-xs">
+            These are the grades saved here and printed on the report card — the same grades in both places.
+          </span>
+        </p>
+      )}
+
       <label className="flex w-fit items-center gap-2 text-sm text-muted-foreground print:hidden">
         <input
           type="checkbox"

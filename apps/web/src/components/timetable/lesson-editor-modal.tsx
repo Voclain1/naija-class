@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ApiError } from "@/lib/api-client";
 import { clashesOf, clearLesson, saveLesson } from "@/lib/timetable/timetable-api";
+import { subjectsForStage } from "@/lib/subjects/subject-choice";
 import { maxSpanFrom, otherClassNames } from "@/lib/timetable/timetable-grid";
 
 // Phase 8 / CP3 — edit one lesson of the timetable in force (§17 D24, D33, D36).
@@ -40,6 +41,7 @@ export function LessonEditorModal({
   view,
   className,
   subjects,
+  stage,
   onClose,
   onSaved,
 }: {
@@ -47,6 +49,9 @@ export function LessonEditorModal({
   view: TimetableViewDto;
   className: string;
   subjects: SubjectDto[];
+  /** The class's stage: the subject list shows that stage's subjects by
+   *  default (#632), with a show-all escape. Null = show everything. */
+  stage?: string | null;
   onClose: () => void;
   onSaved: (warnings: AssignmentWarningDto[]) => Promise<void>;
 }) {
@@ -61,6 +66,7 @@ export function LessonEditorModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [clashes, setClashes] = useState<TimetableClashDto[] | null>(null);
+  const [showAllSubjects, setShowAllSubjects] = useState(false);
 
   useEffect(() => {
     if (!target) return;
@@ -71,7 +77,21 @@ export function LessonEditorModal({
     setSpan(target.span);
     setError(null);
     setClashes(null);
+    setShowAllSubjects(false);
   }, [target]);
+
+  // #632: this class's subjects by default (stage-tagged or assigned to a
+  // teacher here), not all ~63. The lesson's current subject always stays.
+  const subjectChoices = useMemo(
+    () =>
+      showAllSubjects
+        ? [...subjects].sort((a, b) => a.name.localeCompare(b.name))
+        : subjectsForStage(subjects, stage, {
+            assignedIds: view.assignments.map((a) => a.subjectId),
+            keepId: target?.lesson?.subjectId ?? null,
+          }),
+    [subjects, stage, showAllSubjects, view.assignments, target],
+  );
 
   // D33: offer the teachers assigned to this subject in this class. Show whether
   // an assignment covers the whole year or one term.
@@ -206,12 +226,24 @@ export function LessonEditorModal({
               }}
             >
               <option value="">Choose a subject…</option>
-              {subjects.map((s) => (
+              {subjectChoices.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
                 </option>
               ))}
             </select>
+            <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {showAllSubjects
+                ? `Showing all ${subjects.length} subjects.`
+                : `Showing the ${subjectChoices.length} subjects for ${className}.`}
+              <button
+                type="button"
+                className="font-medium text-foreground underline"
+                onClick={() => setShowAllSubjects((v) => !v)}
+              >
+                {showAllSubjects ? "Show this class's subjects" : "Show all subjects"}
+              </button>
+            </span>
           </label>
 
           <fieldset className="flex flex-col gap-2 text-sm">

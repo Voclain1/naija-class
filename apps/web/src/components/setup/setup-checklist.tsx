@@ -12,6 +12,7 @@ import {
   checklistProgress,
   doneSummary,
   shouldShowChecklist,
+  stepProgressLabel,
 } from "@/lib/setup-state/checklist-presentation";
 import type { useSetupState } from "@/lib/setup-state/use-setup-state";
 
@@ -77,10 +78,15 @@ export function SetupChecklist({
 
   const { steps, status, requiredRemaining, nextStepKey, alreadyDone } = setupState;
   const nextStep = steps.find((s) => s.key === nextStepKey) ?? null;
-  const progress = checklistProgress(steps);
+  // One completion measure (#632): the API's count when present, else the
+  // identical client count. Never a second, profile-only percentage.
+  const progress = setupState.completion ?? checklistProgress(steps);
+  // Steps are numbered in the order to do them, across tiers, so "step 4"
+  // means the same thing in the list, the chip's Next label and support.
+  const stepNumber = new Map(steps.map((step, i) => [step.key, i + 1]));
 
   return (
-    <Card data-testid="setup-checklist">
+    <Card data-testid="setup-checklist" id="setup-checklist">
       <CardHeader>
         <CardTitle className="text-lg">
           {status === "setup" ? "Finish setting up your school" : "A few things left to set up"}
@@ -109,7 +115,7 @@ export function SetupChecklist({
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between gap-3 text-sm">
             <span className="font-medium text-foreground">
-              {progress.done} of {progress.total} done
+              {progress.done} of {progress.total} done · {progress.percent}%
             </span>
             {nextStep && (
               <span className="text-muted-foreground">Next: {nextStep.title.toLowerCase()}</span>
@@ -154,7 +160,7 @@ export function SetupChecklist({
               </div>
               <ul className="flex flex-col gap-2">
                 {tierSteps.map((step) => (
-                  <StepRow key={step.key} step={step} highlight={step.key === nextStepKey} />
+                  <StepRow key={step.key} step={step} number={stepNumber.get(step.key) ?? 0} highlight={step.key === nextStepKey} />
                 ))}
               </ul>
             </section>
@@ -199,7 +205,7 @@ export function SetupChecklist({
   );
 }
 
-function StepRow({ step, highlight }: { step: SetupStepDto; highlight: boolean }) {
+function StepRow({ step, number, highlight }: { step: SetupStepDto; number: number; highlight: boolean }) {
   return (
     <li
       data-testid={`setup-step-${step.key}`}
@@ -214,11 +220,11 @@ function StepRow({ step, highlight }: { step: SetupStepDto; highlight: boolean }
         <span
           aria-hidden
           className={[
-            "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+            "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border",
             step.done ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
           ].join(" ")}
         >
-          {step.done && <Check className="h-3 w-3" />}
+          {step.done ? <Check className="h-3 w-3" /> : <span className="text-[11px] font-semibold">{number}</span>}
         </span>
         <div className="min-w-0">
           <p
@@ -235,6 +241,19 @@ function StepRow({ step, highlight }: { step: SetupStepDto; highlight: boolean }
           <p className="mt-0.5 text-sm text-muted-foreground">
             {step.done ? doneSummary(step) : step.why}
           </p>
+          {stepProgressLabel(step) && (
+            <div className="mt-2">
+              <p className="text-xs font-medium text-foreground">{stepProgressLabel(step)}</p>
+              <div className="mt-1 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-muted" aria-hidden>
+                <div
+                  className="h-full rounded-full bg-primary"
+                  style={{
+                    width: `${Math.min(100, Math.floor(((step.progress?.done ?? 0) / Math.max(1, step.progress?.total ?? 1)) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
       {!step.done && (

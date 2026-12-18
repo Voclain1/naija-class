@@ -383,10 +383,13 @@ export class TimetableService {
         db.classArm.findMany({
           where: { schoolId, isActive: true },
           orderBy: [{ classLevel: { orderIndex: "asc" } }, { name: "asc" }],
-          select: { id: true, name: true },
+          select: { id: true, name: true, classLevel: { select: { stage: true } } },
         }),
       ]);
-      return { academicYears: years, classArms: arms };
+      return {
+        academicYears: years,
+        classArms: arms.map((arm) => ({ id: arm.id, name: arm.name, stage: arm.classLevel.stage })),
+      };
     });
   }
 

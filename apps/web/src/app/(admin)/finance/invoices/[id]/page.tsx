@@ -27,6 +27,7 @@ import {
 import { buildNoRecipientWhatsAppUrl } from "@school-kit/types";
 
 import { CancelInvoiceDialog } from "@/components/finance/cancel-invoice-dialog";
+import { ReceiptActions } from "@/components/finance/receipt-actions";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,7 @@ import {
   recordManualPayment,
   reissuePaymentReceipt,
 } from "@/lib/finance/payments-api";
-import { invoiceReference, studentDisplayName, studentIdentityNote, studentSecondaryLabel } from "@/lib/finance/invoice-identity";
+import { invoiceDisplayReference, studentDisplayName, studentIdentityNote, studentSecondaryLabel } from "@/lib/finance/invoice-identity";
 import { getStudent } from "@/lib/students/students-api";
 
 // Same mapping as /finance/invoices and /finance/debtors.
@@ -190,7 +191,7 @@ export default function InvoiceDetailPage() {
   // Branded receipts (docs/modules/branded-receipts.md D5): the payment just
   // recorded, so its receipt can be opened straight away — kept outside the
   // record form, which disappears once the invoice is fully paid.
-  const [lastRecorded, setLastRecorded] = useState<{ id: string; receiptNumber: string | null } | null>(null);
+  const [lastRecorded, setLastRecorded] = useState<{ id: string; receiptNumber: string | null; amount: number } | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [reissuingId, setReissuingId] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -318,7 +319,7 @@ export default function InvoiceDetailPage() {
       setPlan(updatedPlan);
       await refreshLegacyRequest();
       setForm({ amount: "", method: "CASH", paidAt: nowLocalDatetimeValue(), reference: "" });
-      setLastRecorded({ id: recorded.id, receiptNumber: recorded.receiptNumber });
+      setLastRecorded({ id: recorded.id, receiptNumber: recorded.receiptNumber, amount: recorded.amount });
     } catch (e) {
       setRecordError(financeErrorMessage(e));
     } finally {
@@ -626,7 +627,7 @@ export default function InvoiceDetailPage() {
               {studentName}
             </h1>
             <h2 className="mt-1 text-sm font-semibold">{invoice.kind === "SUPPLEMENTARY" ? "Supplementary invoice" : invoice.kind === "HISTORY" ? "Cancelled history invoice" : "Term invoice"}</h2>
-            <p className="mt-0.5 text-sm text-muted-foreground">{termLabel} · {invoiceReference(invoice.id)}</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">{termLabel} · {invoiceDisplayReference(invoice)}</p>
             {invoice.kind === "SUPPLEMENTARY" && (
               <p className="mt-1 text-sm text-muted-foreground">
                 For charges raised after this term&apos;s invoice was issued.
@@ -887,10 +888,15 @@ export default function InvoiceDetailPage() {
                 "Its receipt is ready."
               )}
             </p>
-            <div className="invoice-actions flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => handleOpenReceipt(lastRecorded.id)}>
-                View / print receipt
-              </Button>
+            <div className="invoice-actions flex flex-wrap items-start gap-2">
+              {/* View / print / share while the parent is still here (#634). */}
+              <ReceiptActions
+                paymentId={lastRecorded.id}
+                receiptNumber={lastRecorded.receiptNumber}
+                studentName={studentName}
+                amountLabel={formatKobo(lastRecorded.amount)}
+                size="sm"
+              />
               <Button size="sm" variant="ghost" onClick={() => setLastRecorded(null)}>
                 Dismiss
               </Button>

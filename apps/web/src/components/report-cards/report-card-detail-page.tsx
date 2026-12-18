@@ -290,6 +290,12 @@ function ReportCardDetail({
             </Table>
           </div>
 
+          <p className="text-xs text-muted-foreground">
+            Grades above are the same grades saved in the gradebook, worked out
+            with your school&rsquo;s grading scale. The scale is shown on the
+            gradebook score-entry screen and printed on the report card.
+          </p>
+
           {/* Rollup */}
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <StatCard label="Subjects" value={formatInt(reportCard.subjectsCount)} />

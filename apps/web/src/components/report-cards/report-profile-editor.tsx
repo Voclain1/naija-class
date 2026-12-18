@@ -7,6 +7,7 @@ import {
   REPORT_RATING_KEY,
   readReportProfile,
   reportProfileSchema,
+  REPORT_LEVEL_LABELS,
   type ReportCardDto,
   type ReportProfile,
 } from "@school-kit/types";
@@ -90,19 +91,15 @@ export function ReportProfileEditor({
       <fieldset disabled={!editable || saving} className="mt-5 space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="text-sm font-medium">
-            <label htmlFor="report-profile-level">Report level</label>
-            <select
-              id="report-profile-level"
-              className={inputClass}
-              value={draft.level}
-              onChange={(e) =>
-                change("level", e.target.value as ReportProfile["level"])
-              }
-            >
-              <option value="NURSERY">Nursery</option>
-              <option value="PRIMARY">Primary</option>
-              <option value="SECONDARY">Secondary</option>
-            </select>
+            <span id="report-profile-level-label">Report level</span>
+            {/* #628: set from the pupil's class by the server, not chosen
+                here — a Primary pupil's report said Secondary. */}
+            <p aria-labelledby="report-profile-level-label" className="mt-1 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              {REPORT_LEVEL_LABELS[draft.level]}
+              <span className="block text-xs font-normal text-muted-foreground">
+                Set from the pupil&rsquo;s class. It changes if the pupil moves class.
+              </span>
+            </p>
           </div>
           <label className="text-sm font-medium">
             Next term begins

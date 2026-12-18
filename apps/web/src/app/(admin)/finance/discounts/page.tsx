@@ -7,6 +7,7 @@ import type {
   DiscountRuleDto,
   FeeCategoryDto,
   FeeItemDto,
+  SiblingStudentDto,
   StudentDto,
   TermDto,
 } from "@school-kit/types";
@@ -22,8 +23,10 @@ import { formatKobo } from "@/lib/finance/format";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
 import {
   createDiscountRule,
+  createSiblingDiscountRules,
   deactivateDiscountRule,
   listDiscountRules,
+  listSiblings,
 } from "@/lib/finance/discount-rules-api";
 import {
   buildDeactivateConfirmation,
@@ -99,6 +102,26 @@ export default function DiscountsPage() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // Sibling discount (#634): preview who shares a guardian with the chosen
+  // student, then optionally give each of them the same rule in one save.
+  const [siblings, setSiblings] = useState<SiblingStudentDto[]>([]);
+  const [applyToSiblings, setApplyToSiblings] = useState(false);
+  const [includeAnchor, setIncludeAnchor] = useState(true);
+  const [siblingResult, setSiblingResult] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSiblings([]);
+    setApplyToSiblings(false);
+    setSiblingResult(null);
+    if (!selectedStudentId) return;
+    let live = true;
+    listSiblings(selectedStudentId)
+      .then((rows) => live && setSiblings(rows))
+      .catch((e) => logFinanceError("listSiblings", e));
+    return () => {
+      live = false;
+    };
+  }, [selectedStudentId]);
 
   // Load reference data on mount. Each call is independent so a failure in
   // one (e.g. empty school, permission gap) doesn't silently blank the others.
@@ -182,7 +205,7 @@ export default function DiscountsPage() {
           ? Math.round(parseFloat(form.valueNaira) * 100)    // ₦ → kobo
           : undefined;                                         // FULL_WAIVER: no value
 
-      const rule = await createDiscountRule({
+      const input = {
         studentId: selectedStudentId,
         name: form.name.trim(),
         feeItemId:
@@ -200,11 +223,28 @@ export default function DiscountsPage() {
           form.duration === "SESSION" && form.yearId ? form.yearId : undefined,
         discountType: form.discountType,
         value,
-      });
+      };
 
-      setRules((r) => [rule, ...r]);
+      if (applyToSiblings && siblings.length > 0) {
+        const result = await createSiblingDiscountRules({ ...input, includeAnchor });
+        // Refresh the anchor's own list only if the anchor received a rule.
+        const mine = result.created.filter((rule) => rule.studentId === selectedStudentId);
+        if (mine.length > 0) setRules((r) => [...mine, ...r]);
+        const skippedNames = result.skipped.map((s) => s.studentName).join(", ");
+        setSiblingResult(
+          `Discount added for ${result.created.length} ${result.created.length === 1 ? "child" : "children"}.` +
+            (result.skipped.length > 0
+              ? ` Skipped ${skippedNames} — already has this discount.`
+              : ""),
+        );
+      } else {
+        const rule = await createDiscountRule(input);
+        setRules((r) => [rule, ...r]);
+        setSiblingResult(null);
+      }
       setShowForm(false);
       setForm(EMPTY_FORM);
+      setApplyToSiblings(false);
     } catch (err) {
       logFinanceError("createDiscountRule", err);
       setFormError(financeErrorMessage(err));
@@ -386,6 +426,12 @@ export default function DiscountsPage() {
       )}
 
       {/* Assign discount modal */}
+      {siblingResult && (
+        <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300" role="status">
+          {siblingResult}
+        </p>
+      )}
+
       <Dialog open={showForm} onOpenChange={setShowForm}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -616,6 +662,42 @@ export default function DiscountsPage() {
                 </div>
               )}
             </div>
+
+            {siblings.length > 0 && (
+              <fieldset className="space-y-2 rounded-md border bg-muted/30 p-3">
+                <legend className="px-1 text-sm font-medium">Sibling discount</legend>
+                <p className="text-sm text-muted-foreground">
+                  {siblings.map((s) => `${s.studentName} (${s.admissionNumber})`).join(", ")}{" "}
+                  {siblings.length === 1 ? "shares" : "share"} a guardian with this student.
+                </p>
+                <label className="flex cursor-pointer items-start gap-2 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={applyToSiblings}
+                    onChange={(e) => setApplyToSiblings(e.target.checked)}
+                  />
+                  <span>
+                    Give the same discount to {siblings.length === 1 ? "this sibling" : "each sibling"} too.
+                    Anyone who already has it is skipped, never doubled.
+                  </span>
+                </label>
+                {applyToSiblings && (
+                  <label className="flex cursor-pointer items-start gap-2 text-sm text-foreground">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={includeAnchor}
+                      onChange={(e) => setIncludeAnchor(e.target.checked)}
+                    />
+                    <span>
+                      Also give it to this student. Untick for the usual sibling shape,
+                      where the first child pays in full.
+                    </span>
+                  </label>
+                )}
+              </fieldset>
+            )}
 
             {formError && (
               <p className="text-sm text-destructive">{formError}</p>

@@ -1,0 +1,54 @@
+# Fees: band pricing, sibling discounts, receipt actions, invoice references (#634)
+
+From live-school QA on the fictional "Demo test" tenant (18 Dec 2026).
+No migration: every part reuses the existing fee-item, discount-rule,
+invoice and receipt rows, so generation snapshots, the discount stacking
+cap and payment recording are unchanged. Money stays server-side kobo;
+the frontend only formats what the API returned.
+
+## Band pricing
+
+`POST /fee-items/band` (`fee-item.create`) prices one fee for every active
+class level in a stage (Nursery, KG, Primary, JSS, SSS) in a single tenant
+transaction: one ordinary fee item per level, audited per item with the
+band stage in metadata. A level that already has an active fee with the
+same name, category and period scope is skipped and named in the response,
+so re-running a band never double-bills a class. Editing afterwards is
+per level, as before. The Fees screen offers "A whole band" when adding a
+fee, with the level count per band shown before saving.
+
+## Sibling discounts
+
+`GET /discount-rules/siblings?studentId=` (`discount-rule.read`) previews
+the students who share a guardian with the chosen student.
+`POST /discount-rules/siblings` (`discount-rule.create`) gives each of
+them the same ordinary per-student discount rule in one transaction,
+skipping anyone who already holds an active rule with the same name and
+scope. `includeAnchor` controls whether the chosen student also receives
+it; unticked is the usual shape where the first child pays in full. There
+is deliberately no automatic generation-time sibling discount: who counts
+as a sibling, which child is "first", and how it stacks are school policy,
+and the explicit rule keeps every discount visible and deactivatable.
+
+## Receipt view / print / share after payment
+
+The web record-payment success screen and the invoice page's
+payment-recorded banner now offer View, Print, Share and Copy link (the
+phone already had share/print). All use the existing signed receipt URL;
+nothing is re-rendered in the browser. That link lives 15 minutes, and
+the share text says so. Print opens the receipt tab and best-effort asks
+it to print; the tab stays open either way.
+
+## Invoice references and due dates
+
+One human reference everywhere: `INV-XXXXXXXX`, derived from the invoice
+id by `invoiceReferenceFor` in `@school-kit/types`, returned as
+`InvoiceDto.reference`, and used by the list, CSV, invoice page and PDF
+(the PDF already printed this form while the list showed bare hex).
+Due dates: the generation confirmation now restates the chosen due date
+(or that none will be set) and warns that already-invoiced students keep
+their existing date; a regenerated replacement invoice keeps the
+cancelled bill's due date instead of silently losing it. The list shows
+"17 Dec 2026"; the CSV keeps the ISO date. Students CSV/roster class
+labels no longer repeat the level ("Primary 1A", not
+"Primary 1 Primary 1A").

@@ -2,6 +2,7 @@
 // Subject is a flat school-scoped catalogue — straight CRUD, no nesting.
 
 import type {
+  BulkUpdateSubjectsInput,
   CreateSubjectInput,
   SubjectDto,
   UpdateSubjectInput,
@@ -32,4 +33,9 @@ export function updateSubject(
 
 export function deleteSubject(id: string): Promise<void> {
   return apiFetch<void>(`/subjects/${id}`, { method: "DELETE" });
+}
+
+/** Guided-setup bulk prune (#632): one call, all or nothing. */
+export function bulkUpdateSubjects(input: BulkUpdateSubjectsInput): Promise<SubjectDto[]> {
+  return apiFetch<SubjectDto[]>("/subjects/bulk", { method: "POST", body: input });
 }

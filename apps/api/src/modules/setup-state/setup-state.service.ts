@@ -104,6 +104,8 @@ export class SetupStateService {
         attendanceCount,
         invoiceCount,
         scoreCount,
+        activeArmCount,
+        schoolProfile,
       ] = await Promise.all([
         db.student.count({ where: { status: "ACTIVE" } }),
         currentTerm
@@ -133,7 +135,22 @@ export class SetupStateService {
         db.attendanceRecord.count(),
         db.invoice.count(),
         db.assessmentScore.count(),
+        db.classArm.count({ where: { isActive: true } }),
+        // The profile parents see (#632): a checklist step in its own right,
+        // counted inside the one completion measure instead of being added
+        // again by each client. Schools has no RLS; the id is the JWT's.
+        db.school.findUnique({
+          where: { id: authCtx.schoolId },
+          select: { logoUrl: true, address: true, phone: true, email: true },
+        }),
       ]);
+
+      const profileFields = schoolProfile
+        ? [schoolProfile.logoUrl, schoolProfile.address, schoolProfile.phone, schoolProfile.email]
+        : [];
+      const profileDone = profileFields.filter(
+        (v) => typeof v === "string" && v.trim() !== "",
+      ).length;
 
       const hasRealActivity = attendanceCount > 0 || invoiceCount > 0 || scoreCount > 0;
       const hasTeachers = teacherUserCount > 0 || pendingTeacherInviteCount > 0;
@@ -171,6 +188,7 @@ export class SetupStateService {
           why: "Adding a student to the roster does not place them in a class. Registers, invoices, and report cards all work off this term's class lists — until you enrol students, every class shows as empty.",
           href: "/enrollments",
           actionLabel: "Enrol students",
+          progress: { done: enrolledCount, total: studentCount },
         },
         {
           key: "first-register",
@@ -211,6 +229,7 @@ export class SetupStateService {
           why: "Only a class's form teacher can mark its daily register. You and your admins can always mark any class yourselves, so this is about handing that work over.",
           href: "/settings/academic/class-arms",
           actionLabel: "Assign form teachers",
+          progress: { done: formTeacherArmCount, total: activeArmCount },
         },
         {
           key: "teacher-assignments",
@@ -221,6 +240,17 @@ export class SetupStateService {
           why: "A teacher's gradebook shows only the classes and subjects they are assigned to. Without assignments, they log in to an empty screen.",
           href: "/staff",
           actionLabel: "Assign teachers",
+        },
+        {
+          key: "school-profile",
+          tier: "recommended",
+          done: profileDone === 4,
+          count: profileDone,
+          title: "Add your school's logo and contact details",
+          why: "Your logo, address, phone number and email are what parents see on report cards, receipts and the parent portal. Without them your documents look unfinished.",
+          href: "/settings/school",
+          actionLabel: "Add school details",
+          progress: { done: profileDone, total: 4 },
         },
         {
           key: "class-subjects",
@@ -284,6 +314,17 @@ export class SetupStateService {
             ? "finishing"
             : "established";
 
+      // The one completion measure (#632): required + recommended steps,
+      // floored so it never reads 100% while a step is still outstanding.
+      // Optional steps stay out, for the reason checklistProgress gives.
+      const counted = steps.filter((step) => step.tier !== "optional");
+      const completionDone = counted.filter((step) => step.done).length;
+      const completion = {
+        done: completionDone,
+        total: counted.length,
+        percent: counted.length === 0 ? 100 : Math.floor((completionDone / counted.length) * 100),
+      };
+
       return {
         status,
         hasRealActivity,
@@ -292,6 +333,7 @@ export class SetupStateService {
         requiredRemaining,
         recommendedRemaining,
         nextStepKey,
+        completion,
       };
     });
   }

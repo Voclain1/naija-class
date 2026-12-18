@@ -151,7 +151,7 @@ Your Dashboard now shows **Finish setting up your school** — a checklist made 
 - **Do these when you can** — each one switches on a part of SchoolKit: fees, teachers, form teachers, and who teaches what.
 - **These can wait** — optional extras, such as adding parents.
 
-Each item has a button that takes you to the right page, and it ticks itself off as soon as the job is done. The rest of Part 1 explains each item in plain words.
+Each item is numbered in the order to do it, has a button that takes you to the right page, and ticks itself off as soon as the job is done. The percentage at the top is the same everywhere in SchoolKit — there is only one measure of how far setup has got, and adding your logo and contact details is one of its steps. The rest of Part 1 explains each item in plain words.
 
 **Setup reminders by email.** Until your students are in their classes, SchoolKit sends the school owner up to three short reminders (two days, a week and three weeks after you sign up), each with a link straight to your next step and an offer of a free setup call. To stop them, press **Stop these emails** at the foot of any reminder.
 
@@ -364,7 +364,7 @@ When you signed up, SchoolKit set these up with sensible Nigerian defaults. Look
 - **Grading** — First CA 20, Second CA 20 and Exam 60, with WAEC‑style grades A1 to F9. To change it, go to **Grading** in the menu. The **Scheme** tab sets the parts and their weights (they must add up to 100); the **Boundaries** tab sets the score range for each grade. Press **Save scheme** or **Save boundaries**.
 - **Subjects** — the standard Nigerian subjects for each stage: Nursery, KG, Primary, Junior Secondary and Senior Secondary. Each class takes the subjects of its stage, so there is nothing to match up class by class, and deleting a class you do not run changes nothing. See them in **Sessions & classes → Subjects by class**.
 
-**Subjects you do not teach never appear.** Only subjects with scores show on report cards and results, so a long list costs you nothing. To add a subject that is missing, press **Add a subject** in its stage on **Subjects by class**. To take one off a stage, press the **×** beside it.
+**Subjects you do not teach never appear.** Only subjects with scores show on report cards and results, so a long list costs you nothing. To add a subject that is missing, press **Add a subject** in its stage on **Subjects by class**. To take one off a stage, press the **×** beside it, or press **Remove several** to tick a whole set and remove them together. On the **Subjects** tab, SchoolKit first asks which religious studies and which Nigerian language your school teaches, so you do not have to untick the ones you never offer one by one; subjects you untick are hidden, not deleted, and their scores are kept.
 
 ---
 
@@ -425,7 +425,7 @@ For cash, POS or bank transfer paid to the school:
 2. Type the child's name or admission number. Children with unpaid bills appear as you type, with what each owes.
 3. Choose the child. Their unpaid bills are listed, oldest first, and the oldest is already chosen. Choose another if they are paying that one.
 4. Type the **Amount (₦)**, or press **Paid in full** to fill in the whole balance. Choose how they paid (cash, POS or bank transfer), the **Date paid**, and a **Reference** if you have one (for example the teller or POS number).
-5. Press **Record payment**. Press **Open receipt** to print it, or **Record another** for the next parent.
+5. Press **Record payment**. Press **View receipt** to print it, or **Record another** for the next parent.
 
 The balance updates straight away, and the parent sees it too. You can also record a payment from inside the invoice itself, under **Record payment**.
 

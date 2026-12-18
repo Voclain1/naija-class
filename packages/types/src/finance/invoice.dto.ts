@@ -38,6 +38,18 @@ export function invoicePayableBalance({ status, totalDue, totalPaid }: {
  * consumers that cannot accept a new kind value.
  */
 export type InvoiceKind = "TERM" | "SUPPLEMENTARY" | "HISTORY";
+
+/**
+ * The one human invoice reference (#634): "INV-9F2C1B7E". The invoice PDF
+ * has always printed this form while the web list/CSV showed the bare hex
+ * segment, so a parent quoting the paper and a bursar reading the screen
+ * held two different-looking references for one bill. Derived from the id
+ * (no stored number, no migration): stable for the life of the row, and
+ * the full id stays the machine identifier in URLs and the CSV.
+ */
+export function invoiceReferenceFor(invoiceId: string): string {
+  return `INV-${invoiceId.slice(0, 8).toUpperCase()}`;
+}
 export function invoiceKind(sequence: number): InvoiceKind {
   return sequence < 0 ? "HISTORY" : sequence === 0 ? "TERM" : "SUPPLEMENTARY";
 }
@@ -81,6 +93,10 @@ export interface InvoiceDto {
   /** True for re-keyed cancelled history (stored sequence < 0). Additive. */
   isHistorical?: boolean;
   id: string;
+  /** Human reference (invoiceReferenceFor), server-computed. Optional only
+   *  for rolling deploy: older API responses omit it and clients derive it
+   *  from `id` with the same helper. */
+  reference?: string;
   schoolId: string;
   studentId: string;
   /**
