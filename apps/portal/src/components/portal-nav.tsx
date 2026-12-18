@@ -121,12 +121,6 @@ export function PortalNav() {
               {badge(item.badge)}
             </Link>
           ))}
-          <Link href="/calendar" className={linkClass(pathname.startsWith("/calendar"))}>
-            Calendar
-          </Link>
-          <Link href="/store" className={linkClass(pathname.startsWith("/store"))}>
-            Store prices
-          </Link>
         </nav>
         {children.length > 1 && currentChildId && (
           <label className="ml-auto flex items-center gap-2 text-sm">

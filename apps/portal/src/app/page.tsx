@@ -246,12 +246,15 @@ export default function DashboardPage() {
           </Link>
         </section>
       )}
-      <nav className="-mt-3 flex flex-wrap gap-x-4 gap-y-1 sm:hidden" aria-label="More">
+      <nav className="-mt-3 flex flex-wrap gap-x-4 gap-y-1" aria-label="More">
         <Link href="/calendar" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
           School calendar →
         </Link>
         <Link href="/store" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
           School store prices →
+        </Link>
+        <Link href="/settings" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
+          Settings →
         </Link>
       </nav>
 
