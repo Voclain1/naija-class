@@ -27,6 +27,7 @@ import { WEB_NOT_CONFIGURED_MESSAGE, signedInWebUrl, webUrl } from "../../src/li
 import { alertInAppRoute } from "../../src/lib/staff/messages";
 import { staffWebHandoff } from "../../src/lib/api/staff-auth";
 import { staffDestinations, type Destination } from "../../src/lib/navigation/destinations";
+import { getSmartAttendanceAccess, hasSmartAttendanceAccess } from "../../src/lib/smart-attendance/api";
 import { AppMenu, MenuButton, useAppMenu } from "../../src/components/app-menu";
 import { spacing } from "../../src/theme/tokens";
 import { Body, Card, Notice, Screen } from "../../src/components/ui";
@@ -152,6 +153,19 @@ export default function StaffDashboardScreen() {
     staleTime: 5 * 60_000,
   });
 
+  // --- Smart Attendance entry: the server decides who may open it ---------
+  // One capability answer for every staff member (gate operators may hold no
+  // role or permission that names them). Never persisted: a station or class
+  // assignment revoked on the server must not linger in the menu. A failed
+  // fetch simply hides the entry; traditional attendance is unaffected.
+  const smartAttendance = useQuery({
+    queryKey: ["staff", schoolId, userId, "smart-attendance", "access"],
+    queryFn: getSmartAttendanceAccess,
+    enabled: ready,
+    staleTime: 60_000,
+    meta: { persist: false },
+  });
+
   // --- school band: fetched ONLY for dashboard.read ------------------------
   // The term chain is shared: the money band needs the same current term.
   const termContext = useTermContext({ schoolId, userId, enabled: ready && (canSeeSchool || canSeeMoney) });
@@ -215,6 +229,7 @@ export default function StaffDashboardScreen() {
     formArms,
     teachesSubjects,
     housesHostels: data?.housesHostels ?? false,
+    smartAttendanceAccess: hasSmartAttendanceAccess(smartAttendance.data),
     webConfigured,
   });
 
