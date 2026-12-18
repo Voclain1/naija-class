@@ -624,8 +624,8 @@ describe("Messaging (integration)", () => {
   });
 
   describe("Sprint 3 reported-person exclusion on flagged threads", () => {
-    const reportedOf = async (threadId: string) =>
-      (await withTenant(A.schoolId, (db) => db.messageThread.findUnique({ where: { id: threadId }, select: { reportedUserId: true } })))?.reportedUserId;
+    const reportedOf = async (threadId: string, schoolId: string = A.schoolId) =>
+      (await withTenant(schoolId, (db) => db.messageThread.findUnique({ where: { id: threadId }, select: { reportedUserId: true } })))?.reportedUserId;
     const flaggedCount = (userId: string) => withTenant(A.schoolId, (db) => flaggedMessagesFor(db, A.schoolId, userId));
 
     it("a reported Principal (sole staff author) cannot see the thread, its flagged count or clear it; clearing restores access", async () => {
@@ -702,6 +702,59 @@ describe("Messaging (integration)", () => {
       expect(await reportedOf(t.id)).toBeNull();
       expect(await sees(A, principal, t.id)).toBe(true);
       expect((await staff.get(ctx(A.schoolId, principal), t.id)).flag).toBeNull();
+    });
+
+    it("a guardian's safeguarding word to the office reports nobody; the admin sees, clears, and still sees the parent's later report", async () => {
+      // The e2e shape: the office has one holder here (the secretary from
+      // the earlier test), and in a fresh school that holder is the owner.
+      // Neither is the subject of "an older pupil beat her on the bus".
+      const t = await write(A, { recipient: "OFFICE", subject: "Bus", body: "She says an older pupil beat her on the bus." });
+      expect(await reportedOf(t.id)).toBeNull();
+      expect((await staff.list(ctx(A.schoolId, A.adminId), { box: "FLAGGED" })).items.map((i) => i.id)).toContain(t.id);
+      const seen = await staff.get(ctx(A.schoolId, A.adminId), t.id);
+      expect(seen.flag?.reason).toBe("SAFEGUARDING_WORDS");
+      expect(seen.safeguardingMessageIds).toEqual([t.messages[0]!.id]);
+      await staff.clearFlag(ctx(A.schoolId, A.adminId), t.id, reqCtx);
+      // Reporting the office conversation before any reply likewise names
+      // no sole holder: a generic inbox is not a reported person.
+      await portal.report(g(A), t.id, { note: "Nobody has called me back." }, reqCtx);
+      expect(await reportedOf(t.id)).toBeNull();
+      const reported = await staff.get(ctx(A.schoolId, A.adminId), t.id);
+      expect(reported.flag).toMatchObject({ reason: "REPORTED", note: "Nobody has called me back." });
+    });
+
+    it("in a fresh school, a safeguarding word to the sole Principal reports nobody, but a parent report of that conversation does", async () => {
+      const C = await setUp("c");
+      const principal = await userWithRoles(C.schoolId, ["principal"]);
+      const flagged = await write(C, { recipient: "PRINCIPAL", body: "Someone touched her in the bus" });
+      expect(await reportedOf(flagged.id, C.schoolId)).toBeNull();
+      expect(await sees(C, principal, flagged.id)).toBe(true);
+      expect((await staff.get(ctx(C.schoolId, principal), flagged.id)).safeguardingMessageIds).toEqual([flagged.messages[0]!.id]);
+      expect((await staff.list(ctx(C.schoolId, C.ownerId), { box: "FLAGGED" })).items.map((i) => i.id)).toContain(flagged.id);
+
+      const reportedThread = await write(C, { recipient: "PRINCIPAL" });
+      await portal.report(g(C), reportedThread.id, {}, reqCtx);
+      expect(await reportedOf(reportedThread.id, C.schoolId)).toBe(principal);
+      expect(await sees(C, principal, reportedThread.id)).toBe(false);
+      expect(await sees(C, C.ownerId, reportedThread.id)).toBe(true);
+    });
+
+    it("the sole overseer is never excluded: a report about the only owner's own reply stays visible and clearable by them", async () => {
+      const D = await setUp("d");
+      // A small school: the owner is the whole office and, once the admin
+      // is inactive, the only overseer there is.
+      await withTenant(D.schoolId, (db) => db.user.update({ where: { id: D.adminId }, data: { isActive: false } }));
+      const t = await write(D, { recipient: "OFFICE", body: "She says an older pupil beat her on the bus." });
+      expect(await reportedOf(t.id, D.schoolId)).toBeNull();
+      expect((await staff.list(ctx(D.schoolId, D.ownerId), { box: "FLAGGED" })).items.map((i) => i.id)).toContain(t.id);
+      await staff.clearFlag(ctx(D.schoolId, D.ownerId), t.id, reqCtx);
+      await staff.reply(ctx(D.schoolId, D.ownerId), t.id, { body: "We are looking into it.", imageIds: [] }, reqCtx);
+      await portal.report(g(D), t.id, { note: "Not good enough." }, reqCtx);
+      // Sole staff author, but excluding them would orphan the flag.
+      expect(await reportedOf(t.id, D.schoolId)).toBeNull();
+      expect(await sees(D, D.ownerId, t.id)).toBe(true);
+      expect((await staff.get(ctx(D.schoolId, D.ownerId), t.id)).flag?.reason).toBe("REPORTED");
+      await staff.clearFlag(ctx(D.schoolId, D.ownerId), t.id, reqCtx);
     });
   });
 

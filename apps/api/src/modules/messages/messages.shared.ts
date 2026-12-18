@@ -34,11 +34,16 @@ import { messageRecipientLabel, sickbayDayOf, type MessageRecipient } from "@sch
 // cannot see it at all — not as overseer, not as a participant — nor its
 // flagged count or safeguarding matches, and cannot clear its flag.
 // Ordinary participants (teacher/bursar/…) keep their existing access and
-// still never see why it was flagged. Remaining blocker: the report/flag
-// flow never asks the reporter to name a person, so with several staff
-// authors (or several group holders and no reply yet) reported_user_id
-// stays NULL and no exclusion applies; naming the reported person in the
-// DTO/UI is the follow-up that closes that gap.
+// still never see why it was flagged. Inference is deliberately narrow
+// (message-safety.ts): a generic inbox addressee (office/admin/bursar) and
+// a guardian's safeguarding-word message never identify a reported person
+// — the recipient is who the parent is asking for help — and the school's
+// sole overseer is never excluded, or nobody could see or clear the flag.
+// Remaining blocker: the report/flag flow never asks the reporter to name
+// a person, so with several staff authors (or several group holders and
+// no reply yet) reported_user_id stays NULL and no exclusion applies;
+// naming the reported person in the DTO/UI is the follow-up that closes
+// that gap.
 
 type Db = PrismaClient;
 
@@ -56,7 +61,7 @@ export interface StaffMessagingIdentity {
 }
 
 const ADMIN_KEYS = ["owner", "admin"];
-const OVERSEER_KEYS = ["owner", "admin", "principal", "head_teacher"];
+export const OVERSEER_KEYS = ["owner", "admin", "principal", "head_teacher"];
 const OFFICE_KEYS = ["inbox_officer", "secretary"];
 /** Leadership for reported-person exclusion: overseers plus deputies. */
 const LEADERSHIP_KEYS = [...OVERSEER_KEYS, "vice_principal", "assistant_head_teacher"];

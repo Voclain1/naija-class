@@ -5,7 +5,7 @@ import { MESSAGE_LIMITS, RateLimitError, ValidationError, type MessageFlagReason
 
 import { PRIVATE_FILE_URL_TTL_SECONDS, sniffPrivateFile } from "../../common/storage/private-file.js";
 import type { StorageService } from "../../common/storage/storage.service.js";
-import { holdersOf } from "./messages.shared.js";
+import { holdersOf, OVERSEER_KEYS } from "./messages.shared.js";
 import { hasSafeguardingWord } from "./safeguarding-words.js";
 
 // Phase 9 / CP8.2 — images and flags on private messages
@@ -111,18 +111,40 @@ export async function deleteImageFiles(storage: StorageService, schoolId: string
 }
 
 /**
- * Whom a flag is about, best-effort: the report/flag flow carries only a
+ * The reported person, unless excluding them would orphan the flag: when
+ * they are the school's only overseer (a small school where the owner is
+ * the whole office and the only admin), exclusion would leave nobody able
+ * to see, act on or clear a safeguarding flag — a worse outcome than the
+ * sole overseer reading it, which is also what the portal promises the
+ * family ("the school's owner and admins can read it").
+ */
+async function reportedUnlessSoleOverseer(db: Db, schoolId: string, candidate: string | null): Promise<string | null> {
+  if (!candidate) return null;
+  const overseers = await db.user.findMany({
+    where: { schoolId, isActive: true, roles: { some: { role: { key: { in: OVERSEER_KEYS } } } } },
+    select: { id: true },
+  });
+  return overseers.length === 1 && overseers[0]!.id === candidate ? null : candidate;
+}
+
+/**
+ * Whom a report/staff flag is about, best-effort: the flow carries only a
  * note and never asks the reporter to name a person, so this infers only
  * when exactly one member of staff could be the subject —
  *   1. the sole distinct staff author (the staff flagger excluded: flagging
  *      a conversation is not reporting yourself);
  *   2. else, with no staff author yet, the named recipient
  *      (recipient_user_id: class teacher / counsellor-own);
- *   3. else, with no staff author yet, the sole holder of the recipient
- *      group (e.g. the only Principal, before any reply).
- * Several staff authors, or several holders and no reply, is ambiguous:
- * NULL, and no reported-person exclusion applies. Closing that gap needs
- * the reporter to name the person (DTO/UI follow-up).
+ *   3. else, with no staff author yet, the sole holder of a leadership
+ *      appointment group (the only Principal / Head Teacher, before any
+ *      reply): reporting that conversation is reporting that appointment.
+ * A generic inbox is not a person: reporting an office/admin/bursar
+ * conversation before any reply does not identify its sole holder as the
+ * subject — in a small school that holder is the owner the family is
+ * asking for help, and excluding them hides the flag from everyone.
+ * Several staff authors, or several holders and no reply, is likewise
+ * ambiguous: NULL, and no reported-person exclusion applies. Closing
+ * that gap needs the reporter to name the person (DTO/UI follow-up).
  */
 export async function inferReportedUserId(db: Db, schoolId: string, threadId: string, excludeUserId: string | null): Promise<string | null> {
   const thread = await db.messageThread.findFirst({
@@ -139,11 +161,13 @@ export async function inferReportedUserId(db: Db, schoolId: string, threadId: st
   // Any staff author at all settles it here: sole non-flagger author, or
   // ambiguous (including "only the flagger has written") — never fall
   // through to the recipient, who may be an uninvolved colleague.
-  if (authors.length > 0) return candidates.length === 1 ? candidates[0]! : null;
-  if (thread.recipientUserId) return thread.recipientUserId === excludeUserId ? null : thread.recipientUserId;
-  if (thread.recipient === "CLASS_TEACHER") return null;
+  if (authors.length > 0) return reportedUnlessSoleOverseer(db, schoolId, candidates.length === 1 ? candidates[0]! : null);
+  if (thread.recipientUserId) {
+    return reportedUnlessSoleOverseer(db, schoolId, thread.recipientUserId === excludeUserId ? null : thread.recipientUserId);
+  }
+  if (thread.recipient !== "PRINCIPAL" && thread.recipient !== "HEAD_TEACHER") return null;
   const holders = (await holdersOf(db, schoolId, thread.recipient)).filter((id) => id !== excludeUserId);
-  return holders.length === 1 ? holders[0]! : null;
+  return reportedUnlessSoleOverseer(db, schoolId, holders.length === 1 ? holders[0]! : null);
 }
 
 /** Flags a conversation for the owner and admins. True when it was not flagged before. */
@@ -182,10 +206,15 @@ export async function flagThread(
 export async function checkSafeguarding(db: Db, schoolId: string, threadId: string, messageId: string, body: string): Promise<boolean> {
   if (!hasSafeguardingWord(body)) return false;
   await db.message.update({ where: { id: messageId }, data: { safeguardingMatch: true } });
-  // A staff author of the matched message is the identifiable subject; a
-  // guardian's matched message falls back to the sole-staff inference.
+  // Only a staff author of the matched message is an identifiable subject.
+  // A guardian's matched message is a content flag, not a complaint about
+  // the recipient: "an older pupil beat her on the bus", written to the
+  // office, reports nobody on staff — the recipient is who the parent is
+  // asking for help, and inferring them (the sole office holder in a
+  // small school is the owner) hid the flagged thread from every overseer.
+  // If the family then reports the conversation, that report infers as usual.
   const message = await db.message.findFirst({ where: { id: messageId, schoolId }, select: { authorKind: true, userId: true } });
   const reportedUserId =
-    message?.authorKind === "STAFF" && message.userId ? message.userId : await inferReportedUserId(db, schoolId, threadId, null);
+    message?.authorKind === "STAFF" && message.userId ? await reportedUnlessSoleOverseer(db, schoolId, message.userId) : null;
   return flagThread(db, schoolId, threadId, { reason: "SAFEGUARDING_WORDS", note: null, byKind: "SYSTEM", byId: null, reportedUserId });
 }
