@@ -84,7 +84,10 @@ export class ResendWebhookController {
   // Resend sends a burst of reports from a few addresses after a big send;
   // the per-address limit would turn them away. The signature is the gate.
   @Post()
-  @SkipThrottle()
+  // Both throttlers: @SkipThrottle() alone skips only `default`, and a burst
+  // of delivery reports from a few Resend addresses would meet the `ip`
+  // ceiling instead.
+  @SkipThrottle({ default: true, ip: true })
   @HttpCode(200)
   async receive(@Req() req: Request & { rawBody?: Buffer }, @Headers() headers: Record<string, string | string[] | undefined>): Promise<{ ok: true }> {
     await this.service.webhook(req.rawBody, headers);

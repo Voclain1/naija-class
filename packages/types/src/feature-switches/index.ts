@@ -30,8 +30,11 @@ export const FEATURE_KEYS = [
   "student-intake",
   // Durable fee reminder campaigns (docs/modules/reminder-campaigns.md):
   // reviewed selection, confirmed once, sent through a journal. No model.
-  // POST /finance/debtors/remind is not behind it. Turning it off also halts
-  // running campaigns before their next send.
+  // This switch gates the REVIEWED flow only. POST /finance/debtors/remind
+  // journals through the same worker as origin=LEGACY_REMIND and is not
+  // behind it (2026-12-18), so the standing reminder button keeps working
+  // with the switch off; turning it off halts running REVIEWED campaigns
+  // before their next send and does not stop legacy-queued reminders.
   "reminder-campaigns",
   // Reviewed corrections to existing students' names, date of birth, gender
   // and email (docs/modules/student-corrections.md). No model. PATCH

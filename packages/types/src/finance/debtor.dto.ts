@@ -51,27 +51,71 @@ export const sendRemindersSchema = z.object({
 export type SendRemindersInput = z.infer<typeof sendRemindersSchema>;
 
 // ---------------------------------------------------------------------------
-// Response DTO — reminder send result
+// Response DTO — legacy reminder queue result
 // ---------------------------------------------------------------------------
 
 /**
- * Why a debtor got no reminder (2026-10-19). Before this the page said "no
- * guardian email" for every skip, whatever the cause, so a school whose
- * guardians all had emails was told they had none.
+ * Why a debtor was not queued for a reminder. `NOT_DELIVERED` is deliberately
+ * gone (2026-12-18): POST /finance/debtors/remind now journals planned sends
+ * through the reminder-campaign worker (docs/modules/reminder-campaigns.md)
+ * and answers before any provider is called, so it cannot honestly report a
+ * delivery outcome. Per-send ACCEPTED / FAILED / UNKNOWN outcomes live on the
+ * campaign (`campaignId` below), read through the reminder-campaigns routes.
  */
-export const REMINDER_SKIP_REASONS = ["NO_BALANCE", "NO_GUARDIAN", "NO_CONTACT", "NOT_DELIVERED"] as const;
+export const REMINDER_SKIP_REASONS = [
+  "NO_BALANCE",
+  "NO_GUARDIAN",
+  "NO_CONTACT",
+  /** The id is not a student of this school (previously folded into NO_BALANCE). */
+  "NOT_FOUND",
+  /**
+   * A reminder for this student was already journalled inside the dedupe
+   * window — a second click, a repeat inside this request, or a reviewed
+   * campaign queued moments earlier. Nothing new was queued for them. This
+   * also covers a recent UNKNOWN send: it may have gone out, so it is never
+   * re-queued automatically inside the window.
+   */
+  "ALREADY_QUEUED",
+  /** No channel could be tried at all; see `noChannel`. */
+  "NO_CHANNEL",
+] as const;
 export type ReminderSkipReason = (typeof REMINDER_SKIP_REASONS)[number];
 
+/**
+ * How long a journalled reminder blocks re-queueing the same student through
+ * the legacy endpoint. Long enough to absorb a double-click, a retried
+ * request whose response was lost, and two staff pressing at once; short
+ * enough that fixing a guardian's contact detail and pressing again the same
+ * morning still works. A school's configured campaign frequency interval
+ * (REMINDER_FREQUENCY_MINUTES_BY_SCHOOL) widens it server-side when longer.
+ */
+export const REMINDER_DEDUPE_WINDOW_MINUTES = 15;
+
 export interface SendRemindersResult {
-  sent: number;
+  /**
+   * Students with at least one planned send journalled by THIS request.
+   * Queued is not sent, accepted or delivered: the worker claims each send,
+   * commits the claim, then calls the provider. There is deliberately no
+   * `sent` field any more.
+   */
+  queued: number;
+  /** Planned sends journalled (one email per guardian plus one push-or-SMS per student). */
+  queuedSends: number;
+  /**
+   * The journal campaign this request created, or null when nothing was
+   * queued (every student skipped, or no channel). Its per-send outcomes are
+   * readable by the requester at GET /finance/reminder-campaigns/:campaignId
+   * whether or not the `reminder-campaigns` switch is on.
+   */
+  campaignId: string | null;
   skipped: number;
-  /** The skips, by reason. Sums to `skipped`. */
+  /** The skips, by reason. Sums to `skipped`; `queued + skipped` is the request's student count. */
   skippedBy: Record<ReminderSkipReason, number>;
   /**
    * True when no channel could be tried at all: email, SMS and app alerts are
    * all switched off in Settings, or email and SMS are not set up on the
-   * server. Every debtor is then skipped, and the reason is the school's
-   * settings, not the families.
+   * server. Every otherwise-eligible debtor is then skipped NO_CHANNEL, and
+   * the reason is the school's settings, not the families.
    */
   noChannel: boolean;
 }
@@ -80,17 +124,20 @@ const SKIP_TEXT: Record<ReminderSkipReason, (n: number) => string> = {
   NO_BALANCE: (n) => `${n} no longer owe${n === 1 ? "s" : ""} anything this term`,
   NO_GUARDIAN: (n) => `${n} ${n === 1 ? "has" : "have"} no parent or guardian linked`,
   NO_CONTACT: (n) => `${n} ${n === 1 ? "has" : "have"} a guardian with no email, phone or app`,
-  NOT_DELIVERED: (n) => `${n} could not be delivered`,
+  NOT_FOUND: (n) => `${n} ${n === 1 ? "is" : "are"} not a student of this school`,
+  ALREADY_QUEUED: (n) =>
+    `${n} ${n === 1 ? "was" : "were"} already queued a reminder in the last ${REMINDER_DEDUPE_WINDOW_MINUTES} minutes and ${n === 1 ? "was" : "were"} not queued again`,
+  NO_CHANNEL: (n) => `${n} could not be queued because no channel is available`,
 };
 
-/** The line the debtors page shows after sending, in words a bursar acts on. */
+/** The line the debtors page shows after queueing, in words a bursar acts on. */
 export function reminderResultText(r: SendRemindersResult): string {
-  const head = `Reminders sent for ${r.sent} student${r.sent === 1 ? "" : "s"}.`;
+  const head = `Reminders queued for ${r.queued} student${r.queued === 1 ? "" : "s"}.`;
   if (r.noChannel) {
-    return `${head} None could be sent: email, SMS and app alerts are all off or not set up. Turn one on in Settings → Notifications.`;
+    return `${head} None could be queued: email, SMS and app alerts are all off or not set up. Turn one on in Settings → Notifications.`;
   }
   const parts = REMINDER_SKIP_REASONS.filter((k) => r.skippedBy[k] > 0).map((k) => SKIP_TEXT[k](r.skippedBy[k]));
-  return parts.length ? `${head} Not sent: ${parts.join("; ")}.` : head;
+  return parts.length ? `${head} Not queued: ${parts.join("; ")}.` : head;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,8 +152,9 @@ export function reminderResultText(r: SendRemindersResult): string {
  * opens WhatsApp with NO recipient — the sender picks the conversation — so it
  * cannot be looped over a debtor list. Real bulk WhatsApp needs the WhatsApp
  * Business API, whose approval state CLAUDE.md still lists as undecided. Bulk
- * reminders go through POST /finance/debtors/remind (email + SMS + push), which
- * already exists and stays the only bulk sender.
+ * reminders go through POST /finance/debtors/remind (email + SMS + push),
+ * which journals them through the reminder-campaign worker and stays the
+ * only bulk sender.
  *
  * Uses formatKobo rather than hand-rolling naira formatting — format.ts is
  * documented as the only place that lives. (buildPaymentLinkMessage predates

@@ -12,7 +12,9 @@ import type { Kobo } from "../messaging/contract.js";
 //   RESUME   POST /finance/reminder-campaigns/:campaignId/resume     -> send what was never attempted
 //
 // Messages use the existing fee-reminder templates. No model is involved.
-// POST /finance/debtors/remind is unchanged and not behind this feature.
+// Since 2026-12-18 POST /finance/debtors/remind also journals through this
+// worker as an origin=LEGACY_REMIND campaign; it is NOT behind the
+// `reminder-campaigns` switch, which gates only the reviewed flow above.
 
 export const REMINDER_CAMPAIGN_KIND = "fee-reminder-campaign";
 export const REMINDER_TEMPLATE_VERSION = "fee-reminder@1";
@@ -194,9 +196,14 @@ export interface ReminderCampaignSendDto {
   finishedAt: string | null;
 }
 
+/** REVIEWED: prepared, reviewed and confirmed. LEGACY_REMIND: queued by POST /finance/debtors/remind. */
+export type ReminderCampaignOrigin = "REVIEWED" | "LEGACY_REMIND";
+
 export interface ReminderCampaignDto {
   id: string;
-  proposalId: string;
+  /** Null for LEGACY_REMIND campaigns: there was no reviewed proposal. */
+  proposalId: string | null;
+  origin: ReminderCampaignOrigin;
   termId: string;
   status: ReminderCampaignStatus;
   haltReason: ReminderHaltReason | null;

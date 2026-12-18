@@ -13,16 +13,21 @@ import {
   REMINDER_CAMPAIGN_KIND,
   REMINDER_CAMPAIGN_LIMITS,
   REMINDER_CAMPAIGN_TTL_MINUTES,
+  REMINDER_DEDUPE_WINDOW_MINUTES,
   REMINDER_TEMPLATE_VERSION,
   UnauthorizedError,
   type PrepareReminderCampaignInput,
   type ReminderCampaignDto,
+  type ReminderCampaignOrigin,
   type ReminderCampaignProposalDto,
   type ReminderCampaignReapprovalQuote,
   type ReminderCampaignSendDto,
   type ReminderCampaignStudentPreview,
   type ReminderHaltReason,
   type ReminderSendOutcome,
+  type ReminderSkipReason,
+  type SendRemindersInput,
+  type SendRemindersResult,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context";
@@ -44,7 +49,7 @@ import {
   type ReminderInput,
   type ReminderPreview,
 } from "./reminder-campaign-preview";
-import { ReminderSendPort, type SendOutcome } from "./reminder-send.port";
+import { ReminderSendPort, type ReminderSmsProducer, type SendOutcome } from "./reminder-send.port";
 
 // Durable fee reminder campaigns (docs/modules/reminder-campaigns.md).
 //
@@ -61,6 +66,19 @@ import { ReminderSendPort, type SendOutcome } from "./reminder-send.port";
 //
 // No model call, no AI log. Logs carry ids and counts only: never a name, a
 // contact detail, an amount or message text.
+//
+// Two origins share the journal (2026-12-18): REVIEWED campaigns (prepare ->
+// review -> confirm, behind the reminder-campaigns switch) and LEGACY_REMIND
+// campaigns queued directly by POST /finance/debtors/remind. The legacy
+// endpoint is the standing reminder button and is NOT behind the switch --
+// the switch gates the reviewed flow only -- so a legacy campaign keeps the
+// endpoint's old terms where they differ: finance.debtors.remind alone (no
+// finance.debtors.read), payment plans included, no quiet-hours hold (a
+// person pressed the button; quiet-hours.ts), no SMS price re-approval, and
+// SMS attributed to the FEE_REMINDER producer schools already hold. What it
+// gains is the journal: claim-before-send, UNKNOWN never auto-retried, and a
+// dedupe window against second clicks. Exactly-once delivery is not claimed
+// on either path.
 
 type Db = PrismaClient;
 
@@ -86,7 +104,8 @@ interface ProposalRow {
 interface CampaignRow {
   id: string;
   school_id: string;
-  proposal_id: string;
+  proposal_id: string | null;
+  origin: ReminderCampaignOrigin;
   term_id: string;
   requested_by: string;
   confirmed_by: string;
@@ -122,6 +141,7 @@ interface SendRow {
 interface Job {
   id: string;
   claimToken: string;
+  origin: ReminderCampaignOrigin;
   channel: "EMAIL" | "MOBILE";
   schoolId: string;
   guardianId: string;
@@ -165,6 +185,125 @@ export class ReminderCampaignsService {
 
   async available(auth: AuthContext): Promise<{ enabled: boolean }> {
     return { enabled: await this.features.isOn(auth.schoolId, FEATURE) };
+  }
+
+  /**
+   * POST /finance/debtors/remind (2026-12-18): queue, do not send.
+   *
+   * One transaction resolves eligibility with the campaign preview rules
+   * (payment plans included and no overdue filter, as the endpoint always
+   * behaved), applies the dedupe window, and journals the planned sends as
+   * an origin=LEGACY_REMIND campaign. No provider is called inside the
+   * transaction; sending starts after commit through the same
+   * claim-before-send worker as reviewed campaigns, so a lost provider
+   * answer becomes UNKNOWN and is never retried automatically. The answer
+   * therefore reports queued counts and skip reasons only -- never "sent".
+   *
+   * Not behind the reminder-campaigns switch (see the file header): the
+   * switch gates the reviewed flow, and this endpoint must keep working for
+   * every school that has it off. It needs finance.debtors.remind, an active
+   * account and a live school, re-checked in the transaction.
+   *
+   * Dedupe: a student with a send journalled inside the window (any origin,
+   * status PENDING/SENDING/ACCEPTED/UNKNOWN) is skipped ALREADY_QUEUED.
+   * FAILED (the provider refused; nothing went out) and SKIPPED sends do
+   * not block a fresh queue. Queueing is serialised per school+term with an
+   * advisory lock, so two simultaneous clicks cannot both pass the check;
+   * a reviewed confirm takes the same lock, so it cannot slip a journal in
+   * between this check and insert either (the reviewed flow itself is not
+   * deduped: a person reviewed that selection).
+   */
+  async queueLegacyReminders(auth: AuthContext, dto: SendRemindersInput, ip: string | null): Promise<SendRemindersResult> {
+    const skippedBy: Record<ReminderSkipReason, number> = {
+      NO_BALANCE: 0, NO_GUARDIAN: 0, NO_CONTACT: 0, NOT_FOUND: 0, ALREADY_QUEUED: 0, NO_CHANNEL: 0,
+    };
+    // A repeat inside one request queues once; the repeats are counted, not
+    // silently dropped, so queued + skipped is the request's student count.
+    const uniqueIds = [...new Set(dto.studentIds)];
+    skippedBy.ALREADY_QUEUED += dto.studentIds.length - uniqueIds.length;
+    let campaignId: string | null = null;
+    let queued = 0;
+    let queuedSends = 0;
+    let noChannel = false;
+    try {
+      await withTenant(auth.schoolId, async (db) => {
+        await this.requireAccess(db, auth.schoolId, auth.userId, { feature: false, remindOnly: true, lockSchool: true });
+        await this.lockReminderQueue(db, auth.schoolId, dto.termId);
+        const preview = await computeReminderPreview(db, this.port, auth.schoolId, {
+          termId: dto.termId,
+          studentIds: uniqueIds,
+          options: { includePaymentPlans: true, overdueOnly: false },
+        }, new Date(), "FEE_REMINDER");
+        if (preview.summary.batchErrors.some((e) => e.code === "TERM_NOT_FOUND")) {
+          throw new NotFoundError("Term not found.");
+        }
+        noChannel = preview.summary.batchErrors.some((e) => e.code === "NO_CHANNEL");
+        const eligible = new Set(preview.plan.map((plan) => plan.studentId));
+        for (const student of preview.students) {
+          if (eligible.has(student.studentId)) continue;
+          // With legacy options the only exclusions are these four; anything
+          // else would be a preview change this endpoint has not adopted.
+          if (student.eligibility === "NO_BALANCE" || student.eligibility === "NO_GUARDIAN" ||
+              student.eligibility === "NO_CONTACT" || student.eligibility === "NOT_FOUND") {
+            skippedBy[noChannel && student.eligibility === "NO_CONTACT" ? "NO_CHANNEL" : student.eligibility] += 1;
+          } else if (noChannel) {
+            skippedBy.NO_CHANNEL += 1;
+          } else {
+            throw new InternalError("The reminder queue could not classify a student. Nothing was queued.");
+          }
+        }
+        if (noChannel) {
+          // Nobody can be reached: NO_CONTACT above was reclassified
+          // NO_CHANNEL so the school is told its settings are the reason,
+          // not the families. Journal nothing.
+          skippedBy.NO_CHANNEL += eligible.size;
+          return;
+        }
+        if (preview.plan.length === 0) return;
+
+        const windowMinutes = Math.max(REMINDER_DEDUPE_WINDOW_MINUTES, this.port.frequencyMinutes(auth.schoolId));
+        const since = new Date(Date.now() - windowMinutes * 60_000);
+        const recent = await db.$queryRaw<{ student_id: string }[]>`
+          SELECT DISTINCT s.student_id FROM reminder_campaign_sends s
+          JOIN reminder_campaigns c ON c.school_id = s.school_id AND c.id = s.campaign_id
+           WHERE s.school_id = ${auth.schoolId} AND c.term_id = ${dto.termId}
+             AND s.student_id = ANY(${[...eligible]}::text[])
+             AND s.created_at >= ${since}
+             AND s.status IN ('PENDING', 'SENDING', 'ACCEPTED', 'UNKNOWN')`;
+        const alreadyQueued = new Set(recent.map((r) => r.student_id));
+        const plan = preview.plan.filter((entry) => !alreadyQueued.has(entry.studentId));
+        skippedBy.ALREADY_QUEUED += alreadyQueued.size;
+        if (plan.length === 0) return;
+
+        const cid = randomUUID();
+        const smsEstimate = preview.summary.smsEstimate;
+        const smsUnit = approvedUnitPrice(smsEstimate?.maximumKobo, smsEstimate?.segments);
+        await db.$executeRaw`
+          INSERT INTO reminder_campaigns
+            (id, school_id, proposal_id, origin, term_id, requested_by, confirmed_by, template_version, include_payment_plans, overdue_only, approved_sms_unit_kobo)
+          VALUES (${cid}, ${auth.schoolId}, NULL, 'LEGACY_REMIND', ${dto.termId}, ${auth.userId}, ${auth.userId},
+                  ${REMINDER_TEMPLATE_VERSION}, true, false, ${smsUnit}::integer)`;
+        const sends = plan.flatMap((entry) => [
+          ...entry.emailGuardianIds.map((g) => ({ schoolId: auth.schoolId, campaignId: cid, studentId: entry.studentId, guardianId: g, channel: "EMAIL" })),
+          ...(entry.mobileGuardianId ? [{ schoolId: auth.schoolId, campaignId: cid, studentId: entry.studentId, guardianId: entry.mobileGuardianId, channel: "MOBILE" }] : []),
+        ]);
+        await db.reminderCampaignSend.createMany({ data: sends });
+        await this.markWorkPending(db, auth.schoolId);
+        await this.audit(db, auth.schoolId, auth.userId, cid, "reminder-campaign.queue-legacy", ip, {
+          origin: "LEGACY_REMIND", students: plan.length, plannedSends: sends.length,
+          alreadyQueued: alreadyQueued.size,
+        });
+        campaignId = cid;
+        queued = plan.length;
+        queuedSends = sends.length;
+      }, { timeoutMs: 30_000, retryConnectionErrors: false, label: "reminder-legacy-queue" });
+    } catch (e) {
+      this.failSafely(auth.schoolId, "queue-legacy", e);
+    }
+    if (campaignId) this.kick(auth.schoolId, campaignId);
+    const skipped = Object.values(skippedBy).reduce((sum, n) => sum + n, 0);
+    this.logger.log(`Legacy reminders queued: students=${queued} sends=${queuedSends} skipped=${skipped} school=${auth.schoolId}`);
+    return { queued, queuedSends, campaignId, skipped, skippedBy, noChannel };
   }
 
   // ---------------------------------------------------------------------
@@ -233,7 +372,7 @@ export class ReminderCampaignsService {
     let created = false;
     try {
       campaignId = await withTenant(auth.schoolId, async (db) => {
-        await this.requireAccess(db, auth.schoolId, auth.userId, { feature: true, lock: true });
+        await this.requireAccess(db, auth.schoolId, auth.userId, { feature: true, lockSchool: true });
         const proposal = await this.loadProposal(db, auth, id, true);
         if (proposal.preview_hash !== previewHash) {
           throw new ConflictError(C.previewMismatch, "This is not the review you saw. Open it again.");
@@ -249,14 +388,16 @@ export class ReminderCampaignsService {
         if (!fresh.canConfirm) throw new ConflictError(C.blocked, "This review has problems to fix first. Nothing was sent.");
         const cid = randomUUID();
         const { input } = proposal.payload;
+        // Serialise against a legacy queue's dedupe check for this term.
+        await this.lockReminderQueue(db, auth.schoolId, input.termId);
         const smsEstimate = fresh.summary.smsEstimate;
         const whatsappEstimate = fresh.summary.whatsappEstimate;
         const smsUnit = approvedUnitPrice(smsEstimate?.maximumKobo, smsEstimate?.segments);
         const whatsappUnit = approvedUnitPrice(whatsappEstimate?.maximumKobo, whatsappEstimate?.recipients);
         await db.$executeRaw`
           INSERT INTO reminder_campaigns
-            (id, school_id, proposal_id, term_id, requested_by, confirmed_by, template_version, include_payment_plans, overdue_only, scheduled_for, include_invoice_link, use_whatsapp, approved_sms_unit_kobo, approved_whatsapp_unit_kobo)
-          VALUES (${cid}, ${auth.schoolId}, ${proposal.id}, ${input.termId}, ${proposal.requested_by}, ${auth.userId},
+            (id, school_id, proposal_id, origin, term_id, requested_by, confirmed_by, template_version, include_payment_plans, overdue_only, scheduled_for, include_invoice_link, use_whatsapp, approved_sms_unit_kobo, approved_whatsapp_unit_kobo)
+          VALUES (${cid}, ${auth.schoolId}, ${proposal.id}, 'REVIEWED', ${input.termId}, ${proposal.requested_by}, ${auth.userId},
                   ${REMINDER_TEMPLATE_VERSION}, ${input.options.includePaymentPlans}, ${input.options.overdueOnly},
                   ${input.options.scheduledFor ? new Date(input.options.scheduledFor) : null}, ${input.options.includeInvoiceLink ?? false}, ${input.options.useWhatsApp ?? false}, ${smsUnit}::integer, ${whatsappUnit}::integer)`;
         await db.reminderCampaignSend.createMany({
@@ -270,6 +411,7 @@ export class ReminderCampaignsService {
              SET status = 'COMPLETED', confirmed_by = ${auth.userId}, confirmed_at = CURRENT_TIMESTAMP,
                  result = ${JSON.stringify({ campaignId: cid })}::jsonb, payload = NULL, data_cleared_at = CURRENT_TIMESTAMP
            WHERE school_id = ${auth.schoolId} AND id = ${proposal.id} AND status = 'PENDING'`;
+        await this.markWorkPending(db, auth.schoolId);
         await this.audit(db, auth.schoolId, auth.userId, cid, "reminder-campaign.confirm", ip, {
           proposalId: proposal.id, students: fresh.plan.length, plannedSends: fresh.summary.counts.plannedSends,
         });
@@ -295,8 +437,11 @@ export class ReminderCampaignsService {
   async getCampaign(auth: AuthContext, id: string, now: Date = new Date()): Promise<ReminderCampaignDto> {
     try {
       return await withTenant(auth.schoolId, async (db) => {
-        await this.requireAccess(db, auth.schoolId, auth.userId, { feature: false });
+        // Requester-bound load first (404 for anyone else), then the access
+        // terms of the campaign's origin: a legacy campaign stays readable
+        // by its requester with the switch off and remind alone.
         const campaign = await this.loadCampaign(db, auth, id, false);
+        await this.requireAccess(db, auth.schoolId, auth.userId, this.accessTerms(campaign.origin, false));
         return this.campaignDto(db, campaign, now);
       }, { label: "reminder-campaign-get" });
     } catch (e) {
@@ -308,8 +453,8 @@ export class ReminderCampaignsService {
   async halt(auth: AuthContext, id: string, ip: string | null): Promise<ReminderCampaignDto> {
     try {
       await withTenant(auth.schoolId, async (db) => {
-        await this.requireAccess(db, auth.schoolId, auth.userId, { feature: false, lock: true });
         const campaign = await this.loadCampaign(db, auth, id, true);
+        await this.requireAccess(db, auth.schoolId, auth.userId, this.accessTerms(campaign.origin, false));
         if (campaign.status !== "RUNNING") return;
         await this.setHalted(db, campaign, "HALTED_BY_REQUESTER", auth.userId, ip);
       }, { label: "reminder-campaign-halt" });
@@ -326,8 +471,11 @@ export class ReminderCampaignsService {
   async resume(auth: AuthContext, id: string, ip: string | null): Promise<ReminderCampaignDto> {
     try {
       await withTenant(auth.schoolId, async (db) => {
-        await this.requireAccess(db, auth.schoolId, auth.userId, { feature: true, lock: true });
         const campaign = await this.loadCampaign(db, auth, id, true);
+        // Resuming a reviewed campaign needs the switch; resuming a legacy
+        // one does not, or a halted legacy queue could never restart for a
+        // school with the switch off.
+        await this.requireAccess(db, auth.schoolId, auth.userId, { ...this.accessTerms(campaign.origin, true), lockSchool: true });
         if (campaign.status === "RUNNING") return;
         if (campaign.status === "COMPLETED") throw new ConflictError(C.notHalted, "This campaign has finished: nothing is left to send.");
         if (campaign.halt_reason === "PRICE_APPROVAL_REQUIRED" || campaign.halt_reason === "WHATSAPP_REVIEW_REQUIRED") {
@@ -336,6 +484,7 @@ export class ReminderCampaignsService {
         await db.$executeRaw`
           UPDATE reminder_campaigns SET status = 'RUNNING', halt_reason = NULL, halted_at = NULL, updated_at = CURRENT_TIMESTAMP
            WHERE school_id = ${auth.schoolId} AND id = ${campaign.id}`;
+        await this.markWorkPending(db, auth.schoolId);
         await this.audit(db, auth.schoolId, auth.userId, campaign.id, "reminder-campaign.resume", ip, { previousHaltReason: campaign.halt_reason ?? "" });
       }, { label: "reminder-campaign-resume" });
     } catch (e) {
@@ -355,7 +504,7 @@ export class ReminderCampaignsService {
 
   async reapprove(auth: AuthContext, id: string, previewHash: string, ip: string | null): Promise<ReminderCampaignDto> {
     await withTenant(auth.schoolId, async (db) => {
-      await this.requireAccess(db, auth.schoolId, auth.userId, { feature: true, lock: true });
+      await this.requireAccess(db, auth.schoolId, auth.userId, { feature: true, lockSchool: true });
       const campaign = await this.loadCampaign(db, auth, id, true);
       const review = await this.reapprovalQuote(db, campaign);
       if (review.previewHash !== previewHash) throw new ConflictError(C.stale, "Refresh this campaign review before approving.");
@@ -371,6 +520,7 @@ export class ReminderCampaignsService {
         WHERE school_id = ${auth.schoolId} AND campaign_id = ${id} AND channel = 'MOBILE'
           AND status = 'SKIPPED' AND reason = 'PRICE_APPROVAL_REQUIRED'
           AND channel_used IS NULL AND provider_ref IS NULL`;
+      await this.markWorkPending(db, auth.schoolId);
       await this.audit(db, auth.schoolId, auth.userId, id, "reminder-campaign.reapprove", ip, {
         previewHash, remainingMobileSlots: review.remainingMobileSlots,
         smsUnitKobo: review.smsUnitKobo ?? "", whatsappUnitKobo: review.whatsappUnitKobo ?? "",
@@ -422,12 +572,22 @@ export class ReminderCampaignsService {
   async processCampaign(schoolId: string, campaignId: string, opts: RunOptions = {}): Promise<"DONE" | "HALTED" | "HELD" | "BUSY" | "BUDGET"> {
     const now = opts.now ?? (() => new Date());
     const maxBatches = opts.maxBatches ?? 1_000;
+    // Origin is immutable, so read it once: it decides the quiet-hours hold
+    // (reviewed only -- a legacy reminder was pressed by a person, as before)
+    // and the access terms re-checked before every batch.
+    const origin = await withTenant(schoolId, async (db) => {
+      const rows = await db.$queryRaw<{ origin: ReminderCampaignOrigin }[]>`
+        SELECT origin FROM reminder_campaigns WHERE school_id = ${schoolId} AND id = ${campaignId}`;
+      return rows[0]?.origin ?? null;
+    }, { label: "reminder-campaign-origin" });
+    if (!origin) return "DONE";
+    const quietHeld = () => origin === "REVIEWED" && isQuietHour(now());
     for (let batch = 0; batch < maxBatches; batch++) {
-      if (isQuietHour(now())) return "HELD";
-      const claimed = await this.claimBatch(schoolId, campaignId, now(), opts.batchStudents ?? 10);
+      if (quietHeld()) return "HELD";
+      const claimed = await this.claimBatch(schoolId, campaignId, origin, now(), opts.batchStudents ?? 10);
       if (claimed.kind !== "JOBS") return claimed.kind;
       for (const job of claimed.jobs) {
-        const readiness = isQuietHour(now()) ? null : await this.refreshBeforeSend(campaignId, job, now());
+        const readiness = quietHeld() ? null : await this.refreshBeforeSend(campaignId, job, now());
         if (readiness === null) {
           await this.releaseUnsentClaim(job);
           continue;
@@ -453,10 +613,11 @@ export class ReminderCampaignsService {
   private async claimBatch(
     schoolId: string,
     campaignId: string,
+    origin: ReminderCampaignOrigin,
     now: Date,
     batchStudents: number,
   ): Promise<{ kind: "JOBS"; jobs: Job[] } | { kind: "DONE" | "HALTED" | "BUSY" | "HELD" }> {
-    const { can } = await attemptableChannels(this.port, schoolId);
+    const { can } = await attemptableChannels(this.port, schoolId, this.smsProducer(origin));
     return withTenant(schoolId, async (db) => {
       const [campaign] = await db.$queryRaw<CampaignRow[]>`
         SELECT * FROM reminder_campaigns WHERE school_id = ${schoolId} AND id = ${campaignId} FOR UPDATE`;
@@ -471,7 +632,7 @@ export class ReminderCampaignsService {
          WHERE school_id = ${schoolId} AND campaign_id = ${campaignId} AND status = 'SENDING'
            AND claimed_at < ${new Date(now.getTime() - SEND_LEASE_MS)}`;
 
-      const problem = await this.accessProblem(db, schoolId, campaign.confirmed_by, true);
+      const problem = await this.accessProblem(db, schoolId, campaign.confirmed_by, this.accessTerms(campaign.origin, true));
       if (problem) {
         await this.setHalted(db, campaign, problem === "INACTIVE" ? "CONFIRMER_ACCESS_REVOKED" : problem, null, null);
         return { kind: "HALTED" as const };
@@ -568,7 +729,7 @@ export class ReminderCampaignsService {
           UPDATE reminder_campaign_sends SET status = 'SENDING', claim_token = ${token}, claimed_at = ${now}
            WHERE school_id = ${schoolId} AND id = ${row.id} AND status = 'PENDING'`;
         jobs.push({
-          id: row.id, claimToken: token, channel: row.channel, schoolId, guardianId: g.id, studentId: row.student_id,
+          id: row.id, claimToken: token, origin: campaign.origin, channel: row.channel, schoolId, guardianId: g.id, studentId: row.student_id,
           schoolName: school.name, smsSender: smsSenderFor(school), studentName: nameOf.get(row.student_id)!,
           balance: facts!.balance, dueDate: facts!.earliestDueDate,
           email: row.channel === "EMAIL" ? { to: email!, firstName: g.firstName } : undefined,
@@ -583,7 +744,7 @@ export class ReminderCampaignsService {
   }
 
   private async refreshBeforeSend(campaignId: string, job: Job, now: Date): Promise<string | null> {
-    const { can } = await attemptableChannels(this.port, job.schoolId);
+    const { can } = await attemptableChannels(this.port, job.schoolId, this.smsProducer(job.origin));
     return withTenant(job.schoolId, async (db) => {
       const [campaign] = await db.$queryRaw<CampaignRow[]>`
         SELECT c.* FROM reminder_campaigns c
@@ -592,7 +753,7 @@ export class ReminderCampaignsService {
           AND s.id = ${job.id} AND s.status = 'SENDING' AND s.claim_token = ${job.claimToken}
         FOR UPDATE OF c`;
       if (!campaign) return null;
-      const problem = await this.accessProblem(db, job.schoolId, campaign.confirmed_by, true);
+      const problem = await this.accessProblem(db, job.schoolId, campaign.confirmed_by, this.accessTerms(campaign.origin, true));
       if (problem) {
         await this.setHalted(db, campaign, problem === "INACTIVE" ? "CONFIRMER_ACCESS_REVOKED" : problem, null, null);
         return null;
@@ -611,8 +772,12 @@ export class ReminderCampaignsService {
         if (!email || email !== job.email?.to) return "CONTACT_CHANGED";
         if ((await blockedAddresses(db, job.schoolId, [email])).get(email) === "SUPPRESSED") return "EMAIL_SUPPRESSED";
       } else if (!job.whatsappInvoiceId) {
-        const current = can.sms ? await this.port.smsPricePerSegmentKobo() : null;
-        if (can.sms && (current === null || campaign.approved_sms_unit_kobo == null || current > BigInt(campaign.approved_sms_unit_kobo))) {
+        // SMS price re-approval is a reviewed-campaign control. A legacy
+        // queue was never price-approved by a person, and halting it here
+        // would strand it behind a reapproval flow the switch may keep
+        // closed; its texts stay under the FEE_REMINDER spend authorisation.
+        const current = can.sms && campaign.origin === "REVIEWED" ? await this.port.smsPricePerSegmentKobo() : null;
+        if (can.sms && campaign.origin === "REVIEWED" && (current === null || campaign.approved_sms_unit_kobo == null || current > BigInt(campaign.approved_sms_unit_kobo))) {
           if (!can.push) {
             await this.setHalted(db, campaign, "PRICE_APPROVAL_REQUIRED", null, null);
             return "PRICE_APPROVAL_REQUIRED";
@@ -632,8 +797,22 @@ export class ReminderCampaignsService {
       if (job.whatsappInvoiceId && (facts.onlyInvoiceId !== job.whatsappInvoiceId || facts.onPaymentPlan)) {
         return "WHATSAPP_INVOICE_CHANGED";
       }
-      const frequency = Math.max(1, this.port.frequencyMinutes(job.schoolId));
-      if (frequency > 0) {
+      if (campaign.origin === "LEGACY_REMIND") {
+        // Already deduped at queue time (queueLegacyReminders), with a
+        // window at least as wide as the configured frequency interval, so
+        // the worker must not silently drop a queued send here. The attempt
+        // is still marked, so a reviewed campaign afterwards respects the
+        // interval from this send.
+        await db.$executeRaw`
+          INSERT INTO messaging_reminder_frequency (school_id, student_id, guardian_id, campaign_id, attempted_at)
+          VALUES (${job.schoolId}, ${job.studentId}, ${job.guardianId}, ${campaignId}, ${now})
+          ON CONFLICT (school_id, student_id, guardian_id) DO UPDATE SET
+            campaign_id = EXCLUDED.campaign_id,
+            attempted_at = CASE
+              WHEN messaging_reminder_frequency.campaign_id = EXCLUDED.campaign_id
+              THEN messaging_reminder_frequency.attempted_at ELSE EXCLUDED.attempted_at END`;
+      } else {
+        const frequency = Math.max(1, this.port.frequencyMinutes(job.schoolId));
         const cutoff = new Date(now.getTime() - frequency * 60_000);
         const marked = await db.$executeRaw`
           INSERT INTO messaging_reminder_frequency (school_id, student_id, guardian_id, campaign_id, attempted_at)
@@ -686,6 +865,7 @@ export class ReminderCampaignsService {
           to: job.email!.to,
           subject: `Fee reminder from ${job.schoolName}`,
           schoolName: job.schoolName,
+          purpose: job.origin === "LEGACY_REMIND" ? "fee-reminder-legacy" : "fee-reminder-campaign",
           idempotencyKey: `reminder-send/${job.id}`,
           html: buildReminderHtml({
             guardianFirstName: job.email!.firstName ?? "Parent/Guardian",
@@ -707,7 +887,7 @@ export class ReminderCampaignsService {
       try {
         channel = await this.port.pushOrSms({
           schoolId: job.schoolId, guardianId: job.guardianId, title: job.schoolName,
-          // Lockscreen-safe, as POST /finance/debtors/remind: no name, no amount.
+          // Lockscreen-safe: no name, no amount.
           body: "You have a new fee reminder.", data: { kind: "fee-reminder" }, smsAvailable: job.smsAvailable,
         });
       } catch {
@@ -719,7 +899,7 @@ export class ReminderCampaignsService {
       if (!to) return { status: "FAILED", reason: "INVALID_PHONE", channelUsed: "SMS", providerRef: null };
       return asResult(
         await this.port.sendSms(to, buildReminderSms({ studentName: job.studentName, schoolName: job.schoolName, balance: job.balance, dueDate: job.dueDate }), job.smsSender,
-          { schoolId: job.schoolId, eventType: "REMINDER_CAMPAIGN", eventId: job.id, approvedUnitKobo: job.approvedSmsUnitKobo }),
+          { schoolId: job.schoolId, eventType: this.smsProducer(job.origin), eventId: job.id, approvedUnitKobo: job.approvedSmsUnitKobo }),
         "SMS",
       );
     } catch {
@@ -804,9 +984,41 @@ export class ReminderCampaignsService {
     this.logger.warn(`Reminder campaign ${campaign.id} halted: ${reason}`);
   }
 
+  /**
+   * The access terms of a campaign origin. `starting` is true when sending
+   * is being started or continued (queue, confirm, resume, worker batches):
+   * a reviewed campaign then needs the switch, a legacy one never does.
+   * Legacy terms are the old endpoint's: finance.debtors.remind alone.
+   */
+  private accessTerms(origin: ReminderCampaignOrigin, starting: boolean): { feature: boolean; remindOnly: boolean } {
+    return origin === "LEGACY_REMIND"
+      ? { feature: false, remindOnly: true }
+      : { feature: starting, remindOnly: false };
+  }
+
+  private smsProducer(origin: ReminderCampaignOrigin): ReminderSmsProducer {
+    return origin === "LEGACY_REMIND" ? "FEE_REMINDER" : "REMINDER_CAMPAIGN";
+  }
+
+  /** Serialises legacy dedupe checks and reviewed confirms per school+term. */
+  private async lockReminderQueue(db: Db, schoolId: string, termId: string): Promise<void> {
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`reminder-queue:${schoolId}:${termId}`}))`;
+  }
+
+  /**
+   * Flags the school as having reminder work, in the caller's transaction,
+   * so the scheduled runner can find it (schools has no RLS; the campaign
+   * tables do). The runner clears it when no campaign is RUNNING. Callers
+   * hold the school row FOR UPDATE (lockSchool), which is what makes the
+   * runner's clear safe against a concurrent queue.
+   */
+  private async markWorkPending(db: Db, schoolId: string): Promise<void> {
+    await db.$executeRaw`UPDATE schools SET reminder_work_pending = true WHERE id = ${schoolId}`;
+  }
+
   /** Throws for a person acting now. */
-  private async requireAccess(db: Db, schoolId: string, userId: string, opts: { feature: boolean; lock?: boolean }): Promise<void> {
-    const problem = await this.accessProblem(db, schoolId, userId, opts.feature);
+  private async requireAccess(db: Db, schoolId: string, userId: string, opts: { feature: boolean; remindOnly?: boolean; lockSchool?: boolean }): Promise<void> {
+    const problem = await this.accessProblem(db, schoolId, userId, opts);
     if (problem === "SCHOOL_UNAVAILABLE") throw new ForbiddenError("School access is unavailable.");
     if (problem === "FEATURE_OFF") throw new ForbiddenError("Fee reminder campaigns are switched off for this school.");
     if (problem === "INACTIVE") throw new UnauthorizedError("USER_INACTIVE", "Your account is unavailable.");
@@ -814,15 +1026,20 @@ export class ReminderCampaignsService {
   }
 
   /**
-   * School live, switch on (when asked), person active and holding both
-   * finance.debtors.read and finance.debtors.remind. Locks the rows read
-   * FOR SHARE, so a revocation cannot land halfway through a confirm or claim.
+   * School live, switch on (when asked), person active and holding
+   * finance.debtors.read and finance.debtors.remind -- or remind alone on
+   * legacy terms. Locks the rows read FOR SHARE (the school row FOR UPDATE
+   * when the caller is about to flag reminder work), so a revocation cannot
+   * land halfway through a confirm or claim.
    */
-  private async accessProblem(db: Db, schoolId: string, userId: string, feature: boolean): Promise<ReminderHaltReason | "INACTIVE" | null> {
-    const [school] = await db.$queryRaw<{ ok: boolean; feature_switches: unknown }[]>`
-      SELECT (status = 'ACTIVE' AND suspended_at IS NULL) AS ok, feature_switches FROM schools WHERE id = ${schoolId} FOR SHARE`;
+  private async accessProblem(db: Db, schoolId: string, userId: string, opts: { feature: boolean; remindOnly?: boolean; lockSchool?: boolean }): Promise<ReminderHaltReason | "INACTIVE" | null> {
+    const [school] = opts.lockSchool
+      ? await db.$queryRaw<{ ok: boolean; feature_switches: unknown }[]>`
+          SELECT (status = 'ACTIVE' AND suspended_at IS NULL) AS ok, feature_switches FROM schools WHERE id = ${schoolId} FOR UPDATE`
+      : await db.$queryRaw<{ ok: boolean; feature_switches: unknown }[]>`
+          SELECT (status = 'ACTIVE' AND suspended_at IS NULL) AS ok, feature_switches FROM schools WHERE id = ${schoolId} FOR SHARE`;
     if (!school?.ok) return "SCHOOL_UNAVAILABLE";
-    if (feature && !this.features.isOnFromStored(FEATURE, school.feature_switches)) return "FEATURE_OFF";
+    if (opts.feature && !this.features.isOnFromStored(FEATURE, school.feature_switches)) return "FEATURE_OFF";
     const grants = await db.$queryRaw<{ is_active: boolean; permissions: unknown }[]>`
       SELECT u.is_active, r.permissions FROM users u
         JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id
@@ -830,7 +1047,8 @@ export class ReminderCampaignsService {
        FOR SHARE OF u, ur, r`;
     if (!grants.length || grants.some((g) => !g.is_active)) return grants.length ? "INACTIVE" : "CONFIRMER_ACCESS_REVOKED";
     const held = new Set(grants.flatMap((g) => (Array.isArray(g.permissions) ? (g.permissions as string[]) : [])));
-    const ok = held.has(PERMISSION_WILDCARD) || (held.has("finance.debtors.read") && held.has("finance.debtors.remind"));
+    const ok = held.has(PERMISSION_WILDCARD) ||
+      (held.has("finance.debtors.remind") && (opts.remindOnly === true || held.has("finance.debtors.read")));
     return ok ? null : "CONFIRMER_ACCESS_REVOKED";
   }
 
@@ -889,6 +1107,7 @@ export class ReminderCampaignsService {
     return {
       id: c.id,
       proposalId: c.proposal_id,
+      origin: c.origin,
       termId: c.term_id,
       status: c.status,
       haltReason: c.halt_reason,
@@ -897,7 +1116,7 @@ export class ReminderCampaignsService {
       haltedAt: c.halted_at?.toISOString() ?? null,
       completedAt: c.completed_at?.toISOString() ?? null,
       scheduledFor: c.scheduled_for?.toISOString() ?? null,
-      heldForQuietHours: c.status === "RUNNING" && isQuietHour(now),
+      heldForQuietHours: c.origin === "REVIEWED" && c.status === "RUNNING" && isQuietHour(now),
       counts,
       students: ids.map((id) => {
         const s = byId.get(id);
