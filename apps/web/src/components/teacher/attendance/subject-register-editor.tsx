@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Check, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api-client";
 import { getSubjectRegister, markSubjectAttendance } from "@/lib/subject-attendance/subject-attendance-api";
+import { termDateErrorCopy, type TermDateErrorCopy } from "@/lib/attendance/term-date-error";
 import { cn } from "@/lib/utils";
 
 import { STATUS_META, STATUS_ORDER } from "./status-meta";
@@ -49,7 +51,7 @@ type Loaded = {
 type Status =
   | { kind: "loading" }
   | { kind: "error"; message: string }
-  | { kind: "no-term" } // server 400 — date in the future or outside any term
+  | { kind: "no-term"; copy: TermDateErrorCopy } // #627 coded 400 — future / outside any term, with the reason
   | { kind: "ready"; data: Loaded };
 
 function buildLoaded(res: SubjectAttendanceRegisterResponse): Loaded {
@@ -81,8 +83,9 @@ export function SubjectRegisterEditor({ classArmId, subjectId, date, period, onL
       onLoaded?.({ lastMarkedAt: data.lastMarkedAt });
     } catch (e) {
       onLoaded?.({ lastMarkedAt: null });
-      if (e instanceof ApiError && e.status === 400) {
-        setStatus({ kind: "no-term" });
+      const dateCopy = termDateErrorCopy(e);
+      if (dateCopy) {
+        setStatus({ kind: "no-term", copy: dateCopy });
         return;
       }
       setStatus({ kind: "error", message: e instanceof ApiError ? e.message : "Could not load the register." });
@@ -173,7 +176,17 @@ export function SubjectRegisterEditor({ classArmId, subjectId, date, period, onL
   if (status.kind === "no-term") {
     return (
       <div className="rounded-md border border-amber-300/60 bg-amber-50 p-4 text-sm text-amber-800">
-        This date isn&apos;t within any term. Pick a date during a term.
+        <p className="font-medium">{status.copy.title}</p>
+        <p className="mt-1">{status.copy.body}</p>
+        {status.copy.links.length > 0 && (
+          <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+            {status.copy.links.map((link) => (
+              <Link key={link.href + link.label} href={link.href} className="font-medium underline">
+                {link.label}
+              </Link>
+            ))}
+          </p>
+        )}
       </div>
     );
   }

@@ -101,7 +101,12 @@ export function SchoolProfileCard({ profile }: { profile: DashboardSchoolProfile
           <Ratio {...completeness.attendanceToday} />
         </div>
         <div>
-          <p className="text-xs text-muted-foreground">Students invoiced this term</p>
+          <p className="text-xs text-muted-foreground">
+            Students invoiced
+            {completeness.studentsInvoiced.termName
+              ? ` — ${completeness.studentsInvoiced.termName}`
+              : " this term"}
+          </p>
           <Ratio {...completeness.studentsInvoiced} />
         </div>
       </div>

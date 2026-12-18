@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { TermHealthSignalDto, TermHealthTermRefDto } from "../reports/completeness.dto.js";
 import type { DashboardSchoolProfileDto } from "./school-profile.dto.js";
 
 // Admin dashboard — the "visual/UX overhaul" initiative's first slice
@@ -97,6 +98,36 @@ export interface DashboardAttendanceWeekDto {
   percentPresent: number | null;
 }
 
+/**
+ * #627 — where the school's current term is in its lifecycle, so the
+ * dashboard can say "this term ended / ends soon, here is the rollover"
+ * instead of quietly presenting a finished term as live. Nothing here
+ * auto-promotes or flips isCurrent: every next step is a link an admin
+ * chooses to follow.
+ */
+export type DashboardTermLifecycleState =
+  | "NO_CURRENT_TERM"
+  | "CURRENT_TERM_ACTIVE"
+  | "CURRENT_TERM_ENDING_SOON"
+  | "CURRENT_TERM_ENDED";
+
+export interface DashboardTermLifecycleDto {
+  state: DashboardTermLifecycleState;
+  currentTerm: TermHealthTermRefDto | null;
+  /** First term starting after the current term ends, when one exists. */
+  nextTerm: TermHealthTermRefDto | null;
+  /** Whole days until the current term ends (0 = today); null if ended/none. */
+  daysUntilEnd: number | null;
+  /** Whole days since the current term ended; null if it has not ended. */
+  daysSinceEnd: number | null;
+  /** The same term-health signals /reports shows (one computation). */
+  signals: TermHealthSignalDto[];
+  /** /enrollments/promote?sourceTermId=…&targetTermId=… when both terms exist. */
+  promoteHref: string | null;
+  /** Where "make next term current" and "edit term dates" both live. */
+  settingsHref: string;
+}
+
 export interface AdminDashboardDto {
   termId: string;
   termName: string;
@@ -119,6 +150,14 @@ export interface AdminDashboardDto {
     absentCount: number;
     totalMarked: number;
     percentPresent: number; // 0 if totalMarked is 0 (nothing marked yet today)
+    /**
+     * #627: false when today falls outside the SELECTED term's dates. The
+     * counts above are then zeroed rather than showing another term's
+     * register as if it belonged to the term on screen; UIs must render an
+     * honest "today is outside <term>" state, not 0%.
+     */
+    inSelectedTerm: boolean;
+    selectedTermName: string;
   };
 
   outstanding: {
@@ -140,4 +179,7 @@ export interface AdminDashboardDto {
    * health/uptime indicator; see school-profile.dto.ts for why.
    */
   schoolProfile: DashboardSchoolProfileDto;
+
+  /** #627 term lifecycle + health signals. Optional for older API payloads. */
+  termLifecycle?: DashboardTermLifecycleDto;
 }

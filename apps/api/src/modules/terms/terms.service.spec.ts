@@ -261,6 +261,88 @@ describe("TermsService", () => {
   // PARTIAL UNIQUE INDEX — one current term per school
   // -----------------------------------------------------------------------
 
+  // -----------------------------------------------------------------------
+  // update: date-edit impact warnings + sibling overlap (#627)
+  // -----------------------------------------------------------------------
+
+  describe("update (date-edit impact, #627)", () => {
+    async function setupTwoTerms(suffix: string) {
+      const ctx = await setupSchoolWithYear(suffix);
+      const t1 = await termsService.create(
+        ctx.authCtx, ctx.year.id,
+        { sequence: 1, name: "First Term", startDate: new Date("2025-09-01"), endDate: new Date("2025-12-15") },
+        reqCtx,
+      );
+      const t2 = await termsService.create(
+        ctx.authCtx, ctx.year.id,
+        { sequence: 2, name: "Second Term", startDate: new Date("2026-01-10"), endDate: new Date("2026-04-10") },
+        reqCtx,
+      );
+      return { ...ctx, t1, t2 };
+    }
+
+    it("date edit overlapping a sibling term → TERM_DATES_OVERLAP, nothing saved", async () => {
+      const { authCtx, t1 } = await setupTwoTerms("overlap");
+      await expect(
+        termsService.update(authCtx, t1.id, { endDate: new Date("2026-01-20") }, reqCtx),
+      ).rejects.toMatchObject({ code: "TERM_DATES_OVERLAP" });
+      const after = await termsService.findById(authCtx, t1.id);
+      expect(new Date(after.endDate).toISOString().slice(0, 10)).toBe("2025-12-15");
+    });
+
+    it("name-only edit skips impact checks and returns no warnings", async () => {
+      const { authCtx, t1 } = await setupTwoTerms("rename");
+      const updated = await termsService.update(authCtx, t1.id, { name: "Term One" }, reqCtx);
+      expect(updated.name).toBe("Term One");
+      expect(updated.updateWarnings).toBeUndefined();
+    });
+
+    it("shrinking dates past filed records requires confirmation, then returns warnings", async () => {
+      const { authCtx, schoolId, userId, year, t1 } = await setupTwoTerms("impact");
+      await withTenant(schoolId, async (db) => {
+        const level = await db.classLevel.create({
+          data: { schoolId, name: "JSS 1", code: `jss1-impact-${runId}`, stage: "JSS", orderIndex: 7 },
+          select: { id: true },
+        });
+        const arm = await db.classArm.create({
+          data: { schoolId, classLevelId: level.id, name: "JSS 1A", code: `jss1a-impact-${runId}` },
+          select: { id: true },
+        });
+        const student = await db.student.create({
+          data: { schoolId, admissionNumber: `ADM-IMPACT-${runId}`, firstName: "Im", lastName: "Pact", dateOfBirth: new Date("2011-01-01"), gender: "MALE" },
+          select: { id: true },
+        });
+        await db.enrollment.create({ data: { schoolId, studentId: student.id, termId: t1.id, academicYearId: year.id, classArmId: arm.id } });
+        await db.invoice.create({
+          data: { schoolId, studentId: student.id, termId: t1.id, academicYearId: year.id, status: "ISSUED", items: [], totalAmount: 10_000, totalDiscount: 0, totalDue: 10_000, totalPaid: 0, issuedAt: new Date(), issuedBy: userId },
+        });
+        // Register on the term's last day — outside the proposed new range.
+        await db.attendanceRecord.create({
+          data: { schoolId, studentId: student.id, classArmId: arm.id, termId: t1.id, date: new Date("2025-12-15"), status: "PRESENT", markedBy: userId },
+        });
+      });
+
+      const shrink = { endDate: new Date("2025-12-01") };
+      await expect(termsService.update(authCtx, t1.id, shrink, reqCtx)).rejects.toMatchObject({
+        code: "TERM_UPDATE_IMPACT_CONFIRMATION_REQUIRED",
+        details: {
+          impact: { attendanceOutsideNewRange: 1, invoices: 1, enrollments: 1 },
+        },
+      });
+      // Refused edit applied nothing.
+      expect(new Date((await termsService.findById(authCtx, t1.id)).endDate).toISOString().slice(0, 10)).toBe("2025-12-15");
+
+      const confirmed = await termsService.update(authCtx, t1.id, { ...shrink, confirmImpact: true }, reqCtx);
+      expect(new Date(confirmed.endDate).toISOString().slice(0, 10)).toBe("2025-12-01");
+      expect(confirmed.updateImpact).toEqual({ attendanceOutsideNewRange: 1, invoices: 1, enrollments: 1 });
+      expect(confirmed.updateWarnings?.map((w) => w.code)).toEqual([
+        "ATTENDANCE_OUTSIDE_NEW_RANGE",
+        "INVOICES_ON_TERM",
+        "ENROLLMENTS_ON_TERM",
+      ]);
+    });
+  });
+
   describe("partial unique index: one current term per school", () => {
     it("DB rejects flipping a second term to is_current=true for the same school", async () => {
       const { schoolId, authCtx, year } = await setupSchoolWithYear("idx");
