@@ -337,14 +337,18 @@ describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", ()
   // functions included; Insights/AI spend, flagged-message oversight and
   // grading-scheme writes excluded (deputies read the scheme; changing it
   // is Exam Officer/Principal/Head, as are promotion/principal-note).
+  // presence.review also excluded (2026-12-19): deputies see Smart
+  // Attendance gate presence read-only (presence.read); corrections and
+  // offline reviews stay owner/admin/Principal/Head, export owner/admin.
   const excluded = [
     "insight.read", "messages.oversee", "staff-attendance.manage",
     "grading-scheme.update", "grading-component.create",
     "grading-component.update", "grading-component.delete",
     "grade-boundary.update",
+    "presence.review",
   ];
 
-  it("is exactly oversight minus Insights, flagged messages, staff-attendance corrections and grading writes", () => {
+  it("is exactly oversight minus Insights, flagged messages, staff-attendance corrections, grading writes and presence review", () => {
     expect([...DEPUTY_OVERSIGHT_PERMISSIONS].sort()).toEqual(
       SCHOOL_OVERSIGHT_PERMISSIONS.filter((p) => !excluded.includes(p)).sort(),
     );
@@ -357,6 +361,7 @@ describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", ()
       "student.read",
       "attendance.read",
       "attendance.mark",
+      "presence.read",
       "report-card.read",
       "report-card.principal-approve",
       "report-card.release",
@@ -396,6 +401,8 @@ describe("deputy oversight bundle (Vice Principal / Assistant Head Teacher)", ()
       "grading-component.update",
       "grading-component.delete",
       "grade-boundary.update",
+      "presence.review",
+      "presence.export",
     ]) {
       expect(DEPUTY_OVERSIGHT_PERMISSIONS, p).not.toContain(p);
     }

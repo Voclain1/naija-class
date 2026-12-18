@@ -5,6 +5,8 @@ import { z } from "zod";
 // the service parses it to a Date for the term lookup + storage.
 
 export type AttendanceStatusDto = "PRESENT" | "ABSENT" | "LATE" | "EXCUSED";
+/** How a register mark was made (Smart Attendance Phase 2). */
+export type AttendanceSourceDto = "MANUAL_REGISTER" | "STUDENT_QR" | "QUICK_ROSTER";
 export const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "LATE", "EXCUSED"] as const;
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD.");
@@ -54,6 +56,7 @@ export interface AttendanceRegisterRowDto {
   fullName: string;
   admissionNumber: string;
   status: AttendanceStatusDto | null;
+  source: AttendanceSourceDto | null;
   note: string | null;
   markedBy: string | null;
   markedAt: string | Date | null;
