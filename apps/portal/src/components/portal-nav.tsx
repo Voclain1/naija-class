@@ -152,9 +152,9 @@ export function PortalNav() {
               <Link
                 href={item.href}
                 aria-current={item.active ? "page" : undefined}
-                className={`${linkClass(item.active).replace("px-3","px-0.5")} w-full min-w-0 flex-col gap-0.5 text-[11px] leading-tight`}><span className="max-w-full truncate">
+                className={`${linkClass(item.active).replace("px-3","px-0.5")} w-full min-w-0 flex-col gap-0.5 text-[11px] leading-tight`}
               >
-                {item.label}</span>
+                <span className="max-w-full truncate">{item.label}</span>
                 {badge(item.badge)}
               </Link>
             </li>
