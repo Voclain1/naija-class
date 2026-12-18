@@ -341,7 +341,9 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
       ...(!existing && (healthEntries.length > 0 || health.consentStatus !== "NOT_ASKED")
         ? {
             health: {
-              ...Object.fromEntries(healthEntries.map(([k, v]) => [k, v.trim()])),
+              ...(Object.fromEntries(healthEntries.map(([k, v]) => [k, v.trim()])) as NonNullable<
+                CreateStudentInput["health"]
+              >),
               consentStatus: health.consentStatus as NonNullable<CreateStudentInput["health"]>["consentStatus"],
             },
           }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError, updateHealthProfileSchema } from "@school-kit/types";
+import { ConflictError, ForbiddenError, ValidationError, updateHealthProfileSchema } from "@school-kit/types";
 
 import { FilesystemStorageDriver } from "../../common/storage/filesystem-storage.driver";
 import { StorageService } from "../../common/storage/storage.service";

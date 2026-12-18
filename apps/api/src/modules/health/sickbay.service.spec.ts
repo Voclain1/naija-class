@@ -176,7 +176,6 @@ describe("SickbayService (integration)", () => {
     await basePrisma.$disconnect();
   });
 
-  const guardianCtx = (schoolId: string, guardianId: string) => ({ sessionId: `g-${runId}`, schoolId, guardianId });
 
   describe("recording a visit", () => {
     it("the Health officer records a visit with medicine given", async () => {
