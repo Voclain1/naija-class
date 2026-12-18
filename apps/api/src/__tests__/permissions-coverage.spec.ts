@@ -71,6 +71,7 @@ import { FeeItemsController } from "../modules/fee-catalog/fee-items.controller"
 import { InvoicesController } from "../modules/invoices/invoices.controller";
 import { FinanceController } from "../modules/finance/finance.controller";
 import { FinanceVisibilityController } from "../modules/finance/finance-visibility.controller";
+import { StaffAttendanceController } from "../modules/staff-attendance/staff-attendance.controller";
 import { PaymentPlansController } from "../modules/payments/payment-plans.controller";
 import { PaymentsController } from "../modules/payments/payments.controller";
 import { PaystackController } from "../modules/payments/paystack.controller";
@@ -1557,7 +1558,7 @@ describe("health records RBAC coverage (#630)", () => {
 
   it("the Health officer holds only the health permissions", () => {
     expect([...roleSeed("health_officer").permissions].sort()).toEqual(
-      ["health.manage", "health.read", "health.write", "sickbay.manage"],
+      ["health.manage", "health.read", "health.write", "sickbay.manage", "staff-attendance.clock"],
     );
   });
 
@@ -1652,6 +1653,7 @@ describe("Phase 9 CP6.1 RBAC coverage: the library", () => {
       "library.read",
       "library.resource.read",
       "library.resource.write",
+      "staff-attendance.clock",
     ]);
   });
 
@@ -1704,7 +1706,7 @@ describe("Phase 9 CP6b.1 RBAC coverage: hostels", () => {
   });
 
   it("the House master holds hostel.house and nothing else", () => {
-    expect([...roleSeed("house_master").permissions]).toEqual(["hostel.house"]);
+    expect([...roleSeed("house_master").permissions].sort()).toEqual(["hostel.house", "staff-attendance.clock"]);
   });
 
   it("admin holds all three; the bursar reads; a teacher holds hostel.house only", () => {
@@ -1900,7 +1902,7 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
       for (const perm of exp.has) expect(held.has(perm), `${key} must hold ${perm}`).toBe(true);
       for (const perm of exp.not) expect(held.has(perm), `${key} must not hold ${perm}`).toBe(false);
     }
-    expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["messages.read", "messages.reply", "messages.start"]);
+    expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["messages.read", "messages.reply", "messages.start", "staff-attendance.clock"]);
     const admin = new Set(roleSeed("admin").permissions);
     for (const p of ["messages.read", "messages.reply", "messages.start", "messages.settings"]) expect(admin.has(p), p).toBe(true);
     for (const key of ["teacher", "bursar"]) {
