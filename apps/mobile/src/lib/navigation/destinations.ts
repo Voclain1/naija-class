@@ -155,6 +155,11 @@ export function staffDestinations(ctx: StaffContext): Destination[] {
   if (can("messages.read")) {
     out.push({ key: "messages", label: "Messages", hint: "From parents", icon: "chatbubbles-outline", group: "School", route: "/staff/messages" });
   }
+  // Completeness read: approvers + HOD + Exam Officer (Sprint 3).
+  if (canReadCompleteness(ctx.roles) && can("reports.completeness.read")) {
+    out.push({ key: "reports", label: "Reports", hint: "What's behind", icon: "bar-chart-outline", group: "School", route: "/staff/reports" });
+  }
+
   // Smart Attendance (Phase 1, 2026-12-16): gate scanning, classroom
   // confirmation and the school-wide overview behind one entry. The gate is
   // the server's own answer from GET /smart-attendance/access — a station
@@ -170,10 +175,6 @@ export function staffDestinations(ctx: StaffContext): Destination[] {
       group: teacher && ctx.formArms.length > 0 ? "Teaching" : "School",
       route: "/staff/smart-attendance",
     });
-  }
-  // Completeness read: approvers + HOD + Exam Officer (Sprint 3).
-  if (canReadCompleteness(ctx.roles) && can("reports.completeness.read")) {
-    out.push({ key: "reports", label: "Reports", hint: "What's behind", icon: "bar-chart-outline", group: "School", route: "/staff/reports" });
   }
 
   // --- Money (permission-gated: the finance endpoints check permissions) ---

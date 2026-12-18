@@ -222,15 +222,6 @@ describe("messages (Phase 9 / CP8.1)", () => {
   });
 });
 
-describe("Incidents (Phase 9 / CP11.2)", () => {
-  it("is offered on behaviour.read, under Teaching for a teacher and School otherwise", () => {
-    const teacher = staffDestinations({ ...TEACHER, permissions: [...TEACHER.permissions, "behaviour.read"] }).find((d) => d.key === "incidents");
-    expect(teacher).toMatchObject({ route: "/staff/behaviour", group: "Teaching" });
-    expect(staffDestinations(OWNER).find((d) => d.key === "incidents")).toMatchObject({ group: "School" });
-    expect(keys(BURSAR)).not.toContain("incidents");
-  });
-});
-
 describe("Smart Attendance (Phase 1)", () => {
   it("shows the entry only when the server grants a capability", () => {
     // No access answer yet, or an answer granting nothing: no entry, for
@@ -259,6 +250,15 @@ describe("Smart Attendance (Phase 1)", () => {
     const operator = { ...base, roles: [{ key: "security" }], permissions: [], smartAttendanceAccess: true };
     expect(staffDestinations(operator).find((d) => d.key === "smart-attendance"))
       .toMatchObject({ route: "/staff/smart-attendance", group: "School" });
+  });
+});
+
+describe("Incidents (Phase 9 / CP11.2)", () => {
+  it("is offered on behaviour.read, under Teaching for a teacher and School otherwise", () => {
+    const teacher = staffDestinations({ ...TEACHER, permissions: [...TEACHER.permissions, "behaviour.read"] }).find((d) => d.key === "incidents");
+    expect(teacher).toMatchObject({ route: "/staff/behaviour", group: "Teaching" });
+    expect(staffDestinations(OWNER).find((d) => d.key === "incidents")).toMatchObject({ group: "School" });
+    expect(keys(BURSAR)).not.toContain("incidents");
   });
 });
 
