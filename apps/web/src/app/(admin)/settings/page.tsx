@@ -98,6 +98,13 @@ const LINKS: SettingsLink[] = [
     icon: Percent,
   },
   {
+    label: "Finance visibility",
+    href: "/settings/finance-visibility",
+    description: "Who beyond owner, admins and bursar may see money figures — per role or per person.",
+    icon: Wallet,
+    requiredPermission: "finance-visibility.manage",
+  },
+  {
     label: "Payments",
     href: "/settings/finance/payments",
     description: "Connect your Paystack subaccount, or collect fees manually.",

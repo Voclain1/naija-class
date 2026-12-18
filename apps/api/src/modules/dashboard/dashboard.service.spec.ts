@@ -271,17 +271,17 @@ describe("DashboardService (integration)", () => {
     expect(dto.enrolled.count).toBe(2);
     expect(dto.enrolled.previousTermCount).toBe(1);
 
-    expect(dto.fees.billed).toBe(150_000);
-    expect(dto.fees.collected).toBe(100_000);
-    expect(dto.fees.percent).toBe(67); // round(100000/150000*100)
+    expect(dto.fees?.billed).toBe(150_000);
+    expect(dto.fees?.collected).toBe(100_000);
+    expect(dto.fees?.percent).toBe(67); // round(100000/150000*100)
 
     expect(dto.attendanceToday.presentCount).toBe(1);
     expect(dto.attendanceToday.absentCount).toBe(1);
     expect(dto.attendanceToday.totalMarked).toBe(2);
     expect(dto.attendanceToday.percentPresent).toBe(50);
 
-    expect(dto.outstanding.amount).toBe(50_000);
-    expect(dto.outstanding.debtorCount).toBe(1);
+    expect(dto.outstanding?.amount).toBe(50_000);
+    expect(dto.outstanding?.debtorCount).toBe(1);
 
     expect(dto.collectionByGroup).toHaveLength(1);
     expect(dto.collectionByGroup[0]).toMatchObject({
@@ -481,4 +481,102 @@ describe("DashboardService (integration)", () => {
     for (const t of [...hidden, "flagged_messages"]) expect(ownerTypes).toContain(t);
   });
 
+
+  it("finance visibility: principal/head/deputies get no figures by default; SUMMARY counts; READ_ONLY figures", async () => {
+    const svc = new DashboardService();
+    const { schoolId, ownerId } = await makeSchool("finance-visibility");
+    const ids = await withTenant(schoolId, async (db) => {
+      const year = await db.academicYear.create({
+        data: { schoolId, label: `2026/2027-fv-${runId}`, startDate: daysFromToday(-30), endDate: daysFromToday(300), isCurrent: true },
+        select: { id: true },
+      });
+      const term = await db.term.create({
+        data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: daysFromToday(-30), endDate: daysFromToday(90), isCurrent: true },
+        select: { id: true },
+      });
+      const level = await db.classLevel.create({
+        data: { schoolId, name: "JSS 1", code: `jss1-fv-${runId}`, stage: "JSS", orderIndex: 7 },
+        select: { id: true },
+      });
+      const mkStudent = async (n: string) =>
+        db.student.create({
+          data: {
+            schoolId, firstName: n, lastName: "Fv", admissionNumber: `FV-${n}-${runId}`,
+            dateOfBirth: new Date("2011-01-01"), gender: "FEMALE",
+          },
+          select: { id: true },
+        });
+      const paid = await mkStudent("Paid");
+      const owing = await mkStudent("Owing");
+      const invoice = (studentId: string, status: "PAID" | "OVERDUE", totalPaid: number) =>
+        db.invoice.create({
+          data: {
+            schoolId, studentId, termId: term.id, academicYearId: year.id, status,
+            items: [], totalAmount: 100_000, totalDiscount: 0,
+            totalDue: 100_000, totalPaid, dueDate: daysFromToday(-1),
+            issuedAt: new Date(), issuedBy: ownerId,
+          },
+        });
+      await invoice(paid.id, "PAID", 100_000);
+      await invoice(owing.id, "OVERDUE", 0);
+      void level;
+      const mk = async (key: string) => {
+        const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+        const user = await db.user.create({
+          data: { schoolId, email: `fv-${key}-${runId}@example.test`, firstName: "Fv", lastName: key },
+          select: { id: true },
+        });
+        await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+        return user.id;
+      };
+      return {
+        termId: term.id,
+        principalId: await mk("principal"),
+        headId: await mk("head_teacher"),
+        viceId: await mk("vice_principal"),
+        assistantId: await mk("assistant_head_teacher"),
+        bursarId: await mk("bursar"),
+        adminId: await mk("admin"),
+      };
+    });
+
+    // Default: leadership roles get no figures, no counts, no debtors alert,
+    // no invoiced ratio. Owner/admin/bursar keep figures.
+    for (const userId of [ids.principalId, ids.headId, ids.viceId, ids.assistantId]) {
+      const dto = await svc.getAdminDashboard(ctx(schoolId, userId), ids.termId);
+      expect(dto.fees).toBeNull();
+      expect(dto.outstanding).toBeNull();
+      expect(dto.financeSummary).toBeNull();
+      expect(dto.collectionByGroup).toEqual([]);
+      expect(dto.schoolProfile.completeness.studentsInvoiced).toBeNull();
+      expect(dto.needsYouToday.map((a) => a.type)).not.toContain("overdue_fees");
+    }
+    for (const userId of [ownerId, ids.adminId, ids.bursarId]) {
+      const dto = await svc.getAdminDashboard(ctx(schoolId, userId), ids.termId);
+      expect(dto.fees?.billed).toBe(200_000);
+      expect(dto.outstanding?.amount).toBe(100_000);
+    }
+
+    // SUMMARY for principal: counts only, still no amounts.
+    await withTenant(schoolId, (db) =>
+      db.financeVisibilityGrant.create({
+        data: { schoolId, subjectType: "ROLE", roleKey: "principal", level: "SUMMARY", options: [] },
+      }),
+    );
+    const summary = await svc.getAdminDashboard(ctx(schoolId, ids.principalId), ids.termId);
+    expect(summary.fees).toBeNull();
+    expect(summary.outstanding).toBeNull();
+    expect(summary.financeSummary).toEqual({ paidCount: 1, debtorCount: 1 });
+
+    // READ_ONLY for head teacher: figures, and the debtors alert.
+    await withTenant(schoolId, (db) =>
+      db.financeVisibilityGrant.create({
+        data: { schoolId, subjectType: "ROLE", roleKey: "head_teacher", level: "READ_ONLY", options: [] },
+      }),
+    );
+    const readOnly = await svc.getAdminDashboard(ctx(schoolId, ids.headId), ids.termId);
+    expect(readOnly.fees?.collected).toBe(100_000);
+    expect(readOnly.outstanding?.debtorCount).toBe(1);
+    expect(readOnly.needsYouToday.map((a) => a.type)).toContain("overdue_fees");
+  });
 });

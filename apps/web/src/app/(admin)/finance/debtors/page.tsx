@@ -344,13 +344,13 @@ function DebtorsWorkspace() {
               total balance <strong className="text-foreground">{formatKobo(totalBalance)}</strong>
             </p>
             <div className="flex flex-wrap gap-2 print:hidden">
-              <ListExportMenu
+              {hasPermission(permissions, "export.table") && <ListExportMenu
                 title="Debtors"
                 csvFilename="debtors.csv"
                 columns={DEBTOR_EXPORT_COLUMNS}
                 getRows={() => shown}
                 disabled={shown.length === 0}
-              />
+              />}
               <PrintButton />
               {hasPermission(permissions, "finance.debtors.remind") && <>
                 <Button variant="outline" asChild><Link href="/finance/reminders">Plan a reminder run</Link></Button>

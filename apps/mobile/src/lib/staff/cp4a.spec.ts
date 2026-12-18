@@ -114,7 +114,7 @@ describe("web handoff (D36)", () => {
 // fails typecheck here — the curriculum-crash rule.
 type OverviewFields = Pick<
   AdminDashboardDto,
-  "termId" | "termName" | "enrolled" | "fees" | "attendanceToday" | "outstanding" | "needsYouToday"
+  "termId" | "termName" | "enrolled" | "fees" | "financeSummary" | "attendanceToday" | "outstanding" | "needsYouToday"
 >;
 
 const OVERVIEW: OverviewFields = {
@@ -122,6 +122,7 @@ const OVERVIEW: OverviewFields = {
   termName: "First Term",
   enrolled: { count: 412, previousTermCount: 398 },
   fees: { collected: 1_250_000_00, billed: 2_000_000_00, percent: 63 },
+  financeSummary: { paidCount: 300, debtorCount: 41 },
   attendanceToday: {
     date: "2026-09-21",
     presentCount: 380,
@@ -164,7 +165,7 @@ describe("school overview binding", () => {
     expect(new URL(url).searchParams.get("termId")).toBe("term-1");
     expect(result.enrolled.count).toBe(412);
     // Money arrives in kobo and stays in kobo: the phone never computes it.
-    expect(result.fees.collected).toBe(125_000_000);
+    expect(result.fees?.collected).toBe(125_000_000);
   });
 
   it("carries the alerts with the website path each one points at", async () => {

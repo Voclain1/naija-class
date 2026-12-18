@@ -355,11 +355,20 @@ export const PHASE_4_PERMISSIONS = [
 // ALL_PERMISSIONS-minus-owner-only assembly in packages/db/src/seeds/system-roles.ts.
 export const ADMIN_DASHBOARD_PERMISSIONS = ["dashboard.read"] as const;
 
+// Finance visibility (2026-12-19, Voclain): who may see the school's money.
+// Owner/admin manage the per-role / per-person grants in Settings; the
+// grant itself is resolved per request by PermissionsGuard (see
+// finance/finance-visibility.dto.ts). Bursar never holds this: deciding who
+// else sees finance is an owner/admin decision.
+export const FINANCE_VISIBILITY_PERMISSIONS = ["finance-visibility.manage"] as const;
+
 // School oversight (Sprint 3 expansion, Voclain 2026-12-18): Principal and
 // Head Teacher are appointment roles held alongside a main role. Their duty
 // is whole-school oversight and leadership decisions, not running finance,
-// payroll, staff access or settings: the dashboard aggregates (including
-// fees summary), students/classes read whole-school, attendance oversight
+// payroll, staff access or settings: the dashboard aggregates (NO fees
+// summary since 2026-12-19 — finance figures are owner/admin/bursar only
+// unless an admin enables them per role/person, see
+// FINANCE_VISIBILITY_PERMISSIONS above), students/classes read whole-school, attendance oversight
 // incl. marking/correcting any register (exceptions), report-card principal
 // approval + release, completeness/analytics/insight read, behaviour
 // decide, announcements, timetable read, admissions read + review (never
@@ -1150,6 +1159,7 @@ export const ALL_PERMISSIONS = [
   ...STORE_PERMISSIONS,
   ...ASSET_PERMISSIONS,
   ...WEBSITE_MANAGE_PERMISSIONS,
+  ...FINANCE_VISIBILITY_PERMISSIONS,
   /* extend per phase */
 ] as const;
 

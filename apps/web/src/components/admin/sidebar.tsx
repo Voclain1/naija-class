@@ -26,6 +26,8 @@ export function useVisibleAdminNavItems(): { items: NavItem[]; laterPhaseItems: 
     (item) =>
       isSchoolModuleVisible(item.module, selected) &&
       (!item.requiredPermission || hasPermission(permissions, item.requiredPermission)) &&
+      (!item.requiredAnyPermission ||
+        item.requiredAnyPermission.some((p) => hasPermission(permissions, p))) &&
       !(item.hiddenWithPermission && hasPermission(permissions, item.hiddenWithPermission)),
   );
   // "Coming soon" placeholders are only meaningful to owner/admin — bursar's

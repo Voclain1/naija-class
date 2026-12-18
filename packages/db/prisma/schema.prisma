@@ -698,6 +698,31 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
+// Finance visibility grants (2026-12-19, Voclain): per-school choice of who
+// beyond owner/admin/bursar may see the school's money, set by an owner/admin
+// per leadership role (principal / head_teacher / vice_principal /
+// assistant_head_teacher) or per person. System roles are global rows shared
+// by every school, so this cannot be a role-permission edit; the API guard
+// resolves these rows per request (packages/types finance-visibility.dto.ts).
+// No row = OFF for that role/person. A USER row overrides ROLE rows for that
+// person completely. level: OFF | SUMMARY | READ_ONLY | CUSTOM | FULL;
+// options is the ticked set, read only for CUSTOM (other levels derive).
+model FinanceVisibilityGrant {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  subjectType String   @map("subject_type") // ROLE | USER
+  roleKey     String?  @map("role_key")
+  userId      String?  @map("user_id")
+  level       String   @default("OFF")
+  options     Json     @default("[]") // FinanceVisibilityOption[]
+  updatedBy   String?  @map("updated_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([schoolId])
+  @@map("finance_visibility_grants")
+}
+
 model AuditLog {
   id         String   @default(uuid())
   schoolId   String?  @map("school_id")

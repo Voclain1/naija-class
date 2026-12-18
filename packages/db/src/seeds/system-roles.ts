@@ -46,6 +46,7 @@ import {
   STORE_PERMISSIONS,
   ASSET_PERMISSIONS,
   WEBSITE_MANAGE_PERMISSIONS,
+  FINANCE_VISIBILITY_PERMISSIONS,
   OWNER_ONLY_PERMISSIONS,
   PHASE_0_PERMISSIONS,
   PHASE_1_PERMISSIONS,
@@ -218,6 +219,10 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // The school's public website (2026-10-22). Kept IN SYNC with
   // prisma/migrations/20261118120000_school_website.
   ...WEBSITE_MANAGE_PERMISSIONS,
+  // Finance visibility (2026-12-19): owner/admin decide who else sees the
+  // school's money. Kept IN SYNC with
+  // prisma/migrations/20270316120000_finance_visibility_grants.
+  ...FINANCE_VISIBILITY_PERMISSIONS,
 ];
 
 // System roles are global (school_id = NULL, is_system = true) and referenced

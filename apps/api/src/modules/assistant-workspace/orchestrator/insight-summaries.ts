@@ -54,6 +54,12 @@ export function financeSummary(d: AdminDashboardDto, sizes: GroupSizes): Finance
   if (sizes.total < MIN_GROUP) {
     return { collectionPercent: null, debtorCount: null, lowestCollectingClasses: [], note: `fewer than ${MIN_GROUP} students are enrolled, so no figures are shown` };
   }
+  // Finance visibility: figures are null when the viewer may not see them.
+  // The tool gate already requires finance.dashboard.read, so this is the
+  // belt to that braces — never invent a percent from a hidden figure.
+  if (!d.fees || !d.outstanding) {
+    return { collectionPercent: null, debtorCount: null, lowestCollectingClasses: [], note: "finance figures are not enabled for your role" };
+  }
   const billed = d.collectionByGroup.filter((g) => g.billed > 0 && g.groupId !== "unassigned" && big(sizes.levels, g.groupId));
   return {
     collectionPercent: Math.max(0, Math.min(100, Math.round(d.fees.percent))),

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, BellRing, FileText, Receipt, Scale, Users, Wallet } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -153,7 +154,23 @@ export default function FinanceDashboardPage() {
   const [byLevelError, setByLevelError] = useState<string | null>(null);
 
   const { permissions, school, roles } = useAuth();
+  const router = useRouter();
   const financeRole = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key));
+  // Finance visibility (2026-12-19): a partial grant (e.g. debtors only)
+  // still shows the Finance nav item, which lands here. Send those viewers
+  // to the first section their grant opens instead of a 403 dashboard.
+  const canSeeOverview = hasPermission(permissions, "finance.dashboard.read");
+  useEffect(() => {
+    if (canSeeOverview) return;
+    const target = hasPermission(permissions, "finance.debtors.read")
+      ? "/finance/debtors"
+      : hasPermission(permissions, "invoice.read")
+        ? "/finance/invoices"
+        : hasPermission(permissions, "payment.record")
+          ? "/finance/payments/record"
+          : null;
+    if (target) router.replace(target);
+  }, [canSeeOverview, permissions, router]);
   const pendingSummary = useSchoolPendingTransfers(financeRole && hasPermission(permissions, "payment.read") ? school?.id : undefined);
   // Where the term stands, derived from the trajectory's own week buckets
   // rather than the mockup's hard-coded "Week 3 of 13". Null whenever there
@@ -301,7 +318,7 @@ export default function FinanceDashboardPage() {
 
       </div>
 
-      {financeRole && hasPermission(permissions, "invoice.read") && <StudentFinanceSearch />}
+      {hasPermission(permissions, "invoice.read") && <StudentFinanceSearch />}
       <PendingTransfers count={pendingSummary ?? dashboard?.pendingBankTransfers?.pendingCount} />
       {/* Session + term. Previously two bare native <select> boxes with
           stacked labels in their own row — stock browser chrome sitting under
@@ -642,7 +659,7 @@ export default function FinanceDashboardPage() {
                   <h2 className="font-serif text-lg font-medium text-foreground">
                     Collection by class level
                   </h2>
-                  {byLevel && byLevel.groups.length > 0 && (
+                  {byLevel && byLevel.groups.length > 0 && hasPermission(permissions, "export.table") && (
                     <div className="print:hidden">
                       <ListExportMenu
                         title="Collection by class level"

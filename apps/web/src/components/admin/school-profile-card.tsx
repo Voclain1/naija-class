@@ -100,15 +100,18 @@ export function SchoolProfileCard({ profile }: { profile: DashboardSchoolProfile
           <p className="text-xs text-muted-foreground">Classes marked today</p>
           <Ratio {...completeness.attendanceToday} />
         </div>
-        <div>
-          <p className="text-xs text-muted-foreground">
-            Students invoiced
-            {completeness.studentsInvoiced.termName
-              ? ` — ${completeness.studentsInvoiced.termName}`
-              : " this term"}
-          </p>
-          <Ratio {...completeness.studentsInvoiced} />
-        </div>
+        {/* Null when finance is not visible to this viewer (2026-12-19). */}
+        {completeness.studentsInvoiced && (
+          <div>
+            <p className="text-xs text-muted-foreground">
+              Students invoiced
+              {completeness.studentsInvoiced.termName
+                ? ` — ${completeness.studentsInvoiced.termName}`
+                : " this term"}
+            </p>
+            <Ratio {...completeness.studentsInvoiced} />
+          </div>
+        )}
       </div>
 
       {/* ─── Last real activity ────────────────────────────────────────── */}
@@ -119,12 +122,14 @@ export function SchoolProfileCard({ profile }: { profile: DashboardSchoolProfile
             {relativeTime(lastActivity.attendanceMarkedAt)}
           </span>
         </p>
-        <p className="text-muted-foreground">
-          Payment last recorded{" "}
-          <span className="font-medium text-foreground">
-            {relativeTime(lastActivity.paymentRecordedAt)}
-          </span>
-        </p>
+        {completeness.studentsInvoiced && (
+          <p className="text-muted-foreground">
+            Payment last recorded{" "}
+            <span className="font-medium text-foreground">
+              {relativeTime(lastActivity.paymentRecordedAt)}
+            </span>
+          </p>
+        )}
       </div>
 
       {/* ─── Setup blockers — only when genuinely unmet ────────────────── */}
