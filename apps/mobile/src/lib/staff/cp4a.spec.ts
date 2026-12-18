@@ -127,6 +127,8 @@ const OVERVIEW: OverviewFields = {
     absentCount: 20,
     totalMarked: 400,
     percentPresent: 95,
+    inSelectedTerm: true,
+    selectedTermName: "First Term",
   },
   outstanding: { amount: 750_000_00, debtorCount: 41 },
   needsYouToday: [{ type: "pending_report_card_approval", count: 3, href: "/report-cards" }],

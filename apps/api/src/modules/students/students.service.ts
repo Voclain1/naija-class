@@ -3,11 +3,15 @@ import { Injectable } from "@nestjs/common";
 import { Prisma, withTenant, type PrismaClient } from "@school-kit/db";
 import {
   BULK_STUDENT_CONFLICT_CODE,
+  POSSIBLE_DUPLICATE_STUDENT_CODE,
+  POSSIBLE_DUPLICATE_STUDENTS_CODE,
   deriveGuardianPortalStatus,
   ConflictError,
   type BulkCreateStudentsInput,
   type BulkCreateStudentsResponse,
+  type BulkPossibleDuplicateDetails,
   type BulkStudentConflictDetails,
+  type PossibleDuplicateStudentDetails,
   NotFoundError,
   ValidationError,
   type CreateStudentInput,
@@ -32,6 +36,12 @@ import {
   classCodeForArm,
   loadNumbering,
 } from "./admission-numbers";
+import {
+  dateOnlyKey,
+  findPossibleDuplicates,
+  POSSIBLE_DUPLICATE_SELECT,
+  type PossibleDuplicateRowMatch,
+} from "./possible-duplicates";
 import {
   insertEnrollmentInTx,
   loadCurrentEnrollmentForStudent,
@@ -230,7 +240,44 @@ export class StudentsService {
     }
 
     try {
-      return await withTenant(authCtx.schoolId, (db) => createStudentInTx(db, authCtx, input, reqCtx));
+      return await withTenant(authCtx.schoolId, async (db) => {
+        // A typed admission number already in use is a hard refusal and
+        // keeps precedence over the soft duplicate warning below (#629),
+        // as it does in bulkCreate. The unique constraint still has the
+        // last word if another request lands between here and the insert.
+        if (input.admissionNumber) {
+          const taken = await db.student.findFirst({
+            where: { schoolId: authCtx.schoolId, admissionNumber: input.admissionNumber },
+            select: { id: true },
+          });
+          if (taken) {
+            throw new ConflictError(
+              "ADMISSION_NUMBER_TAKEN",
+              "A student with that admission number already exists.",
+            );
+          }
+        }
+        // #629: same first + last name and date of birth as a student
+        // already on the roll (any status) warns before anything is
+        // written. The idempotent-retry return above runs first, so a
+        // retried create never warns against its own record. Confirming
+        // resubmits with confirmDuplicate and the same creationRequestId.
+        const [match] = await loadPossibleDuplicateMatches(db, authCtx.schoolId, [input]);
+        const candidates = match?.candidates ?? [];
+        if (candidates.length > 0 && input.confirmDuplicate !== true) {
+          throw new ConflictError(
+            POSSIBLE_DUPLICATE_STUDENT_CODE,
+            candidates.length === 1
+              ? "A student with the same name and date of birth is already on the roll. Nothing was added."
+              : `${candidates.length} students with the same name and date of birth are already on the roll. Nothing was added.`,
+            { candidates } satisfies PossibleDuplicateStudentDetails,
+          );
+        }
+        return createStudentInTx(db, authCtx, input, reqCtx, {
+          duplicateConfirmed:
+            input.confirmDuplicate === true && candidates.length > 0 ? candidates.length : undefined,
+        });
+      });
     } catch (error) {
       // Two copies of the same request may race. The unique key chooses the
       // winner; after the losing transaction rolls back, return that winner.
@@ -292,6 +339,31 @@ export class StudentsService {
         );
       }
 
+      // #629: possible duplicates, checked only after the admission
+      // numbers above (a hard conflict wins over a warning) and before
+      // anything is written, so the batch stays all-or-nothing. A row
+      // matches a student on the roll (any status) or another row in
+      // this request; rows the admin already confirmed are let through.
+      const confirmedRows = new Set(input.confirmDuplicateRows ?? []);
+      const duplicateMatches = await loadPossibleDuplicateMatches(db, authCtx.schoolId, input.students);
+      const unconfirmed = duplicateMatches.filter((m) => !confirmedRows.has(m.index));
+      if (unconfirmed.length > 0) {
+        throw new ConflictError(
+          POSSIBLE_DUPLICATE_STUDENTS_CODE,
+          unconfirmed.length === 1
+            ? "One row may already be on the roll. Nothing was added."
+            : `${unconfirmed.length} rows may already be on the roll. Nothing was added.`,
+          { rows: unconfirmed } satisfies BulkPossibleDuplicateDetails,
+        );
+      }
+      // Per-row confirmed counts for the audit metadata, by row index.
+      const duplicateConfirmedCounts = input.students.map((_, index) => {
+        const match = duplicateMatches.find((m) => m.index === index);
+        return match && confirmedRows.has(index)
+          ? match.candidates.length + match.relatedIndexes.length
+          : undefined;
+      });
+
       await assertRoomForStudents(db, authCtx.schoolId, input.students.length);
 
       // The batch's class: checked once, then placed with one insert below.
@@ -327,7 +399,7 @@ export class StudentsService {
         const inserted = await insertStudentBatchInTx(db, authCtx, input.students, numbers as string[], placement, reqCtx, {
           student: { via: "bulk" },
           enrollment: { via: "student-bulk-create" },
-        });
+        }, duplicateConfirmedCounts);
         return { created: inserted.map((r) => r.student) };
       } catch (e) {
         // A row added between the check above and this insert.
@@ -700,6 +772,10 @@ export async function createStudentInTx(
   authCtx: Pick<AuthContext, "schoolId" | "userId">,
   input: CreateStudentInput,
   reqCtx: RequestContext,
+  // #629: how many possible duplicates the admin confirmed past, when the
+  // caller ran the warning check. Count only in the audit metadata — never
+  // the candidates themselves.
+  opts?: { duplicateConfirmed?: number },
 ): Promise<StudentDto> {
   // The plan's student cap: blocks only under PLAN_ENFORCEMENT=enforce
   // (docs/modules/plans.md D3).
@@ -758,6 +834,7 @@ export async function createStudentInTx(
         metadata: {
           admissionNumber: created.admissionNumber,
           gender: created.gender,
+          ...(opts?.duplicateConfirmed ? { duplicateConfirmed: opts.duplicateConfirmed } : {}),
         },
       },
     });
@@ -826,6 +903,26 @@ export function mapAdmissionNumberUniqueViolation(e: unknown): unknown {
   return e;
 }
 
+// #629: fetch the on-roll students these rows could duplicate — narrowed
+// by date of birth, tenant-scoped explicitly (RLS also applies), any
+// status — and match them with the shared rule.
+async function loadPossibleDuplicateMatches(
+  db: Prisma.TransactionClient,
+  schoolId: string,
+  rows: { firstName: string; lastName: string; dateOfBirth: Date }[],
+): Promise<PossibleDuplicateRowMatch[]> {
+  const dobs = [...new Set(rows.map((r) => dateOnlyKey(r.dateOfBirth)))];
+  const existing = await db.student.findMany({
+    where: {
+      schoolId,
+      dateOfBirth: { in: dobs.map((d) => new Date(`${d}T00:00:00.000Z`)) },
+    },
+    select: POSSIBLE_DUPLICATE_SELECT,
+    orderBy: { id: "asc" },
+  });
+  return findPossibleDuplicates(rows, existing);
+}
+
 // The bulk add's one class (POST /students/bulk `enrollment`), checked once:
 // the same checks insertEnrollmentInTx makes per student.
 export async function loadPlacement(
@@ -845,7 +942,7 @@ export async function loadPlacement(
   return { termId: input.termId, academicYearId: term.academicYearId, classArmId: input.classArmId, classCode: arm.classLevel.code };
 }
 
-export type StudentBatchRow = Omit<CreateStudentInput, "enrollment">;
+export type StudentBatchRow = Omit<CreateStudentInput, "enrollment" | "creationRequestId" | "confirmDuplicate">;
 export type StudentPlacement = Awaited<ReturnType<typeof loadPlacement>>;
 
 /**
@@ -866,6 +963,9 @@ export async function insertStudentBatchInTx(
   placement: StudentPlacement | null,
   reqCtx: RequestContext,
   attribution: { student: Record<string, string>; enrollment: Record<string, string> },
+  // #629: per-row confirmed-duplicate counts, aligned with `students`.
+  // Only the count lands in audit metadata.
+  duplicateConfirmedCounts?: (number | undefined)[],
 ): Promise<{ student: StudentDto; enrollmentId: string | null }[]> {
   const now = new Date();
   const rows = await db.student.createManyAndReturn({
@@ -891,7 +991,14 @@ export async function insertStudentBatchInTx(
   });
 
   // One audit row per student, as the single add writes: the same action
-  // and the same PII-free metadata, plus how it was added.
+  // and the same PII-free metadata, plus how it was added. The confirmed
+  // count is keyed by admission number because RETURNING order is not
+  // promised (see below).
+  const confirmedByNumber = new Map<string, number>();
+  numbers.forEach((n, index) => {
+    const count = duplicateConfirmedCounts?.[index];
+    if (count) confirmedByNumber.set(n, count);
+  });
   await db.auditLog.createMany({
     data: rows.map((created) => ({
       schoolId: authCtx.schoolId,
@@ -904,6 +1011,9 @@ export async function insertStudentBatchInTx(
         admissionNumber: created.admissionNumber,
         gender: created.gender,
         ...attribution.student,
+        ...(confirmedByNumber.has(created.admissionNumber)
+          ? { duplicateConfirmed: confirmedByNumber.get(created.admissionNumber) }
+          : {}),
       },
     })),
   });

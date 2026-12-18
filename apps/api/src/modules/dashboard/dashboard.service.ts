@@ -7,6 +7,7 @@ import {
   type AdminDashboardDto,
   type DashboardSchoolProfileDto,
   type DashboardSetupBlockerDto,
+  type DashboardTermLifecycleDto,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
@@ -25,7 +26,7 @@ import {
   type AttendanceWeekAggregateRow,
 } from "./dashboard-aggregates.js";
 import { flaggedMessagesFor, unreadMessagesFor } from "../messages/messages.shared.js";
-import { computeTermHealth } from "../reports/term-health.js";
+import { computeTermHealth, promoteHref, TERM_ENDING_SOON_DAYS } from "../reports/term-health.js";
 import { lowStockItemCount } from "../store/store.service.js";
 import { openAccountDeletionRequestCount } from "../account-deletion/account-deletion.service";
 import { dataProtectionUnconfirmed } from "../data-protection/data-protection.service";
@@ -85,11 +86,15 @@ const DASHBOARD_TRANSACTION_TIMEOUT_MS = 15_000;
 // longer injected here AT ALL, so the nesting cannot be reintroduced by
 // accident; dashboard-transaction.spec.ts gates the invariant directly.
 //
-// "needsYouToday" and "attendanceToday" deliberately do NOT scope by the
-// selected termId — they reflect the current real-world moment regardless of
-// which historical term the admin is browsing in the KPI row above them.
-// Everything else (enrolled, fees, collectionByGroup) IS term-scoped, same as
-// every other per-term report in the app.
+// "needsYouToday" deliberately does NOT scope by the selected termId — it
+// reflects the current real-world moment regardless of which historical term
+// the admin is browsing in the KPI row above it. Everything else (enrolled,
+// fees, collectionByGroup, and since #627 attendanceToday/attendanceTrend
+// and the profile card's studentsInvoiced) IS scoped to the selected term:
+// showing another term's register or invoice ratio under the selected term's
+// name is leakage, not context. When today falls outside the selected term,
+// attendanceToday says so (inSelectedTerm: false, counts zeroed) instead of
+// presenting a different term's percentage.
 // ---------------------------------------------------------------------------
 @Injectable()
 export class DashboardService {
@@ -97,7 +102,7 @@ export class DashboardService {
     return withTenant(authCtx.schoolId, async (db) => {
       const term = await db.term.findUnique({
         where: { id: termId },
-        select: { id: true, name: true, startDate: true },
+        select: { id: true, name: true, startDate: true, endDate: true, academicYearId: true },
       });
       if (!term) throw new NotFoundError("Term not found.");
 
@@ -209,8 +214,10 @@ export class DashboardService {
         // of today's aggregates. Dates are passed as ISO text cast to date,
         // never as Date parameters: a timestamptz cast to date would resolve
         // in the session timezone and could shift the boundary a day.
-        // Deliberately NO upper bound, preserving the row code's treatment
-        // of future-dated records (see dashboard-aggregates.ts). Uses the
+        // #627: bounded to the selected term as well as the trend window —
+        // records filed against a finished term after its end date must not
+        // reappear as this term's attendance, and browsing a past term must
+        // not borrow today's register from the live term. Uses the
         // (school_id, date) index; returns at most a row per week present.
         db.$queryRaw<AttendanceWeekAggregateRow[]>`
           SELECT date_trunc('week', date)::date::text AS week_start,
@@ -223,6 +230,8 @@ export class DashboardService {
             FROM attendance_records
            WHERE school_id = ${authCtx.schoolId}
              AND date >= ${toIsoDate(trendWindowStart)}::date
+             AND date >= ${toIsoDate(term.startDate)}::date
+             AND date <= ${toIsoDate(term.endDate)}::date
            GROUP BY 1`,
         // ─── School profile card ────────────────────────────────────────────
         db.user.count({ where: { isActive: true } }),
@@ -257,7 +266,7 @@ export class DashboardService {
       // is the rarer path.
       const viewingCurrentTerm = currentTerm !== null && currentTerm.id === termId;
 
-      const [previousTermCount, overdueCountQueried, profileTermCounts] = await Promise.all([
+      const [previousTermCount, overdueCountQueried, nextTerm, activeFeeItemCount] = await Promise.all([
         previousTerm
           ? db.enrollment.count({ where: { termId: previousTerm.id, status: "ENROLLED" } })
           : Promise.resolve(null),
@@ -267,33 +276,24 @@ export class DashboardService {
         currentTerm && !viewingCurrentTerm
           ? db.invoice.count({ where: { status: "OVERDUE", termId: currentTerm.id } })
           : Promise.resolve(null),
-        // The profile card's invoiced ratio plus the fee-structure blocker.
-        // With no current term there is nothing to be complete OR incomplete
-        // about, and the blocker list says so instead.
+        // #627: the first term starting after the current term ends — the
+        // rollover target the lifecycle banner links to.
         currentTerm
-          ? Promise.all([
-              viewingCurrentTerm
-                ? Promise.resolve(null)
-                : db.invoice.count({
-                    where: {
-                      termId: currentTerm.id,
-                      status: { notIn: [...BILLED_EXCLUDED_STATUSES] },
-                    },
-                  }),
-              viewingCurrentTerm
-                ? Promise.resolve(null)
-                : db.enrollment.count({ where: { termId: currentTerm.id, status: "ENROLLED" } }),
-              // termId null means "applies to every term", which is how a
-              // school with one global fee structure is modelled — so it counts.
-              db.feeItem.count({
-                where: { active: true, OR: [{ termId: null }, { termId: currentTerm.id }] },
-              }),
-            ])
-          : Promise.resolve([null, null, 0] as [number | null, number | null, number]),
+          ? db.term.findFirst({
+              where: { startDate: { gt: currentTerm.endDate } },
+              orderBy: { startDate: "asc" },
+              select: { id: true, name: true, startDate: true, endDate: true, academicYearId: true },
+            })
+          : Promise.resolve(null),
+        // The fee-structure blocker. termId null means "applies to every
+        // term", which is how a school with one global fee structure is
+        // modelled — so it counts.
+        currentTerm
+          ? db.feeItem.count({
+              where: { active: true, OR: [{ termId: null }, { termId: currentTerm.id }] },
+            })
+          : Promise.resolve(0),
       ]);
-
-      const [invoicedCountQueried, currentTermEnrolledQueried, activeFeeItemCount] =
-        profileTermCounts;
 
       // The status groups are already the selected term filtered to
       // BILLED_EXCLUDED_STATUSES — the same predicate the skipped counts
@@ -310,12 +310,10 @@ export class DashboardService {
         (total, group) => total + group._count._all,
         0,
       );
-      const invoicedStudentCount = viewingCurrentTerm
-        ? selectedTermInvoiceCount
-        : (invoicedCountQueried ?? 0);
-      const currentTermEnrolledCount = viewingCurrentTerm
-        ? enrolledCount
-        : (currentTermEnrolledQueried ?? 0);
+      // #627: studentsInvoiced describes the SELECTED term, like every
+      // other KPI — no current-term leakage when browsing another term.
+      const invoicedStudentCount = selectedTermInvoiceCount;
+      const selectedTermEnrolledCount = enrolledCount;
       const overdueCount = viewingCurrentTerm
         ? (invoiceStatusGroups.find((group) => group.status === "OVERDUE")?._count._all ?? 0)
         : (overdueCountQueried ?? 0);
@@ -323,6 +321,9 @@ export class DashboardService {
       // Today's register and the trend, from the per-week aggregate. The
       // today FILTERs are date-exact against the @db.Date column, the same
       // comparison the old exact-match filter over trend rows performed.
+      const todayInSelectedTerm =
+        today.getTime() >= startOfDay(term.startDate).getTime() &&
+        today.getTime() <= startOfDay(term.endDate).getTime();
       const attendance = summarizeAttendanceWeeks(attendanceWeekRows, today, TREND_WEEKS);
       const { presentCount, absentCount, totalMarked, percentPresent, armsMarkedTodayCount } =
         attendance;
@@ -401,10 +402,18 @@ export class DashboardService {
         activeClassCount,
         armsMarkedTodayCount,
         invoicedStudentCount,
-        currentTermEnrolledCount,
+        selectedTermEnrolledCount,
+        selectedTermName: term.name,
         activeFeeItemCount,
         lastAttendanceMarkedAt: lastAttendanceAgg._max.markedAt ?? null,
         lastPaymentRecordedAt: lastPaymentAgg._max.paidAt ?? null,
+      });
+
+      const termLifecycle = buildTermLifecycle({
+        currentTerm,
+        nextTerm,
+        todayIso: lagosTodayIso(),
+        signals: termHealthSignals,
       });
 
       return {
@@ -423,6 +432,8 @@ export class DashboardService {
           absentCount,
           totalMarked,
           percentPresent,
+          inSelectedTerm: todayInSelectedTerm,
+          selectedTermName: term.name,
         },
         outstanding: {
           amount: financeTotals.outstandingBalance,
@@ -433,6 +444,7 @@ export class DashboardService {
         bankTransfers,
         attendanceTrend,
         schoolProfile,
+        termLifecycle,
       };
       },
       { timeoutMs: DASHBOARD_TRANSACTION_TIMEOUT_MS, label: "dashboard.getAdminDashboard" },
@@ -453,7 +465,8 @@ function buildSchoolProfile(input: {
   activeClassCount: number;
   armsMarkedTodayCount: number;
   invoicedStudentCount: number;
-  currentTermEnrolledCount: number;
+  selectedTermEnrolledCount: number;
+  selectedTermName: string;
   activeFeeItemCount: number;
   lastAttendanceMarkedAt: Date | null;
   lastPaymentRecordedAt: Date | null;
@@ -495,7 +508,8 @@ function buildSchoolProfile(input: {
       attendanceToday: { done: input.armsMarkedTodayCount, total: input.activeClassCount },
       studentsInvoiced: {
         done: input.invoicedStudentCount,
-        total: input.currentTermEnrolledCount,
+        total: input.selectedTermEnrolledCount,
+        termName: input.selectedTermName,
       },
     },
     lastActivity: {
@@ -503,6 +517,55 @@ function buildSchoolProfile(input: {
       paymentRecordedAt: input.lastPaymentRecordedAt?.toISOString() ?? null,
     },
     setupBlockers,
+  };
+}
+
+function buildTermLifecycle(input: {
+  currentTerm: {
+    id: string;
+    name: string;
+    startDate: Date;
+    endDate: Date;
+    academicYearId?: string;
+    academicYear: { id: string; label: string; isCurrent: boolean };
+  } | null;
+  nextTerm: { id: string; name: string; startDate: Date; endDate: Date; academicYearId: string } | null;
+  todayIso: string;
+  signals: DashboardTermLifecycleDto["signals"];
+}): DashboardTermLifecycleDto {
+  const ref = (t: { id: string; name: string; startDate: Date; endDate: Date; academicYearId: string }) => ({
+    id: t.id,
+    name: t.name,
+    startDate: t.startDate.toISOString().slice(0, 10),
+    endDate: t.endDate.toISOString().slice(0, 10),
+    academicYearId: t.academicYearId,
+  });
+  const current = input.currentTerm
+    ? ref({ ...input.currentTerm, academicYearId: input.currentTerm.academicYear.id })
+    : null;
+  const next = input.nextTerm ? ref(input.nextTerm) : null;
+  // Whole days from Lagos today to the end date, on UTC calendar dates.
+  const daysUntilEnd = current
+    ? Math.round(
+        (Date.parse(`${current.endDate}T00:00:00.000Z`) - Date.parse(`${input.todayIso}T00:00:00.000Z`)) / MS_PER_DAY,
+      )
+    : null;
+  const state: DashboardTermLifecycleDto["state"] = !current
+    ? "NO_CURRENT_TERM"
+    : daysUntilEnd !== null && daysUntilEnd < 0
+      ? "CURRENT_TERM_ENDED"
+      : daysUntilEnd !== null && daysUntilEnd <= TERM_ENDING_SOON_DAYS && current.startDate <= input.todayIso
+        ? "CURRENT_TERM_ENDING_SOON"
+        : "CURRENT_TERM_ACTIVE";
+  return {
+    state,
+    currentTerm: current,
+    nextTerm: next,
+    daysUntilEnd: daysUntilEnd !== null && daysUntilEnd >= 0 ? daysUntilEnd : null,
+    daysSinceEnd: daysUntilEnd !== null && daysUntilEnd < 0 ? -daysUntilEnd : null,
+    signals: input.signals,
+    promoteHref: current && next ? promoteHref(current.id, next.id) : null,
+    settingsHref: "/settings/academic",
   };
 }
 

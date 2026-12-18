@@ -77,12 +77,157 @@ export async function resolveTermForDate(db: TenantDb, dateObj: Date): Promise<{
   const now = new Date();
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   if (dateObj.getTime() > today.getTime()) {
-    throw new ValidationError("Cannot record attendance for a future date.");
+    throw await attendanceDateError(db, dateObj, today);
   }
   const term = await db.term.findFirst({
     where: { startDate: { lte: dateObj }, endDate: { gte: dateObj } },
     select: { id: true },
   });
-  if (!term) throw new ValidationError("Date is not within any academic term.");
+  if (!term) throw await attendanceDateError(db, dateObj, today);
   return term;
+}
+
+// ---------------------------------------------------------------------------
+// #627 — coded date errors (additive; #619 overlap: nothing above changes
+// shape). resolveTermForDate keeps its signature and its human messages, but
+// the ValidationError now carries a stable sub-code plus details naming the
+// nearest term(s), so the register UI can say WHY a date cannot be marked
+// and what to do next instead of one generic "not within any term".
+// ---------------------------------------------------------------------------
+
+export type AttendanceDateErrorCode =
+  | "FUTURE_DATE"
+  | "IN_FUTURE_TERM"
+  | "BEFORE_FIRST_TERM"
+  | "BETWEEN_TERMS"
+  | "AFTER_LAST_TERM"
+  | "NO_TERMS_CONFIGURED";
+
+export interface AttendanceTermRef {
+  id: string;
+  name: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  isCurrent: boolean;
+  academicYearId: string;
+}
+
+export interface AttendanceDateErrorDetails {
+  code: AttendanceDateErrorCode;
+  date: string; // YYYY-MM-DD requested
+  today: string; // YYYY-MM-DD (UTC, matching resolveTermForDate)
+  nearestTerm: AttendanceTermRef | null;
+  previousTerm: AttendanceTermRef | null;
+  nextTerm: AttendanceTermRef | null;
+  currentTerm: AttendanceTermRef | null;
+  /** Set when the current term has ended and a next term exists but students
+   *  have not been rolled over / it has not been made current. */
+  rollover: { sourceTermId: string; targetTermId: string; href: string } | null;
+}
+
+const TERM_REF_SELECT = {
+  id: true,
+  name: true,
+  startDate: true,
+  endDate: true,
+  isCurrent: true,
+  academicYearId: true,
+} as const;
+
+type TermRefRow = {
+  id: string;
+  name: string;
+  startDate: Date;
+  endDate: Date;
+  isCurrent: boolean;
+  academicYearId: string;
+};
+
+function toTermRef(row: TermRefRow | null): AttendanceTermRef | null {
+  return row
+    ? {
+        id: row.id,
+        name: row.name,
+        startDate: row.startDate.toISOString().slice(0, 10),
+        endDate: row.endDate.toISOString().slice(0, 10),
+        isCurrent: row.isCurrent,
+        academicYearId: row.academicYearId,
+      }
+    : null;
+}
+
+/** Pure classification, exported for unit tests. `containingTerm` is a term
+ *  whose range includes the date (only consulted for future dates, where the
+ *  date is unmarkable despite sitting inside a future term). */
+export function classifyAttendanceDate(input: {
+  date: string;
+  today: string;
+  containingTerm: AttendanceTermRef | null;
+  previousTerm: AttendanceTermRef | null;
+  nextTerm: AttendanceTermRef | null;
+  currentTerm: AttendanceTermRef | null;
+}): AttendanceDateErrorDetails {
+  const { date, today, containingTerm, previousTerm, nextTerm, currentTerm } = input;
+  let code: AttendanceDateErrorCode;
+  let nearestTerm: AttendanceTermRef | null;
+  if (date > today) {
+    code = containingTerm && containingTerm.startDate > today ? "IN_FUTURE_TERM" : "FUTURE_DATE";
+    nearestTerm = containingTerm ?? nextTerm ?? previousTerm;
+  } else if (!previousTerm && !nextTerm && !containingTerm) {
+    code = "NO_TERMS_CONFIGURED";
+    nearestTerm = null;
+  } else if (!previousTerm) {
+    code = "BEFORE_FIRST_TERM";
+    nearestTerm = nextTerm;
+  } else if (!nextTerm) {
+    code = "AFTER_LAST_TERM";
+    nearestTerm = previousTerm;
+  } else {
+    code = "BETWEEN_TERMS";
+    nearestTerm = nextTerm;
+  }
+  const rollover =
+    currentTerm && nextTerm && currentTerm.endDate < date && nextTerm.id !== currentTerm.id
+      ? {
+          sourceTermId: currentTerm.id,
+          targetTermId: nextTerm.id,
+          href: `/enrollments/promote?sourceTermId=${encodeURIComponent(currentTerm.id)}&targetTermId=${encodeURIComponent(nextTerm.id)}`,
+        }
+      : null;
+  return { code, date, today, nearestTerm, previousTerm, nextTerm, currentTerm, rollover };
+}
+
+async function attendanceDateError(db: TenantDb, dateObj: Date, today: Date): Promise<ValidationError> {
+  const [containing, previous, next, current] = await Promise.all([
+    db.term.findFirst({
+      where: { startDate: { lte: dateObj }, endDate: { gte: dateObj } },
+      select: TERM_REF_SELECT,
+    }),
+    db.term.findFirst({
+      where: { endDate: { lt: dateObj } },
+      orderBy: { endDate: "desc" },
+      select: TERM_REF_SELECT,
+    }),
+    db.term.findFirst({
+      where: { startDate: { gt: dateObj } },
+      orderBy: { startDate: "asc" },
+      select: TERM_REF_SELECT,
+    }),
+    db.term.findFirst({ where: { isCurrent: true }, select: TERM_REF_SELECT }),
+  ]);
+  const details = classifyAttendanceDate({
+    date: dateObj.toISOString().slice(0, 10),
+    today: today.toISOString().slice(0, 10),
+    containingTerm: toTermRef(containing),
+    previousTerm: toTermRef(previous),
+    nextTerm: toTermRef(next),
+    currentTerm: toTermRef(current),
+  });
+  // Messages unchanged from the pre-#627 strings so existing copy/tests that
+  // match on them keep working; the code + details carry the new precision.
+  const message =
+    details.code === "FUTURE_DATE" || details.code === "IN_FUTURE_TERM"
+      ? "Cannot record attendance for a future date."
+      : "Date is not within any academic term.";
+  return new ValidationError(details.code, message, details);
 }

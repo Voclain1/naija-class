@@ -25,6 +25,10 @@ function randomPhone(): string {
 // and never catch it — this is the fixture that would have caught the
 // 2026-07-26 timezone bug if it had been written this way from the start.
 const TODAY = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+// #627: fixtures are relative to TODAY so "today inside/outside the selected
+// term" assertions hold whenever the suite runs (the old fixed 2025/2026
+// dates silently changed meaning as real time passed them).
+const daysFromToday = (n: number) => new Date(TODAY.getTime() + n * 86_400_000);
 
 describe("DashboardService (integration)", () => {
   const runId = Math.random().toString(36).slice(2, 8);
@@ -73,8 +77,8 @@ describe("DashboardService (integration)", () => {
         data: {
           schoolId,
           label: `2025/2026-dash-${runId}`,
-          startDate: new Date("2025-09-01"),
-          endDate: new Date("2026-07-31"),
+          startDate: daysFromToday(-180),
+          endDate: daysFromToday(180),
         },
         select: { id: true },
       });
@@ -84,8 +88,8 @@ describe("DashboardService (integration)", () => {
           academicYearId: year.id,
           sequence: 1,
           name: "First Term",
-          startDate: new Date("2025-09-01"),
-          endDate: new Date("2025-12-15"),
+          startDate: daysFromToday(-120),
+          endDate: daysFromToday(-60),
         },
         select: { id: true },
       });
@@ -95,8 +99,8 @@ describe("DashboardService (integration)", () => {
           academicYearId: year.id,
           sequence: 2,
           name: "Second Term",
-          startDate: new Date("2026-01-05"),
-          endDate: new Date("2026-04-01"),
+          startDate: daysFromToday(-50),
+          endDate: daysFromToday(50),
           isCurrent: true,
         },
         select: { id: true },
@@ -299,6 +303,17 @@ describe("DashboardService (integration)", () => {
     );
     expect(invitationAlert?.count).toBe(1);
 
+    // #627: today is inside the selected term, and studentsInvoiced
+    // describes that same selected term by name.
+    expect(dto.attendanceToday.inSelectedTerm).toBe(true);
+    expect(dto.schoolProfile.completeness.studentsInvoiced).toEqual({
+      done: 2,
+      total: 2,
+      termName: "Second Term",
+    });
+    expect(dto.termLifecycle?.state).toBe("CURRENT_TERM_ACTIVE");
+    expect(dto.termLifecycle?.currentTerm?.name).toBe("Second Term");
+
     expect(dto.attendanceTrend.length).toBe(8);
     const lastWeek = dto.attendanceTrend[dto.attendanceTrend.length - 1]!;
     expect(lastWeek.percentPresent).toBe(50);
@@ -313,8 +328,8 @@ describe("DashboardService (integration)", () => {
         data: {
           schoolId,
           label: `2025/2026-dash-empty-${runId}`,
-          startDate: new Date("2025-09-01"),
-          endDate: new Date("2026-07-31"),
+          startDate: daysFromToday(-180),
+          endDate: daysFromToday(180),
         },
         select: { id: true },
       });
@@ -324,8 +339,8 @@ describe("DashboardService (integration)", () => {
           academicYearId: year.id,
           sequence: 1,
           name: "First Term",
-          startDate: new Date("2025-09-01"),
-          endDate: new Date("2025-12-15"),
+          startDate: daysFromToday(-60),
+          endDate: daysFromToday(-10),
           isCurrent: true,
         },
         select: { id: true },
@@ -342,7 +357,7 @@ describe("DashboardService (integration)", () => {
     expect(dto.collectionByGroup).toEqual([]);
     // Every data-driven alert is zero for a school with no data...
     expect(dto.needsYouToday.filter((a) => a.type !== "term_health").every((a) => a.count === 0)).toBe(true);
-    // ...but this fixture's CURRENT term ended on 2025-12-15, and the term-health
+    // ...but this fixture's CURRENT term ended 10 days ago, and the term-health
     // alert (Phase 8 CP2, §16 Q33) exists precisely to say so. One signal:
     // CURRENT_TERM_ENDED. No later term exists, and with no students there is
     // no enrollment or teacher-coverage signal. Asserted exactly rather than
@@ -352,6 +367,76 @@ describe("DashboardService (integration)", () => {
       count: 1,
       href: "/reports",
     });
+    // #627: the ended current term is named as such, today is honestly
+    // outside the selected term, and the invoiced ratio is labelled with
+    // the selected term even at 0 of 0.
+    expect(dto.termLifecycle?.state).toBe("CURRENT_TERM_ENDED");
+    expect(dto.termLifecycle?.daysSinceEnd).toBe(10);
+    expect(dto.termLifecycle?.nextTerm).toBeNull();
+    expect(dto.attendanceToday.inSelectedTerm).toBe(false);
+    expect(dto.schoolProfile.completeness.studentsInvoiced).toEqual({
+      done: 0,
+      total: 0,
+      termName: "First Term",
+    });
+  });
+
+  it("ended current term with a next term: lifecycle links the rollover and attendance/invoiced do not leak across terms (#627)", async () => {
+    const svc = new DashboardService();
+    const { schoolId, ownerId } = await makeSchool("lifecycle");
+
+    const scenario = await withTenant(schoolId, async (db) => {
+      const year = await db.academicYear.create({
+        data: { schoolId, label: `lifecycle-${runId}`, startDate: daysFromToday(-180), endDate: daysFromToday(180), isCurrent: true },
+        select: { id: true },
+      });
+      const ended = await db.term.create({
+        data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: daysFromToday(-60), endDate: daysFromToday(-3), isCurrent: true },
+        select: { id: true },
+      });
+      const next = await db.term.create({
+        data: { schoolId, academicYearId: year.id, sequence: 2, name: "Second Term", startDate: daysFromToday(7), endDate: daysFromToday(90) },
+        select: { id: true },
+      });
+      const level = await db.classLevel.create({
+        data: { schoolId, name: "JSS 1", code: `jss1-lc-${runId}`, stage: "JSS", orderIndex: 7 },
+        select: { id: true },
+      });
+      const arm = await db.classArm.create({
+        data: { schoolId, classLevelId: level.id, name: "JSS 1A", code: `jss1a-lc-${runId}` },
+        select: { id: true },
+      });
+      const student = await db.student.create({
+        data: { schoolId, admissionNumber: `ADM-LC-${runId}`, firstName: "Leak", lastName: "Check", dateOfBirth: new Date("2011-01-01"), gender: "FEMALE" },
+        select: { id: true },
+      });
+      // Enrolled + invoiced in the NEXT term only; a register dated today
+      // filed against the ENDED term (the stale-current-term failure).
+      await db.enrollment.create({ data: { schoolId, studentId: student.id, termId: next.id, academicYearId: year.id, classArmId: arm.id } });
+      await db.invoice.create({
+        data: { schoolId, studentId: student.id, termId: next.id, academicYearId: year.id, status: "ISSUED", items: [], totalAmount: 10_000, totalDiscount: 0, totalDue: 10_000, totalPaid: 0, issuedAt: new Date(), issuedBy: ownerId },
+      });
+      await db.attendanceRecord.create({
+        data: { schoolId, studentId: student.id, classArmId: arm.id, termId: ended.id, date: TODAY, status: "PRESENT", markedBy: ownerId },
+      });
+      return { endedId: ended.id, nextId: next.id };
+    });
+
+    const dto = await svc.getAdminDashboard(ctx(schoolId, ownerId), scenario.endedId);
+
+    expect(dto.termLifecycle?.state).toBe("CURRENT_TERM_ENDED");
+    expect(dto.termLifecycle?.daysSinceEnd).toBe(3);
+    expect(dto.termLifecycle?.nextTerm?.id).toBe(scenario.nextId);
+    expect(dto.termLifecycle?.promoteHref).toBe(
+      `/enrollments/promote?sourceTermId=${scenario.endedId}&targetTermId=${scenario.nextId}`,
+    );
+    expect(dto.termLifecycle?.signals.map((s) => s.code)).toContain("NEXT_TERM_NOT_CURRENT");
+    // Today's register belongs to no selected-term day: zeroed + flagged,
+    // not shown as 100% present; trend weeks are blank, not borrowed.
+    expect(dto.attendanceToday).toMatchObject({ inSelectedTerm: false, totalMarked: 0, percentPresent: 0 });
+    expect(dto.attendanceTrend.every((w) => w.percentPresent === null)).toBe(true);
+    // Next term's invoice/enrollment do not inflate the selected term.
+    expect(dto.schoolProfile.completeness.studentsInvoiced).toEqual({ done: 0, total: 0, termName: "First Term" });
   });
 
   it("throws NotFoundError for an unknown termId", async () => {

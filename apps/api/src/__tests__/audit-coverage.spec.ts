@@ -195,7 +195,10 @@ describe("Phase 1 audit coverage — every mutation writes one audit row", () =>
       {
         admissionNumber: `ADM/${runId}/${suffix}`,
         firstName: "Ada",
-        lastName: "Okafor",
+        // Unique per suffix: every call shares one school, and the #629
+        // possible-duplicate guard keys on first+last name + DOB, so a
+        // fixed "Ada Okafor" made the second create a 409.
+        lastName: `Okafor-${suffix}`,
         dateOfBirth: new Date("2014-03-15"),
         gender: "FEMALE",
       },
@@ -965,7 +968,10 @@ describe("Phase 3 Finance audit coverage — key finance mutations write their a
           schoolId,
           admissionNumber: `ADM-FIN-${suffix}-${runId}`,
           firstName: "Fin",
-          lastName: "Student",
+          // Unique per suffix, as in the Phase 1 makeStudent above: these
+          // are distinct children in one school (direct DB create today,
+          // so no #629 guard fires, but the identity should not collide).
+          lastName: `Student-${suffix}`,
           dateOfBirth: new Date("2012-01-01"),
           gender: "FEMALE",
         },

@@ -226,6 +226,51 @@ export default function DashboardPage() {
 
       {setup.setupState?.status === "established" && <LogoReminder />}
 
+      {/* #627 term lifecycle banner (minimal, additive — #623 overlap):
+          a finished/ending current term must say so with the rollover
+          steps, not present as live. Nothing here moves automatically. */}
+      {dashboard.termLifecycle &&
+        (dashboard.termLifecycle.state === "CURRENT_TERM_ENDED" ||
+          dashboard.termLifecycle.state === "CURRENT_TERM_ENDING_SOON") && (
+          <div className="rounded-md border border-amber-300/60 bg-amber-50 p-4 text-sm text-amber-900">
+            <p className="font-medium">
+              {dashboard.termLifecycle.state === "CURRENT_TERM_ENDED"
+                ? `${dashboard.termLifecycle.currentTerm?.name ?? "The current term"} has ended${
+                    dashboard.termLifecycle.currentTerm
+                      ? ` (${dashboard.termLifecycle.currentTerm.endDate})`
+                      : ""
+                  } but is still marked current.`
+                : `${dashboard.termLifecycle.currentTerm?.name ?? "The current term"} ends in ${
+                    dashboard.termLifecycle.daysUntilEnd ?? 0
+                  } day${dashboard.termLifecycle.daysUntilEnd === 1 ? "" : "s"}${
+                    dashboard.termLifecycle.currentTerm
+                      ? ` (${dashboard.termLifecycle.currentTerm.endDate})`
+                      : ""
+                  }.`}
+            </p>
+            <p className="mt-1">
+              {dashboard.termLifecycle.nextTerm
+                ? `Roll students into ${dashboard.termLifecycle.nextTerm.name}, then make it the current term. Nothing moves automatically.`
+                : "No next term exists yet. Create it in Settings → Academic, roll students into it, then make it current — or edit the dates below if they are wrong."}
+            </p>
+            <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-medium">
+              {dashboard.termLifecycle.promoteHref && (
+                <Link href={dashboard.termLifecycle.promoteHref} className="underline">
+                  Roll students into {dashboard.termLifecycle.nextTerm?.name ?? "the next term"}
+                </Link>
+              )}
+              <Link href={dashboard.termLifecycle.settingsHref} className="underline">
+                {dashboard.termLifecycle.nextTerm
+                  ? `Make ${dashboard.termLifecycle.nextTerm.name} current`
+                  : "Create the next term"}
+              </Link>
+              <Link href={dashboard.termLifecycle.settingsHref} className="underline">
+                Edit term dates
+              </Link>
+            </p>
+          </div>
+        )}
+
       {/* A partly-configured school reaches this branch as soon as it has one
           enrolled student or one billed fee — well before setup is finished.
           SetupChecklist renders nothing once the API calls the school
@@ -272,18 +317,26 @@ export default function DashboardPage() {
           value={
             // 0 marked is NOT 0% present — the register simply has not been
             // taken yet. Same no-data-vs-zero distinction the trend chart and
-            // the trajectory both encode.
+            // the trajectory both encode. #627: today outside the selected
+            // term is also "—", never another term's percentage.
+            dashboard.attendanceToday.inSelectedTerm === false ||
             dashboard.attendanceToday.totalMarked === 0
               ? "—"
               : `${dashboard.attendanceToday.percentPresent}%`
           }
           icon={<CalendarCheck className="h-4 w-4" />}
           context={
-            dashboard.attendanceToday.totalMarked === 0
-              ? "No register taken yet today"
-              : `${dashboard.attendanceToday.absentCount} absent of ${dashboard.attendanceToday.totalMarked} marked`
+            dashboard.attendanceToday.inSelectedTerm === false
+              ? `Today is outside ${dashboard.attendanceToday.selectedTermName ?? dashboard.termName}`
+              : dashboard.attendanceToday.totalMarked === 0
+                ? "No register taken yet today"
+                : `${dashboard.attendanceToday.absentCount} absent of ${dashboard.attendanceToday.totalMarked} marked`
           }
-          footer={`${dashboard.schoolProfile.completeness.attendanceToday.done} of ${dashboard.schoolProfile.completeness.attendanceToday.total} classes marked`}
+          footer={
+            dashboard.attendanceToday.inSelectedTerm === false
+              ? "Registers today belong to a different term"
+              : `${dashboard.schoolProfile.completeness.attendanceToday.done} of ${dashboard.schoolProfile.completeness.attendanceToday.total} classes marked`
+          }
         />
         <StatCard
           label="Outstanding"
@@ -367,6 +420,9 @@ export default function DashboardPage() {
             <CardTitle className="font-serif text-lg font-medium">Attendance, last eight weeks</CardTitle>
             <CardDescription>
               Weeks with no register taken are left blank, not drawn as zero.
+              {dashboard.attendanceToday.inSelectedTerm === false
+                ? ` Showing only weeks inside ${dashboard.termName}.`
+                : ""}
             </CardDescription>
           </CardHeader>
           <CardContent>
