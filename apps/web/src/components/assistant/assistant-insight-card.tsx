@@ -47,6 +47,9 @@ async function loadInsight(kind: AssistantInsightKind, termId: string | null): P
   }
   if (!termId) return "Choose a term in the finance workspace to view figures.";
   const report = await getAdminDashboard(termId);
+  // Finance visibility (2026-12-19): fees/outstanding are null unless this
+  // viewer may see amounts.
+  if (!report.fees || !report.outstanding) return "Finance figures are not enabled for your role.";
   if (report.enrolled.count < 5) return "Figures are unavailable for this group.";
   const debtorCount = visibleInsightCount(report.outstanding.debtorCount);
   const amounts = canShowCollectionAmounts(report.enrolled.count, report.outstanding.debtorCount);
