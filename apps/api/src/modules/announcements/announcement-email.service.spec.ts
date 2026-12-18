@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { createAnnouncementSchema, NotFoundError, UnauthorizedError } from "@school-kit/types";
+import { createAnnouncementSchema, ForbiddenError, NotFoundError, UnauthorizedError } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
 import { lagosToday, unsubscribeToken } from "./announcement-email.shared";
@@ -327,4 +327,19 @@ describe("Announcement emails (integration)", () => {
     expect(text).not.toMatch(/@example\.test/);
     expect(audit.some((r) => r.action === "email.announcements-off")).toBe(true);
   });
+
+  it("Sprint 3: a deputy cannot preview mass email or read bounced addresses", async () => {
+    const viceId = await withTenant(A.schoolId, async (db) => {
+      const role = await db.role.findFirstOrThrow({ where: { key: "vice_principal" }, select: { id: true } });
+      const user = await db.user.create({
+        data: { schoolId: A.schoolId, email: `ann-email-vice-${runId}@example.test`, firstName: "Sprint", lastName: "Three" },
+        select: { id: true },
+      });
+      await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+      return user.id;
+    });
+    await expect(emails.preview(ctx(A.schoolId, viceId), { audience: "EVERYONE" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(emails.bounced(ctx(A.schoolId, viceId), "00000000-0000-0000-0000-000000000000")).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
 });

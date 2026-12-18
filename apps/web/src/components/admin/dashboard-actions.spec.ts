@@ -44,7 +44,7 @@ describe("dashboard header quick actions", () => {
 
   it("gives an admin the daily tasks covered by their explicit grants", () => {
     const actions = resolveDashboardActions([
-      "attendance.read",
+      "attendance.mark",
       "payment.record",
       "student.create",
       "assessment-score.create",

@@ -48,13 +48,12 @@ export class MessageAlertsService {
       const found = await withTenant(schoolId, async (db) => {
         const thread = await db.messageThread.findUnique({
           where: { id: threadId },
-          select: { recipient: true, recipientUserId: true, passes: { select: { recipient: true, recipientUserId: true, passedByUserId: true } } },
+          select: { recipient: true, recipientUserId: true, startedByUserId: true, flaggedAt: true, reportedUserId: true, passes: { select: { recipient: true, recipientUserId: true, passedByUserId: true } } },
         });
         const school = await db.school.findUnique({ where: { id: schoolId }, select: { name: true } });
         return { users: thread ? await recipientsOf(db, schoolId, thread) : [], school };
       });
-      for (const userId of found.users) {
-        await this.dispatch.notifyOfEvent({
+      await Promise.all(found.users.map((userId) => this.dispatch.notifyOfEvent({
           schoolId,
           principal: { type: "STAFF", userId },
           eventType: MESSAGE_TO_STAFF_EVENT,
@@ -62,8 +61,7 @@ export class MessageAlertsService {
           title: found.school?.name ?? "SchoolKit",
           body: "New message from a parent.",
           data: { screen: "messages", threadId },
-        });
-      }
+        })));
     } catch (err) {
       this.logger.error(`Telling staff of a message failed; the message stands. ${String(err)}`);
     }
@@ -136,14 +134,16 @@ export class MessageAlertsService {
   async toAdmins(schoolId: string, threadId: string, reason: MessageFlagReason, exceptUserId: string | null): Promise<void> {
     try {
       const found = await withTenant(schoolId, async (db) => {
-        const ids = (await holdersOf(db, schoolId, "ADMIN")).filter((id) => id !== exceptUserId);
+        // Never alert the reported person that a thread about them was flagged.
+        const thread = await db.messageThread.findUnique({ where: { id: threadId }, select: { reportedUserId: true } });
+        const ids = (await holdersOf(db, schoolId, "ADMIN")).filter((id) => id !== exceptUserId && id !== thread?.reportedUserId);
         const users = await db.user.findMany({ where: { schoolId, id: { in: ids } }, select: { id: true, email: true } });
         const school = await db.school.findUnique({ where: { id: schoolId }, select: { name: true } });
         return { users, school };
       });
       const why = MESSAGE_FLAG_LABEL[reason];
       const link = staffSiteUrl(await schoolSlugOf(schoolId), `/messages/${threadId}`);
-      for (const u of found.users) {
+      await Promise.all(found.users.map(async (u) => {
         await this.dispatch.notifyOfEvent({
           schoolId,
           principal: { type: "STAFF", userId: u.id },
@@ -164,7 +164,7 @@ export class MessageAlertsService {
             })
             .catch((err: unknown) => this.logger.warn(`Flag email failed: ${String(err)}`));
         }
-      }
+      }));
     } catch (err) {
       this.logger.error(`Telling admins of a flag failed; the flag stands. ${String(err)}`);
     }

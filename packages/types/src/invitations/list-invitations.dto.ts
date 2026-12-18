@@ -19,6 +19,7 @@ export interface PendingInvitationDto {
   firstName: string | null;
   lastName: string | null;
   roleKey: string;
+  appointmentRoleKeys?: string[];
   invitedBy: InvitationInviterDto;
   expiresAt: string | Date;
   createdAt: string | Date;

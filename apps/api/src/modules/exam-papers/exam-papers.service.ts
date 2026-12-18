@@ -50,7 +50,9 @@ const AUDIT = {
   export: "exam-paper.export",
 } as const;
 
-const STAFF_ROLES = ["owner", "admin", "teacher"] as const;
+// Sprint 3: the Exam Officer finalises papers whole-school (see question bank).
+export const EXAM_PAPER_STAFF_ROLES = ["owner", "admin", "teacher", "exam_officer"] as const;
+const STAFF_ROLES = EXAM_PAPER_STAFF_ROLES;
 
 const DEFAULT_SECTIONS = [
   { title: "Section A — Objectives", instructions: "Answer all questions. Choose the correct option." },
@@ -84,8 +86,9 @@ export class ExamPapersService {
 
   private async resolveScope(authCtx: AuthContext): Promise<Scope> {
     const roles = await getActiveUserRoleKeys(authCtx);
-    if (roles.includes("owner") || roles.includes("admin")) return { all: true };
+    if (roles.includes("owner") || roles.includes("admin") || roles.includes("exam_officer")) return { all: true };
     const scope = await this.questions.getScope(authCtx);
+    if (scope.all) return { all: true };
     return { all: false, pairs: new Set(scope.pairs.map((p) => pairKey(p.classLevelId, p.subjectId))) };
   }
 

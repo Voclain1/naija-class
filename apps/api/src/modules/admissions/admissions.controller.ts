@@ -37,12 +37,16 @@ import { AdmissionsSettingsService } from "./admissions-settings.service.js";
 import { AdmissionsService } from "./admissions.service.js";
 
 // Phase 9 / CP7.1 — the school's side of admissions (docs/modules/phase-9.md
-// §16.8). admission.read / admission.manage: owner, admin and the optional
-// Admissions officer. Settings and officers need admission.settings, which
-// only owner and admin hold; the service re-checks the role on every call.
-// CP7.2: the moves to a decision need admission.manage; Admit, which creates
-// the student, and a student's admission documents need admission.admit
-// (owner, admin).
+// §16.8). admission.read: owner, admin, the optional Admissions officer,
+// school leadership and the Secretary. Settings and officers need
+// admission.settings, which only owner and admin hold; the service
+// re-checks the role on every call. CP7.2 + Sprint 3: review, assessment
+// booking and recording the result need admission.review (leadership
+// included, deputies too); offer/reject/withdraw/acceptance need
+// admission.manage (owner, admin, Admissions officer); Admit, which
+// creates the student, and a student's admission documents need
+// admission.admit (owner, admin). Applicant document links stay
+// owner/admin/Admissions-officer in the service, never leadership.
 @Controller("admissions")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class AdmissionsController {
@@ -109,14 +113,14 @@ export class AdmissionsController {
 
   @Post("applications/:id/review")
   @HttpCode(204)
-  @Permissions("admission.manage")
+  @Permissions("admission.review")
   async review(@CurrentUser() authCtx: AuthContext, @Param("id", new ParseUUIDPipe()) id: string, @Ip() ip: string): Promise<void> {
     await this.decisions.review(authCtx, id, { ipAddress: ip });
   }
 
   @Put("applications/:id/assessment")
   @HttpCode(204)
-  @Permissions("admission.manage")
+  @Permissions("admission.review")
   async assessment(
     @CurrentUser() authCtx: AuthContext,
     @Param("id", new ParseUUIDPipe()) id: string,
@@ -128,7 +132,7 @@ export class AdmissionsController {
 
   @Put("applications/:id/result")
   @HttpCode(204)
-  @Permissions("admission.manage")
+  @Permissions("admission.review")
   async result(
     @CurrentUser() authCtx: AuthContext,
     @Param("id", new ParseUUIDPipe()) id: string,

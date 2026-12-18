@@ -66,7 +66,7 @@ const LINKS: SettingsLink[] = [
     description: "Appoint the principal, head teacher and Inbox officers parents can write to.",
     icon: MessagesSquare,
   },
-  { label: "Users", href: "/settings/users", description: "Staff accounts, roles, and invitations.", icon: Users },
+  { label: "Staff access", href: "/settings/users", description: "Who can sign in, what each job can do, and invitations.", icon: Users },
   {
     label: "Data protection",
     href: "/settings/data-protection",

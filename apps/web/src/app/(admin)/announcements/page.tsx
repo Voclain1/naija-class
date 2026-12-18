@@ -27,6 +27,7 @@ import {
   withdrawAnnouncement,
 } from "@/lib/announcements/announcements-api";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
+import { useAuth } from "@/lib/auth/use-auth";
 
 // /announcements — the school talking to everyone at once
 // (docs/modules/announcements.md).
@@ -35,9 +36,12 @@ import { listClassArms } from "@/lib/class-arms/class-arms-api";
 // gone out?" is the question people ask just before sending the same thing
 // twice, and a separate compose screen hides the answer behind a click.
 //
-// Sending is owner/admin only. The API enforces that twice (the permission
-// grant, and a role re-check in the service). The controls on this page are a
-// third, cosmetic layer — they are not the boundary.
+// Sending in-app is owner/admin/Principal/Head Teacher/deputies (Vice
+// Principal, Assistant Head Teacher); mass email and the public website
+// stay owner/admin/Principal/Head, and a deputy withdraws only their own
+// announcement. The API enforces that twice (the permission grant, and a
+// role re-check in the service). The controls on this page are a third,
+// cosmetic layer — they are not the boundary.
 //
 // Phase 9 / CP8.3 (phase-9.md §17.11): "Also email families" sends the full
 // announcement to the families' email addresses too, within the plan's daily
@@ -65,6 +69,11 @@ function onWebsiteAllowed(audience: AnnouncementAudience): boolean {
 }
 
 export default function AnnouncementsPage() {
+  const { roles } = useAuth();
+  // Mass-reach controls (email families, website) are Principal/Head level.
+  const canMassReach = roles.some((r) =>
+    ["owner", "admin", "principal", "head_teacher"].includes(r.key),
+  );
   const [items, setItems] = useState<AnnouncementDto[]>([]);
   const [arms, setArms] = useState<ClassArmDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -101,7 +110,7 @@ export default function AnnouncementsPage() {
     void load();
   }, [load]);
 
-  const emailable = audience !== "STAFF" && (audience !== "CLASS" || classArmId !== "");
+  const emailable = canMassReach && audience !== "STAFF" && (audience !== "CLASS" || classArmId !== "");
   useEffect(() => {
     setPreview(null);
     if (!emailFamilies || !emailable) return;
@@ -159,8 +168,8 @@ export default function AnnouncementsPage() {
         audience,
         ...(audience === "CLASS" ? { classArmId } : {}),
         ...(urgent ? { urgent: true } : {}),
-        ...(emailFamilies && audience !== "STAFF" ? { emailFamilies: true } : {}),
-        ...(showOnWebsite && onWebsiteAllowed(audience) ? { showOnWebsite: true } : {}),
+        ...(canMassReach && emailFamilies && audience !== "STAFF" ? { emailFamilies: true } : {}),
+        ...(canMassReach && showOnWebsite && onWebsiteAllowed(audience) ? { showOnWebsite: true } : {}),
       });
       setTitle("");
       setBody("");
@@ -291,7 +300,7 @@ export default function AnnouncementsPage() {
             </span>
           </label>
 
-          {audience !== "STAFF" && (
+          {canMassReach && audience !== "STAFF" && (
             <div className="flex flex-col gap-1 text-sm">
               <label className="flex items-start gap-2">
                 <input type="checkbox" className="mt-1" checked={emailFamilies} onChange={(e) => setEmailFamilies(e.target.checked)} />
@@ -316,7 +325,7 @@ export default function AnnouncementsPage() {
             </div>
           )}
 
-          {onWebsiteAllowed(audience) && (
+          {canMassReach && onWebsiteAllowed(audience) && (
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={showOnWebsite} onChange={(e) => setShowOnWebsite(e.target.checked)} />
               <span>
@@ -383,7 +392,7 @@ export default function AnnouncementsPage() {
                   </div>
                   {!item.withdrawnAt && (
                     <div className="flex flex-wrap gap-2">
-                      {onWebsiteAllowed(item.audience) && (
+                      {canMassReach && onWebsiteAllowed(item.audience) && (
                         <Button size="sm" variant="ghost" onClick={() => void toggleWebsite(item)}>
                           {item.showOnWebsite ? "Take off the website" : "Show on the website"}
                         </Button>
@@ -404,7 +413,7 @@ export default function AnnouncementsPage() {
                       ))}
                     </ul>
                     {item.withdrawnAt && <p className="mt-1 text-muted-foreground">Withdrawing does not unsend an email.</p>}
-                    {item.email.bounced + item.email.complained > 0 &&
+                    {canMassReach && item.email.bounced + item.email.complained > 0 &&
                       (bounced[item.id] ? (
                         <ul className="mt-2 flex flex-col gap-1" aria-label="Bounced addresses">
                           {bounced[item.id]!.map((b) => (

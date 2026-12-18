@@ -5,8 +5,11 @@ import { Prisma, basePrisma, withTenant, type PrismaClient } from "@school-kit/d
 import {
   ConflictError,
   ForbiddenError,
+  InternalError,
   NotFoundError,
   ValidationError,
+  validateInviteAppointmentRoleKeys,
+  type InviteAppointmentRoleKey,
   type InviteAdminInput,
   type InviteAdminResponse,
   type InvitationCreatedDto,
@@ -25,6 +28,7 @@ import { USER_RESPONSE_SELECT } from "../auth/auth.service";
 import { EmailService } from "../../common/email/email.service.js";
 import { staffSiteUrl } from "../../common/school-site-url";
 import { deliverStaffInvitationEmail } from "./invitation-email";
+import { coversAll } from "../staff/staff-authority";
 import { schoolSlugOf } from "../../common/slug/school-slug-of";
 
 // 7 days. Slice 6's onboarding step 3 uses the same value inline; both copies
@@ -35,6 +39,18 @@ const INVITATION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 const INVITE_AUDIT_ACTION = "user.invite";
 const INVITE_RESEND_AUDIT_ACTION = "user.invite-resend";
 const INVITE_REVOKE_AUDIT_ACTION = "user.invite-revoke";
+
+/** Main roles an invitation may carry (never owner; appointments ride alongside). */
+const INVITABLE_MAIN_ROLE_KEYS: readonly string[] = [
+  "admin",
+  "bursar",
+  "teacher",
+  "health_officer",
+  "librarian",
+  "house_master",
+  "storekeeper",
+  "secretary",
+];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -54,17 +70,17 @@ export class UsersService {
   constructor(@Optional() private readonly email?: EmailService) {}
 
   // GET /users — owner|admin lists active+inactive users in their school,
-  // excluding themselves so the table is "other users" rather than "me + others".
+  // INCLUDING themselves (isSelf): Staff access must show everyone, owner
+  // included, or a proprietor cannot see their own access (#626).
   async listUsers(authCtx: AuthContext): Promise<UserListItemDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "secretary"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const rows = await db.user.findMany({
-        where: { id: { not: authCtx.userId } },
         select: USER_LIST_SELECT,
         orderBy: { createdAt: "desc" },
       });
-      return rows.map(toUserListItem);
+      return rows.map((row) => toUserListItem(row, authCtx.userId));
     });
   }
 
@@ -74,7 +90,7 @@ export class UsersService {
   // bare because future invitations may come from system actors that don't
   // have a User row).
   async listPendingInvitations(authCtx: AuthContext): Promise<PendingInvitationDto[]> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "secretary"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       const invitations = await db.invitation.findMany({
@@ -102,6 +118,7 @@ export class UsersService {
           firstName: inv.firstName,
           lastName: inv.lastName,
           roleKey: inv.roleKey,
+          appointmentRoleKeys: inv.appointmentRoleKeys ?? [],
           invitedBy: {
             id: inv.invitedBy,
             // If the inviter has been deleted (cascading from a removed user)
@@ -148,6 +165,10 @@ export class UsersService {
     }
 
     const roleKey = input.roleKey ?? "admin";
+    // Shared invite-appointment rules (packages/types invitations):
+    // dedupe, max 3, at most one whole-school oversight duty. The DTO
+    // enforces the same at the HTTP boundary; direct callers get it here.
+    const appointmentRoleKeys = this.validateAppointmentKeys(input.appointmentRoleKeys);
     // Only an owner may create another admin — the same rule the staff
     // role-change route enforces. An invitation must not be a side door
     // around it (a compromised admin inviting an alt admin).
@@ -158,15 +179,21 @@ export class UsersService {
         { code: "ADMIN_OWNER_ONLY" },
       );
     }
-    if (roleKey !== "admin" && roleKey !== "bursar" && roleKey !== "teacher" && roleKey !== "health_officer" && roleKey !== "librarian" && roleKey !== "house_master" && roleKey !== "storekeeper") {
+    if (!INVITABLE_MAIN_ROLE_KEYS.includes(roleKey)) {
       // Unreachable via the HTTP path (ZodValidationPipe/inviteAdminSchema
       // already rejects anything outside the enum) — this is the
       // defence-in-depth check for direct service callers.
       throw new ValidationError(
         "INVALID_ROLE_KEY",
-        "roleKey must be 'admin', 'bursar', 'teacher', 'health_officer', 'librarian', 'house_master' or 'storekeeper'.",
+        "roleKey must be 'admin', 'bursar', 'teacher', 'health_officer', 'librarian', 'house_master', 'storekeeper' or 'secretary'.",
       );
     }
+
+    // Delegation ceiling, same as staff role-change: nobody invites a
+    // person into an extra duty carrying permissions they do not hold
+    // themselves. Today owner/admin cover every appointment bundle, so
+    // this is a future-proofing gate, not a behaviour change.
+    await this.assertAppointmentsDelegable(authCtx, appointmentRoleKeys);
 
     const school = await basePrisma.school.findUnique({
       where: { id: authCtx.schoolId },
@@ -230,6 +257,7 @@ export class UsersService {
           firstName: input.firstName ?? null,
           lastName: input.lastName ?? null,
           roleKey,
+          appointmentRoleKeys,
           tokenHash,
           invitedBy: authCtx.userId,
           expiresAt,
@@ -249,6 +277,7 @@ export class UsersService {
           metadata: {
             email: redactEmail(input.email),
             roleKey,
+            appointmentRoleKeys,
             // firstName / lastName intentionally not in audit metadata —
             // they're on the invitation row directly now. The salary itself
             // is audited as staff-salary.set when the person accepts.
@@ -271,6 +300,7 @@ export class UsersService {
       firstName: input.firstName ?? null,
       schoolName: school.name,
       roleKey,
+      appointmentRoleKeys,
       acceptUrl,
       invitationId: created.id,
     });
@@ -304,6 +334,18 @@ export class UsersService {
       throw new ForbiddenError("This action requires one of the following roles: owner, admin.");
     }
 
+    // Delegability revalidation reads the actor's grants in its own
+    // tenant transaction, so it runs BEFORE the resend transaction below
+    // (no nested withTenant). The stored keys are revalidated again,
+    // purely, inside the transaction that re-issues them.
+    const stored = await withTenant(authCtx.schoolId, (db) =>
+      this.findStaffInvitation(db, invitationId),
+    );
+    await this.assertAppointmentsDelegable(
+      authCtx,
+      this.validateAppointmentKeys(stored.appointmentRoleKeys),
+    );
+
     const rawToken = crypto.randomBytes(32).toString("base64url");
     const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
     const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
@@ -322,6 +364,17 @@ export class UsersService {
       if (old.acceptedAt) {
         throw new ConflictError("INVITATION_ALREADY_ACCEPTED", "This invitation has already been accepted.");
       }
+      // Revalidate before re-issuing: a legacy/corrupt stored invitation
+      // (unknown duty, two oversight duties, a main role that is no longer
+      // invitable) must fail here, not be copied onto a fresh link and
+      // then silently dropped — or worse, granted — at accept.
+      if (!INVITABLE_MAIN_ROLE_KEYS.includes(old.roleKey)) {
+        throw new ValidationError(
+          "INVALID_ROLE_KEY",
+          "This invitation's role can no longer be invited. Create a new invitation instead.",
+        );
+      }
+      const appointmentRoleKeys = this.validateAppointmentKeys(old.appointmentRoleKeys);
       if (old.email) {
         const existingUser = await db.user.findFirst({ where: { email: old.email }, select: { id: true } });
         if (existingUser) {
@@ -340,6 +393,7 @@ export class UsersService {
           firstName: old.firstName,
           lastName: old.lastName,
           roleKey: old.roleKey,
+          appointmentRoleKeys,
           tokenHash,
           invitedBy: authCtx.userId,
           expiresAt,
@@ -357,7 +411,7 @@ export class UsersService {
           entityType: "invitation",
           entityId: invitation.id,
           ipAddress: reqCtx.ipAddress,
-          metadata: { replaces: old.id, email: redactEmail(old.email), roleKey: old.roleKey },
+          metadata: { replaces: old.id, email: redactEmail(old.email), roleKey: old.roleKey, appointmentRoleKeys },
         },
       });
 
@@ -375,6 +429,7 @@ export class UsersService {
       firstName: created.firstName,
       schoolName: school?.name ?? "your school",
       roleKey: created.roleKey,
+      appointmentRoleKeys: created.appointmentRoleKeys ?? [],
       acceptUrl,
       invitationId: created.id,
     });
@@ -387,10 +442,24 @@ export class UsersService {
     invitationId: string,
     reqCtx: RequestContext,
   ): Promise<RevokeStaffInvitationResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    const actorRoleKeys = await getActiveUserRoleKeys(authCtx);
+    if (!actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
+      throw new ForbiddenError("This action requires one of the following roles: owner, admin.");
+    }
 
     return withTenant(authCtx.schoolId, async (db) => {
       const invitation = await this.findStaffInvitation(db, invitationId);
+      // Revoking an admin invitation ends an owner-only grant in flight:
+      // owner only, exactly as inviting/resending one. An admin must not
+      // be able to kill the owner's pending administrator (or Principal
+      // appointment riding on it).
+      if (invitation.roleKey === "admin" && !actorRoleKeys.includes("owner")) {
+        throw new ForbiddenError(
+          "ADMIN_OWNER_ONLY",
+          "Only an owner can revoke an administrator invitation.",
+          { code: "ADMIN_OWNER_ONLY" },
+        );
+      }
       const now = new Date();
       if (invitation.acceptedAt || invitation.expiresAt <= now) {
         throw new ConflictError("NO_PENDING_INVITATION", "This invitation is no longer pending.");
@@ -405,12 +474,79 @@ export class UsersService {
           entityType: "invitation",
           entityId: invitation.id,
           ipAddress: reqCtx.ipAddress,
-          metadata: { email: redactEmail(invitation.email), roleKey: invitation.roleKey },
+          metadata: {
+            email: redactEmail(invitation.email),
+            roleKey: invitation.roleKey,
+            appointmentRoleKeys: invitation.appointmentRoleKeys ?? [],
+          },
         },
       });
 
       return { invitationId: invitation.id, revokedAt: now };
     });
+  }
+
+  /** Shared appointment rules; refusal becomes a validation error. */
+  private validateAppointmentKeys(
+    keys: readonly string[] | null | undefined,
+  ): InviteAppointmentRoleKey[] {
+    const result = validateInviteAppointmentRoleKeys(keys);
+    if (!result.ok) throw new ValidationError(result.code, result.message);
+    return result.keys;
+  }
+
+  /**
+   * Delegation ceiling for invitation appointments (coversAll, the same
+   * check staff role-change applies): the inviter must hold every
+   * permission each appointment bundle carries. An unseeded appointment
+   * role fails closed — its permissions cannot be verified, and accept
+   * would have nothing to grant.
+   */
+  private async assertAppointmentsDelegable(
+    authCtx: AuthContext,
+    appointmentRoleKeys: readonly InviteAppointmentRoleKey[],
+  ): Promise<void> {
+    if (appointmentRoleKeys.length === 0) return;
+    const [actorPermissions, defs] = await Promise.all([
+      withTenant(authCtx.schoolId, async (db) => {
+        const grants = await db.userRole.findMany({
+          where: { userId: authCtx.userId },
+          select: { role: { select: { permissions: true } } },
+        });
+        const held = new Set<string>();
+        for (const g of grants) {
+          if (Array.isArray(g.role.permissions)) {
+            for (const perm of g.role.permissions) {
+              if (typeof perm === "string") held.add(perm);
+            }
+          }
+        }
+        return held;
+      }),
+      basePrisma.role.findMany({
+        where: { schoolId: null, isSystem: true, key: { in: [...appointmentRoleKeys] } },
+        select: { key: true, permissions: true },
+      }),
+    ]);
+    const defByKey = new Map(defs.map((d) => [d.key, d]));
+    for (const key of appointmentRoleKeys) {
+      const def = defByKey.get(key);
+      if (!def) {
+        throw new InternalError(
+          `System role '${key}' is not seeded. Run pnpm db:seed.`,
+        );
+      }
+      const permissions = Array.isArray(def.permissions)
+        ? def.permissions.filter((perm): perm is string => typeof perm === "string")
+        : [];
+      if (!coversAll(actorPermissions, permissions)) {
+        throw new ForbiddenError(
+          "ROLE_NOT_DELEGABLE",
+          "You can only invite someone into an extra duty whose permissions you hold yourself.",
+          { code: "ROLE_NOT_DELEGABLE", roleKeys: [key] },
+        );
+      }
+    }
   }
 
   private async findStaffInvitation(db: PrismaClient, invitationId: string) {
@@ -424,6 +560,7 @@ export class UsersService {
             firstName: true,
             lastName: true,
             roleKey: true,
+            appointmentRoleKeys: true,
             expiresAt: true,
             acceptedAt: true,
             pendingMonthlyGross: true,
@@ -474,7 +611,7 @@ const USER_LIST_SELECT = {
 
 type UserListRow = Prisma.UserGetPayload<{ select: typeof USER_LIST_SELECT }>;
 
-function toUserListItem(row: UserListRow): UserListItemDto {
+function toUserListItem(row: UserListRow, selfId?: string): UserListItemDto {
   const roles: UserRoleDto[] = row.roles.map((r) => ({
     key: r.role.key,
     name: r.role.name,
@@ -491,6 +628,7 @@ function toUserListItem(row: UserListRow): UserListItemDto {
     lastLoginAt: row.lastLoginAt,
     createdAt: row.createdAt,
     roles,
+    isSelf: row.id === selfId,
     teacherProfileId: row.teacherProfile?.id ?? null,
     hasPhoto: row.photoUploadedAt !== null,
   };
@@ -502,6 +640,7 @@ const INVITATION_CREATED_SELECT = {
   firstName: true,
   lastName: true,
   roleKey: true,
+  appointmentRoleKeys: true,
   expiresAt: true,
   createdAt: true,
 } satisfies Prisma.InvitationSelect;
@@ -517,6 +656,7 @@ function toInvitationCreatedDto(row: InvitationCreatedRow): InvitationCreatedDto
     firstName: row.firstName,
     lastName: row.lastName,
     roleKey: row.roleKey,
+    appointmentRoleKeys: row.appointmentRoleKeys ?? [],
     expiresAt: row.expiresAt,
     createdAt: row.createdAt,
   };

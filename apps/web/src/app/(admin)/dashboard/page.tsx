@@ -172,12 +172,37 @@ export default function DashboardPage() {
       ? null
       : dashboard.enrolled.count - dashboard.enrolled.previousTermCount;
 
+  const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(r.key));
+  const isOwnerAdmin = roles.some((r) => r.key === "owner" || r.key === "admin");
+  // Oversight (Principal/Head/Vice/Assistant leadership) sees
+  // school operations, not owner/admin account housekeeping. Fees summary
+  // stays: it is part of oversight. Each alert is also gated on the
+  // permission its destination enforces, so nobody is offered a card that
+  // 403s (overdue fees -> finance/debtors, invitations -> staff admin,
+  // admissions manage/admit actions -> admission permissions). This is
+  // presentation only; the dashboard API must still filter server-side.
+  const ALERT_PERMISSIONS: Partial<Record<DashboardAlertType, string>> = {
+    overdue_fees: "payment.read",
+    pending_report_card_approval: "report-card.read",
+    pending_staff_invitations: "user.read",
+    new_admission_applications: "admission.read",
+    unread_messages: "messages.read",
+    flagged_messages: "messages.oversee",
+    term_health: "reports.completeness.read",
+  };
+  const visibleAlerts = dashboard.needsYouToday.filter((a) => {
+    if (!isOwnerAdmin && ["account_deletion_requests", "data_protection_unconfirmed", "low_stock_items"].includes(a.type)) return false;
+    const permission = ALERT_PERMISSIONS[a.type];
+    return !permission || hasPermission(permissions, permission);
+  });
+  // Marking is form-teacher/owner/admin; oversight reads registers.
+  const canMarkAttendance = hasPermission(permissions, "attendance.mark");
   const pendingTransferCount = pendingSummary ?? dashboard.bankTransfers?.pendingCount ?? 0;
-  const actionItemCount = dashboard.needsYouToday.reduce((total, a) => total + a.count, pendingTransferCount);
+  const actionItemCount = visibleAlerts.reduce((total, a) => total + a.count, pendingTransferCount);
 
   return (
     <div className="flex flex-col gap-8">
-      {isEmpty && <SetupIntroduction setup={setup} schoolId={school?.id ?? ""} />}
+      {isEmpty && isOwnerAdmin && <SetupIntroduction setup={setup} schoolId={school?.id ?? ""} />}
       {/* The A/B quick actions live in the TOPBAR, not here. This page used to
           render its own "A · Command" / "B · Ledger" pair plus a second
           CommandDialog instance, which meant /dashboard showed both sets at
@@ -212,11 +237,11 @@ export default function DashboardPage() {
           <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground sm:text-4xl">
             {greeting()}, <span className="welcome-highlight">{user?.firstName ?? ""}</span>
           </h1>
-          <SetupProgressChip setup={setup} />
+          {isOwnerAdmin && <SetupProgressChip setup={setup} />}
         </div>
         {school?.name && (
           <p className="mt-1 text-sm text-muted-foreground">
-            Here is your daily administrative brief for {school.name}.
+            {isOversight && !isOwnerAdmin ? `Here is your whole-school oversight brief for ${school.name} — attendance, classes, results and approvals.` : `Here is your daily administrative brief for ${school.name}.`}
           </p>
         )}
         </div>
@@ -224,7 +249,7 @@ export default function DashboardPage() {
         <DashboardActionBar />
       </div>
 
-      {setup.setupState?.status === "established" && <LogoReminder />}
+      {isOwnerAdmin && setup.setupState?.status === "established" && <LogoReminder />}
 
       {/* #627 term lifecycle banner (minimal, additive — #623 overlap):
           a finished/ending current term must say so with the rollover
@@ -313,7 +338,7 @@ export default function DashboardPage() {
           appearance="gold"
           label="Attendance today"
           href="/teacher/attendance"
-          actionLabel="Take attendance"
+          actionLabel={canMarkAttendance ? "Take attendance" : "View attendance"}
           value={
             // 0 marked is NOT 0% present — the register simply has not been
             // taken yet. Same no-data-vs-zero distinction the trend chart and
@@ -391,8 +416,8 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             <PendingTransfers count={pendingTransferCount} />
-            {(!pendingTransferCount || dashboard.needsYouToday.some((item) => item.count > 0)) && <AlertList
-              items={dashboard.needsYouToday.map((alert) => ({
+            {(!pendingTransferCount || visibleAlerts.some((item) => item.count > 0)) && <AlertList
+              items={visibleAlerts.map((alert) => ({
                 key: alert.type,
                 label: ALERT_LABELS[alert.type],
                 count: alert.count,

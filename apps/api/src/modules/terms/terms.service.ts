@@ -47,7 +47,7 @@ export class TermsService {
     // the controller's @Permissions("...read") would pass and this line would
     // then 403 — leaving the whole bursar role non-functional end-to-end.
     // Mutations below stay owner/admin: reads only.
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       // Validate parent exists in this tenant — RLS would otherwise return
@@ -79,7 +79,7 @@ export class TermsService {
     // the controller's @Permissions("...read") would pass and this line would
     // then 403 — leaving the whole bursar role non-functional end-to-end.
     // Mutations below stay owner/admin: reads only.
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary"]);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.term.findUnique({
         where: { id },

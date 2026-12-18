@@ -53,7 +53,7 @@ export class AttendanceService {
     authCtx: AuthContext,
     query: AttendanceRegisterQuery,
   ): Promise<AttendanceRegisterResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId);
@@ -96,7 +96,10 @@ export class AttendanceService {
     input: AttendanceMarkInput,
     reqCtx: RequestContext,
   ): Promise<AttendanceMarkResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    // Leadership (Principal/Head/deputies) mark/correct any register for
+    // attendance oversight and exceptions (Voclain, 2026-12-18); a teacher
+    // still marks only their form class (assertCanAccessArmAttendance).
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     const marked = await withTenant(authCtx.schoolId, async (db) => {
       await this.assertCanAccessArmAttendance(db, authCtx, input.classArmId);
@@ -197,7 +200,7 @@ export class AttendanceService {
     authCtx: AuthContext,
     query: AttendanceSummaryQuery,
   ): Promise<AttendanceSummaryResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher"]);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
 
     return withTenant(authCtx.schoolId, async (db) => {
       await this.assertCanAccessArmAttendance(db, authCtx, query.classArmId);
@@ -280,6 +283,13 @@ export class AttendanceService {
   ): Promise<void> {
     const roleKeys = await this.resolveRoleKeys(db, authCtx.userId);
     if (roleKeys.includes("owner") || roleKeys.includes("admin")) return;
+    // Sprint 3 CONFIRMED deputy scope: Principal/Head Teacher/Vice
+    // Principal/Assistant Head Teacher read AND mark/correct any class
+    // register (attendance oversight and exceptions). A teacher without a
+    // leadership duty still marks only their form class, below.
+    if (
+      roleKeys.some((k) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(k))
+    ) return;
 
     const scope = await getTeacherScope(db, authCtx.userId);
     if (scope.formTeacherArmIds.includes(classArmId)) return; // form teacher ✓

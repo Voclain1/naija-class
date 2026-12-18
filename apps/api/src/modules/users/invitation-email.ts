@@ -32,10 +32,25 @@ const ROLE_LABELS: Record<string, string> = {
   librarian: "the librarian",
   house_master: "a house master",
   storekeeper: "the storekeeper",
+  secretary: "the secretary / admin officer",
 };
 
-export function invitationRoleLabel(roleKey: string): string {
-  return ROLE_LABELS[roleKey] ?? "a staff member";
+const APPOINTMENT_LABELS: Record<string, string> = {
+  principal: "Principal",
+  head_teacher: "Head Teacher (Headmistress/Headmaster)",
+  vice_principal: "Vice Principal",
+  assistant_head_teacher: "Assistant Head Teacher",
+  hod_coordinator: "HOD / Level Coordinator",
+  exam_officer: "Exam Officer",
+  guidance_counsellor: "Guidance Counsellor",
+};
+
+export function invitationRoleLabel(roleKey: string, appointmentRoleKeys: string[] = []): string {
+  const base = ROLE_LABELS[roleKey] ?? "a staff member";
+  const appointments = appointmentRoleKeys
+    .map((k) => APPOINTMENT_LABELS[k])
+    .filter(Boolean);
+  return appointments.length ? `${base} and ${appointments.join(" and ")}` : base;
 }
 
 function escapeHtml(value: string): string {
@@ -53,6 +68,7 @@ export async function deliverStaffInvitationEmail(
     firstName: string | null;
     schoolName: string;
     roleKey: string;
+    appointmentRoleKeys?: string[];
     acceptUrl: string;
     invitationId: string;
   },
@@ -72,7 +88,7 @@ export async function deliverStaffInvitationEmail(
       subject: `You're invited to join ${params.schoolName} on SchoolKit`,
       html:
         `<p>${greeting}</p>` +
-        `<p>${school} has invited you to join SchoolKit as ${invitationRoleLabel(params.roleKey)}. ` +
+        `<p>${school} has invited you to join SchoolKit as ${invitationRoleLabel(params.roleKey, params.appointmentRoleKeys ?? [])}. ` +
         `Use the link below to set your password and sign in — it expires in 7 days and can only be used once.</p>` +
         `<p><a href="${escapeHtml(params.acceptUrl)}">${escapeHtml(params.acceptUrl)}</a></p>` +
         `<p>If you were not expecting this invitation, you can ignore this email.</p>`,

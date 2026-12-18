@@ -2,7 +2,11 @@ import * as crypto from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { GoneError, NotFoundError } from "@school-kit/types";
+import {
+  GoneError,
+  INVITE_APPOINTMENT_ROLE_KEYS,
+  NotFoundError,
+} from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
 import { UsersService } from "../users/users.service";
@@ -67,6 +71,31 @@ describe("InvitationsService (Slice 7)", () => {
         schoolId: signed.school.id,
       },
     };
+  }
+
+  async function createAdminUser(schoolId: string, suffix: string) {
+    const adminRole = await basePrisma.role.findFirstOrThrow({
+      where: { schoolId: null, key: "admin", isSystem: true },
+      select: { id: true },
+    });
+    return withTenant(schoolId, async (db) => {
+      const user = await db.user.create({
+        data: {
+          schoolId,
+          firstName: "Adam",
+          lastName: "Admin",
+          email: `inv-admin-${suffix}-${runId}@example.test`,
+          phone: randomPhone(),
+          passwordHash: "argon2id$placeholder",
+        },
+        select: { id: true },
+      });
+      await db.userRole.create({ data: { userId: user.id, roleId: adminRole.id } });
+      return {
+        userId: user.id,
+        authCtx: { sessionId: "sess-placeholder", userId: user.id, schoolId },
+      };
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -240,6 +269,26 @@ describe("InvitationsService (Slice 7)", () => {
       expect(grant?.role.permissions).not.toContain("student.create");
     });
 
+    it("teacher + Head Teacher invitation — accept grants BOTH roles (#626)", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("acc-head");
+      const created = await usersService.invite(
+        authCtx,
+        { email: `acc-head-${runId}@example.test`, roleKey: "teacher", appointmentRoleKeys: ["head_teacher"] },
+        ctx,
+      );
+      expect(created.invitation.appointmentRoleKeys).toEqual(["head_teacher"]);
+
+      const res = await invitationsService.accept(created.token, acceptInput, ctx);
+
+      const grants = await withTenant(schoolId, (db) =>
+        db.userRole.findMany({
+          where: { userId: res.user.id },
+          select: { role: { select: { key: true } } },
+        }),
+      );
+      expect(grants.map((g) => g.role.key).sort()).toEqual(["head_teacher", "teacher"]);
+    });
+
     it("expired token — GoneError INVITATION_EXPIRED", async () => {
       const { authCtx, schoolId } = await createActiveSchool("acc-expired");
       const created = await usersService.invite(
@@ -325,4 +374,236 @@ describe("InvitationsService (Slice 7)", () => {
       expect(auditCount).toBe(1);
     });
   });
+
+  // -----------------------------------------------------------------------
+  // appointment duties: per-role invite -> public DTO -> accept
+  // -----------------------------------------------------------------------
+
+  describe("appointment duties", () => {
+    const acceptInput = {
+      firstName: "Duty",
+      lastName: "Holder",
+      password: "correct horse battery staple",
+      ndprConsent: true as const,
+    };
+
+    async function grantedKeys(schoolId: string, userId: string) {
+      const grants = await withTenant(schoolId, (db) =>
+        db.userRole.findMany({
+          where: { userId },
+          select: { role: { select: { key: true } } },
+        }),
+      );
+      return grants.map((g) => g.role.key).sort();
+    }
+
+    it("teacher + each invite appointment: public DTO shows it, accept grants both, audit lists granted", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("appt-each");
+      for (const key of INVITE_APPOINTMENT_ROLE_KEYS) {
+        const created = await usersService.invite(
+          authCtx,
+          {
+            email: `appt-${key}-${runId}@example.test`,
+            roleKey: "teacher",
+            appointmentRoleKeys: [key],
+          },
+          ctx,
+        );
+        expect(created.invitation.appointmentRoleKeys, key).toEqual([key]);
+
+        const dto = await invitationsService.getByToken(created.token);
+        expect(dto.roleKey, key).toBe("teacher");
+        expect(dto.appointmentRoleKeys, key).toEqual([key]);
+
+        const res = await invitationsService.accept(created.token, acceptInput, ctx);
+        expect(await grantedKeys(schoolId, res.user.id), key).toEqual(["teacher", key].sort());
+
+        const audit = await withTenant(schoolId, (db) =>
+          db.auditLog.findFirst({
+            where: { action: "invitation.accept", entityId: created.invitation.id },
+          }),
+        );
+        expect((audit!.metadata as Record<string, unknown>).appointmentRoleKeys, key).toEqual([key]);
+      }
+    });
+
+    it("secretary is invited as a base role and accepts with no appointment", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("appt-secretary");
+      const created = await usersService.invite(
+        authCtx,
+        { email: `secretary-${runId}@example.test`, roleKey: "secretary" },
+        ctx,
+      );
+      const dto = await invitationsService.getByToken(created.token);
+      expect(dto.roleKey).toBe("secretary");
+      expect(dto.appointmentRoleKeys).toEqual([]);
+      const res = await invitationsService.accept(created.token, acceptInput, ctx);
+      expect(await grantedKeys(schoolId, res.user.id)).toEqual(["secretary"]);
+    });
+
+    it("valid combination at the cap, duplicates deduped", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("appt-combo");
+      const created = await usersService.invite(
+        authCtx,
+        {
+          email: `combo-${runId}@example.test`,
+          roleKey: "teacher",
+          appointmentRoleKeys: ["vice_principal", "hod_coordinator", "exam_officer", "exam_officer"],
+        },
+        ctx,
+      );
+      expect(created.invitation.appointmentRoleKeys).toEqual([
+        "vice_principal",
+        "hod_coordinator",
+        "exam_officer",
+      ]);
+      const res = await invitationsService.accept(created.token, acceptInput, ctx);
+      expect(await grantedKeys(schoolId, res.user.id)).toEqual(
+        ["teacher", "vice_principal", "hod_coordinator", "exam_officer"].sort(),
+      );
+    });
+
+    it("invite refuses unknown duty, two oversight duties and over-cap duties", async () => {
+      const { authCtx } = await createActiveSchool("appt-refuse");
+      await expect(
+        usersService.invite(
+          authCtx,
+          {
+            email: `bad-duty-${runId}@example.test`,
+            roleKey: "teacher",
+            appointmentRoleKeys: ["secretary" as never],
+          },
+          ctx,
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_APPOINTMENT_ROLE" });
+      await expect(
+        usersService.invite(
+          authCtx,
+          {
+            email: `two-oversight-${runId}@example.test`,
+            roleKey: "teacher",
+            appointmentRoleKeys: ["principal", "vice_principal"],
+          },
+          ctx,
+        ),
+      ).rejects.toMatchObject({ code: "MULTIPLE_OVERSIGHT_APPOINTMENTS" });
+      await expect(
+        usersService.invite(
+          authCtx,
+          {
+            email: `over-cap-${runId}@example.test`,
+            roleKey: "teacher",
+            appointmentRoleKeys: [
+              "hod_coordinator",
+              "exam_officer",
+              "guidance_counsellor",
+              "vice_principal",
+            ],
+          },
+          ctx,
+        ),
+      ).rejects.toMatchObject({ code: "TOO_MANY_APPOINTMENT_ROLES" });
+    });
+
+    it("admin may invite teacher + Principal, but not an admin, and cannot revoke the owner's admin invite", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("appt-admin");
+      const { authCtx: adminCtx } = await createAdminUser(schoolId, "appt");
+
+      const created = await usersService.invite(
+        adminCtx,
+        {
+          email: `admin-principal-${runId}@example.test`,
+          roleKey: "teacher",
+          appointmentRoleKeys: ["principal"],
+        },
+        ctx,
+      );
+      expect(created.invitation.appointmentRoleKeys).toEqual(["principal"]);
+
+      const ownerAdminInvite = await usersService.invite(
+        authCtx,
+        {
+          email: `owner-admin-${runId}@example.test`,
+          roleKey: "admin",
+          appointmentRoleKeys: ["principal"],
+        },
+        ctx,
+      );
+      await expect(
+        usersService.revokeInvitation(adminCtx, ownerAdminInvite.invitation.id, ctx),
+      ).rejects.toMatchObject({ code: "ADMIN_OWNER_ONLY" });
+
+      // Owner revoke succeeds and the audit records the appointment keys.
+      await usersService.revokeInvitation(authCtx, ownerAdminInvite.invitation.id, ctx);
+      const audit = await withTenant(schoolId, (db) =>
+        db.auditLog.findFirst({
+          where: { action: "user.invite-revoke", entityId: ownerAdminInvite.invitation.id },
+        }),
+      );
+      expect((audit!.metadata as Record<string, unknown>).appointmentRoleKeys).toEqual(["principal"]);
+    });
+
+    it("resend carries valid duties and refuses a corrupt stored invitation", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("appt-resend");
+      const created = await usersService.invite(
+        authCtx,
+        {
+          email: `resend-duty-${runId}@example.test`,
+          roleKey: "teacher",
+          appointmentRoleKeys: ["exam_officer"],
+        },
+        ctx,
+      );
+      const resent = await usersService.resendInvitation(authCtx, created.invitation.id, ctx);
+      expect(resent.invitation.appointmentRoleKeys).toEqual(["exam_officer"]);
+
+      // Corrupt the stored row the way a legacy invitation could be, then
+      // resend must refuse rather than re-issue it.
+      await withTenant(schoolId, (db) =>
+        db.invitation.update({
+          where: { id: resent.invitation.id },
+          data: { appointmentRoleKeys: ["principal", "vice_principal"] },
+        }),
+      );
+      await expect(
+        usersService.resendInvitation(authCtx, resent.invitation.id, ctx),
+      ).rejects.toMatchObject({ code: "MULTIPLE_OVERSIGHT_APPOINTMENTS" });
+    });
+
+    it("accept refuses an unknown stored duty and leaves the invitation usable", async () => {
+      const { authCtx, schoolId } = await createActiveSchool("appt-corrupt");
+      const created = await usersService.invite(
+        authCtx,
+        {
+          email: `corrupt-duty-${runId}@example.test`,
+          roleKey: "teacher",
+          appointmentRoleKeys: ["exam_officer"],
+        },
+        ctx,
+      );
+      await withTenant(schoolId, (db) =>
+        db.invitation.update({
+          where: { id: created.invitation.id },
+          data: { appointmentRoleKeys: ["superuser"] },
+        }),
+      );
+      await expect(
+        invitationsService.accept(created.token, acceptInput, ctx),
+      ).rejects.toThrow(/appointment roles are invalid/);
+
+      // Rolled back: not accepted, no user created.
+      const inv = await withTenant(schoolId, (db) =>
+        db.invitation.findUnique({
+          where: { id: created.invitation.id },
+          select: { acceptedAt: true },
+        }),
+      );
+      expect(inv?.acceptedAt).toBeNull();
+      const users = await withTenant(schoolId, (db) =>
+        db.user.findMany({ where: { email: `corrupt-duty-${runId}@example.test` } }),
+      );
+      expect(users).toHaveLength(0);
+    });
+  });
+
 });

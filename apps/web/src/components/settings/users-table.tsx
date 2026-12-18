@@ -16,7 +16,7 @@ export function UsersTable({ users }: Props) {
   if (users.length === 0) {
     return (
       <p className="rounded-md border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
-        No other users yet. Invite an admin below to get started.
+        Nobody else can sign in yet. Invite a staff member to get started.
       </p>
     );
   }
@@ -37,7 +37,7 @@ export function UsersTable({ users }: Props) {
           {users.map((u) => (
             <TableRow key={u.id}>
               <TableCell className="font-medium">
-                {u.firstName} {u.lastName}
+                {u.firstName} {u.lastName}{u.isSelf ? " (you)" : ""}
               </TableCell>
               <TableCell className="text-muted-foreground">{u.email ?? "—"}</TableCell>
               <TableCell>

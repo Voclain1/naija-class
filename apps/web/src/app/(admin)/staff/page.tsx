@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { CsvColumn } from "@/lib/csv-export";
 import { listStaffInvitations } from "@/lib/staff/staff-api";
 import { loadManagedStaff } from "@/lib/staff/staff-management-api";
+import { invitationRoleLabel, STAFF_ROLE_OPTIONS } from "@/lib/staff/role-labels";
 
 const PAGE_SIZE = 25;
 type StatusFilter = "all" | StaffLifecycleState | "invited";
@@ -47,24 +48,8 @@ interface StaffRow {
 // them. Names match packages/db/src/seeds/system-roles.ts. The filter also
 // offers any other role found on a loaded row, so a role added later still
 // appears before this list catches up.
-const STAFF_ROLES: { key: string; name: string }[] = [
-  { key: "owner", name: "Owner" },
-  { key: "admin", name: "Administrator" },
-  { key: "principal", name: "Principal" },
-  { key: "head_teacher", name: "Head teacher" },
-  { key: "teacher", name: "Teacher" },
-  { key: "bursar", name: "Bursar" },
-  { key: "admission_officer", name: "Admissions officer" },
-  { key: "inbox_officer", name: "Inbox officer" },
-  { key: "health_officer", name: "Health officer" },
-  { key: "librarian", name: "Librarian" },
-  { key: "house_master", name: "House master" },
-  { key: "storekeeper", name: "Storekeeper" },
-];
+const STAFF_ROLES = STAFF_ROLE_OPTIONS;
 
-const ROLE_NAMES: Record<string, string> = Object.fromEntries(
-  STAFF_ROLES.map((r) => [r.key, r.name]),
-);
 
 function fullName(first: string | null, last: string | null): string {
   return [first, last].filter(Boolean).join(" ").trim() || "(no name)";
@@ -156,8 +141,8 @@ export default function StaffRosterPage() {
       id: i.id,
       name: fullName(i.firstName, i.lastName),
       email: i.email,
-      roleKeys: [i.roleKey],
-      roleLabel: ROLE_NAMES[i.roleKey] ?? i.roleKey,
+      roleKeys: [i.roleKey, ...(i.appointmentRoleKeys ?? [])],
+      roleLabel: invitationRoleLabel(i.roleKey, i.appointmentRoleKeys ?? []),
     }));
     return [...userRows, ...inviteRows];
   }, [users, invitations, classArms]);
@@ -199,7 +184,7 @@ export default function StaffRosterPage() {
       for (const r of u.roles) {
         if (!known.has(r.key)) {
           known.add(r.key);
-          options.push({ key: r.key, name: r.name });
+          options.push({ key: r.key, name: r.name, plain: "" });
         }
       }
     }
@@ -440,7 +425,7 @@ function StaffTable({ rows, printOnly = false, onManageInvitation }: {
                     {r.email && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.email}</p>}
                     {r.department && <p className="break-words text-xs text-muted-foreground">{r.department}</p>}
                     {r.staffNumber && <p className="break-words text-xs text-muted-foreground">{r.staffNumber}</p>}
-                    {r.classes?.length ? <p className="break-words text-xs text-muted-foreground">{r.classes.map((arm) => arm.name).join(", ")}</p> : null}
+                    {r.classes?.length ? <p className="break-words text-xs text-muted-foreground">Class teacher: {r.classes.map((arm) => arm.name).join(", ")}</p> : r.roleKeys.includes("teacher") ? <p className="text-xs text-muted-foreground">Subject teacher (no class of their own)</p> : null}
                     {r.kind === "user" && !r.hasProfile && r.roleKeys.includes("teacher") && (
                       <p className="text-xs text-muted-foreground">Pending teacher profile</p>
                     )}

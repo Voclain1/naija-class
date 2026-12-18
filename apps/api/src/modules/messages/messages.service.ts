@@ -28,7 +28,7 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import { MessageAlertsService } from "./message-alerts.service.js";
-import { attachMessageImages, checkSafeguarding, flagThread, messageImageLinks, stageMessageImage } from "./message-safety.js";
+import { attachMessageImages, checkSafeguarding, flagThread, inferReportedUserId, messageImageLinks, stageMessageImage } from "./message-safety.js";
 import { childPlacement, holdersOf, messagingIdentity, staffAuthorLabel, visibleTo, type StaffMessagingIdentity } from "./messages.shared.js";
 
 // Phase 9 / CP8.1 — the school's side of messaging (docs/modules/phase-9.md
@@ -42,12 +42,19 @@ import { childPlacement, holdersOf, messagingIdentity, staffAuthorLabel, visible
 // ids and recipients only.
 //
 // CP8.2 (§17.10): images, a member of staff's flag, and safeguarding words.
-// A flagged conversation is open to the owner and admins (visibleTo), and
-// only they see why it was flagged; they alone clear it (messages.oversee).
+// A flagged conversation is open to owner/admin/Principal/Head Teacher
+// (visibleTo; deputies never), only owner/admins see why it was flagged,
+// and overseers alone clear it (messages.oversee). Sprint 3: while flagged,
+// a reported leadership user (reported_user_id, when identifiable) cannot
+// see the thread, its flagged count or its safeguarding matches, and
+// cannot clear the flag — visibleTo/flaggedMessagesFor enforce it.
 
-const MESSAGE_ROLES = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "inbox_officer"] as const;
-const OFFICE_START_ROLES = ["owner", "admin", "inbox_officer"] as const;
-const OVERSEE_ROLES = ["owner", "admin"] as const;
+const MESSAGE_ROLES = ["owner", "admin", "teacher", "bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary", "inbox_officer"] as const;
+const OFFICE_START_ROLES = ["owner", "admin", "inbox_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor", "secretary"] as const;
+// Flagged oversight: owner/admin/Principal/Head Teacher only. Deputies
+// reply/start as leadership but get no flagged access and do not hold
+// messages.oversee (Voclain confirmed deputy scope, 2026-12-18).
+const OVERSEE_ROLES = ["owner", "admin", "principal", "head_teacher"] as const;
 
 type Db = PrismaClient;
 
@@ -61,11 +68,13 @@ const THREAD_SELECT = {
   status: true,
   recipient: true,
   recipientUserId: true,
+  startedByUserId: true,
   lastMessageAt: true,
   lastMessageBy: true,
   closedAt: true,
   handledByUserId: true,
   flaggedAt: true,
+  reportedUserId: true,
   flagReason: true,
   flagNote: true,
   guardian: { select: { id: true, firstName: true, lastName: true, phone: true, relationship: true } },
@@ -137,7 +146,7 @@ export class MessagesService {
     });
     await this.alerts.toGuardian(authCtx.schoolId, id, sent.messageId);
     if (sent.flagged) await this.alerts.toAdmins(authCtx.schoolId, id, "SAFEGUARDING_WORDS", null);
-    return this.get(authCtx, id);
+    return this.getAfterSend(authCtx, id);
   }
 
   /** Passes the conversation to another recipient, who then sees all of it. The one who passed keeps it. */
@@ -191,7 +200,8 @@ export class MessagesService {
     const flagged = await withTenant(authCtx.schoolId, async (db) => {
       const me = await messagingIdentity(db, authCtx.schoolId, authCtx.userId);
       await loadVisible(db, me, authCtx.schoolId, id);
-      const fresh = await flagThread(db, authCtx.schoolId, id, { reason: "STAFF_FLAG", note: input.note ?? null, byKind: "STAFF", byId: authCtx.userId });
+      const reportedUserId = await inferReportedUserId(db, authCtx.schoolId, id, authCtx.userId);
+      const fresh = await flagThread(db, authCtx.schoolId, id, { reason: "STAFF_FLAG", note: input.note ?? null, byKind: "STAFF", byId: authCtx.userId, reportedUserId });
       if (fresh) await audit(db, authCtx, req, "message.flag", id, { note: input.note !== undefined });
       return fresh;
     });
@@ -199,7 +209,7 @@ export class MessagesService {
     return this.get(authCtx, id);
   }
 
-  /** CP8.2: the owner or an admin clears a flag; the conversation goes back to its own recipients. */
+  /** CP8.2: an overseer (owner/admin/Principal/Head, never a deputy) clears a flag. */
   async clearFlag(authCtx: AuthContext, id: string, req: RequestContext): Promise<StaffMessageThreadSummaryDto> {
     await assertUserActiveAndHasOneOf(authCtx, OVERSEE_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
@@ -208,12 +218,12 @@ export class MessagesService {
       if (!thread.flaggedAt) throw new ConflictError("MESSAGE_NOT_FLAGGED", "This conversation is not flagged.");
       await db.messageThread.update({
         where: { id },
-        data: { flaggedAt: null, flagReason: null, flagNote: null, flaggedByKind: null, flaggedById: null },
+        data: { flaggedAt: null, flagReason: null, flagNote: null, flaggedByKind: null, flaggedById: null, reportedUserId: null },
       });
       await audit(db, authCtx, req, "message.flag-clear", id, { reason: thread.flagReason });
       // The admin may no longer see it, so return what they had, unflagged.
       const names = await userNames(db, authCtx.schoolId, [thread.handledByUserId, thread.recipientUserId, ...thread.passes.map((p) => p.recipientUserId)]);
-      return summary({ ...thread, flaggedAt: null, flagReason: null, flagNote: null }, names, false, me);
+      return summary({ ...thread, flaggedAt: null, flagReason: null, flagNote: null, reportedUserId: null }, names, false, me);
     });
   }
 
@@ -221,6 +231,12 @@ export class MessagesService {
   async officeStart(authCtx: AuthContext, input: OfficeStartMessageInput, req: RequestContext): Promise<StaffMessageThreadDto> {
     await assertUserActiveAndHasOneOf(authCtx, OFFICE_START_ROLES);
     const created = await withTenant(authCtx.schoolId, async (db) => {
+      // The thread is addressed to the starter's own group so the parent's
+      // reply lands back with them: leadership for Principal/Head/deputies,
+      // OFFICE for Secretary/Inbox/admin, and counsellor-own (OFFICE named
+      // to themselves) for a Guidance Counsellor.
+      const me = await messagingIdentity(db, authCtx.schoolId, authCtx.userId);
+      const start = startRecipient(me);
       const guardian = await db.guardian.findFirst({ where: { id: input.guardianId, schoolId: authCtx.schoolId }, select: { id: true } });
       if (!guardian) throw new NotFoundError("Parent not found.");
       if (input.studentId) {
@@ -233,7 +249,8 @@ export class MessagesService {
           schoolId: authCtx.schoolId,
           guardianId: guardian.id,
           studentId: input.studentId,
-          recipient: "OFFICE",
+          recipient: start.recipient,
+          recipientUserId: start.recipientUserId,
           subject: input.subject,
           startedByUserId: authCtx.userId,
           lastMessageAt: now,
@@ -242,7 +259,7 @@ export class MessagesService {
         select: { id: true },
       });
       const message = await db.message.create({
-        data: { schoolId: authCtx.schoolId, threadId: thread.id, authorKind: "STAFF", userId: authCtx.userId, asRecipient: "OFFICE", body: input.body },
+        data: { schoolId: authCtx.schoolId, threadId: thread.id, authorKind: "STAFF", userId: authCtx.userId, asRecipient: start.recipient, body: input.body },
         select: { id: true },
       });
       const flagged = await checkSafeguarding(db, authCtx.schoolId, thread.id, message.id, input.body);
@@ -252,7 +269,7 @@ export class MessagesService {
     });
     await this.alerts.toGuardian(authCtx.schoolId, created.threadId, created.messageId);
     if (created.flagged) await this.alerts.toAdmins(authCtx.schoolId, created.threadId, "SAFEGUARDING_WORDS", null);
-    return this.get(authCtx, created.threadId);
+    return this.getAfterSend(authCtx, created.threadId);
   }
 
   /** Parents to write to, for the office: by name or phone, with their children. */
@@ -292,6 +309,29 @@ export class MessagesService {
     });
   }
 
+  /**
+   * The thread as the sender sees it just after sending. Normally get();
+   * but a leadership sender whose own message matched a safeguarding word
+   * has just become the reported person and visibleTo now hides the
+   * thread from them. Their message is already sent, so failing here
+   * would invite a duplicate retry: return the thread they wrote in,
+   * with flag/matches suppressed (detail/summary), and every later read
+   * goes through visibleTo as usual.
+   */
+  private async getAfterSend(authCtx: AuthContext, id: string): Promise<StaffMessageThreadDto> {
+    try {
+      return await this.get(authCtx, id);
+    } catch (err) {
+      if (!(err instanceof NotFoundError)) throw err;
+      return withTenant(authCtx.schoolId, async (db) => {
+        const thread = await db.messageThread.findFirst({ where: { id, schoolId: authCtx.schoolId }, select: THREAD_SELECT });
+        if (!thread || !thread.flaggedAt || thread.reportedUserId !== authCtx.userId) throw err;
+        const me = await messagingIdentity(db, authCtx.schoolId, authCtx.userId);
+        return this.detail(db, authCtx, me, thread);
+      });
+    }
+  }
+
   private async detail(db: Db, authCtx: AuthContext, me: StaffMessagingIdentity, thread: ThreadRow): Promise<StaffMessageThreadDto> {
     const messages = await db.message.findMany({
       where: { threadId: thread.id },
@@ -299,7 +339,9 @@ export class MessagesService {
       select: { id: true, authorKind: true, userId: true, asRecipient: true, body: true, createdAt: true, safeguardingMatch: true },
     });
     const images = await messageImageLinks(db, this.storage, authCtx.schoolId, messages.map((m) => m.id));
-    const overseer = me.groups.has("ADMIN");
+    // A reported overseer reaching detail only via getAfterSend (their own
+    // safeguarding-matched message) gets no overseer extras.
+    const overseer = me.overseer && !(thread.flaggedAt && thread.reportedUserId === authCtx.userId);
     const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { name: true } });
     const placement = thread.student ? await childPlacement(db, authCtx.schoolId, thread.student.id) : null;
     const secondary = placement?.secondary ?? false;
@@ -349,19 +391,36 @@ async function loadVisible(db: Db, me: StaffMessagingIdentity, schoolId: string,
   return thread;
 }
 
+/** Which recipient a starter's new conversation is addressed to (see officeStart). */
+function startRecipient(me: StaffMessagingIdentity): { recipient: MessageRecipient; recipientUserId: string | null } {
+  const k = me.roleKeys;
+  if (k.has("principal") || k.has("vice_principal")) return { recipient: "PRINCIPAL", recipientUserId: null };
+  if (k.has("head_teacher") || k.has("assistant_head_teacher")) return { recipient: "HEAD_TEACHER", recipientUserId: null };
+  if (k.has("guidance_counsellor") && !k.has("secretary") && !k.has("inbox_officer") && !k.has("owner") && !k.has("admin")) {
+    return { recipient: "OFFICE", recipientUserId: me.userId };
+  }
+  return { recipient: "OFFICE", recipientUserId: null };
+}
+
 /** Which recipient the writer answers as: the first of the conversation's recipients they belong to. */
 function actingAs(me: StaffMessagingIdentity, thread: ThreadRow): MessageRecipient {
   const targets = [{ recipient: thread.recipient, recipientUserId: thread.recipientUserId }, ...thread.passes];
   for (const t of targets) {
-    if (t.recipient === "CLASS_TEACHER" ? t.recipientUserId === me.userId : me.groups.has(t.recipient)) return t.recipient;
+    if (t.recipientUserId ? t.recipientUserId === me.userId : me.groups.has(t.recipient)) return t.recipient;
   }
+  // The person who started it answers again in its own recipient name,
+  // even with no group of their own (counsellor-own, secretary-started).
+  if (thread.startedByUserId === me.userId) return thread.recipient;
   // Someone who passed it on, or wrote in it before, answering again.
   for (const g of ["PRINCIPAL", "HEAD_TEACHER", "BURSAR", "ADMIN", "OFFICE"] as const) if (me.groups.has(g)) return g;
   if (thread.recipient === "CLASS_TEACHER" || thread.passes.some((p) => p.recipientUserId === me.userId)) return "CLASS_TEACHER";
   throw new ForbiddenError("You cannot reply to this conversation.");
 }
 
-/** The recipients a conversation may be passed to: the four group recipients, and the child's class teacher. */
+/** The recipients a conversation may be passed to: the group recipients
+ * (leadership groups include deputies, OFFICE includes the Secretary) and
+ * the child's class teacher. Passing TO a Guidance Counsellor is not
+ * expressible in the recipient enum/DTO yet — see messages.shared.ts. */
 async function passOptions(db: Db, schoolId: string, thread: ThreadRow): Promise<(MessageRecipientOptionDto & { userId: string | null })[]> {
   const already = new Set([thread.recipient, ...thread.passes.map((p) => p.recipient)]);
   const out: (MessageRecipientOptionDto & { userId: string | null })[] = [];
@@ -428,7 +487,7 @@ function summary(r: ThreadRow, names: Map<string, string>, unread: boolean, me: 
     // Why it was flagged is for the owner and admins only: the person a
     // parent reported should not learn it from their own inbox.
     flag:
-      r.flaggedAt && r.flagReason && me.groups.has("ADMIN")
+      r.flaggedAt && r.flagReason && me.groups.has("ADMIN") && r.reportedUserId !== me.userId
         ? { reason: r.flagReason as MessageFlagReason, label: MESSAGE_FLAG_LABEL[r.flagReason as MessageFlagReason], note: r.flagNote, at: r.flaggedAt }
         : null,
   };

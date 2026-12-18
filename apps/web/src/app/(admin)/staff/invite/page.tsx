@@ -49,7 +49,14 @@ const inviteFormSchema = z.object({
     .email("Enter a valid email address."),
   firstName: z.string().trim().max(60, "First name is too long."),
   lastName: z.string().trim().max(60, "Last name is too long."),
-  roleKey: z.enum(["admin", "bursar", "teacher", "health_officer", "librarian", "house_master", "storekeeper"]),
+  roleKey: z.enum(["admin", "bursar", "teacher", "health_officer", "librarian", "house_master", "storekeeper", "secretary"]),
+  // Extra duty alongside the main role (#626). "" = none.
+  // Must list every option rendered below and every
+  // INVITE_APPOINTMENT_ROLE_KEYS entry (@school-kit/types) — parity is
+  // asserted in page.spec.ts. HOD / Exam Officer / Guidance Counsellor
+  // were rendered but missing here, so choosing them failed validation
+  // silently (no field error was rendered either).
+  appointment: z.enum(["", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor"]),
   // Monthly salary in naira, optional (2026-10-19). Turned into kobo with
   // string arithmetic (nairaInputToKobo); the field shows only to someone who
   // runs payroll.
@@ -70,7 +77,7 @@ export default function InviteStaffPage() {
 
   const form = useForm<FormValues>({
     resolver: zodResolver(inviteFormSchema),
-    defaultValues: { email: "", firstName: "", lastName: "", roleKey: "teacher", salary: "" },
+    defaultValues: { email: "", firstName: "", lastName: "", roleKey: "teacher", appointment: "", salary: "" },
     mode: "onSubmit",
   });
   const canSetPay = hasPermission(permissions, "payroll.process");
@@ -90,12 +97,13 @@ export default function InviteStaffPage() {
         firstName: values.firstName ? values.firstName : undefined,
         lastName: values.lastName ? values.lastName : undefined,
         roleKey: values.roleKey,
+        ...(values.appointment ? { appointmentRoleKeys: [values.appointment] } : {}),
         ...(canSetPay && values.salary ? { monthlyGross: nairaInputToKobo(values.salary)! } : {}),
       };
       const res = await inviteStaff(payload);
       setCreated(res);
       setCopied(false);
-      form.reset({ email: "", firstName: "", lastName: "", roleKey: "teacher", salary: "" });
+      form.reset({ email: "", firstName: "", lastName: "", roleKey: "teacher", appointment: "", salary: "" });
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.code === "EMAIL_TAKEN") {
@@ -225,8 +233,10 @@ export default function InviteStaffPage() {
                   ? "the librarian, who keeps the library's books and lends them"
                   : roleKey === "house_master"
                     ? "a house master, who keeps a hostel's boarders and visitor log (choose their hostel on its page after they join)"
-                    : roleKey === "storekeeper"
+                     : roleKey === "storekeeper"
                       ? "the storekeeper, who runs the school store and the asset register"
+                      : roleKey === "secretary"
+                        ? "the secretary / admin officer, who keeps front-office records and the parent inbox"
                       : "an admin"}
           .
         </p>
@@ -286,7 +296,46 @@ export default function InviteStaffPage() {
             <option value="librarian">Librarian</option>
             <option value="house_master">House master</option>
             <option value="storekeeper">Storekeeper</option>
+            <option value="secretary">Secretary / Admin Officer</option>
           </select>
+          <p className="text-xs text-muted-foreground">
+            This is their main job in SchoolKit. A class teacher looks after one class (arm);
+            a subject teacher teaches a subject to several classes. You choose which after they
+            join, on their staff page — a teacher can be both.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="invite-appointment">Extra duty (optional)</Label>
+          <select
+            id="invite-appointment"
+            className="rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            {...form.register("appointment")}
+          >
+            <option value="">None</option>
+            <option value="head_teacher">Head Teacher (Headmistress/Headmaster)</option>
+            <option value="principal">Principal</option>
+            <option value="vice_principal">Vice Principal</option>
+            <option value="assistant_head_teacher">Assistant Head Teacher</option>
+            <option value="hod_coordinator">HOD / Level Coordinator</option>
+            <option value="exam_officer">Exam Officer</option>
+            <option value="guidance_counsellor">Guidance Counsellor</option>
+          </select>
+          {form.formState.errors.appointment && (
+            <p className="text-sm text-destructive">
+              {form.formState.errors.appointment.message}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            An extra duty on top of the main role above — for example, Teacher + Head Teacher.
+            Principal, Head Teacher, Vice Principal and Assistant Head Teacher get whole-school
+            oversight and leadership approvals (report approval/release, behaviour decisions,
+            in-app announcements, admissions review); deputies get no Insights, mass email,
+            website announcements or applicant documents.
+            HOD / Level Coordinator, Exam Officer and Guidance Counsellor get only their
+            duty&apos;s screens, not the whole-school dashboard. No extra duty gives payroll,
+            staff-access changes or school settings.
+          </p>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row">

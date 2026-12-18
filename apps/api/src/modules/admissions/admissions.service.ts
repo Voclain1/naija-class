@@ -33,9 +33,18 @@ type Db = PrismaClient;
 // Documents are read through a 5-minute signed link (F1), and each read is
 // audited.
 
-const ADMISSION_ROLES = ["owner", "admin", "admission_officer"] as const;
-/** CP7.2: the student page's admission documents, with Admit (admission.admit). */
-const ADMIT_ROLES = ["owner", "admin"] as const;
+const ADMISSION_ROLES = ["owner", "admin", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "secretary"] as const;
+/**
+ * Signed document URLs (birth certificates and the like): owner, admin and
+ * Admissions officer only (Sprint 3, Voclain 2026-12-18). Oversight and
+ * Secretary read applications, never the documents themselves. Note the
+ * student-documents routes also carry admission.admit at the controller,
+ * which an admission_officer does not hold — widening that route for
+ * officers is a controller/bundle change outside this slice.
+ */
+const DOCUMENT_ROLES = ["owner", "admin", "admission_officer"] as const;
+/** An admitted student's documents: owner/admin only (admission.admit). */
+const STUDENT_DOCUMENT_ROLES = ["owner", "admin"] as const;
 
 interface RequestContext {
   ipAddress: string | null;
@@ -208,9 +217,9 @@ export class AdmissionsService {
     };
   }
 
-  /** A student's admission documents, from the application they were admitted from (owner, admin). */
+  /** A student's admission documents, from the application they were admitted from (owner, admin only). */
   async studentDocuments(authCtx: AuthContext, studentId: string): Promise<StudentAdmissionDocumentsDto | null> {
-    await assertUserActiveAndHasOneOf(authCtx, ADMIT_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_DOCUMENT_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {
       const app = await db.admissionApplication.findFirst({
         where: { schoolId: authCtx.schoolId, studentId, status: "ADMITTED" },
@@ -227,9 +236,9 @@ export class AdmissionsService {
     });
   }
 
-  /** A 5-minute link to one of a student's admission documents (owner, admin). Audited. */
+  /** A 5-minute link to one of a student's admission documents (owner, admin only). Audited. */
   async studentDocumentUrl(authCtx: AuthContext, studentId: string, documentId: string, req: RequestContext): Promise<{ url: string }> {
-    await assertUserActiveAndHasOneOf(authCtx, ADMIT_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_DOCUMENT_ROLES);
     const app = await withTenant(authCtx.schoolId, (db) =>
       db.admissionApplication.findFirst({
         where: { schoolId: authCtx.schoolId, studentId, status: "ADMITTED", documents: { some: { id: documentId } } },
@@ -242,7 +251,7 @@ export class AdmissionsService {
 
   /** A 5-minute link to one document. Audited. */
   async documentUrl(authCtx: AuthContext, applicationId: string, documentId: string, req: RequestContext): Promise<{ url: string }> {
-    await assertUserActiveAndHasOneOf(authCtx, ADMISSION_ROLES);
+    await assertUserActiveAndHasOneOf(authCtx, DOCUMENT_ROLES);
     return this.signDocument(authCtx, applicationId, documentId, req);
   }
 
