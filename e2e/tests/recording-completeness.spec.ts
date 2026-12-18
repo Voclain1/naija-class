@@ -100,7 +100,7 @@ test("owner sees the ended term and '1 of 18 school days'; opening teacher activ
     // pre-filled with this ended term as the source.
     await expect(ended.getByRole("link", { name: "Fix this" })).toHaveAttribute(
       "href",
-      new RegExp(`^/enrollments/promote\\?sourceTermId=${termId}&targetTermId=`),
+      new RegExp(`^/staff/enrollments/promote\\?sourceTermId=${termId}&targetTermId=`),
     );
 
     // 18 school days, and one register on the one class.

@@ -218,7 +218,7 @@ export class TermsService {
       const datesChanged =
         nextStart.getTime() !== existing.startDate.getTime() ||
         nextEnd.getTime() !== existing.endDate.getTime();
-      let updateWarnings: TermUpdateWarningDto[] = [];
+      const updateWarnings: TermUpdateWarningDto[] = [];
       let updateImpact: TermUpdateImpactDto | undefined;
       if (datesChanged) {
         const overlapping = await db.term.findFirst({
