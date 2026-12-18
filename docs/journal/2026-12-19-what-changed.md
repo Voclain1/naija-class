@@ -39,7 +39,8 @@ publish the entries, so the owner's approval of the wording comes first.
 - `apps/web/src/middleware.spec.ts` — matcher, signed-out redirect with
   destination + header, signed-in pass-through with header, no header
   elsewhere.
-- `nav-items.spec.ts` — item live, ungated.
+- `nav-items.spec.ts` — item live, ungated. `nav-groups.spec.ts` — item
+  stands alone outside the menu families, like My profile.
 - `e2e/tests/what-changed.spec.ts` — signed-in read, noindex meta +
   header, signed-out redirect + header.
 - Local full test/typecheck not run (partial snapshot, not a checkout);
