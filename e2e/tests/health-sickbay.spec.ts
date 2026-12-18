@@ -11,7 +11,7 @@ import { uniqueSuffix } from "../fixtures/unique.js";
 // child is sent home, details NOT shared, and a second visit with medicine,
 // details shared. The parent sees both visits, sent home on the first, and
 // the complaint and medicine of the second only.
-test("the health officer logs sickbay visits; the parent sees only what was shared", async ({ browser }) => {
+test("the health officer logs sickbay visits; parent portal shows no sickbay record (#630)", async ({ browser }) => {
   test.setTimeout(6 * 60 * 1000);
   const suffix = uniqueSuffix();
   const kept = `Stomach ache ${suffix}`;
@@ -69,11 +69,8 @@ test("the health officer logs sickbay visits; the parent sees only what was shar
     await parent.getByRole("button", { name: "Log in" }).click();
     await expect(parent.getByRole("heading", { name: "Your children" })).toBeVisible({ timeout: 60_000 });
     await parent.goto(`${PORTAL_BASE_URL}/students/${guardian.studentId}`);
-    await expect(parent.getByRole("heading", { name: "Sickbay visits" })).toBeVisible({ timeout: 60_000 });
-    await expect(parent.getByText(/Visited the sickbay at \d\d:\d\d/)).toHaveCount(2);
-    await expect(parent.getByText("Sent home.")).toHaveCount(1);
-    await expect(parent.getByText(shared)).toBeVisible();
-    await expect(parent.getByText(/Paracetamol, 500 mg/)).toBeVisible();
+    await expect(parent.getByRole("heading", { name: "Sickbay visits" })).toHaveCount(0);
+    await expect(parent.getByText(shared)).toHaveCount(0);
     await expect(parent.getByText(kept)).toHaveCount(0);
   } finally {
     await parentContext.close();

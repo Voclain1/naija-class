@@ -10,7 +10,7 @@ import { uniqueSuffix } from "../fixtures/unique.js";
 // §10, F1). Through the real UI: the Health officer records a vaccination and
 // attaches a PDF of the card; the parent sees it in the portal and opens the
 // document through its short-lived link.
-test("the health officer attaches a vaccination card; the parent opens it", async ({ browser }) => {
+test("the health officer attaches a vaccination card; parent portal shows none (#630)", async ({ browser }) => {
   test.setTimeout(6 * 60 * 1000);
   const suffix = uniqueSuffix();
   const vaccine = `Yellow fever ${suffix}`;
