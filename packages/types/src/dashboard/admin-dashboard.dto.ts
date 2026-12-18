@@ -138,11 +138,26 @@ export interface AdminDashboardDto {
     previousTermCount: number | null; // null when there is no earlier term to compare against
   };
 
+  /**
+   * Null when the viewer may not see finance figures (2026-12-19 finance
+   * visibility: owner/admin/bursar by default; Principal/Head/deputies only
+   * when an admin enables dashboard figures for their role or them).
+   * SUMMARY-level viewers get financeSummary counts instead, no amounts.
+   */
   fees: {
     collected: number; // kobo
     billed: number; // kobo
     percent: number; // same definition as FinanceDashboardDto.collectionRatePercent
-  };
+  } | null;
+
+  /** Counts only, no amounts. Present for SUMMARY-level viewers (and for
+   *  figure viewers, who may ignore it); null when finance is off. */
+  financeSummary: {
+    /** Invoices fully paid this term. */
+    paidCount: number;
+    /** Distinct students still owing this term. */
+    debtorCount: number;
+  } | null;
 
   attendanceToday: {
     date: string; // ISO date
@@ -160,11 +175,13 @@ export interface AdminDashboardDto {
     selectedTermName: string;
   };
 
+  /** Null with `fees` when finance figures are not visible to the viewer. */
   outstanding: {
     amount: number; // kobo
     debtorCount: number;
-  };
+  } | null;
 
+  /** Empty when finance figures are not visible to the viewer. */
   collectionByGroup: DashboardCollectionGroupDto[];
 
   needsYouToday: DashboardAlertDto[];

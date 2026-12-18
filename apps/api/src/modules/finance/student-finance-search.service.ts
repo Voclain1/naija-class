@@ -10,7 +10,7 @@ import type {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
-import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
+import { assertFinanceOption } from "../../common/auth/finance-visibility.js";
 
 // Student finance search (issue #581, docs/direct-bank-transfer-api.md §17): "who is this parent paying
 // for, and what do they owe?", for the people who take the money.
@@ -33,7 +33,7 @@ function prefixPattern(token: string): string {
 @Injectable()
 export class StudentFinanceSearchService {
   async search(authCtx: AuthContext, input: StudentFinanceSearchInput): Promise<StudentFinanceSearchResultDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertFinanceOption(authCtx, "invoices");
     return withTenant(authCtx.schoolId, async (db) => {
       const schoolId = authCtx.schoolId;
       const currentTermRow = await db.term.findFirst({

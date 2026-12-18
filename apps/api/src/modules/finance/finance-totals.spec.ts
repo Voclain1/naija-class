@@ -214,11 +214,11 @@ describe("finance totals parity: DB aggregates vs row derivation", () => {
     expect(direct.debtorCount).toBe(5);
 
     // The parity assertions themselves.
-    expect(viaDashboard.fees.billed).toBe(viaAggregates.totalInvoiced);
-    expect(viaDashboard.fees.collected).toBe(viaAggregates.totalCollected);
-    expect(viaDashboard.fees.percent).toBe(viaAggregates.collectionRatePercent);
-    expect(viaDashboard.outstanding.amount).toBe(viaAggregates.outstandingBalance);
-    expect(viaDashboard.outstanding.debtorCount).toBe(viaAggregates.debtorCount);
+    expect(viaDashboard.fees?.billed).toBe(viaAggregates.totalInvoiced);
+    expect(viaDashboard.fees?.collected).toBe(viaAggregates.totalCollected);
+    expect(viaDashboard.fees?.percent).toBe(viaAggregates.collectionRatePercent);
+    expect(viaDashboard.outstanding?.amount).toBe(viaAggregates.outstandingBalance);
+    expect(viaDashboard.outstanding?.debtorCount).toBe(viaAggregates.debtorCount);
 
     // And both agree with the independent computation.
     expect(viaAggregates.totalInvoiced).toBe(direct.totalInvoiced);

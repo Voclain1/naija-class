@@ -166,7 +166,13 @@ export default function DashboardPage() {
 
   // An empty school still deserves the real dashboard: zero values are honest,
   // and the setup checklist is optional guidance rather than a replacement page.
-  const isEmpty = dashboard.enrolled.count === 0 && dashboard.fees.billed === 0;
+  // Finance visibility (2026-12-19): fees/outstanding are null unless the
+  // server resolved this viewer as a figure viewer (owner/admin/bursar, or
+  // an admin-enabled grant). SUMMARY viewers get counts, no amounts.
+  const fees = dashboard.fees;
+  const outstanding = dashboard.outstanding;
+  const financeSummary = dashboard.financeSummary;
+  const isEmpty = dashboard.enrolled.count === 0 && (fees?.billed ?? 0) === 0;
 
   const enrolledDelta =
     dashboard.enrolled.previousTermCount === null
@@ -176,8 +182,9 @@ export default function DashboardPage() {
   const isOversight = roles.some((r) => ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"].includes(r.key));
   const isOwnerAdmin = roles.some((r) => r.key === "owner" || r.key === "admin");
   // Oversight (Principal/Head/Vice/Assistant leadership) sees
-  // school operations, not owner/admin account housekeeping. Fees summary
-  // stays: it is part of oversight. Each alert is also gated on the
+  // school operations, not owner/admin account housekeeping. Finance
+  // figures do NOT stay by default (2026-12-19): the server nulls them
+  // unless an admin enabled finance for the role/person. Each alert is also gated on the
   // permission its destination enforces, so nobody is offered a card that
   // 403s (overdue fees -> finance/debtors, invitations -> staff admin,
   // admissions manage/admit actions -> admission permissions). This is
@@ -321,23 +328,35 @@ export default function DashboardPage() {
           }
           footer="Pupils on the active register"
         />
-        <StatCard
-          appearance="mint"
-          label="Fees collected"
-          value={formatKobo(dashboard.fees.collected)}
-          icon={<Wallet className="h-4 w-4" />}
-          context={`${dashboard.fees.percent}% of ${formatKobo(dashboard.fees.billed)} billed`}
-          footer={
-            // A meter, not a second number: one ratio against a limit. Capped
-            // so an over-collection (prepayments) cannot draw past the track.
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-primary/15">
-              <div
-                className="h-full rounded-full bg-primary"
-                style={{ width: `${Math.min(100, Math.max(0, dashboard.fees.percent))}%` }}
-              />
-            </div>
-          }
-        />
+        {fees && (
+          <StatCard
+            appearance="mint"
+            label="Fees collected"
+            value={formatKobo(fees.collected)}
+            icon={<Wallet className="h-4 w-4" />}
+            context={`${fees.percent}% of ${formatKobo(fees.billed)} billed`}
+            footer={
+              // A meter, not a second number: one ratio against a limit. Capped
+              // so an over-collection (prepayments) cannot draw past the track.
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-primary/15">
+                <div
+                  className="h-full rounded-full bg-primary"
+                  style={{ width: `${Math.min(100, Math.max(0, fees.percent))}%` }}
+                />
+              </div>
+            }
+          />
+        )}
+        {!fees && financeSummary && (
+          <StatCard
+            appearance="mint"
+            label="Fees summary"
+            value={`${financeSummary.paidCount} paid`}
+            icon={<Wallet className="h-4 w-4" />}
+            context={`${financeSummary.debtorCount} still owing`}
+            footer="Counts only — amounts are not shown for your role"
+          />
+        )}
         <StatCard
           appearance="gold"
           label="Attendance today"
@@ -367,14 +386,16 @@ export default function DashboardPage() {
               : `${dashboard.schoolProfile.completeness.attendanceToday.done} of ${dashboard.schoolProfile.completeness.attendanceToday.total} classes marked`
           }
         />
-        <StatCard
-          label="Outstanding"
-          value={formatKobo(dashboard.outstanding.amount)}
-          icon={<ClipboardList className="h-4 w-4" />}
-          context={`${dashboard.outstanding.debtorCount} in arrears`}
-          tone={dashboard.outstanding.amount > 0 ? "warning" : "default"}
-          footer="Across issued, unpaid invoices"
-        />
+        {outstanding && (
+          <StatCard
+            label="Outstanding"
+            value={formatKobo(outstanding.amount)}
+            icon={<ClipboardList className="h-4 w-4" />}
+            context={`${outstanding.debtorCount} in arrears`}
+            tone={outstanding.amount > 0 ? "warning" : "default"}
+            footer="Across issued, unpaid invoices"
+          />
+        )}
       </div>
 
       {/* Collection gets the wide column and "Needs you today" the narrow one.
@@ -383,17 +404,19 @@ export default function DashboardPage() {
           track with a 2-wide first card gives the breakdown the room its rows
           need and keeps the action list beside it rather than under it. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="font-serif text-lg font-medium">Collection by class level</CardTitle>
-            <CardDescription>Fees billed vs. collected this term, by class level.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {/* Shared with /finance/dashboard — one component, so the two
-                screens cannot disagree about what a group row means. */}
-            <CollectionByLevel groups={dashboard.collectionByGroup} />
-          </CardContent>
-        </Card>
+        {fees && (
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="font-serif text-lg font-medium">Collection by class level</CardTitle>
+              <CardDescription>Fees billed vs. collected this term, by class level.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {/* Shared with /finance/dashboard — one component, so the two
+                  screens cannot disagree about what a group row means. */}
+              <CollectionByLevel groups={dashboard.collectionByGroup} />
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>

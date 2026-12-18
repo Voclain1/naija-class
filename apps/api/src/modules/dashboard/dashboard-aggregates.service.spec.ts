@@ -440,16 +440,16 @@ describe("DashboardService SQL aggregates (integration)", () => {
       "Beta",
       "Unassigned",
     ]);
-    expect(dto.collectionByGroup.reduce((t, g) => t + g.billed, 0)).toBe(dto.fees.billed);
-    expect(dto.collectionByGroup.reduce((t, g) => t + g.collected, 0)).toBe(dto.fees.collected);
+    expect(dto.collectionByGroup.reduce((t, g) => t + g.billed, 0)).toBe(dto.fees?.billed);
+    expect(dto.collectionByGroup.reduce((t, g) => t + g.collected, 0)).toBe(dto.fees?.collected);
 
     // Oracle equality.
     const totals = buildFinanceTotalsFromRows(oracle.invoices);
-    expect(dto.fees.billed).toBe(totals.totalInvoiced);
-    expect(dto.fees.collected).toBe(totals.totalCollected);
-    expect(dto.fees.percent).toBe(totals.collectionRatePercent);
-    expect(dto.outstanding.amount).toBe(totals.outstandingBalance);
-    expect(dto.outstanding.debtorCount).toBe(totals.debtorCount);
+    expect(dto.fees?.billed).toBe(totals.totalInvoiced);
+    expect(dto.fees?.collected).toBe(totals.totalCollected);
+    expect(dto.fees?.percent).toBe(totals.collectionRatePercent);
+    expect(dto.outstanding?.amount).toBe(totals.outstandingBalance);
+    expect(dto.outstanding?.debtorCount).toBe(totals.debtorCount);
     expect(dto.enrolled.count).toBe(oracle.enrollments.length);
 
     const oracleGroups = buildCollectionByGroup(oracle.enrollments, oracle.invoices);

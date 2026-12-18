@@ -70,6 +70,7 @@ import { FeeCategoriesController } from "../modules/fee-catalog/fee-categories.c
 import { FeeItemsController } from "../modules/fee-catalog/fee-items.controller";
 import { InvoicesController } from "../modules/invoices/invoices.controller";
 import { FinanceController } from "../modules/finance/finance.controller";
+import { FinanceVisibilityController } from "../modules/finance/finance-visibility.controller";
 import { PaymentPlansController } from "../modules/payments/payment-plans.controller";
 import { PaymentsController } from "../modules/payments/payments.controller";
 import { PaystackController } from "../modules/payments/paystack.controller";
@@ -428,6 +429,28 @@ describe("Phase 3 RBAC coverage: seeded role grants match the spec", () => {
 const PHASE_3_FINANCE_CONTROLLERS: Array<[string, Ctor]> = [
   ["FinanceController", FinanceController],
 ];
+
+describe("Finance visibility RBAC coverage (2026-12-19)", () => {
+  assertCoverage([["FinanceVisibilityController", FinanceVisibilityController]]);
+
+  it("finance-visibility.manage is admin-only (owner wildcard); bursar and leadership do not hold it", () => {
+    expect(new Set(roleSeed("admin").permissions).has("finance-visibility.manage")).toBe(true);
+    for (const key of ["bursar", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "teacher"]) {
+      expect(new Set(roleSeed(key).permissions).has("finance-visibility.manage"), key).toBe(false);
+    }
+  });
+
+  it("leadership bundles carry no finance permission by default", () => {
+    const financePerms = [
+      "finance.dashboard.read", "finance.debtors.read", "finance.debtors.remind",
+      "invoice.read", "invoice.issue", "payment.read", "payment.record", "payment.refund",
+    ];
+    for (const key of ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
+      const perms = new Set(roleSeed(key).permissions);
+      for (const perm of financePerms) expect(perms.has(perm), `${key}:${perm}`).toBe(false);
+    }
+  });
+});
 
 describe("Phase 3 RBAC coverage: finance route handlers declare @Permissions", () => {
   assertCoverage(PHASE_3_FINANCE_CONTROLLERS);

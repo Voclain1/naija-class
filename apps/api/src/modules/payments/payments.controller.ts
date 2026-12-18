@@ -30,6 +30,7 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
+import { assertFinanceOption, FinanceOption } from "../../common/auth/finance-visibility.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { PaymentsService } from "./payments.service.js";
@@ -45,6 +46,7 @@ export class PaymentsController {
 
   @Get()
   @Permissions("payment.read")
+  @FinanceOption("payments")
   async list(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(listPaymentsSchema)) query: ListPaymentsInput,
@@ -55,6 +57,7 @@ export class PaymentsController {
   @Post("manual")
   @HttpCode(201)
   @Permissions("payment.record")
+  @FinanceOption("record_payment")
   async recordManual(
     @Body(new ZodValidationPipe(recordManualPaymentSchema)) dto: RecordManualPaymentInput,
     @CurrentUser() authCtx: AuthContext,
@@ -67,6 +70,7 @@ export class PaymentsController {
   // enforced in the service on top of the permission. Declared before ":id".
   @Get("receipts")
   @Permissions("payment.read")
+  @FinanceOption("receipts")
   async listReceipts(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(listReceiptsSchema)) query: ListReceiptsInput,
@@ -76,8 +80,9 @@ export class PaymentsController {
 
   @Get("invoice/:invoiceId/reconciliation")
   @Permissions("payment.read")
+  @FinanceOption("payments")
   async listReconciliation(@CurrentUser() authCtx: AuthContext, @Param("invoiceId") invoiceId: string) {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertFinanceOption(authCtx, "payments");
     return listPaymentExceptions(authCtx.schoolId, invoiceId);
   }
 
@@ -97,6 +102,7 @@ export class PaymentsController {
 
   @Get(":id")
   @Permissions("payment.read")
+  @FinanceOption("payments")
   async findById(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,
@@ -106,6 +112,7 @@ export class PaymentsController {
 
   @Get(":id/receipt")
   @Permissions("payment.read")
+  @FinanceOption("receipts")
   async getReceiptUrl(
     @CurrentUser() authCtx: AuthContext,
     @Param("id") id: string,

@@ -326,14 +326,26 @@ export default function StaffDashboardScreen() {
                     : `Enrolled · ${school.enrolled.previousTermCount} last term`
                 }
               />
-              <StatRow
-                presentation="tile"
-                icon="wallet-outline"
-                figure={`${school.fees.percent}%`}
-                value={`${school.fees.percent}% of fees collected`}
-                label={`${formatKobo(school.fees.collected)} of ${formatKobo(school.fees.billed)}`}
-                onPress={canSeeCollections ? () => router.push("/staff/collections") : undefined}
-              />
+              {/* Finance visibility: fees is null unless this viewer may see
+                  amounts; SUMMARY viewers get counts, no amounts. */}
+              {school.fees ? (
+                <StatRow
+                  presentation="tile"
+                  icon="wallet-outline"
+                  figure={`${school.fees.percent}%`}
+                  value={`${school.fees.percent}% of fees collected`}
+                  label={`${formatKobo(school.fees.collected)} of ${formatKobo(school.fees.billed)}`}
+                  onPress={canSeeCollections ? () => router.push("/staff/collections") : undefined}
+                />
+              ) : school.financeSummary ? (
+                <StatRow
+                  presentation="tile"
+                  icon="wallet-outline"
+                  figure={String(school.financeSummary.paidCount)}
+                  value={`${school.financeSummary.paidCount} paid in full`}
+                  label={`${school.financeSummary.debtorCount} still owing — counts only`}
+                />
+              ) : null}
               {school.attendanceToday.totalMarked > 0 ? (
                 <StatRow
                 presentation="tile"
@@ -343,7 +355,7 @@ export default function StaffDashboardScreen() {
                   label={`${school.attendanceToday.presentCount} present, ${school.attendanceToday.absentCount} absent`}
                 />
               ) : null}
-              {school.outstanding.debtorCount > 0 ? (
+              {school.outstanding && school.outstanding.debtorCount > 0 ? (
                 <StatRow
                 presentation="tile"
                   icon="alert-circle-outline"

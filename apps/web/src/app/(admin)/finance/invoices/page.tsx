@@ -768,17 +768,18 @@ export default function InvoicesPage() {
               </select>
             </div>
             <div className="flex gap-2">
-              <ListExportMenu
+              {hasPermission(permissions, "export.table") && <ListExportMenu
                 title="Invoices"
                 csvFilename="invoices.csv"
                 columns={INVOICE_EXPORT_COLUMNS}
                 getRows={fetchExportRows}
                 disabled={invoices.length === 0}
-              />
+              />}
               <PrintButton disabled={invoices.length === 0} />
             </div>
           </div>
 
+          {hasPermission(permissions, "export.table") && (
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Button
               type="button"
@@ -800,6 +801,7 @@ export default function InvoicesPage() {
             </Button>
             <span className="text-xs text-muted-foreground">One PDF per invoice, at most {MAX_BULK_INVOICE_DOWNLOAD} per zip.</span>
           </div>
+          )}
           {hasPermission(permissions, "invoice.cancel") && (
             <div className="flex flex-wrap items-end gap-2 print:hidden">
               <label className="grid gap-1 text-sm">Manage selected invoices

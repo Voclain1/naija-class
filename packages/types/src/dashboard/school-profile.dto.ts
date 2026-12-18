@@ -82,7 +82,9 @@ export interface DashboardSchoolProfileDto {
      * ratio for a term that was not on screen). `termName` names the term
      * the ratio describes so the card can label it honestly.
      */
-    studentsInvoiced: DashboardRatioDto & { termName: string };
+    /** Null when the viewer may not see finance at all (2026-12-19 finance
+     *  visibility) — the invoiced count is a finance figure. */
+    studentsInvoiced: (DashboardRatioDto & { termName: string }) | null;
   };
 
   // ─── Last real activity — recorded rows, not health pings ─────────────────

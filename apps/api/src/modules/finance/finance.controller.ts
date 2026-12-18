@@ -25,6 +25,7 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
+import { FinanceOption } from "../../common/auth/finance-visibility.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { ReminderCampaignsService } from "../reminder-campaigns/reminder-campaigns.service.js";
@@ -42,6 +43,7 @@ export class FinanceController {
 
   @Get("debtors")
   @Permissions("finance.debtors.read")
+  @FinanceOption("debtors")
   async listDebtors(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(listDebtorsSchema)) query: ListDebtorsInput,
@@ -56,6 +58,7 @@ export class FinanceController {
 
   @Get("students/:studentId/fee-risk")
   @Permissions("finance.debtors.read")
+  @FinanceOption("debtors")
   async getStudentFeeRisk(
     @CurrentUser() authCtx: AuthContext,
     @Param("studentId", new ParseUUIDPipe()) studentId: string,
@@ -89,6 +92,7 @@ export class FinanceController {
 
   @Get("dashboard")
   @Permissions("finance.dashboard.read")
+  @FinanceOption("dashboard_summary")
   async getDashboard(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(financeDashboardQuerySchema)) query: FinanceDashboardQuery,
@@ -105,6 +109,7 @@ export class FinanceController {
 
   @Get("revenue-trajectory")
   @Permissions("finance.dashboard.read")
+  @FinanceOption("dashboard_summary")
   async getRevenueTrajectory(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(revenueTrajectoryQuerySchema)) query: RevenueTrajectoryQuery,
@@ -120,6 +125,7 @@ export class FinanceController {
 
   @Get("collection-by-level")
   @Permissions("finance.dashboard.read")
+  @FinanceOption("dashboard_summary")
   async getCollectionByLevel(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(collectionByLevelQuerySchema)) query: CollectionByLevelQuery,

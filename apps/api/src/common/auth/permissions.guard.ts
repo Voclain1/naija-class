@@ -3,9 +3,16 @@ import { Reflector } from "@nestjs/core";
 import type { Request } from "express";
 
 import { withTenant } from "@school-kit/db";
-import { ForbiddenError, PERMISSION_WILDCARD, UnauthorizedError } from "@school-kit/types";
+import {
+  financeOptionCoversPermission,
+  ForbiddenError,
+  PERMISSION_WILDCARD,
+  UnauthorizedError,
+  type FinanceVisibilityOption,
+} from "@school-kit/types";
 
 import type { AuthContext } from "./auth-context";
+import { FINANCE_OPTION_METADATA_KEY, financeVisibilityFor } from "./finance-visibility";
 import { PERMISSIONS_METADATA_KEY } from "./permissions.decorator";
 
 // Permission-string authorization gate. Slice 13's RBAC rollup.
@@ -24,6 +31,13 @@ import { PERMISSIONS_METADATA_KEY } from "./permissions.decorator";
 // FAILS CLOSED: a handler this guard protects with no @Permissions metadata is
 // rejected, not waved through. Public Phase-0 routes are unaffected — they
 // don't attach this guard.
+//
+// Finance visibility (2026-12-19): a handler marked @FinanceOption(...) may
+// ALSO be opened by a per-role/per-person finance grant (see
+// finance-visibility.ts). The grant is resolved in the same tenant
+// transaction, only when the role permissions alone do not already pass and
+// the handler carries an option — ordinary requests pay nothing extra. A
+// grant never satisfies an unmarked handler.
 @Injectable()
 export class PermissionsGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
@@ -48,21 +62,47 @@ export class PermissionsGuard implements CanActivate {
       throw new UnauthorizedError("AUTH_REQUIRED", "Authentication required.");
     }
 
-    const { isActive, permissions } = await withTenant(authCtx.schoolId, async (db) => {
-      const user = await db.user.findUnique({
-        where: { id: authCtx.userId },
-        select: { isActive: true },
-      });
-      const grants = await db.userRole.findMany({
-        where: { userId: authCtx.userId },
-        select: { role: { select: { permissions: true } } },
-      });
-      const flat = new Set<string>();
-      for (const g of grants) {
-        for (const p of coercePermissions(g.role.permissions)) flat.add(p);
-      }
-      return { isActive: user?.isActive ?? false, permissions: flat };
-    });
+    const financeOption = this.reflector.getAllAndOverride<
+      FinanceVisibilityOption | undefined
+    >(FINANCE_OPTION_METADATA_KEY, [ctx.getHandler(), ctx.getClass()]);
+
+    const { isActive, permissions, financeGrantOpens } = await withTenant(
+      authCtx.schoolId,
+      async (db) => {
+        const user = await db.user.findUnique({
+          where: { id: authCtx.userId },
+          select: { isActive: true },
+        });
+        const grants = await db.userRole.findMany({
+          where: { userId: authCtx.userId },
+          select: { role: { select: { key: true, permissions: true } } },
+        });
+        const flat = new Set<string>();
+        for (const g of grants) {
+          for (const p of coercePermissions(g.role.permissions)) flat.add(p);
+        }
+        const rolePasses =
+          flat.has(PERMISSION_WILDCARD) || required.every((p) => flat.has(p));
+        let grantOpens = false;
+        if (!rolePasses && financeOption) {
+          const visibility = await financeVisibilityFor(db, {
+            schoolId: authCtx.schoolId,
+            userId: authCtx.userId,
+            roleKeys: grants.map((g) => g.role.key),
+          });
+          grantOpens =
+            visibility.explicitOptions.includes(financeOption) &&
+            required.every(
+              (p) => flat.has(p) || financeOptionCoversPermission(financeOption, p),
+            );
+        }
+        return {
+          isActive: user?.isActive ?? false,
+          permissions: flat,
+          financeGrantOpens: grantOpens,
+        };
+      },
+    );
 
     if (!isActive) {
       throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
@@ -70,6 +110,10 @@ export class PermissionsGuard implements CanActivate {
 
     // `*` short-circuits — the owner role grants everything.
     if (permissions.has(PERMISSION_WILDCARD)) {
+      return true;
+    }
+
+    if (financeGrantOpens) {
       return true;
     }
 

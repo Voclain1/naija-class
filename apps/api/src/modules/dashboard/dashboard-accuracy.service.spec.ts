@@ -294,8 +294,8 @@ describe("DashboardService accuracy fixes (integration)", () => {
       // THE assertion: the breakdown reconciles with the card above it.
       const billedSum = res.collectionByGroup.reduce((t, g) => t + g.billed, 0);
       const collectedSum = res.collectionByGroup.reduce((t, g) => t + g.collected, 0);
-      expect(billedSum).toBe(res.fees.billed);
-      expect(collectedSum).toBe(res.fees.collected);
+      expect(billedSum).toBe(res.fees?.billed);
+      expect(collectedSum).toBe(res.fees?.collected);
       expect(billedSum).toBe(500_000);
       expect(collectedSum).toBe(150_000);
     });

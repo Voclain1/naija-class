@@ -22,6 +22,7 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
+import { assertFinanceOption } from "../../common/auth/finance-visibility.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { StorageService } from "../../common/storage/storage.service.js";
@@ -1137,7 +1138,7 @@ export class PaymentsService {
   // ─── Signed receipt URL ───────────────────────────────────────────────────
 
   async getReceiptUrl(authCtx: AuthContext, id: string): Promise<PaymentReceiptUrlDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertFinanceOption(authCtx, "receipts");
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.payment.findUnique({
         where: { id },
@@ -1164,7 +1165,7 @@ export class PaymentsService {
   // student's first/last name or admission number. One query for the page
   // plus one for the students on it.
   async listReceipts(authCtx: AuthContext, query: ListReceiptsInput): Promise<ReceiptListResponse> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "bursar"]);
+    await assertFinanceOption(authCtx, "receipts");
     return withTenant(authCtx.schoolId, async (db) => {
       let studentFilter: { studentId: { in: string[] } } | Record<string, never> = {};
       if (query.search) {

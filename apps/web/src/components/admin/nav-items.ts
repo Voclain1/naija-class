@@ -56,6 +56,9 @@ export interface NavItem {
   // in sidebar.tsx, which filters NAV_ITEMS against the signed-in user's
   // actual permissions rather than assuming shell access implies full access.
   requiredPermission?: string;
+  // Visible when the person holds ANY of these (finance visibility grants
+  // can open one finance section without the dashboard, 2026-12-19).
+  requiredAnyPermission?: string[];
   // The family this page belongs to in the menu (nav-groups.ts). Omitted ->
   // the item stands on its own (Dashboard, Profile).
   group?: NavGroupKey;
@@ -203,7 +206,7 @@ export const NAV_ITEMS: NavItem[] = [
   // The school store (2026-10-19, docs/modules/id-cards-and-store.md §4).
   // store.read: owner, admin, the Storekeeper and the bursar.
   { label: "Store", href: "/store", icon: Package, group: "facilities", module: "store", keywords: ["inventory", "stock", "uniforms", "stores", "assets", "asset register"], enabled: true, requiredPermission: "store.read" },
-  { id: "fees-payments", label: "Fees & payments", href: "/finance/dashboard", icon: Wallet, module: "fees", keywords: ["bursary", "finance", "fees", "bill", "bills", "invoices", "payments", "debtors", "expenses", "payroll", "salary"], enabled: true, requiredPermission: "finance.dashboard.read" },
+  { id: "fees-payments", label: "Fees & payments", href: "/finance/dashboard", icon: Wallet, module: "fees", keywords: ["bursary", "finance", "fees", "bill", "bills", "invoices", "payments", "debtors", "expenses", "payroll", "salary"], enabled: true, requiredAnyPermission: ["finance.dashboard.read", "finance.debtors.read", "invoice.read", "payment.read", "payment.record", "payment.refund"] },
   // Phase 9 / CP8.1 — private messages from parents (docs/modules/phase-9.md
   // §17.8). messages.read: admin and bursar here (teachers, principals and
   // head teachers reach it from the teacher portal); the service shows each

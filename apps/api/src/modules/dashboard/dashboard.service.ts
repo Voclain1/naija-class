@@ -11,6 +11,7 @@ import {
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
+import { financeVisibilityFor } from "../../common/auth/finance-visibility.js";
 import { MS_PER_DAY, startOfDay, toIsoDate, weekStart } from "../../common/dates/week.util.js";
 import {
   buildCollectionByGroupFromAggregates,
@@ -111,16 +112,30 @@ export class DashboardService {
 
       // Who is looking decides what leaves the server (Sprint 3, M7):
       // oversight/deputy viewers (Principal/Head/Vice/Assistant) get the
-      // school picture and fees summary, but owner/admin work — pending
-      // staff invitations, account-deletion requests, data-protection
-      // confirmation, low stock — and the finance debtors alert are
-      // filtered HERE, not hidden by the page. Fetched first so the
-      // counts below are not even queried for those viewers.
+      // school picture, but owner/admin work — pending staff invitations,
+      // account-deletion requests, data-protection confirmation, low
+      // stock — and the finance debtors alert are filtered HERE, not
+      // hidden by the page. Fetched first so the counts below are not even
+      // queried for those viewers.
+      //
+      // Finance visibility (2026-12-19, Voclain): fees/outstanding/
+      // collection figures are owner/admin/bursar only by default.
+      // Principal/Head/deputies get them only when an admin enabled
+      // dashboard figures for their role or them; SUMMARY level gets
+      // paid/debtor counts with no amounts; OFF gets neither. Resolved in
+      // this same transaction — no second withTenant.
       const viewerRoles = await db.userRole.findMany({
         where: { userId: authCtx.userId },
         select: { role: { select: { key: true } } },
       });
       const viewerRoleKeys = viewerRoles.map((r) => r.role.key);
+      const financeVisibility = await financeVisibilityFor(db, {
+        schoolId: authCtx.schoolId,
+        userId: authCtx.userId,
+        roleKeys: viewerRoleKeys,
+      });
+      const showFinanceFigures = financeVisibility.dashboardFigures;
+      const showFinanceCounts = financeVisibility.summaryCounts;
       const isOwnerAdmin = viewerRoleKeys.includes("owner") || viewerRoleKeys.includes("admin");
       const canSeeFlagged = viewerRoleKeys.some((k) => ["owner", "admin", "principal", "head_teacher"].includes(k));
       const trendWindowStart = weekStart(
@@ -373,11 +388,11 @@ export class DashboardService {
       // wording (docs/modules/data-protection.md). 1 or 0.
       const dataProtectionPending = isOwnerAdmin ? await dataProtectionUnconfirmed(db, authCtx.schoolId) : 0;
 
-      // Filtered by viewer, server-side: non-finance viewers get no
-      // debtors alert (its page 403s for them), deputies get no flagged
+      // Filtered by viewer, server-side: viewers without the debtors
+      // option get no debtors alert (its page 403s for them), deputies get no flagged
       // item, and owner/admin work items never reach oversight payloads.
       const needsYouToday = [
-        ...(isOwnerAdmin
+        ...(isOwnerAdmin || financeVisibility.explicitOptions.includes("debtors")
           ? [{ type: "overdue_fees" as const, count: overdueCount, href: "/finance/debtors" }]
           : []),
         {
@@ -427,12 +442,15 @@ export class DashboardService {
         staffCount,
         activeClassCount,
         armsMarkedTodayCount,
-        invoicedStudentCount,
+        invoicedStudentCount: showFinanceCounts ? invoicedStudentCount : null,
         selectedTermEnrolledCount,
         selectedTermName: term.name,
-        activeFeeItemCount,
+        activeFeeItemCount: showFinanceFigures ? activeFeeItemCount : null,
         lastAttendanceMarkedAt: lastAttendanceAgg._max.markedAt ?? null,
-        lastPaymentRecordedAt: lastPaymentAgg._max.paidAt ?? null,
+        lastPaymentRecordedAt:
+          showFinanceFigures || financeVisibility.explicitOptions.includes("payments")
+            ? (lastPaymentAgg._max.paidAt ?? null)
+            : null,
       });
 
       const termLifecycle = buildTermLifecycle({
@@ -447,11 +465,20 @@ export class DashboardService {
         termName: term.name,
         asOf: now.toISOString(),
         enrolled: { count: enrolledCount, previousTermCount },
-        fees: {
-          collected: financeTotals.totalCollected,
-          billed: financeTotals.totalInvoiced,
-          percent: financeTotals.collectionRatePercent,
-        },
+        fees: showFinanceFigures
+          ? {
+              collected: financeTotals.totalCollected,
+              billed: financeTotals.totalInvoiced,
+              percent: financeTotals.collectionRatePercent,
+            }
+          : null,
+        financeSummary: showFinanceCounts
+          ? {
+              paidCount:
+                invoiceStatusGroups.find((group) => group.status === "PAID")?._count._all ?? 0,
+              debtorCount: financeTotals.debtorCount,
+            }
+          : null,
         attendanceToday: {
           date: today.toISOString().slice(0, 10),
           presentCount,
@@ -461,11 +488,13 @@ export class DashboardService {
           inSelectedTerm: todayInSelectedTerm,
           selectedTermName: term.name,
         },
-        outstanding: {
-          amount: financeTotals.outstandingBalance,
-          debtorCount: financeTotals.debtorCount,
-        },
-        collectionByGroup,
+        outstanding: showFinanceFigures
+          ? {
+              amount: financeTotals.outstandingBalance,
+              debtorCount: financeTotals.debtorCount,
+            }
+          : null,
+        collectionByGroup: showFinanceFigures ? collectionByGroup : [],
         needsYouToday,
         bankTransfers,
         attendanceTrend,
@@ -490,10 +519,10 @@ function buildSchoolProfile(input: {
   staffCount: number;
   activeClassCount: number;
   armsMarkedTodayCount: number;
-  invoicedStudentCount: number;
+  invoicedStudentCount: number | null;
   selectedTermEnrolledCount: number;
   selectedTermName: string;
-  activeFeeItemCount: number;
+  activeFeeItemCount: number | null;
   lastAttendanceMarkedAt: Date | null;
   lastPaymentRecordedAt: Date | null;
 }): DashboardSchoolProfileDto {
@@ -513,6 +542,8 @@ function buildSchoolProfile(input: {
     setupBlockers.push({ type: "no_current_academic_year", href: "/settings/academic" });
   }
   if (currentTerm && input.activeFeeItemCount === 0) {
+    // activeFeeItemCount is null for viewers who may not see finance: the
+    // fee-structure blocker (and its /finance/fees link) is not theirs.
     setupBlockers.push({ type: "no_fee_structure", href: "/finance/fees" });
   }
 
@@ -532,11 +563,14 @@ function buildSchoolProfile(input: {
     activeClassCount: input.activeClassCount,
     completeness: {
       attendanceToday: { done: input.armsMarkedTodayCount, total: input.activeClassCount },
-      studentsInvoiced: {
-        done: input.invoicedStudentCount,
-        total: input.selectedTermEnrolledCount,
-        termName: input.selectedTermName,
-      },
+      studentsInvoiced:
+        input.invoicedStudentCount === null
+          ? null
+          : {
+              done: input.invoicedStudentCount,
+              total: input.selectedTermEnrolledCount,
+              termName: input.selectedTermName,
+            },
     },
     lastActivity: {
       attendanceMarkedAt: input.lastAttendanceMarkedAt?.toISOString() ?? null,
