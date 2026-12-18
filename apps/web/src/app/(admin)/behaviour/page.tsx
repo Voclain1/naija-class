@@ -1,5 +1,6 @@
 "use client";
 
+import { RoleQueueHome } from "@/components/admin/role-queue-home";
 import { DecisionsQueue } from "@/components/behaviour/discipline";
 import { IncidentsPanel } from "@/components/behaviour/incidents-panel";
 
@@ -16,6 +17,7 @@ export default function BehaviourPage() {
           their own page.
         </p>
       </header>
+      <RoleQueueHome />
       <DecisionsQueue />
       <IncidentsPanel />
     </div>

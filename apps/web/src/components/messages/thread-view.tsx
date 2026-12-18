@@ -51,6 +51,7 @@ export function ThreadView({ id, backHref }: { id: string; backHref: string }) {
   const [uploading, setUploading] = useState(false);
   const [flagging, setFlagging] = useState(false);
   const [flagNote, setFlagNote] = useState("");
+  const [flagAbout, setFlagAbout] = useState("");
   const [cleared, setCleared] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -291,15 +292,37 @@ export function ThreadView({ id, backHref }: { id: string; backHref: string }) {
               onSubmit={(e) => {
                 e.preventDefault();
                 void run(
-                  () => flagThread(id, flagNote.trim()),
+                  () => flagThread(id, flagNote.trim(), flagAbout || undefined),
                   () => {
                     setFlagging(false);
                     setFlagNote("");
+                    setFlagAbout("");
                     setNotice("Flagged. The owner and admins have been told and can now read this conversation.");
                   },
                 );
               }}
             >
+              {t.reportablePeople.length > 0 && (
+                <div className="space-y-1">
+                  <Label htmlFor="msg-flag-about">Who is this about? (optional)</Label>
+                  <select
+                    id="msg-flag-about"
+                    className="h-9 w-full max-w-sm rounded-md border bg-background px-3 text-sm"
+                    value={flagAbout}
+                    onChange={(e) => setFlagAbout(e.target.value)}
+                  >
+                    <option value="">Not naming anyone</option>
+                    {t.reportablePeople.map((p) => (
+                      <option key={p.userId} value={p.userId}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    If you name someone, they will not be able to see this flagged conversation.
+                  </p>
+                </div>
+              )}
               <Label htmlFor="msg-flag">Why are you flagging it? (optional)</Label>
               <textarea
                 id="msg-flag"

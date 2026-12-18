@@ -15,6 +15,7 @@ import {
   type DisciplineActionDto,
   type DisciplineActionStatus,
   type DisciplineListQuery,
+  type CounsellorPassOptionDto,
   type DisciplineListResponse,
   type DisciplineNotifiedType,
   type PortalDisciplineNoticeDto,
@@ -643,6 +644,7 @@ export class DisciplineService {
       _count: { _all: true },
     });
     const notified = new Map(notices.map((n) => [n.actionId, n._count._all]));
+    const passOptions = canPass ? await this.passOptionsFor(db, authCtx, rows) : new Map<string, CounsellorPassOptionDto[]>();
 
     return rows.map((r) => ({
       id: r.id,
@@ -671,7 +673,65 @@ export class DisciplineService {
       passReason: r.passReason,
       passedAt: r.passedAt,
       canPass: canPass && (r.status === "PROPOSED" || r.status === "APPROVED"),
+      passOptions:
+        canPass && (r.status === "PROPOSED" || r.status === "APPROVED") ? (passOptions.get(r.studentId) ?? []) : [],
     }));
+  }
+
+  /**
+   * Pass-to picker options per student: live Principal / Head Teacher /
+   * deputy holders, plus the student's own current class (form) teacher.
+   * Mirrors passTo's verification; the counsellor themself is excluded.
+   * Only computed for a counsellor viewer (canPass), so leadership names
+   * are not sprayed into every discipline list.
+   */
+  private async passOptionsFor(
+    db: Db,
+    authCtx: AuthContext,
+    rows: ActionRow[],
+  ): Promise<Map<string, CounsellorPassOptionDto[]>> {
+    const leadership = await db.user.findMany({
+      where: {
+        schoolId: authCtx.schoolId,
+        isActive: true,
+        id: { not: authCtx.userId },
+        roles: { some: { role: { key: { in: ["principal", "head_teacher", "vice_principal", "assistant_head_teacher"] } } } },
+      },
+      select: { id: true, firstName: true, lastName: true, roles: { select: { role: { select: { key: true } } } } },
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    });
+    const base: CounsellorPassOptionDto[] = [];
+    for (const u of leadership) {
+      const keys = u.roles.map((g) => g.role.key);
+      const name = fullName(u);
+      if (keys.includes("principal")) base.push({ kind: "PRINCIPAL", userId: u.id, name, label: "Principal" });
+      if (keys.includes("head_teacher")) base.push({ kind: "HEAD_TEACHER", userId: u.id, name, label: "Head Teacher" });
+      if (keys.includes("vice_principal") || keys.includes("assistant_head_teacher")) {
+        base.push({ kind: "DEPUTY", userId: u.id, name, label: "Deputy" });
+      }
+    }
+    const enrolments = await db.enrollment.findMany({
+      where: {
+        studentId: { in: [...new Set(rows.map((r) => r.studentId))] },
+        status: "ENROLLED",
+        term: { isCurrent: true },
+      },
+      select: {
+        studentId: true,
+        classArm: { select: { classTeacher: { select: { id: true, firstName: true, lastName: true, isActive: true } } } },
+      },
+    });
+    const out = new Map<string, CounsellorPassOptionDto[]>();
+    for (const r of rows) {
+      if (out.has(r.studentId)) continue;
+      const teacher = enrolments.find((e) => e.studentId === r.studentId)?.classArm.classTeacher;
+      const options = [...base];
+      if (teacher?.isActive && teacher.id !== authCtx.userId) {
+        options.push({ kind: "CLASS_TEACHER", userId: teacher.id, name: fullName(teacher), label: "Class teacher" });
+      }
+      out.set(r.studentId, options);
+    }
+    return out;
   }
 
   // Read whole-school and deciding include deputies; withdrawing others'

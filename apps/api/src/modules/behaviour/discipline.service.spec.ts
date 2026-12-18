@@ -490,6 +490,21 @@ describe("DisciplineService (integration)", () => {
       });
       const action = await propose(counsellor);
       expect(action.canPass).toBe(true);
+      // The pass-to picker offers exactly the live duty holders + the
+      // child's class teacher, never the counsellor themself.
+      expect(action.passOptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "PRINCIPAL", userId: principal }),
+          expect.objectContaining({ kind: "HEAD_TEACHER", userId: head }),
+          expect.objectContaining({ kind: "DEPUTY", userId: vice }),
+          expect.objectContaining({ kind: "CLASS_TEACHER", userId: A.teacherId }),
+        ]),
+      );
+      expect(action.passOptions.map((o) => o.userId)).not.toContain(counsellor);
+      // A non-counsellor viewer gets no picker options.
+      const deputyView = (await service.list(ctx(A.schoolId, vice), {}, reqCtx)).data.find((d) => d.id === action.id);
+      expect(deputyView?.canPass).toBe(false);
+      expect(deputyView?.passOptions).toEqual([]);
 
       // Each allowed recipient kind, with the reason recorded on the case.
       for (const [recipientKind, recipientUserId] of [

@@ -11,6 +11,10 @@ export function getWorkflowGuidance(
   status: ReportCardStatusDto | "MIXED",
   canManage: boolean,
   isOwner: boolean,
+  // Deputies approve/release but cannot set promotion/principal's note;
+  // guidance must not tell them to. Defaults keep owner/admin copy.
+  canApproveRelease: boolean = canManage,
+  canPrincipalOnly: boolean = canManage,
 ): WorkflowGuidanceCopy {
   if (status === "MIXED") {
     return {
@@ -30,15 +34,17 @@ export function getWorkflowGuidance(
     },
     FORM_REVIEWED: {
       heading: "Submitted for principal approval.",
-      detail: canManage
+      detail: canPrincipalOnly
         ? "Check the cards and add the principal’s remark. In the final term, set every student’s promotion decision. Then choose “Approve report cards”. Parents cannot see the results yet."
-        : "The school is checking the cards for approval. Parents cannot see these results yet. You do not need to take action now.",
+        : canApproveRelease
+          ? "Check the cards, then choose “Approve report cards”. In the final term, the Principal or Head Teacher sets every student’s promotion decision and the principal’s remark first. Parents cannot see the results yet."
+          : "The school is checking the cards for approval. Parents cannot see these results yet. You do not need to take action now.",
     },
     PRINCIPAL_APPROVED: {
       heading: "Approved and ready to release.",
-      detail: canManage
+      detail: canApproveRelease
         ? "Choose “Release results”, check the class and term, then choose whether families need a result PIN. Nothing is published until you confirm."
-        : "An owner or administrator will release the results to the relevant families and students. You do not need to take action now.",
+        : "The school leadership will release the results to the relevant families and students. You do not need to take action now.",
     },
     RELEASED: {
       heading: "Results have been released to families and students.",

@@ -29,8 +29,11 @@ export function stageMessageImage(file: File): Promise<StagedMessageImageDto> {
   form.append("file", file);
   return apiFetch<StagedMessageImageDto>("/messages/images", { method: "POST", body: form });
 }
-export const flagThread = (threadId: string, note: string) =>
-  apiFetch<StaffMessageThreadDto>(`/messages/${id(threadId)}/flag`, { method: "POST", body: note ? { note } : {} });
+export const flagThread = (threadId: string, note: string, reportedUserId?: string) =>
+  apiFetch<StaffMessageThreadDto>(`/messages/${id(threadId)}/flag`, {
+    method: "POST",
+    body: { ...(note ? { note } : {}), ...(reportedUserId ? { reportedUserId } : {}) },
+  });
 export const clearThreadFlag = (threadId: string) =>
   apiFetch<StaffMessageThreadSummaryDto>(`/messages/${id(threadId)}/clear-flag`, { method: "POST" });
 export const passThread = (threadId: string, recipient: MessageRecipient) =>

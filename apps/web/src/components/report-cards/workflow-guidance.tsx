@@ -7,12 +7,16 @@ export function WorkflowGuidance({
   status,
   canManage,
   isOwner,
+  canApproveRelease,
+  canPrincipalOnly,
 }: {
   status: ReportCardStatusDto | "MIXED";
   canManage: boolean;
   isOwner: boolean;
+  canApproveRelease?: boolean;
+  canPrincipalOnly?: boolean;
 }) {
-  const current = getWorkflowGuidance(status, canManage, isOwner);
+  const current = getWorkflowGuidance(status, canManage, isOwner, canApproveRelease, canPrincipalOnly);
 
   const steps = [
     "Prepare scores",
