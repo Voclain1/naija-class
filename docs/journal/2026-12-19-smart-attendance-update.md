@@ -29,3 +29,8 @@
   `20270317120000_staff_attendance`), references updated. #619 closed
   unmerged, branch preserved. No deployment, production migration or
   activation; Virgo Fidelis: no real session/scan/save.
+- CI first run on the superseding head: api tests shard 4/6 failed
+  (run 50396929075, job 155489448708; aggregate follows it), all other
+  shards/e2e/lint/build green. No log/annotation text available through
+  the connector; this journal line retriggers CI to distinguish a flake
+  from a union regression. Merge only on green.
