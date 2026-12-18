@@ -230,14 +230,14 @@ export default function DashboardPage() {
               <p className="mt-1 text-sm text-muted-foreground">Open a child below to see what is due.</p>
             </div>
           )}
-          <Link href="/messages" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
+          <Link href="/messages" aria-label="Open your messages" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
             <h2 className="text-sm font-medium text-muted-foreground">Messages</h2>
             <p className="mt-1 text-lg font-semibold">
               {unreadMessages > 0 ? `${unreadMessages} unread` : "No unread messages"}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">Private conversations with the school.</p>
           </Link>
-          <Link href="/announcements" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
+          <Link href="/announcements" aria-label="Open notices from the school" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
             <h2 className="text-sm font-medium text-muted-foreground">From the school</h2>
             <p className="mt-1 text-lg font-semibold">
               {unread > 0 ? `${unread} new` : "No new notices"}
