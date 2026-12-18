@@ -248,8 +248,8 @@ describe("DashboardService SQL aggregates (integration)", () => {
       await invoice(sNone, ids.termId, "REFUNDED", 20_000, 0);
       await invoice(sSupp, ids.termId, "ISSUED", 10_000, 0);
       await invoice(sSupp, ids.termId, "OVERDUE", 5_000, 1_000, 1); // supplementary
-      await invoice(sGamma, ids.termId, "DRAFT", 999_000, 0);
-      await invoice(sAlpha, ids.termId, "CANCELLED", 888_000, 0);
+      await invoice(sGamma, ids.termId, "DRAFT", 999_000, 0, 1);
+      await invoice(sAlpha, ids.termId, "CANCELLED", 888_000, 0, 1);
       await invoice(sAlpha, ids.priorTermId, "OVERDUE", 70_000, 0);
 
       const mark = (
