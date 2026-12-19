@@ -36,6 +36,14 @@ export interface RevokeGuardianInviteResponse {
 // The school's lever over a parent's portal access, separate from the
 // invitation: deactivating keeps the password, so reactivating needs no new
 // invitation. `portalDisabledAt` is null after a reactivation.
+// POST /guardians/:id/portal/send-password-reset (parent QA 2026-12-19).
+// Staff trigger the email for a parent who cannot get in; the reset link
+// goes ONLY to the parent's inbox and is never returned to staff.
+export interface SendGuardianPasswordResetResponse {
+  guardianId: string;
+  sentAt: string | Date;
+}
+
 export interface GuardianPortalAccessResponse {
   guardianId: string;
   portalDisabledAt: string | Date | null;

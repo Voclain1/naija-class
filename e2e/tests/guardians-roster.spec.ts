@@ -20,7 +20,7 @@ import { createApiContext, loginAsAdmin, loginAsTeacher, uniqueSuffix, openFromM
 //   3. Invite, Resend and Cancel work from the roster — and a replaced link
 //      really stops working on the portal.
 //   4. A parent with no email is offered NO actions; an active parent is
-//      offered exactly one — Switch off access (2026-10-02) — which works
+//      offered Send password reset + Switch off access — Switch off works
 //      end to end, behind a confirmation, and can be turned back on.
 //   5. An expired invitation can be sent again.
 //   6. A bursar does not see Guardians, and the API refuses them.
@@ -109,7 +109,8 @@ test("the guardian roster shows every parent's portal access and lets an owner a
     // An active parent is never offered an invite (staff must never be handed
     // a set-password link for them) — only the school's switch, since
     // 2026-10-02. A parent with no email has nothing to act on.
-    await expect(rowOf(page, "Adaeze").getByRole("button")).toHaveCount(1);
+    await expect(rowOf(page, "Adaeze").getByRole("button")).toHaveCount(2);
+    await expect(rowOf(page, "Adaeze").getByRole("button", { name: "Send password reset" })).toBeVisible();
     await expect(rowOf(page, "Adaeze").getByRole("button", { name: "Switch off access" })).toBeVisible();
     await expect(rowOf(page, "Chioma").getByRole("button")).toHaveCount(0);
     await expect(rowOf(page, "Chioma")).toContainText("Add an email from their child's page");

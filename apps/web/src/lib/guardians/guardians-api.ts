@@ -17,6 +17,7 @@ import type {
   ResendGuardianInviteResponse,
   RevokeGuardianInviteResponse,
   GuardianPortalAccessResponse,
+  SendGuardianPasswordResetResponse,
   LinkExistingGuardianInput,
   ListGuardiansQuery,
   UpdateGuardianInput,
@@ -99,6 +100,14 @@ export function revokeGuardianInvite(
 // Switch a parent's portal access off and on (2026-10-02). Off ends their
 // sessions at once and voids any invitation or reset link; the password is
 // kept, so on needs no new invitation.
+// Staff-triggered reset email for an active parent. The link goes only to
+// the parent's inbox — nothing link-shaped comes back to staff.
+export function sendGuardianPasswordReset(id: string): Promise<SendGuardianPasswordResetResponse> {
+  return apiFetch<SendGuardianPasswordResetResponse>(`/guardians/${id}/portal/send-password-reset`, {
+    method: "POST",
+  });
+}
+
 export function deactivateGuardianPortal(id: string): Promise<GuardianPortalAccessResponse> {
   return apiFetch<GuardianPortalAccessResponse>(`/guardians/${id}/portal/deactivate`, {
     method: "POST",
