@@ -95,9 +95,13 @@ function parseWeight(raw: string): number {
 
 interface Props {
   scheme: GradingSchemeDto;
+  // HOD/deputies review the scheme read-only (roles QA 2026-12-20):
+  // every control disabled, no Save — the API refuses their PUT anyway,
+  // the page now says so up front instead of after an edit.
+  readOnly?: boolean;
 }
 
-export function SchemeEditor({ scheme }: Props) {
+export function SchemeEditor({ scheme, readOnly = false }: Props) {
   const form = useForm<FormValues>({
     resolver: zodResolver(schemeFormSchema),
     defaultValues: toFormValues(scheme),
@@ -119,6 +123,7 @@ export function SchemeEditor({ scheme }: Props) {
   const componentsMessage = componentsError?.root?.message ?? componentsError?.message;
 
   const onSubmit = form.handleSubmit(async (values) => {
+    if (readOnly) return;
     const payload: ReplaceGradingComponentsInput = {
       components: values.components.map((c, index) => ({
         key: c.key.trim(),
@@ -181,7 +186,7 @@ export function SchemeEditor({ scheme }: Props) {
                       <button
                         type="button"
                         aria-label="Move up"
-                        disabled={index === 0}
+                        disabled={readOnly || index === 0}
                         onClick={() => move(index, index - 1)}
                         className="rounded p-1 text-muted-foreground hover:bg-accent disabled:opacity-30"
                       >
@@ -190,7 +195,7 @@ export function SchemeEditor({ scheme }: Props) {
                       <button
                         type="button"
                         aria-label="Move down"
-                        disabled={index === fields.length - 1}
+                        disabled={readOnly || index === fields.length - 1}
                         onClick={() => move(index, index + 1)}
                         className="rounded p-1 text-muted-foreground hover:bg-accent disabled:opacity-30"
                       >
@@ -204,6 +209,7 @@ export function SchemeEditor({ scheme }: Props) {
                       placeholder="ca1"
                       {...form.register(`components.${index}.key` as const)}
                       aria-invalid={Boolean(rowErrors?.key)}
+                      disabled={readOnly}
                     />
                     {rowErrors?.key && (
                       <p className="mt-1 text-xs text-destructive">{rowErrors.key.message}</p>
@@ -215,6 +221,7 @@ export function SchemeEditor({ scheme }: Props) {
                       placeholder="First CA"
                       {...form.register(`components.${index}.label` as const)}
                       aria-invalid={Boolean(rowErrors?.label)}
+                      disabled={readOnly}
                     />
                     {rowErrors?.label && (
                       <p className="mt-1 text-xs text-destructive">{rowErrors.label.message}</p>
@@ -228,6 +235,7 @@ export function SchemeEditor({ scheme }: Props) {
                       placeholder="20"
                       {...form.register(`components.${index}.weight` as const)}
                       aria-invalid={Boolean(rowErrors?.weight)}
+                      disabled={readOnly}
                     />
                     {rowErrors?.weight && (
                       <p className="mt-1 text-xs text-destructive">{rowErrors.weight.message}</p>
@@ -237,7 +245,7 @@ export function SchemeEditor({ scheme }: Props) {
                     <button
                       type="button"
                       aria-label={`Remove component ${index + 1}`}
-                      disabled={fields.length === 1}
+                      disabled={readOnly || fields.length === 1}
                       onClick={() => remove(index)}
                       className="rounded p-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
                     >
@@ -259,6 +267,7 @@ export function SchemeEditor({ scheme }: Props) {
             type="button"
             variant="outline"
             size="sm"
+            disabled={readOnly}
             onClick={() => append({ key: "", label: "", weight: "0" })}
           >
             <Plus className="mr-1 h-4 w-4" />
@@ -278,7 +287,7 @@ export function SchemeEditor({ scheme }: Props) {
           </Badge>
         </div>
 
-        <Button type="submit" disabled={!totalOk || form.formState.isSubmitting}>
+        <Button type="submit" disabled={readOnly || !totalOk || form.formState.isSubmitting}>
           {form.formState.isSubmitting && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
           {form.formState.isSubmitting ? "Saving…" : "Save scheme"}
         </Button>

@@ -9,6 +9,7 @@ import type {
   UserListItemDto,
 } from "@school-kit/types";
 
+import { AccessGate } from "@/components/auth/permission-gate";
 import { Button } from "@/components/ui/button";
 import { InviteAdminDialog } from "@/components/settings/invite-admin-dialog";
 import {
@@ -18,6 +19,7 @@ import {
 import { UsersTable } from "@/components/settings/users-table";
 import { PermissionsMatrix } from "@/components/settings/permissions-matrix";
 import { ApiError } from "@/lib/api-client";
+import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
 import { track } from "@/lib/observability/events";
 import {
@@ -34,7 +36,7 @@ import {
 // "Copy link" affordance (raw tokens aren't persisted, so the URL is only
 // recoverable until page reload). Older invitations get "New link" and
 // "Cancel" instead.
-export default function SettingsUsersPage() {
+function SettingsUsersPageInner() {
   const { school } = useAuth();
   const [users, setUsers] = useState<UserListItemDto[]>([]);
   const [pending, setPending] = useState<PendingInvitationDto[]>([]);
@@ -184,5 +186,22 @@ export default function SettingsUsersPage() {
         onCreated={onCreated}
       />
     </div>
+  );
+}
+
+// Roles QA (2026-12-20): Staff access by direct URL rendered the Invite
+// button/dialog to roles without user.invite (bursar, principal, HOD,
+// exam officer, counsellor…); only the data load failed. Gate the page
+// itself — the API remains the authority.
+export default function SettingsUsersPage() {
+  const { permissions } = useAuth();
+  return (
+    <AccessGate
+      allowed={hasPermission(permissions, "user.invite")}
+      title="Staff access"
+      explanation="Your role cannot manage staff access or invitations. Ask the school owner or an administrator."
+    >
+      <SettingsUsersPageInner />
+    </AccessGate>
   );
 }
