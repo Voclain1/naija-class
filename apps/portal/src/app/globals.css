@@ -20,6 +20,11 @@
 @layer base {
   html {
     font-size: 17px; /* the web's base bump — cascades via rem to every text utility */
+    /* Anchor jumps (#admissions, #contact, …) must clear the sticky school
+       header. The ids sit on inner headings, so scroll-mt on the section
+       never applied to the actual target — scroll-padding on the scroller
+       covers every anchor target. */
+    scroll-padding-top: 6rem;
   }
 
   :root {
