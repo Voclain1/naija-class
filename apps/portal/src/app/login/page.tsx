@@ -139,7 +139,7 @@ function LoginForm() {
             autoComplete="email"
             autoFocus
             placeholder="you@example.com"
-            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            className="h-11 rounded-md border border-input bg-background px-3 text-base sm:text-sm"
             aria-invalid={Boolean(form.formState.errors.email)}
             aria-describedby={form.formState.errors.email ? "email-error" : undefined}
             {...form.register("email")}
@@ -163,7 +163,7 @@ function LoginForm() {
               placeholder="••••••••"
               // pr-16 leaves room for the Show/Hide control so a long
               // password never runs underneath it.
-              className="h-10 w-full rounded-md border border-input bg-background px-3 pr-16 text-sm"
+              className="h-11 w-full rounded-md border border-input bg-background px-3 pr-16 text-base sm:text-sm"
               aria-invalid={Boolean(form.formState.errors.password)}
               aria-describedby={form.formState.errors.password ? "password-error" : undefined}
               {...form.register("password")}
@@ -178,7 +178,7 @@ function LoginForm() {
               onClick={() => setShowPassword((v) => !v)}
               aria-pressed={showPassword}
               aria-controls="password"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              className="absolute right-2 top-1/2 min-h-11 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               {showPassword ? "Hide" : "Show"}
             </button>
@@ -199,7 +199,7 @@ function LoginForm() {
         <button
           type="submit"
           disabled={submitting}
-          className="h-10 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-11 rounded-md bg-primary text-base font-medium sm:text-sm text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
         >
           {submitting ? "Signing in…" : "Log in"}
         </button>

@@ -340,15 +340,15 @@ export default async function SchoolFrontPage({ params, searchParams }: Params) 
               <h3 id="leaders" className="mb-8 text-2xl font-extrabold tracking-tight">
                 Our leadership
               </h3>
-              <ul className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-4">
+              <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-8 lg:grid-cols-4">
                 {w.leaders.map((l, i) => (
                   <li key={`${l.name}-${i}`} className="flex flex-col items-center gap-3 text-center">
                     <span className="rounded-full bg-[var(--sa-tint)] p-1.5">
                       {l.photo ? (
                         // eslint-disable-next-line @next/next/no-img-element -- a signed, hour-long URL
-                        <img src={l.photo.thumbUrl} alt={`${l.name}, ${l.role}`} loading="lazy" decoding="async" width={128} height={128} className="h-32 w-32 rounded-full object-cover" />
+                        <img src={l.photo.thumbUrl} alt={`${l.name}, ${l.role}`} loading="lazy" decoding="async" width={128} height={128} className="h-28 w-28 rounded-full object-cover sm:h-32 sm:w-32" />
                       ) : (
-                        <span className="flex h-32 w-32 items-center justify-center rounded-full bg-white text-3xl font-extrabold text-[var(--sa)]" aria-hidden>
+                        <span className="flex h-28 w-28 items-center justify-center sm:h-32 sm:w-32 rounded-full bg-white text-3xl font-extrabold text-[var(--sa)]" aria-hidden>
                           {l.name.slice(0, 1)}
                         </span>
                       )}
