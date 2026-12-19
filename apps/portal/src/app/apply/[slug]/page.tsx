@@ -34,6 +34,31 @@ const AREA = "min-h-20 w-full rounded-md border bg-background p-3 text-base text
 const LABEL = "flex flex-col gap-1 text-sm";
 const DRAFT_KEY = (slug: string) => `schoolkit-apply-draft:${slug}`;
 
+/** Short names for the error-summary anchor links. */
+const FIELD_LABELS: Record<string, string> = {
+  classLevelId: "Class applying for",
+  childFirstName: "Child's first name",
+  childMiddleName: "Child's middle name",
+  childLastName: "Child's surname",
+  dateOfBirth: "Date of birth",
+  gender: "Gender",
+  previousSchool: "Previous school",
+  previousClass: "Previous class",
+  religion: "Religion",
+  stateOfOrigin: "State of origin",
+  medicalNeeds: "Medical needs or allergies",
+  guardianFirstName: "Your first name",
+  guardianLastName: "Your surname",
+  guardianPhone: "Your phone",
+  guardianEmail: "Your email",
+  homeAddress: "Home address",
+  secondFirstName: "Second guardian's first name",
+  secondLastName: "Second guardian's surname",
+  secondPhone: "Second guardian's phone",
+  secondEmail: "Second guardian's email",
+  consent: "Consent",
+};
+
 const RELATIONSHIPS = [
   ["MOTHER", "Mother"],
   ["FATHER", "Father"],
@@ -347,7 +372,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
                     document.getElementById(id)?.scrollIntoView({ block: "center", behavior: "smooth" });
                   }}
                 >
-                  {message}
+                  {FIELD_LABELS[id] ?? message}
                 </a>
               </li>
             ))}
