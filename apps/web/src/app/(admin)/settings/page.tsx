@@ -71,14 +71,13 @@ const LINKS: SettingsLink[] = [
     icon: MessagesSquare,
     requiredPermission: "school.update",
   },
-  { label: "Staff access", href: "/settings/users", description: "Who can sign in, what each job can do, and invitations.", icon: Users },
+  { label: "Staff access", href: "/settings/users", description: "Who can sign in, what each job can do, and invitations.", icon: Users, requiredPermission: "user.invite" },
   {
     label: "Data protection",
     href: "/settings/data-protection",
     description: "Confirm the data protection terms, and the letter that asks parents' consent.",
     icon: ShieldCheck,
     requiredPermission: "school.update",
-    requiredPermission: "user.invite",
   },
   {
     label: "Account deletion requests",
@@ -87,8 +86,8 @@ const LINKS: SettingsLink[] = [
     icon: UserX,
     requiredPermission: "user.deactivate",
   },
-  { label: "Academics", href: "/settings/academic", description: "Years, terms, levels, arms, and subjects.", icon: BarChart3 },
-  { label: "Grading", href: "/settings/grading", description: "Component weights and grade boundaries.", icon: SlidersHorizontal },
+  { label: "Academics", href: "/settings/academic", description: "Years, terms, levels, arms, and subjects.", icon: BarChart3, requiredPermission: "academic-year.create" },
+  { label: "Grading", href: "/settings/grading", description: "Component weights and grade boundaries.", icon: SlidersHorizontal, requiredPermission: "grading-scheme.update" },
   // These two live under Finance now (2026-08-14) — the cards stay here
   // because admins have looked for them in Settings since Phase 3, they just
   // link across. The old /settings/finance/{fees,discounts} URLs redirect.
@@ -98,8 +97,6 @@ const LINKS: SettingsLink[] = [
     description: "Fee categories and items, with optional class/term scope.",
     icon: Wallet,
     requiredPermission: "fee-item.read",
-    requiredPermission: "grading-scheme.update",
-    requiredPermission: "academic-year.create",
   },
   {
     label: "Discounts",
