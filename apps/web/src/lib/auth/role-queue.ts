@@ -131,6 +131,7 @@ const QUEUES: Record<string, { heading: string; cards: RoleQueueCard[] }> = {
 export function roleQueueFor(
   roleKeys: readonly string[],
   permissions: readonly string[],
+  currentPath?: string,
 ): { heading: string; cards: RoleQueueCard[] } | null {
   if (roleKeys.includes("owner") || roleKeys.includes("admin")) return null;
   const duties = Object.keys(QUEUES).filter((k) => roleKeys.includes(k));
@@ -139,6 +140,10 @@ export function roleQueueFor(
   const cards: RoleQueueCard[] = [];
   for (const duty of duties) {
     for (const card of QUEUES[duty]!.cards) {
+      // The strip sits on the duty's home page, so its first card often
+      // pointed at the page already on screen — a dead self-link for a
+      // non-techy user. Never offer the current page as a destination.
+      if (currentPath && card.href === currentPath) continue;
       if (seen.has(card.href)) continue;
       if (!hasPermission(permissions, card.permission)) continue;
       seen.add(card.href);

@@ -14,6 +14,8 @@ import { PrintButton } from "@/components/shared/print-button";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api-client";
+import { hasPermission } from "@/lib/auth/has-permission";
+import { useAuth } from "@/lib/auth/use-auth";
 import type { CsvColumn } from "@/lib/csv-export";
 import {
   createExpense,
@@ -41,6 +43,19 @@ function formatDate(value: string | Date): string {
 }
 
 export default function ExpensesPage() {
+  const { permissions } = useAuth();
+  // Hide controls the API would refuse (403-control pattern): a read-only
+  // expense viewer sees the ledger, not buttons that fail on click.
+  // Export/print share the export.table gate used on debtors/invoices.
+  const canExport = hasPermission(permissions, "export.table");
+  const canCreate = hasPermission(permissions, "expense.create");
+  const canUpdate = hasPermission(permissions, "expense.update");
+  const canDelete = hasPermission(permissions, "expense.delete");
+  const canManageCategories = [
+    "expense-category.create",
+    "expense-category.update",
+    "expense-category.delete",
+  ].some((permission) => hasPermission(permissions, permission));
   const [categories, setCategories] = useState<ExpenseCategoryDto[]>([]);
   const [expenses, setExpenses] = useState<ExpenseDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -188,22 +203,28 @@ export default function ExpensesPage() {
         {/* Wraps on a phone: four buttons in one row ran past the screen
             edge, cutting off "New expense" (owner, 2026-10-19). */}
         <div className="flex flex-wrap gap-2 print:hidden">
-          <ListExportMenu
-            title="Expenses"
-            csvFilename="expenses.csv"
-            columns={exportColumns}
-            getRows={() => expenses}
-            disabled={expenses.length === 0}
-          />
-          <PrintButton disabled={expenses.length === 0} />
-          <Button variant="outline" size="sm" onClick={() => setShowCategories(true)}>
-            <Settings2 className="h-4 w-4" />
-            Manage categories
-          </Button>
-          <Button size="sm" onClick={openCreate}>
-            <PlusCircle className="h-4 w-4" />
-            New expense
-          </Button>
+          {canExport && (
+            <ListExportMenu
+              title="Expenses"
+              csvFilename="expenses.csv"
+              columns={exportColumns}
+              getRows={() => expenses}
+              disabled={expenses.length === 0}
+            />
+          )}
+          {canExport && <PrintButton disabled={expenses.length === 0} />}
+          {canManageCategories && (
+            <Button variant="outline" size="sm" onClick={() => setShowCategories(true)}>
+              <Settings2 className="h-4 w-4" />
+              Manage categories
+            </Button>
+          )}
+          {canCreate && (
+            <Button size="sm" onClick={openCreate}>
+              <PlusCircle className="h-4 w-4" />
+              New expense
+            </Button>
+          )}
         </div>
       </header>
 
@@ -276,7 +297,7 @@ export default function ExpensesPage() {
                           <FileText className="h-3.5 w-3.5" />
                         )}
                       </button>
-                    ) : (
+                    ) : canUpdate ? (
                       <button
                         type="button"
                         onClick={() => triggerUpload(expense.id)}
@@ -290,10 +311,11 @@ export default function ExpensesPage() {
                           <Upload className="h-3.5 w-3.5" />
                         )}
                       </button>
-                    )}
+                    ) : null}
                   </TableCell>
                   <TableCell className="print:hidden">
                     <div className="flex items-center justify-end gap-1">
+                      {canUpdate && (
                       <button
                         onClick={() => openEdit(expense)}
                         className="text-muted-foreground hover:text-foreground"
@@ -301,6 +323,8 @@ export default function ExpensesPage() {
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
+                      )}
+                      {canDelete && (
                       <button
                         onClick={() => void handleDelete(expense)}
                         className="text-muted-foreground hover:text-destructive"
@@ -308,6 +332,7 @@ export default function ExpensesPage() {
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>

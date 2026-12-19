@@ -36,7 +36,7 @@ const LEVELS: { value: FinanceVisibilityLevel; label: string; help: string }[] =
   {
     value: "READ_ONLY",
     label: "Read-only figures",
-    help: "Dashboard figures, debtors, invoices, payments and receipts. Cannot record, refund or export.",
+    help: "Dashboard figures, debtors, invoices, payments and receipts. Cannot record, refund, export or print finance lists.",
   },
   { value: "CUSTOM", label: "Selected options", help: "Only the options ticked below." },
   {
@@ -52,7 +52,7 @@ const OPTION_LABELS: Record<FinanceVisibilityOption, string> = {
   invoices: "Invoices",
   payments: "Payments",
   receipts: "Receipts",
-  reports_export: "Reports / export",
+  reports_export: "Reports / export (includes printing finance lists)",
   record_payment: "Record payment",
   refunds: "Refunds",
 };
@@ -77,6 +77,7 @@ function GrantEditor({
   onSave,
   onClear,
   saving,
+  locked,
 }: {
   id: string;
   title: string;
@@ -86,6 +87,8 @@ function GrantEditor({
   onSave: (draft: Draft) => Promise<void>;
   onClear?: () => Promise<void>;
   saving: boolean;
+  /** Owner/admin: a grant cannot change what they see, so offer no editor. */
+  locked?: boolean;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(grant));
   useEffect(() => setDraft(draftOf(grant)), [grant]);
@@ -97,6 +100,9 @@ function GrantEditor({
         {help && <p className="text-sm text-muted-foreground">{help}</p>}
         {effective && <p className="text-sm text-muted-foreground">{effective}</p>}
       </div>
+      {locked ? null : (
+        <>
+      
       <fieldset className="space-y-1">
         <legend className="sr-only">{title} finance visibility</legend>
         {LEVELS.map((level) => (
@@ -138,8 +144,18 @@ function GrantEditor({
           ))}
         </fieldset>
       )}
+      {draft.level === "CUSTOM" && draft.options.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          Tick at least one option, or choose Off — selected options with nothing ticked
+          would show no finance at all.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={saving} onClick={() => void onSave(draft)}>
+        <Button
+          size="sm"
+          disabled={saving || (draft.level === "CUSTOM" && draft.options.length === 0)}
+          onClick={() => void onSave(draft)}
+        >
           {saving ? "Saving…" : "Save"}
         </Button>
         {grant && onClear && (
@@ -148,6 +164,8 @@ function GrantEditor({
           </Button>
         )}
       </div>
+        </>
+      )}
     </section>
   );
 }
@@ -157,6 +175,7 @@ export default function FinanceVisibilitySettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [personSearch, setPersonSearch] = useState("");
 
   useEffect(() => {
     getFinanceVisibility()
@@ -179,6 +198,14 @@ export default function FinanceVisibilitySettingsPage() {
       setSaving(false);
     }
   }
+
+  const personQuery = personSearch.trim().toLowerCase();
+  const visiblePeople = (settings?.people ?? []).filter(
+    (person) =>
+      !personQuery ||
+      person.name.toLowerCase().includes(personQuery) ||
+      person.roleKeys.some((role) => role.toLowerCase().includes(personQuery)),
+  );
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -229,7 +256,22 @@ export default function FinanceVisibilitySettingsPage() {
             off for one person while their role stays on. Owner, admins and the bursar always
             see figures; their rows cannot be switched off here.
           </p>
-          {settings.people.map((person) => (
+          <label className="grid max-w-md gap-1 text-sm">
+            Find a person
+            <input
+              type="search"
+              value={personSearch}
+              onChange={(e) => setPersonSearch(e.target.value)}
+              placeholder="Name or role, e.g. bursar"
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
+          {visiblePeople.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No one matches “{personSearch.trim()}”. Clear the search to see everyone.
+            </p>
+          )}
+          {visiblePeople.map((person) => (
             <GrantEditor
               key={person.id}
               id={`person-${person.id}`}
@@ -242,6 +284,7 @@ export default function FinanceVisibilitySettingsPage() {
               }
               grant={person.grant}
               saving={saving}
+              locked={person.roleKeys.some((role) => role === "owner" || role === "admin")}
               onSave={(draft) =>
                 run(() =>
                   setFinanceVisibility({

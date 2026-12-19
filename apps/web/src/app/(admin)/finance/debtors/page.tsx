@@ -351,7 +351,9 @@ function DebtorsWorkspace() {
                 getRows={() => shown}
                 disabled={shown.length === 0}
               />}
-              <PrintButton />
+              {/* Print is export on paper: same gate as the export menu
+                  beside it (finance visibility READ_ONLY = no export/print). */}
+              {hasPermission(permissions, "export.table") && <PrintButton />}
               {hasPermission(permissions, "finance.debtors.remind") && <>
                 <Button variant="outline" asChild><Link href="/finance/reminders">Plan a reminder run</Link></Button>
                 <Button onClick={handleRemind} disabled={!selected.size || selected.size > 500}>Review reminders{selected.size ? ` (${selected.size} students)` : " (select students)"}</Button>

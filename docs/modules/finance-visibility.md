@@ -63,8 +63,13 @@ grants that person the `refunds` option explicitly.
 - Invoice detail shows payment rows only through the payments endpoints
   (separately gated); invoice amounts themselves are part of the
   `invoices` option.
-- Print buttons on finance lists are not separately gated; export menus
-  and bulk PDF are (`export.table` / `reports_export`).
+- Print buttons on finance lists (debtors, invoices, expenses) share the
+  export menus' `export.table` gate, so READ_ONLY / no-`reports_export`
+  viewers get neither export nor print in the UI. This is UI consistency,
+  not a security boundary: rows already on screen can still be printed
+  with the browser's own print command, and a viewer who also holds a
+  duty carrying `export.table` (e.g. teacher/HOD) will see both controls.
+  Bulk invoice PDF remains server-gated by `reports_export`.
 - A custom school role that an admin deliberately grants a finance
   permission directly still passes by role permission — that is the
   existing custom-role system, unchanged.
