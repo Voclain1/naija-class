@@ -8,8 +8,10 @@ import { NAV_ITEMS, type NavItem } from "./nav-items";
 // page you are on is lit exactly once.
 
 describe("admin menu families", () => {
-  it("puts every admin page in a family, except Dashboard, Fees & payments and My profile", () => {
-    const alone = ["/dashboard", "/finance/dashboard", "/settings/profile"];
+  it("puts every admin page in a family, except Dashboard, Fees & payments, My profile and What changed", () => {
+    // What changed (2026-12-19) stands alone like My profile: it is about
+    // the product, not a family of school work, and every role sees it.
+    const alone = ["/dashboard", "/finance/dashboard", "/settings/profile", "/what-changed"];
     for (const item of NAV_ITEMS) {
       if (alone.includes(item.href)) expect(item.group).toBeUndefined();
       else expect(item.group, item.label).toBeDefined();
