@@ -65,7 +65,6 @@ export default function ApplyPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setState({ kind: "loading" });
     // A slow connection must end in a retry, not a skeleton forever.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
@@ -110,7 +109,7 @@ export default function ApplyPage() {
       {state.kind === "missing" && (
         <div className="flex flex-col gap-3 rounded-lg bg-muted p-4 text-sm">
           <p>There is no school at this address. Check the link you were given, or ask the school for its correct application link.</p>
-          <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="min-h-11 self-start rounded-md border bg-background px-4 font-medium">
+          <button type="button" onClick={() => { setState({ kind: "loading" }); setReloadKey((k) => k + 1); }} className="min-h-11 self-start rounded-md border bg-background px-4 font-medium">
             Try again
           </button>
         </div>
@@ -118,7 +117,7 @@ export default function ApplyPage() {
       {state.kind === "error" && (
         <div role="alert" className="flex flex-col gap-3 rounded-lg bg-red-50 p-4 text-sm text-red-900 dark:bg-red-950/40 dark:text-red-100">
           <p>We couldn&apos;t load the form. Check your connection, then try again — nothing you typed elsewhere is affected.</p>
-          <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="min-h-11 self-start rounded-md border bg-background px-4 font-medium text-foreground">
+          <button type="button" onClick={() => { setState({ kind: "loading" }); setReloadKey((k) => k + 1); }} className="min-h-11 self-start rounded-md border bg-background px-4 font-medium text-foreground">
             Try again
           </button>
         </div>
@@ -192,7 +191,6 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
     }
     setDraftReady(true);
     // Restore once, on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
   useEffect(() => {

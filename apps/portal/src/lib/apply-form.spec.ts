@@ -37,7 +37,7 @@ describe("validateApplyForm", () => {
       ...good,
       values: { ...good.values, classLevelId: "", childFirstName: " ", dateOfBirth: "2999-01-01", gender: "", guardianPhone: "abc", guardianEmail: "nope", previousSchool: "" },
       answers: {},
-      documents: [{ slot: "PHOTO", label: "Passport photograph", mode: "REQUIRED" }],
+      documents: [{ slot: "PHOTO", label: "Passport photograph", mode: "REQUIRED" as const }],
       consent: false,
     });
     expect(Object.keys(errors).sort()).toEqual(
