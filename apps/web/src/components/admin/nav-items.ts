@@ -277,8 +277,8 @@ export const NAV_ITEMS: NavItem[] = [
   // showing just Finance, matching what they can actually do here.
   { label: "Sessions & classes", href: "/settings/academic", icon: BarChart3, group: "setup", keywords: ["academics", "sessions", "terms", "classes", "subjects", "arms"], enabled: true, requiredPermission: "academic-year.create" },
   { label: "Grading", href: "/settings/grading", icon: SlidersHorizontal, group: "setup", keywords: ["grades", "grading scheme"], enabled: true, requiredPermission: "grading-scheme.read" },
-  { label: "Settings", href: "/settings", icon: Settings, group: "setup", keywords: ["profile", "logo", "SMS", "sign in"], enabled: true, requiredPermission: "school.read" },
-  { label: "Features your school uses", href: "/settings/modules", icon: Settings, group: "setup", keywords: ["modules", "features", "hide menu", "show menu"], enabled: true, requiredPermission: "school.read" },
+  { label: "Settings", href: "/settings", icon: Settings, group: "setup", keywords: ["profile", "logo", "SMS", "sign in"], enabled: true, requiredPermission: "school.update" },
+  { label: "Features your school uses", href: "/settings/modules", icon: Settings, group: "setup", keywords: ["modules", "features", "hide menu", "show menu"], enabled: true, requiredPermission: "school.update" },
   // 2026-10-19 (the role audit). Every member of staff has their own
   // profile (their BVN for payroll), but it was linked only from the Settings
   // page, which a bursar, health officer, librarian or house master cannot

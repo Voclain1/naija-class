@@ -229,7 +229,7 @@ export default function StaffRosterPage() {
       {!loading && !error && (
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4 print:hidden">
           {[
-            ["Total staff", users.length],
+            ["Total staff", users.length + invitations.length],
             ["Active staff", users.filter((user) => user.lifecycleState === "ACTIVE").length],
             ["Pending invitations", invitations.length],
             ["Suspended accounts", users.filter((user) => user.lifecycleState === "SUSPENDED").length],
