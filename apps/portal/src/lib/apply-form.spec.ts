@@ -57,8 +57,8 @@ describe("validateApplyForm", () => {
     const errors = validateApplyForm({
       ...good,
       documents: [
-        { slot: "PHOTO", label: "Passport photograph", mode: "OPTIONAL", file },
-        { slot: "BIRTH_CERTIFICATE", label: "Birth certificate", mode: "OPTIONAL", file },
+        { slot: "PHOTO", label: "Passport photograph", mode: "OPTIONAL" as const, file },
+        { slot: "BIRTH_CERTIFICATE", label: "Birth certificate", mode: "OPTIONAL" as const, file },
       ],
     });
     expect(errors["document-BIRTH_CERTIFICATE"]).toContain("same file");
