@@ -7,10 +7,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { TeacherAssignmentDto, TermDto } from "@school-kit/types";
 
+import { AccessGate } from "@/components/auth/permission-gate";
 import { PrerequisiteNotice } from "@/components/setup/prerequisite-notice";
 import { Input } from "@/components/ui/input";
 import { listAcademicYears, listTerms } from "@/lib/academic-years/academic-years-api";
 import { ApiError } from "@/lib/api-client";
+import { useAuth } from "@/lib/auth/use-auth";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 import { listYearTeacherAssignments } from "@/lib/gradebook/admin-gradebook-api";
@@ -41,7 +43,7 @@ interface Loaded {
 //
 // The chosen term and class ride in the query string so the grid's back link
 // returns to the same selection.
-export default function AdminGradebookPickerPage() {
+function AdminGradebookPickerPageInner() {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -240,5 +242,28 @@ export default function AdminGradebookPickerPage() {
         </>
       )}
     </div>
+  );
+}
+
+// Roles QA (2026-12-20): this picker enters scores for ANY class/subject
+// and is the owner/admin screen. A Teacher+HOD/Exam/Counsellor holds
+// assessment-score.create for their own subjects, which put this page in
+// their menu and let them browse every class here. Their own gradebook
+// (teacher shell, scoped to their assignments) is the right door; HOD
+// review and Exam collation live in Report cards / Reports.
+export default function AdminGradebookPickerPage() {
+  const { roles } = useAuth();
+  const isOwnerOrAdmin = roles.some((r) => r.key === "owner" || r.key === "admin");
+  const isTeacher = roles.some((r) => r.key === "teacher");
+  return (
+    <AccessGate
+      allowed={isOwnerOrAdmin}
+      title="Gradebook"
+      explanation="This gradebook enters scores for any class and is for the school owner and administrators. Teachers enter scores for their own subjects in their gradebook."
+      actionHref={isTeacher ? "/teacher/gradebook" : undefined}
+      actionLabel={isTeacher ? "Open my gradebook" : undefined}
+    >
+      <AdminGradebookPickerPageInner />
+    </AccessGate>
   );
 }

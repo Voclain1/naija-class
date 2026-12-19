@@ -60,6 +60,12 @@ export interface NavItem {
   // Visible when the person holds ANY of these (finance visibility grants
   // can open one finance section without the dashboard, 2026-12-19).
   requiredAnyPermission?: string[];
+  // Visible only to holders of one of these roles, on top of any
+  // permission gate: for owner/admin screens whose permission a narrower
+  // role also holds for a scoped purpose (the admin Gradebook picker —
+  // every teacher holds assessment-score.create for their own subjects,
+  // roles QA 2026-12-20).
+  requiredRoleKeys?: string[];
   // The family this page belongs to in the menu (nav-groups.ts). Omitted ->
   // the item stands on its own (Dashboard, Profile).
   group?: NavGroupKey;
@@ -193,7 +199,7 @@ export const NAV_ITEMS: NavItem[] = [
   // teachers to enter marks. Gated on assessment-score.create: owner (wildcard)
   // and admin hold it; bursar does not; teachers hold it but use the teacher
   // shell's own Gradebook and never see this sidebar.
-  { label: "Gradebook", href: "/gradebook", icon: ClipboardList, group: "results", module: "results", keywords: ["scores", "marks", "CA"], enabled: true, requiredPermission: "assessment-score.create" },
+  { label: "Gradebook", href: "/gradebook", icon: ClipboardList, group: "results", module: "results", keywords: ["scores", "marks", "CA"], enabled: true, requiredPermission: "assessment-score.create", requiredRoleKeys: ["owner", "admin"] },
   // Phase 8c / CP5c (§22.3). Promoted from "Coming soon" as "Assessments &
   // Exams": papers set from the bank, printed or exported. Cross-shell, as above.
   { label: "Exam papers", href: "/teacher/exam-papers", icon: ScrollText, group: "results", module: "results", keywords: ["exams", "papers"], enabled: true, requiredPermission: "exam-paper.read" },

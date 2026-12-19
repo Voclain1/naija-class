@@ -87,7 +87,7 @@ const LINKS: SettingsLink[] = [
     requiredPermission: "user.deactivate",
   },
   { label: "Academics", href: "/settings/academic", description: "Years, terms, levels, arms, and subjects.", icon: BarChart3, requiredPermission: "academic-year.create" },
-  { label: "Grading", href: "/settings/grading", description: "Component weights and grade boundaries.", icon: SlidersHorizontal, requiredPermission: "grading-scheme.update" },
+  { label: "Grading", href: "/settings/grading", description: "Component weights and grade boundaries.", icon: SlidersHorizontal, requiredPermission: "grading-scheme.read" },
   // These two live under Finance now (2026-08-14) — the cards stay here
   // because admins have looked for them in Settings since Phase 3, they just
   // link across. The old /settings/finance/{fees,discounts} URLs redirect.
