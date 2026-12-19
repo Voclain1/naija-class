@@ -1,10 +1,10 @@
 import { ScrollView, StyleSheet } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Redirect, Stack, useRouter } from "expo-router";
 
 import { useSession } from "../../src/lib/auth/session";
 import { spacing } from "../../src/theme/tokens";
 import { Body, Caption, Card, Notice, Screen } from "../../src/components/ui";
-import { ScreenHeader } from "../../src/components/layout";
+import { ListRow, ScreenHeader } from "../../src/components/layout";
 
 // The AI tutor's pathway, not the tutor (phone-for-every-role.md C2).
 //
@@ -17,6 +17,7 @@ import { ScreenHeader } from "../../src/components/layout";
 
 export default function TutorComingSoonScreen() {
   const { status, principal } = useSession();
+  const router = useRouter();
   if (status === "locked") return <Redirect href="/unlock" />;
   if (status !== "authenticated" || principal !== "student") return <Redirect href="/login" />;
 
@@ -36,6 +37,16 @@ export default function TutorComingSoonScreen() {
           It is deliberately not switched on early: an answer that follows a different syllabus is
           worse than no answer, so it waits until your school&apos;s own curriculum is behind it.
         </Body>
+        <Body muted>
+          Stuck on homework now? Ask your teacher in class — that is still
+          the fastest help.
+        </Body>
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

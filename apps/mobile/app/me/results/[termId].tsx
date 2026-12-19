@@ -1,8 +1,9 @@
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
-import { Redirect, Stack, useLocalSearchParams } from "expo-router";
+import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { LoadError } from "../../../src/components/load-error";
+import { ListRow } from "../../../src/components/layout";
 import { getStudentResult, unlockMyResult } from "../../../src/lib/api/student-portal";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { useSession } from "../../../src/lib/auth/session";
@@ -32,6 +33,7 @@ export default function MyResultDetailScreen() {
   const { termId } = useLocalSearchParams<{ termId: string }>();
   const { status, principal } = useSession();
   const { colors } = useTheme();
+  const router = useRouter();
   const term = typeof termId === "string" ? termId : "";
 
   const queryClient = useQueryClient();
@@ -43,6 +45,7 @@ export default function MyResultDetailScreen() {
     staleTime: ONE_DAY_MS,
   });
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") {
     return <Redirect href="/students" />;
@@ -130,7 +133,7 @@ export default function MyResultDetailScreen() {
             <Card>
               <Heading>Subjects</Heading>
               {result.subjects.length === 0 ? (
-                <Body muted>No subject scores were recorded for this term.</Body>
+                <Body muted>No subject scores were recorded for this term. If you sat exams this term, tell your class teacher this page is empty.</Body>
               ) : (
                 result.subjects.map((s) => (
                   <View key={s.subjectId} style={styles.subjectRow}>
@@ -160,6 +163,12 @@ export default function MyResultDetailScreen() {
             <PrincipalRemark result={result} />
           </>
         )}
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

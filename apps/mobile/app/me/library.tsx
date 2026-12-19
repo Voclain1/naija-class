@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Linking, RefreshControl, ScrollView, StyleSheet } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Redirect, Stack, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import type { StudentLibraryResourceDto } from "@school-kit/types";
 
@@ -23,6 +23,7 @@ import { spacing } from "../../src/theme/tokens";
 // after checking the class again; a link opens in the browser.
 export default function MyLibraryScreen() {
   const { status, principal } = useSession();
+  const router = useRouter();
   const enabled = status === "authenticated" && principal === "student";
   const query = useQuery({ queryKey: queryKeys.myLibrary, queryFn: () => studentLibrary(), enabled });
   const resources = useQuery({ queryKey: queryKeys.myLibraryResources, queryFn: () => studentLibraryResources(), enabled });
@@ -61,26 +62,29 @@ export default function MyLibraryScreen() {
       >
         <ScreenHeader title="My library" subtitle="Books you have out, and reading for your class" />
         <SectionHeader title="Books out" />
-        {query.isLoading ? (
+        {query.isLoading && !query.data ? (
           <Skeleton lines={3} />
-        ) : query.isError ? (
+        ) : query.isError && !query.data ? (
           <LoadError error={query.error} what="your library books" onRetry={() => void query.refetch()} />
         ) : loans.length === 0 ? (
-          <EmptyState icon="library-outline" title="No books out" body="Books you borrow from the school library show here with their due dates." />
+          <EmptyState icon="library-outline" title="No books out" body="Books you borrow from the school library show here with their due dates. If you borrowed a book and it is not here, ask the librarian." />
         ) : (
-          <Card>
-            <LibraryLoanRows loans={loans} />
-          </Card>
+          <>
+            {query.isError ? <Notice tone="warning">Showing your saved list — it could not be refreshed just now. Pull down to try again.</Notice> : null}
+            <Card>
+              <LibraryLoanRows loans={loans} />
+            </Card>
+          </>
         )}
 
         <SectionHeader title="Reading for your class" />
         {openError ? <Notice tone="danger">{openError}</Notice> : null}
-        {resources.isLoading ? (
+        {resources.isLoading && !resources.data ? (
           <Skeleton lines={3} />
-        ) : resources.isError ? (
+        ) : resources.isError && !resources.data ? (
           <LoadError error={resources.error} what="your class's reading" onRetry={() => void resources.refetch()} />
         ) : items.length === 0 ? (
-          <EmptyState icon="document-text-outline" title="Nothing yet" body="PDFs and links your teachers and the library put up for your class show here." />
+          <EmptyState icon="document-text-outline" title="Nothing yet" body="PDFs and links your teachers and the library put up for your class show here. Nothing is wrong — nothing has been put up for your class yet." />
         ) : (
           items.map((r) => (
             <ListRow
@@ -92,6 +96,13 @@ export default function MyLibraryScreen() {
             />
           ))
         )}
+        {resources.isError && resources.data ? <Notice tone="warning">Showing your saved reading list — it could not be refreshed just now. Pull down to try again.</Notice> : null}
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

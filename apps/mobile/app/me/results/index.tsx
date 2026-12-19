@@ -1,9 +1,9 @@
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
-import { Link, Redirect, Stack } from "expo-router";
+import { Link, Redirect, Stack, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import type { ReleasedResultSummaryDto } from "@school-kit/types";
 
-import { EmptyState } from "../../../src/components/layout";
+import { EmptyState, ListRow } from "../../../src/components/layout";
 import { listStudentResults } from "../../../src/lib/api/student-portal";
 import { queryKeys } from "../../../src/lib/query/keys";
 import { useSession } from "../../../src/lib/auth/session";
@@ -46,6 +46,7 @@ const ONE_DAY_MS = 1000 * 60 * 60 * 24;
 export default function MyResultsScreen() {
   const { status, principal } = useSession();
   const { colors } = useTheme();
+  const router = useRouter();
 
   const resultsQuery = useQuery({
     queryKey: queryKeys.myResults,
@@ -54,6 +55,7 @@ export default function MyResultsScreen() {
     staleTime: ONE_DAY_MS,
   });
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   // A guardian who somehow lands here goes to their own surface rather than
   // being shown an empty screen: this route's queries are disabled for them,
@@ -97,7 +99,7 @@ export default function MyResultsScreen() {
               <EmptyState
                 icon="ribbon-outline"
                 title="Nothing released yet"
-                body="When your school publishes a term's report card, it will appear here."
+                body="When your school publishes a term's report card, it will appear here. If your class has been told results are out and yours is missing, tell your class teacher."
               />
             ) : (
               results.map((r) => (
@@ -136,6 +138,12 @@ export default function MyResultsScreen() {
             )}
           </>
         )}
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

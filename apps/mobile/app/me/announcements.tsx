@@ -49,6 +49,7 @@ export default function MyAnnouncementsScreen() {
   });
   const onRead = useCallback((id: string) => mark.mutate(id), [mark]);
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") return <Redirect href="/announcements" />;
 
@@ -89,7 +90,7 @@ export default function MyAnnouncementsScreen() {
               <EmptyState
                 icon="megaphone-outline"
                 title="Nothing yet"
-                body="Messages from your school will appear here."
+                body="Messages from your school will appear here. Nothing is wrong — your school has not sent your class a message yet."
               />
             ) : (
               <AnnouncementFeed items={data.data} onRead={onRead} />
