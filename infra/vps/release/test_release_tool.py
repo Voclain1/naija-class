@@ -62,9 +62,16 @@ class Classification(unittest.TestCase):
         self.assertEqual(self.c('ALTER TABLE "p" ADD CONSTRAINT "c" CHECK (amount > 0);')["class"], "breaking")
 
     def test_destructive_statements(self):
-        for sql in ("DROP TABLE x;", "ALTER TABLE x DROP COLUMN y;", "TRUNCATE x;", "DROP TYPE t;"):
+        for sql in ("DROP TABLE x;", "ALTER TABLE x DROP COLUMN y;", "TRUNCATE x;", "TRUNCATE TABLE x;",
+                    "TRUNCATE ONLY x;", "\n  TRUNCATE TABLE \"x\" CASCADE;", "DROP TYPE t;"):
             r = self.c(sql)
             self.assertEqual((r["class"], r["destructive"]), ("breaking", True), sql)
+
+    def test_truncate_privilege_in_revoke_or_grant_is_not_destructive(self):
+        for sql in ('REVOKE UPDATE, DELETE, TRUNCATE ON "presence_events" FROM PUBLIC, app_user;',
+                    'GRANT SELECT, INSERT, TRUNCATE ON "presence_events" TO app_user;'):
+            r = self.c(sql)
+            self.assertEqual((r["class"], r["destructive"], r["findings"]), ("additive", False, []), sql)
 
     def test_delete_is_data_and_destructive(self):
         r = self.c("DELETE FROM x WHERE a = 1;")
