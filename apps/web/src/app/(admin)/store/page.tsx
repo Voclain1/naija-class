@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { STORE_CATEGORY_LABELS, storeCategoryValues, type StoreCategory, type StoreItemSummaryDto } from "@school-kit/types";
 
+import { AccessGate } from "@/components/auth/permission-gate";
 import { EmptyState, PageHeader } from "@/components/layout/page-primitives";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { ListExportMenu } from "@/components/shared/list-export-menu";
@@ -222,10 +223,21 @@ function StorePageInner() {
   );
 }
 
+// Roles QA (2026-12-20): the store shell (search, export, stock values)
+// rendered for roles without store.read by direct URL; only the list
+// load was refused. Gate the page — owner/admin/storekeeper/bursar keep
+// their access, HOD/exam/counsellor/teacher meet a plain explanation.
 export default function StorePage() {
+  const { permissions } = useAuth();
   return (
-    <Suspense>
-      <StorePageInner />
-    </Suspense>
+    <AccessGate
+      allowed={hasPermission(permissions, "store.read")}
+      title="Store"
+      explanation="Your role cannot open the school store. Ask the school owner, an administrator or the storekeeper."
+    >
+      <Suspense>
+        <StorePageInner />
+      </Suspense>
+    </AccessGate>
   );
 }
