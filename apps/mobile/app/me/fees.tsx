@@ -21,6 +21,7 @@ export default function MyFeesScreen() {
   const { status, principal } = useSession();
   const router = useRouter();
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") {
     return <Redirect href="/students" />;
@@ -38,6 +39,12 @@ export default function MyFeesScreen() {
             question about fees, ask them or ask the school office.
           </Body>
         </Card>
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
         <ListRow
           icon="home-outline"
           title="Back to my home"

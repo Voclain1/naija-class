@@ -12,7 +12,7 @@ import { addDays } from "@school-kit/types";
 import { useTheme } from "../../src/theme/theme-provider";
 import { spacing } from "../../src/theme/tokens";
 import { Body, Button, CenteredMessage, Notice, Screen } from "../../src/components/ui";
-import { EmptyState } from "../../src/components/layout";
+import { EmptyState, ListRow } from "../../src/components/layout";
 import { FreshnessLabel, useIsOnline } from "../../src/components/freshness-label";
 
 // A student's own homework (docs/modules/the-school-day.md Part B).
@@ -61,6 +61,7 @@ export default function MyHomeworkScreen() {
   const earlier = (work.data?.data ?? []).filter((w) => !shown.has(w.assignmentId));
   const open = (id: string) => router.push({ pathname: "/me/assignments/[id]", params: { id } });
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") return <Redirect href="/students" />;
 
@@ -73,8 +74,8 @@ export default function MyHomeworkScreen() {
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching}
-            onRefresh={() => void query.refetch()}
+            refreshing={query.isRefetching || work.isRefetching}
+            onRefresh={() => { void query.refetch(); void work.refetch(); }}
             tintColor={colors.primary}
           />
         }
@@ -101,20 +102,29 @@ export default function MyHomeworkScreen() {
               <EmptyState
                 icon="book-outline"
                 title="Nothing due"
-                body="Homework your teachers set will appear here."
+                body="Homework your teachers set will appear here. If a teacher told you work is due and it is not here, ask that teacher."
               />
             ) : (
               <HomeworkList items={data.data} today={today} tomorrow={tomorrow} work={workById} onOpenWork={open} fileUrl={studentFileUrl} />
             )}
             {work.isError && !work.data ? (
-              <Notice tone="warning">
-                Handed-in work could not be loaded just now. Your homework
-                list above is still up to date.
-              </Notice>
+              <>
+                <Notice tone="warning">
+                  Handed-in work could not be loaded just now. Your homework
+                  list above is still up to date.
+                </Notice>
+                <Button title="Try loading handed-in work again" variant="secondary" onPress={() => void work.refetch()} />
+              </>
             ) : null}
             <PastWorkList items={earlier} onOpen={open} fileUrl={studentFileUrl} />
           </>
         )}
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );
