@@ -104,11 +104,11 @@ export default function AnnouncementsPage() {
   }, [router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
       <div className="flex flex-col gap-2">
-        <Link href="/" className="self-start text-sm text-muted-foreground hover:underline">
+        <Link href="/" className="flex min-h-11 items-center self-start text-sm font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           ← Your children
         </Link>
         <PageHeader
@@ -148,7 +148,7 @@ export default function AnnouncementsPage() {
                 ].join(" ")}
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{item.title}</span>
+                  <span className="min-w-0 break-words font-medium">{item.title}</span>
                   {item.urgent && (
                     <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
                       Urgent
@@ -159,7 +159,7 @@ export default function AnnouncementsPage() {
                   )}
                 </div>
                 <span className="text-xs text-muted-foreground">{when(item.createdAt)}</span>
-                <p className="whitespace-pre-wrap text-sm">{item.body}</p>
+                <p className="whitespace-pre-wrap break-words text-sm">{item.body}</p>
               </li>
             ))}
           </ul>
@@ -173,7 +173,7 @@ export default function AnnouncementsPage() {
       {callHref ? (
         <a
           href={callHref}
-          className="self-start rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
+          className="flex min-h-11 items-center self-start rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           Call the school
         </a>

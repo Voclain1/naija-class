@@ -94,7 +94,7 @@ export function PortalNav() {
 
   const linkClass = (active: boolean) =>
     [
-      "flex min-h-11 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium",
+      "flex min-h-11 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground",
     ].join(" ");
 
@@ -108,7 +108,7 @@ export function PortalNav() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={children.length > 1 ? "flex flex-wrap items-center gap-2" : "hidden flex-wrap items-center gap-2 sm:flex"}>
         <nav aria-label="Parent" className="hidden flex-wrap items-center gap-1 sm:flex">
           {items.map((item) => (
             <Link
@@ -127,7 +127,7 @@ export function PortalNav() {
             <span className="text-muted-foreground">Child</span>
             <select
               aria-label="Switch child"
-              className="min-h-11 min-w-0 max-w-[60vw] truncate rounded-md border border-input bg-background px-2 py-2 text-sm font-medium"
+              className="min-h-11 min-w-0 max-w-[62vw] truncate rounded-md border border-input bg-background px-2 py-2 text-base font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
               value={currentChildId}
               onChange={(event) => router.push(switchChildPath(pathname, event.target.value))}
             >
@@ -152,10 +152,15 @@ export function PortalNav() {
               <Link
                 href={item.href}
                 aria-current={item.active ? "page" : undefined}
-                className={`${linkClass(item.active).replace("px-3","px-0.5")} w-full min-w-0 flex-col gap-0.5 text-[11px] leading-tight`}
+                className={`${linkClass(item.active).replace("px-3","px-0.5")} relative min-h-14 w-full min-w-0 flex-col gap-0.5 text-[11px] leading-tight`}
               >
-                <span className="max-w-full truncate">{item.label}</span>
-                {badge(item.badge)}
+                <span className="max-w-full text-center [overflow-wrap:anywhere]">{item.label}</span>
+                {item.badge && item.badge > 0 ? (
+                  <span className="absolute right-1 top-1 rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold leading-none text-primary-foreground">
+                    {item.badge}
+                    <span className="sr-only"> unread</span>
+                  </span>
+                ) : null}
               </Link>
             </li>
           ))}

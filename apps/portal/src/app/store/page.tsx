@@ -49,11 +49,11 @@ export default function StorePricesPage() {
   }, [router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
       <div className="flex flex-col gap-2">
-        <Link href="/" className="self-start text-sm text-muted-foreground hover:underline">
+        <Link href="/" className="flex min-h-11 items-center self-start text-sm font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           ← Your children
         </Link>
         <PageHeader
@@ -80,14 +80,14 @@ export default function StorePricesPage() {
           {state.list.items.map((item) => (
             <section key={item.id} aria-label={item.name} className="flex flex-col gap-2 rounded-lg border bg-card p-4 shadow-sm">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="font-medium">{item.name}</h2>
+                <h2 className="min-w-0 break-words font-medium">{item.name}</h2>
                 <span className="text-xs text-muted-foreground">{STORE_CATEGORY_LABELS[item.category]}</span>
               </div>
               <ul className="flex flex-col divide-y text-sm">
                 {item.sizes.map((size, i) => (
                   <li key={`${size.label ?? ""}-${i}`} className="flex items-center justify-between gap-3 py-1.5">
-                    <span>{size.label ?? `Per ${item.unit}`}</span>
-                    <span className="flex items-center gap-3">
+                    <span className="min-w-0 break-words">{size.label ?? `Per ${item.unit}`}</span>
+                    <span className="flex shrink-0 items-center gap-3">
                       <span className="tabular-nums">{formatKobo(size.price)}</span>
                       <span
                         className={
