@@ -41,6 +41,13 @@ type LoadState =
   | { kind: "error"; message: string }
   | { kind: "loaded"; students: PortalStudentDto[] };
 
+// "Primary 3" + "Primary 3A" read as "Primary 3 Primary 3A" (parent QA
+// 2026-12-19). When the arm name already starts with the level name, the
+// arm alone says it all.
+function classLabel(levelName: string, armName: string): string {
+  return armName.toLowerCase().startsWith(levelName.toLowerCase()) ? armName : `${levelName} ${armName}`;
+}
+
 export default function DashboardPage() {
   const router = usePortalRouter();
   const [state, setState] = useState<LoadState>({ kind: "loading" });
@@ -290,7 +297,7 @@ export default function DashboardPage() {
                     </span>
                     <span className="text-sm text-muted-foreground">
                       {student.currentEnrollment
-                        ? `${student.currentEnrollment.classArm.classLevel.name} ${student.currentEnrollment.classArm.name}`
+                        ? classLabel(student.currentEnrollment.classArm.classLevel.name, student.currentEnrollment.classArm.name)
                         : "Not enrolled this term"}
                     </span>
                     <span className="text-sm text-muted-foreground">

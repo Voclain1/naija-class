@@ -50,12 +50,12 @@ export function SignOutButton() {
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex shrink-0 flex-col items-end gap-1">
       <button
         type="button"
         onClick={onSignOut}
         disabled={state === "submitting"}
-        className="rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+        className="min-h-11 whitespace-nowrap rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
       >
         {state === "submitting" ? "Signing out…" : "Sign out"}
       </button>

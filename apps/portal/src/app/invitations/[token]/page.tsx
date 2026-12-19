@@ -38,6 +38,7 @@ export default function AcceptGuardianInvitationPage() {
   const { token } = useParams<{ token: string }>();
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [submitState, setSubmitState] = useState<SubmitState>({ kind: "idle" });
+  const [showPassword, setShowPassword] = useState(false);
 
   const form = useForm<AcceptGuardianInvitationInput>({
     resolver: zodResolver(acceptGuardianInvitationSchema),
@@ -151,15 +152,32 @@ export default function AcceptGuardianInvitationPage() {
           <label htmlFor="password" className="text-sm font-medium">
             Choose a password
           </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="new-password"
-            placeholder="••••••••"
-            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-            aria-invalid={Boolean(form.formState.errors.password)}
-            {...form.register("password")}
-          />
+          <div className="relative">
+            <input
+              id="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              placeholder="••••••••"
+              className="h-11 w-full rounded-md border border-input bg-background px-3 pr-16 text-base"
+              aria-invalid={Boolean(form.formState.errors.password)}
+              aria-describedby="password-rules"
+              {...form.register("password")}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-pressed={showPassword}
+              aria-controls="password"
+              className="absolute right-2 top-1/2 min-h-11 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
+          {/* Rules up front, same wording as the reset page — a parent should
+              not discover the policy by breaking it (parent QA 2026-12-19). */}
+          <p id="password-rules" className="text-xs text-muted-foreground">
+            At least 8 characters, with an uppercase letter, a lowercase letter, a number and a symbol.
+          </p>
           {form.formState.errors.password && (
             <p className="text-sm text-destructive">{form.formState.errors.password.message}</p>
           )}

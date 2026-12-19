@@ -9,17 +9,20 @@ import type { GuardianPortalStatusDto } from "@school-kit/types";
 //   NOT_INVITED — Invite.
 //   EXPIRED     — Invite. An expired invitation does not block a fresh one,
 //                 and Resend would do the same thing under a second name.
-//   INVITED     — Resend and Cancel. A plain invite is refused while one is live.
-//   ACTIVE      — Switch off only; invite and resend both refuse
-//                 GUARDIAN_ALREADY_ACTIVE. An active parent changes a password
-//                 through the portal's own Forgot password, never through a
-//                 link staff can see.
+//   INVITED     — Resend and Cancel only. Cancel already kills the only
+//                 way in, so Switch off beside it was a second, confusing
+//                 name for stopping a parent who never got in (parent QA
+//                 2026-12-19).
+//   ACTIVE      — Send password reset + Switch off; invite and resend both
+//                 refuse GUARDIAN_ALREADY_ACTIVE. Staff can trigger the
+//                 reset email, but the link goes only to the parent's inbox
+//                 and is never shown to staff.
 //   DEACTIVATED — Turn back on, and nothing else: invite and resend refuse
 //                 GUARDIAN_PORTAL_DISABLED until access is restored.
 //
-// Switch off (2026-10-02) is offered where a parent HAS access or a live way
-// to get it — ACTIVE and INVITED. For the rest there is nothing to cut off.
-export type RosterAction = "invite" | "resend" | "revoke" | "deactivate" | "reactivate";
+// Switch off (2026-10-02) is offered only where a parent HAS access —
+// ACTIVE. A pending invitation is stopped with Cancel invite.
+export type RosterAction = "invite" | "resend" | "revoke" | "send-reset" | "deactivate" | "reactivate";
 
 export function rosterActions(status: GuardianPortalStatusDto): RosterAction[] {
   switch (status) {
@@ -27,9 +30,9 @@ export function rosterActions(status: GuardianPortalStatusDto): RosterAction[] {
     case "EXPIRED":
       return ["invite"];
     case "INVITED":
-      return ["resend", "revoke", "deactivate"];
+      return ["resend", "revoke"];
     case "ACTIVE":
-      return ["deactivate"];
+      return ["send-reset", "deactivate"];
     case "DEACTIVATED":
       return ["reactivate"];
     case "NO_EMAIL":

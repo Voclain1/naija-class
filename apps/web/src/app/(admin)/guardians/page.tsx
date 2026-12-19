@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, Check, Copy, FileUp, Loader2, Power, PowerOff, RefreshCw, Search, Send } from "lucide-react";
+import { Ban, Check, Copy, FileUp, KeyRound, Loader2, Power, PowerOff, RefreshCw, Search, Send } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -19,6 +19,7 @@ import {
   inviteGuardian,
   listGuardians,
   reactivateGuardianPortal,
+  sendGuardianPasswordReset,
   resendGuardianInvite,
   revokeGuardianInvite,
 } from "@/lib/guardians/guardians-api";
@@ -161,6 +162,9 @@ export default function GuardiansRosterPage() {
         await revokeGuardianInvite(row.id);
         if (link?.guardianId === row.id) setLink(null);
         toast.success(`Invitation cancelled. The link sent to ${name} no longer works.`);
+      } else if (action === "send-reset") {
+        await sendGuardianPasswordReset(row.id);
+        toast.success(`Password reset email sent to ${name}. The link goes to their inbox and expires in 1 hour.`);
       } else if (action === "deactivate") {
         await deactivateGuardianPortal(row.id);
         if (link?.guardianId === row.id) setLink(null);
@@ -336,7 +340,7 @@ export default function GuardiansRosterPage() {
                       </TableCell>
                       <TableCell className="align-top text-sm">
                         <div>{row.phone}</div>
-                        <div className="text-xs text-muted-foreground">{row.email ?? "No email"}</div>
+                        <div className="break-all text-xs text-muted-foreground">{row.email ?? "No email"}</div>
                       </TableCell>
                       <TableCell className="align-top">
                         <Badge variant={STATUS_TONE[row.portalStatus]}>{PORTAL_STATUS_LABEL[row.portalStatus]}</Badge>
@@ -355,7 +359,7 @@ export default function GuardiansRosterPage() {
                         )}
                       </TableCell>
                       <TableCell className="align-top">
-                        <div className="flex flex-wrap justify-end gap-2">
+                        <div className="flex flex-wrap justify-start gap-2 sm:justify-end [&_button]:min-h-11 sm:[&_button]:min-h-0">
                           {actions.includes("invite") && (
                             <Button size="sm" variant="outline" disabled={busy} onClick={() => act(row, "invite")}>
                               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -378,6 +382,12 @@ export default function GuardiansRosterPage() {
                             >
                               <Ban className="h-4 w-4" />
                               Cancel invite
+                            </Button>
+                          )}
+                          {actions.includes("send-reset") && (
+                            <Button size="sm" variant="outline" disabled={busy} onClick={() => act(row, "send-reset")}>
+                              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+                              Send password reset
                             </Button>
                           )}
                           {actions.includes("deactivate") && (
