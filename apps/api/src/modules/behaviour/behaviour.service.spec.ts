@@ -217,6 +217,17 @@ describe("BehaviourService (integration)", () => {
       );
     });
 
+    it("only offers withdraw to the author or owner/admin", async () => {
+      const row = await record(A.teacherId, { note: "Offer check." });
+      const asTeacher = await service.listForStudent(ctx(A.schoolId, A.teacherId), { studentId: A.mine }, reqCtx);
+      const asOwner = await service.listForStudent(ctx(A.schoolId, A.ownerId), { studentId: A.mine }, reqCtx);
+      expect(asTeacher.data.find((r) => r.id === row.id)?.canWithdraw).toBe(true);
+      expect(asOwner.data.find((r) => r.id === row.id)?.canWithdraw).toBe(true);
+      const theirs = await record(A.ownerId, { note: "Not yours to withdraw." });
+      const teacherView = await service.listForStudent(ctx(A.schoolId, A.teacherId), { studentId: A.mine }, reqCtx);
+      expect(teacherView.data.find((r) => r.id === theirs.id)?.canWithdraw).toBe(false);
+    });
+
     it("lets an admin withdraw anyone's", async () => {
       const mine = await record(A.teacherId, { note: "Admin removes this." });
       const out = await service.withdraw(ctx(A.schoolId, A.ownerId), mine.id, reqCtx);

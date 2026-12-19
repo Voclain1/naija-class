@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   HOMEWORK_INSTRUCTIONS_MAX,
   HOMEWORK_TITLE_MAX,
+  lagosTodayIso,
   type HomeworkDto,
   type TeacherScopeDto,
 } from "@school-kit/types";
@@ -30,9 +31,8 @@ import { getMyScope } from "@/lib/teacher/teacher-scope-api";
 // here. The list below is what was set, and the only action on a row is
 // withdraw, which is not a delete (B10).
 
-function isoToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+// Due dates are school days (Africa/Lagos), not UTC/browser days.
+const isoToday = lagosTodayIso;
 
 function formatDue(dueDate: string): string {
   return new Date(`${dueDate}T00:00:00.000Z`).toLocaleDateString("en-NG", {
@@ -199,7 +199,13 @@ export default function TeacherHomeworkPage() {
                       disabled={classArmId === ""}
                       required
                     >
-                      <option value="">{classArmId === "" ? "Choose a class first" : "Choose a subject…"}</option>
+                      <option value="">
+                        {classArmId === ""
+                          ? "Choose a class first"
+                          : subjects.length === 0
+                            ? "No subjects assigned for this class"
+                            : "Choose a subject…"}
+                      </option>
                       {subjects.map((subject) => (
                         <option key={subject.id} value={subject.id}>
                           {subject.name}
@@ -208,6 +214,13 @@ export default function TeacherHomeworkPage() {
                     </select>
                   </label>
                 </div>
+
+                {classArmId !== "" && subjects.length === 0 && (
+                  <p className="rounded-md border border-dashed bg-muted/30 p-3 text-sm text-muted-foreground">
+                    You are assigned to this class, but no subjects yet, so homework cannot be set. Ask your school
+                    administrator to assign your subjects.
+                  </p>
+                )}
 
                 <label className="flex flex-col gap-1 text-sm">
                   <span className="font-medium">What is it</span>
