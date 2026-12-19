@@ -233,4 +233,12 @@ describe("sprint 3 duty nav", () => {
       .toEqual([]);
     expect(teacherDutyNavItems(["vice_principal"], ["reports.completeness.read"])).toEqual([]);
   });
+
+  it("gates Settings on school.update, not school.read (roles QA 2026-12-20)", () => {
+    for (const href of ["/settings", "/settings/modules"]) {
+      const item = NAV_ITEMS.find((i) => i.href === href);
+      expect(item, href).toBeDefined();
+      expect(item!.requiredPermission).toBe("school.update");
+    }
+  });
 });

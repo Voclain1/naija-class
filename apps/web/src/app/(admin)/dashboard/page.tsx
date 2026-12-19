@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { CalendarCheck, ClipboardList, Users, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -30,6 +30,7 @@ import { dashboardErrorMessage } from "@/lib/dashboard/dashboard-error-copy";
 import { formatKobo } from "@/lib/finance/format";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
+import { homeRouteForRoles } from "@/lib/auth/home-route";
 
 const ALERT_LABELS: Record<DashboardAlertType, string> = {
   overdue_fees: "Overdue invoices",
@@ -57,7 +58,15 @@ function greeting(): string {
 }
 
 export default function DashboardPage() {
-  const { user, school, roles, permissions } = useAuth();
+  const { user, school, roles, permissions, status } = useAuth();
+  const router = useRouter();
+  // Roles QA (2026-12-20): a bursar (no dashboard.read) reaching /dashboard
+  // directly met "Could not load dashboard" from the 403. Send each role to
+  // its own home instead of fetching a dashboard it cannot read.
+  const canReadDashboard = hasPermission(permissions, "dashboard.read");
+  useEffect(() => {
+    if (status === "authed" && !canReadDashboard) router.replace(homeRouteForRoles(roles));
+  }, [status, canReadDashboard, roles, router]);
   const canReadTransfers = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key)) && hasPermission(permissions, "payment.read");
   const pendingSummary = useSchoolPendingTransfers(canReadTransfers ? school?.id : undefined);
   // Started here, at mount, so it runs alongside the term lookup and the
@@ -75,7 +84,7 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!termId) return;
+    if (!termId || !canReadDashboard) return;
     // Superseded-response guard. Without it, switching term while a fetch is
     // in flight lets the OLD request settle over the new one — and because
     // `error` is checked before `dashboard` when rendering below, a stale
@@ -102,7 +111,7 @@ export default function DashboardPage() {
     return () => {
       current = false;
     };
-  }, [termId]);
+  }, [termId, canReadDashboard]);
 
   // A brand-new school (every real signup) has no academic year yet — the
   // term selector in the topbar sets ?noAcademicYear=1 once it confirms
@@ -150,7 +159,7 @@ export default function DashboardPage() {
   // construction — no artificial minimum duration, no fixed timer. This is
   // an interim mitigation for the Neon autosuspend issue, not a fix for it —
   // see docs/deferred.md.
-  if (!termId || loading) {
+  if (!canReadDashboard || !termId || loading) {
     return <BrandLoadingInline />;
   }
 

@@ -72,7 +72,7 @@ export default function InviteStaffPage() {
   const [created, setCreated] = useState<InviteAdminResponse | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const { permissions, roles } = useAuth();
+  const { permissions, roles, status } = useAuth();
   const canInviteAdmin = roles.some((role) => role.key === "owner");
 
   const form = useForm<FormValues>({
@@ -144,6 +144,20 @@ export default function InviteStaffPage() {
       setCopied(false);
     }
   };
+
+  // Roles QA (2026-12-20): direct URL must not offer the invite form to
+  // roles without user.invite (bursar, principal, secretary…); the API
+  // already refuses, the page now says so plainly instead.
+  if (status === "authed" && !hasPermission(permissions, "user.invite")) {
+    return (
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-2">
+        <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Invite a staff member</h1>
+        <p className="text-sm text-muted-foreground">
+          Your role cannot invite staff. Ask the school owner or an administrator to send the invitation.
+        </p>
+      </div>
+    );
+  }
 
   if (created) {
     return (
@@ -237,7 +251,7 @@ export default function InviteStaffPage() {
                       ? "the storekeeper, who runs the school store and the asset register"
                       : roleKey === "secretary"
                         ? "the secretary / admin officer, who keeps front-office records and the parent inbox"
-                      : "an admin"}
+                      : "an administrator"}
           .
         </p>
       </header>
@@ -289,7 +303,7 @@ export default function InviteStaffPage() {
             className="rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             {...form.register("roleKey")}
           >
-            {canInviteAdmin && <option value="admin">Admin</option>}
+            {canInviteAdmin && <option value="admin">Administrator</option>}
             <option value="bursar">Bursar</option>
             <option value="teacher">Teacher</option>
             <option value="health_officer">Health officer</option>
