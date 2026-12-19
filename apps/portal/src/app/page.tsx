@@ -196,7 +196,7 @@ export default function DashboardPage() {
   }, [router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
       {/* Sign out lives in the header of every authenticated surface (F-06) —
@@ -284,8 +284,8 @@ export default function DashboardPage() {
                   href={`/students/${student.id}`}
                   className="flex items-center justify-between gap-3 rounded-lg border bg-card p-4 shadow-sm transition-colors hover:bg-accent"
                 >
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-medium">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="break-words font-medium">
                       {student.firstName} {student.lastName}
                     </span>
                     <span className="text-sm text-muted-foreground">
@@ -302,7 +302,7 @@ export default function DashboardPage() {
                         : ""}
                     </span>
                   </div>
-                  <span aria-hidden className="text-muted-foreground">
+                  <span aria-hidden className="shrink-0 text-muted-foreground">
                     →
                   </span>
                 </Link>
@@ -316,7 +316,7 @@ export default function DashboardPage() {
       {callHref ? (
         <a
           href={callHref}
-          className="self-start rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted"
+          className="flex min-h-11 items-center self-start rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           Call the school{callNumber ? `: ${callNumber}` : ""}
         </a>

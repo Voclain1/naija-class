@@ -42,11 +42,11 @@ export default function SettingsPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
       <div className="flex flex-col gap-2">
-        <Link href="/" className="self-start text-sm text-muted-foreground hover:underline">
+        <Link href="/" className="flex min-h-11 items-center self-start text-sm font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           ← Home
         </Link>
         <PageHeader title="Settings" />
@@ -65,11 +65,11 @@ export default function SettingsPage() {
               Ask the school to check your address.
             </p>
           ) : (
-            <label className="flex items-start gap-2">
-              <input type="checkbox" className="mt-1" checked={prefs.announcements} disabled={busy} onChange={(e) => void set(e.target.checked)} />
+            <label className="flex min-h-11 cursor-pointer items-start gap-3">
+              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={prefs.announcements} disabled={busy} onChange={(e) => void set(e.target.checked)} />
               <span>
                 <span className="font-medium">Email me the school&apos;s announcements</span>
-                <span className="block break-words text-xs text-muted-foreground">
+                <span className="block break-all text-xs text-muted-foreground">
                   To {prefs.email}. Messages from the school and receipts arrive either way.
                 </span>
               </span>
