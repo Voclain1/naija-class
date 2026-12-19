@@ -113,7 +113,7 @@ export default function ResetPasswordPage() {
           </p>
           <Link
             href="/login"
-            className="h-10 rounded-md bg-primary px-4 text-sm font-medium leading-10 text-primary-foreground"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-base font-medium sm:text-sm text-primary-foreground"
           >
             Go to sign in
           </Link>
@@ -151,7 +151,7 @@ export default function ResetPasswordPage() {
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
               autoFocus
-              className="h-10 w-full rounded-md border border-input bg-background px-3 pr-16 text-sm"
+              className="h-11 w-full rounded-md border border-input bg-background px-3 pr-16 text-base sm:text-sm"
               aria-invalid={Boolean(form.formState.errors.password)}
               aria-describedby="password-rules"
               {...form.register("password")}
@@ -161,7 +161,7 @@ export default function ResetPasswordPage() {
               onClick={() => setShowPassword((v) => !v)}
               aria-pressed={showPassword}
               aria-controls="password"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              className="absolute right-2 top-1/2 min-h-11 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               {showPassword ? "Hide" : "Show"}
             </button>
@@ -191,7 +191,7 @@ export default function ResetPasswordPage() {
             // reason to reveal at all.
             type={showPassword ? "text" : "password"}
             autoComplete="new-password"
-            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            className="h-11 rounded-md border border-input bg-background px-3 text-base sm:text-sm"
             aria-invalid={Boolean(form.formState.errors.confirmPassword)}
             {...form.register("confirmPassword")}
           />
@@ -219,7 +219,7 @@ export default function ResetPasswordPage() {
         <button
           type="submit"
           disabled={submitting}
-          className="h-10 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-11 rounded-md bg-primary text-base font-medium sm:text-sm text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
         >
           {submitting ? "Saving…" : "Set new password"}
         </button>
