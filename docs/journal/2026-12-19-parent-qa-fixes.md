@@ -13,8 +13,8 @@
   got in. Switch off remains for active parents.
 - Invitation accept page states the password rules up front (same wording
   as reset) with a Show/Hide toggle and 16px input.
-- Portal nav carries Sign out on wider screens; the button no longer wraps
-  and is a 44px target.
+- Sign out button no longer wraps and is a 44px target (kept in page
+  headers — a second copy in the nav duplicates the control).
 - Portal home class label no longer repeats the level ("Primary 3
   Primary 3A" → "Primary 3A").
 - Guardians roster actions are left-aligned full-height targets on phones

@@ -22,7 +22,6 @@ import type {
   PortalStudentDto,
 } from "@school-kit/types";
 
-import { SignOutButton } from "@/components/sign-out-button";
 import { childIdFromPath, stripParentsPrefix, switchChildPath } from "@/lib/parent-home";
 import { usePortalRouter } from "@/lib/portal-router";
 
@@ -123,7 +122,6 @@ export function PortalNav() {
             </Link>
           ))}
         </nav>
-        <div className="ml-auto hidden sm:block"><SignOutButton /></div>
         {children.length > 1 && currentChildId && (
           <label className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-sm">
             <span className="text-muted-foreground">Child</span>
