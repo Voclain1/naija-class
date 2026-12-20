@@ -86,7 +86,6 @@ const BULK_SAVE_TRANSACTION_TIMEOUT_MS = 15_000;
 // The tenant-scoped Prisma handle (the `db` passed into withTenant's callback).
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
-
 /** QA (2026-12-20): scores cannot be entered for a term that has not started. */
 export function isFutureTermStart(startDate: Date, now = new Date()): boolean {
   const lagosToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(now);

@@ -139,7 +139,13 @@ function OrdersPageInner() {
       ) : orders.length === 0 ? (
         <EmptyState
           title={toCollect ? "Nothing waiting to be collected" : "No sales yet"}
-          body={toCollect ? "Every order has been handed over." : canSell ? "No sales yet. Use New sale to sell an item." : "No sales yet."}
+          body={
+            toCollect
+              ? "Every order has been handed over."
+              : canSell
+                ? "No sales yet. Use New sale to sell an item."
+                : "No sales yet."
+          }
         />
       ) : (
         <div className="overflow-x-auto rounded-md border">

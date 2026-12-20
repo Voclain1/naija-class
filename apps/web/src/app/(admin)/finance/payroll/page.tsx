@@ -177,7 +177,11 @@ export default function PayrollPage() {
       setItems((prev) => prev.map((i) => (i.id === item.id ? (updated.find((u) => u.id === item.id) ?? i) : i)));
       window.open(url, "_blank", "noopener,noreferrer");
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Could not create the payslip. The salary has not been transferred by this step.");
+      toast.error(
+        e instanceof ApiError
+          ? e.message
+          : "Could not create the payslip. The salary has not been transferred by this step.",
+      );
     } finally {
       setBusyId(null);
     }
