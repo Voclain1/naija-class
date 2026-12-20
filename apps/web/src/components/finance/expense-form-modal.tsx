@@ -48,16 +48,16 @@ export function ExpenseFormModal({
       setDescription(editing.description ?? "");
       setIncurredAt(new Date(editing.incurredAt).toISOString().slice(0, 10));
     } else {
-      setCategoryId(categories.find((c) => c.active)?.id ?? "");
+      setCategoryId("");
       setAmountNaira("");
       setDescription("");
-      setIncurredAt(new Date().toISOString().slice(0, 10));
+      setIncurredAt(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date()));
     }
     setError(null);
     setSubmitting(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing]);
 
+  const todayLagos = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date());
   const canSubmit = categoryId && amountNaira && !isNaN(parseFloat(amountNaira)) && incurredAt;
 
   async function submit() {
@@ -88,14 +88,14 @@ export function ExpenseFormModal({
           )}
 
           <div className="flex flex-col gap-1">
-            <Label htmlFor="exp-category">Category</Label>
+            <Label htmlFor="exp-category">Category *</Label>
             <select
               id="exp-category"
               className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               value={categoryId}
               onChange={(e) => setCategoryId(e.target.value)}
             >
-              <option value="">Select a category</option>
+              <option value="">Choose the category for this expense</option>
               {categories
                 .filter((c) => c.active || c.id === categoryId)
                 .map((c) => (
@@ -128,6 +128,7 @@ export function ExpenseFormModal({
               type="date"
               className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               value={incurredAt}
+              max={todayLagos}
               onChange={(e) => setIncurredAt(e.target.value)}
             />
           </div>

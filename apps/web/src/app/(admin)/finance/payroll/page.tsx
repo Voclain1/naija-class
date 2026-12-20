@@ -177,7 +177,11 @@ export default function PayrollPage() {
       setItems((prev) => prev.map((i) => (i.id === item.id ? (updated.find((u) => u.id === item.id) ?? i) : i)));
       window.open(url, "_blank", "noopener,noreferrer");
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Could not generate payslip.");
+      toast.error(
+        e instanceof ApiError
+          ? e.message
+          : "Could not create the payslip. The salary has not been transferred by this step.",
+      );
     } finally {
       setBusyId(null);
     }
@@ -278,6 +282,16 @@ export default function PayrollPage() {
                           Approve
                         </Button>
                       )}
+                      {(item.status === "APPROVED" || item.status === "PAID") && item.payslipUrl && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => window.open(item.payslipUrl ?? "", "_blank", "noopener,noreferrer")}
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          View payslip
+                        </Button>
+                      )}
                       {(item.status === "APPROVED" || item.status === "PAID") && !item.payslipUrl && (
                         <Button
                           size="sm"
@@ -290,7 +304,7 @@ export default function PayrollPage() {
                           ) : (
                             <FileText className="h-3.5 w-3.5" />
                           )}
-                          Payslip
+                          Create payslip
                         </Button>
                       )}
                       {item.status === "APPROVED" && canTransfer && (

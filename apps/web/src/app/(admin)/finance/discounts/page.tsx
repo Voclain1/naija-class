@@ -58,13 +58,13 @@ interface FormState {
 
 const EMPTY_FORM: FormState = {
   name: "",
-  discountType: "FULL_WAIVER",
+  discountType: "PERCENTAGE",
   valuePercent: "",
   valueNaira: "",
   targetType: "feeItem",
   feeItemId: "",
   feeCategoryId: "",
-  duration: "LIFETIME",
+  duration: "TERM",
   yearId: "",
   termId: "",
 };
@@ -506,9 +506,7 @@ export default function DiscountsPage() {
                     onChange={(e) => patch({ valuePercent: e.target.value })}
                   />
                   <span className="text-xs text-muted-foreground">
-                    {form.valuePercent
-                      ? `= ${Math.round(parseFloat(form.valuePercent) * 100)} basis points`
-                      : "(max 99.99%)"}
+                    {form.valuePercent ? `That is ${form.valuePercent}% off.` : "(max 99.99%)"}
                   </span>
                 </div>
               </div>
