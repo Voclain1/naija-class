@@ -300,7 +300,7 @@ export default function DashboardPage() {
         <ul className="grid grid-cols-4 gap-x-2 gap-y-5">
           {quickActions.map((action) => (
             <li key={action.label}>
-              <Link href={action.href} className="group relative flex min-h-11 flex-col items-center gap-2 rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Link href={action.href} aria-label={`Quick action: ${action.label}`} className="group relative flex min-h-11 flex-col items-center gap-2 rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700/10 text-emerald-800 transition group-hover:bg-emerald-700 group-hover:text-white">
                   <Icon name={action.icon} />
                   {action.badge && action.badge > 0 ? (

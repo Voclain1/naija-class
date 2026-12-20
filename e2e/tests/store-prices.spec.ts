@@ -31,7 +31,7 @@ test("a parent sees the store's prices, and nothing once the school switches the
     await parent.getByLabel("Password", { exact: true }).fill(guardian.password);
     await parent.getByRole("button", { name: "Log in" }).click();
     await expect(parent.getByRole("heading", { name: "Your children" })).toBeVisible({ timeout: 60_000 });
-    await parent.getByRole("link", { name: "School store prices →" }).click();
+    await parent.getByRole("link", { name: "Quick action: Store" }).click();
 
     const card = parent.getByRole("region", { name });
     await expect(card).toBeVisible({ timeout: 30_000 });
