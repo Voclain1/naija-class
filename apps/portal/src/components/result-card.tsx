@@ -102,7 +102,8 @@ export function ResultCard({ result }: { result: ReleasedResultDetailDto }) {
             No subject scores were recorded for this term.
           </p>
         ) : (
-          <table className="w-full text-sm">
+          <div className="-mx-4 overflow-x-auto px-4">
+          <table className="w-full min-w-[420px] text-sm">
             <thead>
               <tr className="text-left text-muted-foreground">
                 <th className="py-1 font-normal">Subject</th>
@@ -147,6 +148,7 @@ export function ResultCard({ result }: { result: ReleasedResultDetailDto }) {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
@@ -198,7 +200,7 @@ export function ResultCard({ result }: { result: ReleasedResultDetailDto }) {
       {result.formTeacherComment ? (
         <section className="rounded-lg border bg-card p-4 shadow-sm">
           <h2 className="mb-1 font-semibold">Form teacher&apos;s comment</h2>
-          <p className="whitespace-pre-wrap text-sm">
+          <p className="whitespace-pre-wrap break-words text-sm">
             {result.formTeacherComment}
           </p>
         </section>
@@ -206,7 +208,7 @@ export function ResultCard({ result }: { result: ReleasedResultDetailDto }) {
       {result.principalNote ? (
         <section className="rounded-lg border bg-card p-4 shadow-sm">
           <h2 className="mb-1 font-semibold">Principal&apos;s remark</h2>
-          <p className="whitespace-pre-wrap text-sm">{result.principalNote}</p>
+          <p className="whitespace-pre-wrap break-words text-sm">{result.principalNote}</p>
         </section>
       ) : null}
     </div>

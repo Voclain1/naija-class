@@ -321,7 +321,14 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/apply/${encodeURIComponent(slug)}`, { method: "POST", body: data });
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 60_000);
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/apply/${encodeURIComponent(slug)}`, { method: "POST", body: data, signal: controller.signal });
+      } finally {
+        window.clearTimeout(timeout);
+      }
       const json: unknown = await res.json().catch(() => null);
       if (res.ok) {
         try {
@@ -334,8 +341,12 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
       if (res.status === 429) return setError("Too many applications from this connection. Please try again in an hour.");
       const err = (json as { error?: { message?: string } } | null)?.error;
       setError(err?.message ?? "That didn't work. Check the details and try again.");
-    } catch {
-      setError("We couldn't reach SchoolKit. Check your connection and try again.");
+    } catch (e) {
+      setError(
+        e instanceof DOMException && e.name === "AbortError"
+          ? "Sending is taking too long. Your answers are still here — check your connection and send again. If the school later confirms receipt, do not send twice."
+          : "We couldn't reach SchoolKit. Check your connection and try again.",
+      );
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -360,12 +371,12 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
       {Object.keys(fieldErrors).length > 0 && (
         <div role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-900 dark:bg-red-950/40 dark:text-red-100">
           <p className="font-medium">Please fix {Object.keys(fieldErrors).length === 1 ? "this" : `these ${Object.keys(fieldErrors).length} things`} before sending:</p>
-          <ul className="mt-2 list-disc pl-5">
+          <ul className="mt-2 list-disc pl-5 [&>li]:min-h-11">
             {Object.entries(fieldErrors).map(([id, message]) => (
               <li key={id}>
                 <a
                   href={`#${id}`}
-                  className="underline"
+                  className="flex min-h-11 items-center underline"
                   onClick={(e) => {
                     e.preventDefault();
                     document.getElementById(id)?.focus();
@@ -380,7 +391,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
         </div>
       )}
 
-      <fieldset className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5">
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5 disabled:opacity-70">
         <legend className="px-1 text-base font-semibold">The child</legend>
         {form.classLevels.length > 8 && (
           <label className={LABEL}>
@@ -526,7 +537,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
         )}
       </fieldset>
 
-      <fieldset className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5">
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5 disabled:opacity-70">
         <legend className="px-1 text-base font-semibold">You, the parent or guardian</legend>
         <TextField id="guardianFirstName" label="First name *" required error={fieldErrors.guardianFirstName} value={values.guardianFirstName} onChange={set("guardianFirstName")} autoComplete="given-name" />
         <TextField id="guardianLastName" label="Surname *" required error={fieldErrors.guardianLastName} value={values.guardianLastName} onChange={set("guardianLastName")} autoComplete="family-name" />
@@ -566,7 +577,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
       </fieldset>
 
       {f.secondGuardian !== "OFF" && (
-        <fieldset className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5">
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5 disabled:opacity-70">
           <legend className="px-1 text-base font-semibold">A second parent or guardian{optional(f.secondGuardian)}</legend>
           <p className="text-sm text-muted-foreground">
             {f.secondGuardian === "REQUIRED" ? "This school asks for a second guardian." : "Optional — but if you start, please finish, or clear the section."}
@@ -629,7 +640,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
       )}
 
       {form.form.questions.length > 0 && (
-        <fieldset className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5">
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5 disabled:opacity-70">
           <legend className="px-1 text-base font-semibold">A few questions from the school</legend>
           {form.form.questions.map((q) => {
             const label = `${q.label}${q.required ? " *" : " (optional)"}`;
@@ -687,7 +698,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
       )}
 
       {documents.length > 0 && (
-        <fieldset className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5">
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5 disabled:opacity-70">
           <legend className="px-1 text-base font-semibold">Documents</legend>
           <p className="text-sm text-muted-foreground">A photo (JPG, PNG or WebP) or a PDF, up to 10 MB each.</p>
           {documents.map((d) => (
@@ -740,7 +751,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
       </label>
       <p className="-mt-3 px-1 text-xs text-muted-foreground">
         The school keeps these details in SchoolKit. How they are protected:{" "}
-        <a href={LEGAL_URLS.privacy} target="_blank" rel="noreferrer" className="underline">
+        <a href={LEGAL_URLS.privacy} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center px-1 underline">
           Privacy Policy
         </a>
         .
@@ -752,7 +763,7 @@ function ApplicationForm({ slug, form, onDone }: { slug: string; form: PublicAdm
         </p>
       )}
       <button type="submit" disabled={busy} className="h-11 rounded-md bg-primary px-4 text-base font-medium text-primary-foreground disabled:opacity-50">
-        {busy ? "Sending…" : "Send application"}
+        {busy ? "Sending… please keep this page open" : "Send application"}
       </button>
     </form>
   );

@@ -142,14 +142,14 @@ export function NavList({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Find a page"
-            className="h-9 w-full rounded-md border border-border bg-muted/50 pl-8 pr-8 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-11 w-full rounded-md border border-border bg-muted/50 pl-8 pr-11 text-base sm:h-9 sm:text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
               aria-label="Clear search"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-accent"
+              className="absolute right-0 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-accent sm:h-9 sm:w-9"
             >
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
@@ -222,7 +222,7 @@ function NavSection({
         aria-expanded={open}
         aria-controls={panelId}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-accent hover:text-accent-foreground",
+          "flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-accent hover:text-accent-foreground",
           holdsCurrent ? "text-primary" : "text-foreground",
         )}
       >
@@ -251,7 +251,7 @@ function NavLink({
 }) {
   const Icon = item.icon;
   // Shared styling across the desktop rail, mobile drawer and teacher menu.
-  const baseClasses = "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 motion-reduce:transition-none";
+  const baseClasses = "flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 motion-reduce:transition-none";
 
   if (!item.enabled) {
     return (

@@ -176,8 +176,8 @@ export default function MyResultDetailScreen() {
 
 const styles = StyleSheet.create({
   content: { padding: spacing.md, gap: spacing.md },
-  summary: { flexDirection: "row", justifyContent: "space-between" },
-  metric: { alignItems: "flex-start" },
+  summary: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: spacing.md },
+  metric: { alignItems: "flex-start", flexGrow: 1, flexBasis: "28%", minWidth: 0 },
   subjectRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -185,6 +185,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     gap: spacing.md,
   },
-  subjectName: { flex: 1 },
-  subjectScore: { alignItems: "flex-end" },
+  subjectName: { flex: 1, minWidth: 0 },
+  subjectScore: { alignItems: "flex-end", flexShrink: 0 },
 });
