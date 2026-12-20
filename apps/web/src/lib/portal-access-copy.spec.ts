@@ -18,15 +18,13 @@ describe("guardian student-access fallback copy", () => {
     expect(studentPortalAccessSource).not.toContain("(error ${res.status})");
   });
 
-  it("labels the student app as a pilot, not yet released to families", () => {
-    // The invite is live in the parent portal while the student app is not
-    // store-released (empty submit.production, device checks open); the card
-    // must not read as a downloadable feature. Remove this assertion in the
-    // same change that removes the pilot label at store release.
-    expect(studentPortalAccessSource).toContain("Pilot:");
-    expect(studentPortalAccessSource).toContain("not yet released");
-    expect(studentPortalAccessSource).toContain("not yet");
-    expect(studentPortalAccessSource).toContain("available to families");
+  it("tells parents the student portal is active on the school website", () => {
+    // Voclain, 2026-12-21: students sign in on the school site (and the
+    // app) with school code + admission number + password. The old
+    // pilot/not-yet-released copy must not come back.
+    expect(studentPortalAccessSource).toContain("signs in on the school website");
+    expect(studentPortalAccessSource).not.toContain("Pilot:");
+    expect(studentPortalAccessSource).not.toContain("not yet released");
   });
 
   it("does not call a network failure an invalid invite link", () => {

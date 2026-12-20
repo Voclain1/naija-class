@@ -25,6 +25,7 @@ const caveat = Caveat({ subsets: ["latin"], weight: ["600"], variable: "--font-c
 
 export interface SiteLinks {
   parents: string;
+  students: string;
   staff: string;
   apply: string;
   results: string;
@@ -34,6 +35,9 @@ export interface SiteLinks {
 export function siteLinks(school: SchoolPublicDto, own: boolean): SiteLinks {
   return {
     parents: own ? "/parents/login" : `${PORTAL_URL}/login?school=${encodeURIComponent(school.code)}`,
+    students: own
+      ? `/student/login?school=${encodeURIComponent(school.code)}`
+      : `${PORTAL_URL}/student/login?school=${encodeURIComponent(school.code)}`,
     staff: own ? "/staff/login" : `${STAFF_URL}/login?school=${encodeURIComponent(school.code)}`,
     apply: own ? "/apply" : `/apply/${school.code}`,
     results: own ? "/results" : `/result-checker/${school.code}`,
@@ -76,12 +80,12 @@ function SignInMenu({ links }: { links: SiteLinks }) {
         </span>
         <span className="text-sm ss-muted">Teachers and the school office.</span>
       </a>
-      <div className="ss-menu-item">
+      <a href={links.students} className="ss-menu-item">
         <span className="flex items-center gap-2 font-semibold">
           <Smartphone /> Students
         </span>
-        <span className="text-sm ss-muted">Sign in on the SchoolKit app.</span>
-      </div>
+        <span className="text-sm ss-muted">Timetable, homework, results and attendance.</span>
+      </a>
     </div>
   );
 }
