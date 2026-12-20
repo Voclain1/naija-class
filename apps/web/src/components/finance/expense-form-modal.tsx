@@ -55,7 +55,6 @@ export function ExpenseFormModal({
     }
     setError(null);
     setSubmitting(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing]);
 
   const todayLagos = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date());
