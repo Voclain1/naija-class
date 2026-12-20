@@ -48,7 +48,7 @@ export function ExpenseFormModal({
       setDescription(editing.description ?? "");
       setIncurredAt(new Date(editing.incurredAt).toISOString().slice(0, 10));
     } else {
-      setCategoryId(""); // QA: never silently pre-pick a category
+      setCategoryId("");
       setAmountNaira("");
       setDescription("");
       setIncurredAt(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date()));
@@ -58,6 +58,7 @@ export function ExpenseFormModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing]);
 
+  const todayLagos = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date());
   const canSubmit = categoryId && amountNaira && !isNaN(parseFloat(amountNaira)) && incurredAt;
 
   async function submit() {
@@ -128,7 +129,7 @@ export function ExpenseFormModal({
               type="date"
               className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               value={incurredAt}
-              max={new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date())}
+              max={todayLagos}
               onChange={(e) => setIncurredAt(e.target.value)}
             />
           </div>
