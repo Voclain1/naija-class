@@ -283,11 +283,13 @@ export default function PayrollPage() {
                         </Button>
                       )}
                       {(item.status === "APPROVED" || item.status === "PAID") && item.payslipUrl && (
-                        <Button size="sm" variant="outline" asChild>
-                          <a href={item.payslipUrl} target="_blank" rel="noopener noreferrer">
-                            <FileText className="h-3.5 w-3.5" />
-                            View payslip
-                          </a>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => window.open(item.payslipUrl ?? "", "_blank", "noopener,noreferrer")}
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          View payslip
                         </Button>
                       )}
                       {(item.status === "APPROVED" || item.status === "PAID") && !item.payslipUrl && (
