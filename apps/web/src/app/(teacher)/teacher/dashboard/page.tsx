@@ -1,6 +1,15 @@
 "use client";
 
-import { ClipboardCheck, Loader2 } from "lucide-react";
+import {
+  BookMarked,
+  CalendarCheck,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  Loader2,
+  MessagesSquare,
+  Sparkles,
+} from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -75,6 +84,28 @@ export default function TeacherDashboardPage() {
           </Button>
         )}
       </header>
+
+      {/* Quick pills — the teacher's daily pages, one tap from landing,
+          mirroring the admin dashboard's quick actions. */}
+      <nav aria-label="Quick actions" className="flex flex-wrap gap-2">
+        {[
+          { label: "Attendance", href: "/teacher/attendance", icon: CalendarCheck },
+          { label: "Gradebook", href: "/teacher/gradebook", icon: ClipboardList },
+          { label: "Homework", href: "/teacher/homework", icon: BookMarked },
+          { label: "Lesson notes", href: "/teacher/lesson-plans", icon: Sparkles },
+          { label: "My timetable", href: "/teacher/timetable", icon: Clock },
+          { label: "Messages", href: "/teacher/messages", icon: MessagesSquare },
+        ].map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            className="flex min-h-11 items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-sm transition hover:border-emerald-800 hover:bg-emerald-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <item.icon className="h-4 w-4" aria-hidden />
+            {item.label}
+          </Link>
+        ))}
+      </nav>
 
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">

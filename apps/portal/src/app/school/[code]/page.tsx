@@ -173,15 +173,17 @@ function SignIn({ school, own }: { school: SchoolPublicDto; own: boolean }) {
           </span>
           <span className="ss-muted">Fees, results, messages and news.</span>
         </a>
-        <div className={card}>
+        <a href={links.students} className={card}>
           <span className={icon}>
             <Smartphone />
           </span>
-          <span className="text-xl font-bold">Students</span>
-          <span className="ss-muted">
-            Sign in on the SchoolKit app with school code <strong className="text-[var(--sa-ink)]">{school.code}</strong>.
+          <span className="flex items-center justify-between gap-2 text-xl font-bold">
+            Students <ArrowUpRight className="text-[var(--sa)]" />
           </span>
-        </div>
+          <span className="ss-muted">
+            Sign in with school code <strong className="text-[var(--sa-ink)]">{school.code}</strong>, your admission number and password.
+          </span>
+        </a>
         <a href={links.staff} className={card}>
           <span className={icon}>
             <Briefcase />

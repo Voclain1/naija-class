@@ -19,7 +19,7 @@ import {
   reasonFromErrorCode,
 } from "@/lib/session-end";
 
-import { Appear, EmptyState, PageHeader, PageSkeleton } from "@school-kit/ui";
+import { Appear, EmptyState, PageSkeleton } from "@school-kit/ui";
 
 import { SignOutButton } from "@/components/sign-out-button";
 import { PortalNav } from "@/components/portal-nav";
@@ -46,6 +46,30 @@ type LoadState =
 // arm alone says it all.
 function classLabel(levelName: string, armName: string): string {
   return armName.toLowerCase().startsWith(levelName.toLowerCase()) ? armName : `${levelName} ${armName}`;
+}
+
+
+// Inline stroke icons (no icon dependency in the portal bundle). One 24px
+// grid, currentColor, so quick actions and nav share one visual language.
+const ICON_PATHS: Record<string, string> = {
+  wallet: "M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2Zm13 6h.01",
+  calendarCheck: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm0 4h15M8 3v4m8-4v4m-7 8 2 2 4-4",
+  book: "M5 4a2 2 0 0 1 2-2h13v18H7a2 2 0 0 0-2 2V4Zm0 16a2 2 0 0 1 2-2h13",
+  award: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12Zm-3.5 2L7 22l5-3 5 3-1.5-5",
+  message: "M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",
+  bell: "M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7Zm-4 11a2 2 0 0 1-4 0",
+  calendar: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm0 4h15M8 3v4m8-4v4",
+  store: "M4 7l1.5-3h13L20 7M4 7v13h16V7M4 7h16M9 20v-6h6v6",
+  phone: "M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z",
+  chevron: "m9 6 6 6-6 6",
+};
+
+function Icon({ name, className = "h-6 w-6" }: { name: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d={ICON_PATHS[name]} />
+    </svg>
+  );
 }
 
 export default function DashboardPage() {
@@ -202,67 +226,95 @@ export default function DashboardPage() {
     };
   }, [router]);
 
+  const firstChild = state.kind === "loaded" ? state.students[0] : undefined;
+  const quickActions: { label: string; icon: string; href: string; badge?: number }[] = [
+    ...(firstChild
+      ? [
+          { label: "Fees", icon: "wallet", href: `/students/${firstChild.id}` },
+          { label: "Attendance", icon: "calendarCheck", href: `/students/${firstChild.id}/attendance` },
+          { label: "Homework", icon: "book", href: `/students/${firstChild.id}` },
+          { label: "Results", icon: "award", href: `/students/${firstChild.id}/results` },
+        ]
+      : []),
+    { label: "Messages", icon: "message", href: "/messages", badge: unreadMessages },
+    { label: "Notices", icon: "bell", href: "/announcements", badge: unread },
+    { label: "Calendar", icon: "calendar", href: "/calendar" },
+    { label: "Store", icon: "store", href: "/store" },
+  ];
+
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-5 px-4 pb-32 pt-6 sm:pb-12 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
-      {/* Sign out lives in the header of every authenticated surface (F-06) —
-          PageHeader's actions slot, which wraps below the title on a narrow
-          phone rather than crushing both onto one line. */}
-      <PageHeader
-        title="Your children"
-        subtitle="Fees, attendance, homework and messages for your children, in one place."
-        actions={<SignOutButton />}
-      />
-      {/* School-wide, not per child, so they sit above the list rather than
-          inside any one child's page. Announcements carry the one number on
-          this page that decays: an unread count a parent has not seen. */}
-      {(family || homework || latestNotice || unreadMessages > 0) && (
-        <section aria-label="Family summary" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {family && (
-            <div className="rounded-lg border bg-card p-4 shadow-sm">
-              <h2 className="text-sm font-medium text-muted-foreground">Family balance</h2>
-              <p className="mt-1 text-2xl font-semibold">{formatNaira(family.balanceKobo)}</p>
-              <p className="mt-1 text-sm text-muted-foreground">
+      <header className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Your children</h1>
+          <p className="text-sm text-muted-foreground">Fees, attendance, homework and messages in one place.</p>
+        </div>
+        <SignOutButton />
+      </header>
+
+      {/* Balance hero — the one number a parent opens this page for, given
+          the full-width emerald card treatment (OPay-inspired, SchoolKit
+          tokens). Silent until the summary loads: no made-up zero. */}
+      {family ? (
+        <section aria-label="Family balance" className="overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0e7a55] via-[#0e5c43] to-[#083d2c] p-5 text-white shadow-lg shadow-emerald-900/20 sm:p-6">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-50/90">
+                <Icon name="wallet" className="h-4 w-4" /> Family balance
+              </p>
+              <p className="mt-2 text-4xl font-bold tracking-tight">{formatNaira(family.balanceKobo)}</p>
+              <p className="mt-1.5 text-sm text-emerald-50/85">
                 {family.balanceKobo === 0
                   ? "Nothing outstanding. Thank you."
                   : (dueDateLabel(family.due, lagosTodayIso()) ?? "Across all your children.")}
               </p>
             </div>
-          )}
-          {homework && (
-            <div className="rounded-lg border bg-card p-4 shadow-sm">
-              <h2 className="text-sm font-medium text-muted-foreground">Homework</h2>
-              <p className="mt-1 text-lg font-semibold">{homeworkDueLabel(homework.due, homework.overdue)}</p>
-              <p className="mt-1 text-sm text-muted-foreground">Open a child below to see what is due.</p>
+            {firstChild && family.balanceKobo > 0 ? (
+              <Link href={`/students/${firstChild.id}`} className="shrink-0 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-emerald-900 shadow-sm transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                View fees
+              </Link>
+            ) : null}
+          </div>
+          {(homework || latestNotice) && (
+            <div className="mt-5 flex flex-wrap gap-2 text-sm">
+              {homework && (
+                <span className="rounded-full bg-white/15 px-3 py-1.5 font-medium backdrop-blur">
+                  Homework: {homeworkDueLabel(homework.due, homework.overdue)}
+                </span>
+              )}
+              {latestNotice && (
+                <Link href="/announcements" className="max-w-full truncate rounded-full bg-white/15 px-3 py-1.5 font-medium backdrop-blur hover:bg-white/25">
+                  Latest notice: {latestNotice}
+                </Link>
+              )}
             </div>
           )}
-          <Link href="/messages" aria-label="Open your messages" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
-            <h2 className="text-sm font-medium text-muted-foreground">Messages</h2>
-            <p className="mt-1 text-lg font-semibold">
-              {unreadMessages > 0 ? `${unreadMessages} unread` : "No unread messages"}
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">Private conversations with the school.</p>
-          </Link>
-          <Link href="/announcements" aria-label="Open notices from the school" className="rounded-lg border bg-card p-4 shadow-sm hover:bg-accent">
-            <h2 className="text-sm font-medium text-muted-foreground">From the school</h2>
-            <p className="mt-1 text-lg font-semibold">
-              {unread > 0 ? `${unread} new` : "No new notices"}
-            </p>
-            {latestNotice && <p className="mt-1 break-words text-sm text-muted-foreground">Latest: {latestNotice}</p>}
-          </Link>
         </section>
-      )}
-      <nav className="-mt-3 flex flex-wrap gap-x-4 gap-y-1" aria-label="More">
-        <Link href="/calendar" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
-          School calendar →
-        </Link>
-        <Link href="/store" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
-          School store prices →
-        </Link>
-        <Link href="/settings" className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline">
-          Settings →
-        </Link>
+      ) : null}
+
+      {/* Quick actions — one clean card, circular icon buttons, the eight
+          things parents actually come for. */}
+      <nav aria-label="Quick actions" className="rounded-[1.75rem] border bg-card p-4 shadow-sm sm:p-5">
+        <ul className="grid grid-cols-4 gap-x-2 gap-y-5">
+          {quickActions.map((action) => (
+            <li key={action.label}>
+              <Link href={action.href} className="group relative flex min-h-11 flex-col items-center gap-2 rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700/10 text-emerald-800 transition group-hover:bg-emerald-700 group-hover:text-white">
+                  <Icon name={action.icon} />
+                  {action.badge && action.badge > 0 ? (
+                    <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold leading-none text-white">
+                      {action.badge}
+                      <span className="sr-only"> unread</span>
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-xs font-medium leading-tight">{action.label}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
       </nav>
 
       {state.kind === "loading" && <PageSkeleton rows={2} />}
@@ -281,18 +333,20 @@ export default function DashboardPage() {
       )}
 
       {state.kind === "loaded" && state.students.length > 0 && (
-        // Appear wraps the LIST, not each child — D5 rules out staggered
-        // entrances.
         <Appear>
           <ul className="flex flex-col gap-3">
             {state.students.map((student) => (
               <li key={student.id}>
                 <Link
                   href={`/students/${student.id}`}
-                  className="flex items-center justify-between gap-3 rounded-lg border bg-card p-4 shadow-sm transition-colors hover:bg-accent"
+                  className="flex items-center gap-4 rounded-[1.5rem] border bg-card p-4 shadow-sm transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
                 >
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="break-words font-medium">
+                  <span aria-hidden className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-600 to-emerald-800 text-lg font-bold text-white">
+                    {student.firstName.charAt(0)}
+                    {student.lastName.charAt(0)}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="break-words text-base font-semibold">
                       {student.firstName} {student.lastName}
                     </span>
                     <span className="text-sm text-muted-foreground">
@@ -300,31 +354,32 @@ export default function DashboardPage() {
                         ? classLabel(student.currentEnrollment.classArm.classLevel.name, student.currentEnrollment.classArm.name)
                         : "Not enrolled this term"}
                     </span>
-                    <span className="text-sm text-muted-foreground">
-                      {attendanceTodayLabel(student.todayAttendance)}
-                      {childBalance.has(student.id)
-                        ? childBalance.get(student.id)! > 0
-                          ? ` · Balance ${formatNaira(childBalance.get(student.id)!)}`
-                          : " · No balance outstanding"
-                        : ""}
+                    <span className="flex flex-wrap gap-1.5 pt-0.5">
+                      <span className="rounded-full bg-emerald-700/10 px-2.5 py-1 text-xs font-medium text-emerald-900">
+                        {attendanceTodayLabel(student.todayAttendance)}
+                      </span>
+                      {childBalance.has(student.id) ? (
+                        <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-900">
+                          {childBalance.get(student.id)! > 0
+                            ? `Balance ${formatNaira(childBalance.get(student.id)!)}`
+                            : "No balance outstanding"}
+                        </span>
+                      ) : null}
                     </span>
-                  </div>
-                  <span aria-hidden className="shrink-0 text-muted-foreground">
-                    →
                   </span>
+                  <Icon name="chevron" className="h-5 w-5 shrink-0 text-muted-foreground" />
                 </Link>
               </li>
             ))}
           </ul>
         </Appear>
       )}
-      {/* D12 — the one contact path this product offers a family, and it is
-          the school itself rather than any member of staff (D11). */}
       {callHref ? (
         <a
           href={callHref}
-          className="flex min-h-11 items-center self-start rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-12 items-center justify-center gap-2 rounded-full border bg-card px-5 py-3 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
+          <Icon name="phone" className="h-5 w-5 text-emerald-800" />
           Call the school{callNumber ? `: ${callNumber}` : ""}
         </a>
       ) : null}
