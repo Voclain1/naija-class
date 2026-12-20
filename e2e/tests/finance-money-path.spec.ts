@@ -200,9 +200,10 @@ test("payroll runs, is approved and produces a payslip, with net pay from the se
     // The payslip opens in a new tab; what matters is that it was stored and
     // carries the server's figures.
     const popup = page.context().waitForEvent("page");
-    await row.getByRole("button", { name: "Payslip" }).click();
+    await row.getByRole("button", { name: "Create payslip" }).click();
     await (await popup).close();
-    await expect(row.getByRole("button", { name: "Payslip" })).toBeHidden();
+    await expect(row.getByRole("button", { name: "Create payslip" })).toBeHidden();
+    await expect(row.getByRole("button", { name: "View payslip" })).toBeVisible();
 
     const item = await withTenant(admin.schoolId, (db) =>
       db.payrollItem.findFirstOrThrow({ where: { userId: teacher.userId } }),
