@@ -48,6 +48,7 @@ function OrdersPageInner() {
   const params = useSearchParams();
   const { permissions } = useAuth();
   const canSell = hasPermission(permissions, "store.sell");
+  const emptyBody = canSell ? "No sales yet. Use New sale to sell an item." : "No sales yet.";
   const [toCollect, setToCollect] = useState(params.get("toCollect") === "true");
   const classSaleId = params.get("classSale") ?? undefined;
   const [q, setQ] = useState("");
@@ -142,9 +143,7 @@ function OrdersPageInner() {
           body={
             toCollect
               ? "Every order has been handed over."
-              : canSell
-                ? "No sales yet. Use New sale to sell an item."
-                : "No sales yet."
+              : emptyBody
           }
         />
       ) : (
