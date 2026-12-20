@@ -259,12 +259,12 @@ export default function DashboardPage() {
           tokens). Silent until the summary loads: no made-up zero. */}
       {family ? (
         <section aria-label="Family balance" className="overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0e7a55] via-[#0e5c43] to-[#083d2c] p-5 text-white shadow-lg shadow-emerald-900/20 sm:p-6">
-          <div className="flex items-start justify-between gap-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-50/90">
                 <Icon name="wallet" className="h-4 w-4" /> Family balance
               </p>
-              <p className="mt-2 text-4xl font-bold tracking-tight">{formatNaira(family.balanceKobo)}</p>
+              <p className="mt-2 break-words text-3xl font-bold tracking-tight sm:text-4xl">{formatNaira(family.balanceKobo)}</p>
               <p className="mt-1.5 text-sm text-emerald-50/85">
                 {family.balanceKobo === 0
                   ? "Nothing outstanding. Thank you."
@@ -310,7 +310,7 @@ export default function DashboardPage() {
                     </span>
                   ) : null}
                 </span>
-                <span className="text-xs font-medium leading-tight">{action.label}</span>
+                <span className="max-w-full break-words text-center text-xs font-medium leading-tight">{action.label}</span>
               </Link>
             </li>
           ))}
