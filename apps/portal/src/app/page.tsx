@@ -251,7 +251,12 @@ export default function DashboardPage() {
           <h1 className="text-2xl font-bold tracking-tight">Your children</h1>
           <p className="text-sm text-muted-foreground">Fees, attendance, homework and messages in one place.</p>
         </div>
-        <SignOutButton />
+        <div className="flex shrink-0 items-center gap-2">
+          <Link href="/settings" className="flex min-h-11 items-center rounded-full border bg-card px-4 py-2 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Settings →
+          </Link>
+          <SignOutButton />
+        </div>
       </header>
 
       {/* Balance hero — the one number a parent opens this page for, given
