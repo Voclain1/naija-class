@@ -168,7 +168,7 @@ export function PortalNav() {
         aria-label="Parent"
         className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 rounded-full border bg-card/95 shadow-xl shadow-emerald-950/15 backdrop-blur sm:hidden"
       >
-        <ul className="mx-auto flex max-w-2xl items-stretch justify-between gap-1 p-1.5">
+        <ul className="mx-auto flex w-full max-w-2xl items-stretch justify-between gap-1 p-1.5">
           {items.map((item) => (
             <li key={item.label} className="min-w-0 flex-1">
               <Link
