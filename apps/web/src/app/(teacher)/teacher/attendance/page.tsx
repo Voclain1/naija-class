@@ -140,7 +140,7 @@ export default function AttendanceRegisterPage() {
         actions={
           <Link
             href="/teacher/attendance/summary"
-            className="inline-flex min-h-10 items-center rounded-lg border px-3 text-sm font-medium text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-medium text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             Term summary
           </Link>
@@ -183,7 +183,7 @@ export default function AttendanceRegisterPage() {
               <select
                 value={armId ?? ""}
                 onChange={(e) => changeArm(e.target.value)}
-                className="w-full min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full min-w-0 rounded-md border bg-background px-3 py-2 text-base sm:text-sm"
               >
                 <option value="" disabled>
                   Select a class…
@@ -203,7 +203,7 @@ export default function AttendanceRegisterPage() {
                 value={date}
                 max={today}
                 onChange={(e) => changeDate(e.target.value)}
-                className="w-full min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-base sm:text-sm"
               />
             </label>
           </div>

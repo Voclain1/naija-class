@@ -17,7 +17,7 @@ import {
   type PortalHostelExeatDto,
 } from "@school-kit/types";
 
-const INPUT = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
+const INPUT = "min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-base sm:text-sm";
 const LABEL = "text-xs font-medium uppercase tracking-wide text-muted-foreground";
 
 function moment(at: string | Date): string {
@@ -100,7 +100,7 @@ export function HostelExeats({ studentId }: { studentId: string }) {
                 </p>
               )}
               {e.canCancel && (
-                <button type="button" onClick={() => void cancel(e.id)} className="self-start text-sm font-medium text-primary hover:underline">
+                <button type="button" onClick={() => void cancel(e.id)} className="inline-flex min-h-11 items-center self-start text-sm font-medium text-primary hover:underline">
                   Cancel this leave out
                 </button>
               )}
@@ -120,7 +120,7 @@ export function HostelExeats({ studentId }: { studentId: string }) {
         <button
           type="button"
           onClick={() => setAsking(true)}
-          className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+          className="min-h-11 self-start rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
         >
           Ask for leave out
         </button>
@@ -214,10 +214,10 @@ function AskForm({ base, onDone }: { base: string; onDone: (asked: boolean) => v
         </label>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={busy} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+        <button type="submit" disabled={busy} className="min-h-11 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
           {busy ? "Sending…" : "Send request"}
         </button>
-        <button type="button" onClick={() => void onDone(false)} disabled={busy} className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50">
+        <button type="button" onClick={() => void onDone(false)} disabled={busy} className="min-h-11 rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-50">
           Cancel
         </button>
       </div>

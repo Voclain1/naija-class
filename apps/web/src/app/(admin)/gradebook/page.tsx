@@ -149,7 +149,7 @@ function AdminGradebookPickerPageInner() {
               <select
                 value={term.id}
                 onChange={(e) => select({ termId: e.target.value })}
-                className="w-56 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full max-w-full rounded-md border bg-background px-3 py-2 text-base sm:w-56 sm:text-sm"
               >
                 {loaded.terms.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -164,7 +164,7 @@ function AdminGradebookPickerPageInner() {
               <select
                 value={armId ?? ""}
                 onChange={(e) => select({ armId: e.target.value })}
-                className="w-56 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full max-w-full rounded-md border bg-background px-3 py-2 text-base sm:w-56 sm:text-sm"
               >
                 <option value="">Choose a class</option>
                 {loaded.arms.map((a) => (
@@ -204,7 +204,7 @@ function AdminGradebookPickerPageInner() {
                 </label>
                 <Link
                   href="/settings/subjects-by-class"
-                  className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+                  className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
                 >
                   <Settings2 className="h-4 w-4" />
                   Choose subjects for this class
@@ -220,7 +220,7 @@ function AdminGradebookPickerPageInner() {
                 <li key={s.id}>
                   <Link
                     href={`/gradebook/${armId}/${s.id}?termId=${term.id}`}
-                    className="flex items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-accent/40"
+                    className="flex min-h-11 items-center justify-between gap-3 px-4 py-3 text-sm" transition-colors hover:bg-accent/40"
                   >
                     <span>{s.name}</span>
                     <span className="text-xs text-muted-foreground" aria-hidden>Open gradebook →</span>

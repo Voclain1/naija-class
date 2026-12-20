@@ -107,7 +107,7 @@ export function AdminTopbar({
         type="button"
         onClick={() => setCommandOpen(true)}
         aria-label="Search or run a command"
-        className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-muted/50 px-3 text-sm text-muted-foreground hover:bg-accent/40 sm:max-w-sm"
+        className="flex h-11 min-w-0 flex-1 sm:h-9 items-center gap-2 rounded-md border border-border bg-muted/50 px-3 text-sm text-muted-foreground hover:bg-accent/40 sm:max-w-sm"
       >
         <Search className="h-4 w-4 shrink-0" />
         <span className="hidden truncate md:inline">Search or run a command</span>

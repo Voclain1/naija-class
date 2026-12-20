@@ -83,15 +83,15 @@ export function PhotoPicker({ photos, onChange, onError }: { photos: PickedPhoto
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       {photos.map((p) => (
-        <span key={p.id} className="flex max-w-full items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs">
+        <span key={p.id} className="flex max-w-full items-center gap-1 rounded-full bg-muted py-0.5 pl-3 pr-1 text-xs">
           <span className="truncate">{p.name}</span>
-          <button type="button" aria-label={`Remove ${p.name}`} className="text-muted-foreground" onClick={() => onChange(photos.filter((x) => x.id !== p.id))}>
+          <button type="button" aria-label={`Remove ${p.name}`} className="grid h-11 w-11 shrink-0 place-items-center text-base text-muted-foreground" onClick={() => onChange(photos.filter((x) => x.id !== p.id))}>
             ×
           </button>
         </span>
       ))}
       {photos.length < MESSAGE_LIMITS.images && (
-        <label className="cursor-pointer font-medium text-primary hover:underline">
+        <label className="inline-flex min-h-11 cursor-pointer items-center font-medium text-primary hover:underline">
           {adding ? "Adding photo…" : "Add photo"}
           <input
             type="file"

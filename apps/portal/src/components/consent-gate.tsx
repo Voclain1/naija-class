@@ -45,7 +45,7 @@ export function ConsentGate() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="consent-title">
-      <div className="flex w-full max-w-md flex-col gap-4 rounded-xl bg-card p-6 shadow-xl">
+      <div className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col gap-4 overflow-y-auto rounded-xl bg-card p-6 shadow-xl">
         <h2 id="consent-title" className="text-lg font-semibold">
           Before you continue
         </h2>
@@ -53,8 +53,8 @@ export function ConsentGate() {
           Your school uses SchoolKit to share your child&apos;s results, fees and news with you. SchoolKit keeps this
           information safe for the school, never sells it, and never uses it for advertising.
         </p>
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
+        <label className="flex min-h-11 items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
           <span>
             I have read the{" "}
             <a href={LEGAL_URLS.privacy} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
@@ -72,7 +72,7 @@ export function ConsentGate() {
           type="button"
           disabled={!ticked || saving}
           onClick={() => void agree()}
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+          className="min-h-11 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
         >
           {saving ? "Saving…" : "Continue"}
         </button>

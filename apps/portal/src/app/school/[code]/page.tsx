@@ -226,9 +226,9 @@ export default async function SchoolFrontPage({ params, searchParams }: Params) 
           </h2>
           <dl className="ss-panel-strong grid grid-cols-2 gap-x-6 gap-y-8 px-6 py-10 sm:px-10 md:grid-cols-4">
             {w.facts.map((f) => (
-              <div key={f.label} className="flex flex-col gap-1">
+              <div key={f.label} className="flex min-w-0 flex-col gap-1">
                 <dt className="text-sm font-semibold uppercase tracking-wider text-white/70">{f.label}</dt>
-                <dd className="text-2xl font-extrabold tracking-tight sm:text-3xl">{f.value}</dd>
+                <dd className="break-words text-2xl font-extrabold tracking-tight sm:text-3xl">{f.value}</dd>
               </div>
             ))}
           </dl>
@@ -392,7 +392,7 @@ export default async function SchoolFrontPage({ params, searchParams }: Params) 
 
       {hasAdmissions && (
         <section aria-labelledby="admissions" className={`${CONTAINER} scroll-mt-24 py-12`} data-ss-reveal>
-          <div className="ss-panel grid gap-10 p-8 sm:p-12 lg:grid-cols-[1.2fr_1fr]">
+          <div className="ss-panel grid gap-10 p-5 sm:p-12 lg:grid-cols-[1.2fr_1fr]">
             <div className="flex flex-col gap-5">
               <span className="ss-eyebrow self-start" style={{ background: "#fff" }}>
                 <span className="ss-eyebrow-dot" />
@@ -416,7 +416,7 @@ export default async function SchoolFrontPage({ params, searchParams }: Params) 
               </div>
             </div>
             {w.admissionsBox && (w.admissionsBox.entryClasses.length > 0 || w.admissionsBox.feesText) && (
-              <div className="flex flex-col gap-6 rounded-[1.2rem] bg-white p-6 sm:p-8">
+              <div className="flex min-w-0 flex-col gap-6 rounded-[1.2rem] bg-white p-5 sm:p-8">
                 {w.admissionsBox.entryClasses.length > 0 && (
                   <div className="flex flex-col gap-3">
                     <span className="text-sm font-bold uppercase tracking-wider ss-muted">Entry classes</span>
@@ -432,7 +432,7 @@ export default async function SchoolFrontPage({ params, searchParams }: Params) 
                 {w.admissionsBox.feesText && (
                   <div className="flex flex-col gap-2">
                     <span className="text-sm font-bold uppercase tracking-wider ss-muted">Fees</span>
-                    <p className="whitespace-pre-line">{w.admissionsBox.feesText}</p>
+                    <p className="whitespace-pre-line break-words">{w.admissionsBox.feesText}</p>
                   </div>
                 )}
               </div>

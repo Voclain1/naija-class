@@ -220,7 +220,7 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
                   .then(() => setCopied(true))
                   .catch(() => setCopied(false));
               }}
-              className="self-start rounded-md border px-3 py-2 text-sm font-medium"
+              className="self-start min-h-11 rounded-md border px-4 py-2 text-sm font-medium"
             >
               {copied ? "Link copied" : "Copy invite link"}
             </button>
@@ -238,7 +238,7 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
             type="button"
             onClick={() => void issueInvite()}
             disabled={busy !== null}
-            className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+            className="min-h-11 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
           >
             {busy === "invite"
               ? "Creating…"
@@ -257,7 +257,7 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
               type="button"
               onClick={() => setConfirming(true)}
               disabled={busy !== null}
-              className="rounded-md border border-destructive px-3 py-2 text-sm font-medium text-destructive disabled:opacity-50"
+              className="min-h-11 rounded-md border border-destructive px-4 py-2 text-sm font-medium text-destructive disabled:opacity-50"
             >
               Turn off access
             </button>
@@ -276,7 +276,7 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
                 type="button"
                 onClick={() => void deactivate()}
                 disabled={busy !== null}
-                className="rounded-md bg-destructive px-3 py-2 text-sm font-medium text-destructive-foreground disabled:opacity-50"
+                className="min-h-11 rounded-md bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground disabled:opacity-50"
               >
                 {busy === "deactivate" ? "Turning off…" : "Yes, turn it off"}
               </button>
@@ -284,7 +284,7 @@ export function StudentPortalAccess({ studentId, firstName }: Props) {
                 type="button"
                 onClick={() => setConfirming(false)}
                 disabled={busy !== null}
-                className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50"
+                className="min-h-11 rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-50"
               >
                 Keep it on
               </button>
