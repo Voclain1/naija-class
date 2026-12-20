@@ -99,6 +99,7 @@ export default function TeacherDashboardPage() {
           <Link
             key={item.href}
             href={item.href}
+            aria-label={`Quick action: ${item.label}`}
             className="flex min-h-11 items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-sm transition hover:border-emerald-800 hover:bg-emerald-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <item.icon className="h-4 w-4" aria-hidden />
