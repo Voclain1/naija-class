@@ -142,7 +142,7 @@ export function NavList({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Find a page"
-            className="h-11 w-full rounded-md border border-border bg-muted/50 pl-8 pr-11 text-base sm:h-9 sm:text-sm" placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-11 w-full rounded-md border border-border bg-muted/50 pl-8 pr-11 text-base sm:h-9 sm:text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           {query && (
             <button
@@ -222,7 +222,7 @@ function NavSection({
         aria-expanded={open}
         aria-controls={panelId}
         className={cn(
-          "flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-semibold" hover:bg-accent hover:text-accent-foreground",
+          "flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-accent hover:text-accent-foreground",
           holdsCurrent ? "text-primary" : "text-foreground",
         )}
       >
@@ -251,7 +251,7 @@ function NavLink({
 }) {
   const Icon = item.icon;
   // Shared styling across the desktop rail, mobile drawer and teacher menu.
-  const baseClasses = "flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium" transition-colors duration-150 motion-reduce:transition-none";
+  const baseClasses = "flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 motion-reduce:transition-none";
 
   if (!item.enabled) {
     return (

@@ -220,7 +220,7 @@ function AdminGradebookPickerPageInner() {
                 <li key={s.id}>
                   <Link
                     href={`/gradebook/${armId}/${s.id}?termId=${term.id}`}
-                    className="flex min-h-11 items-center justify-between gap-3 px-4 py-3 text-sm" transition-colors hover:bg-accent/40"
+                    className="flex min-h-11 items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-accent/40"
                   >
                     <span>{s.name}</span>
                     <span className="text-xs text-muted-foreground" aria-hidden>Open gradebook →</span>
