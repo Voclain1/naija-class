@@ -137,7 +137,8 @@ proved on 2026-12-12. Direct root serving would be an edge
 
 - **Crawlable, so their `noindex` is seen:** `/staff/login`,
   `/staff/signup`, `/staff/forgot-password`, `/staff/super-admin/login`,
-  and the render assets under `/staff/_next/static/`. Every page of the
+  `/staff/help/guide`, and the render assets under
+  `/staff/_next/static/`. Every page of the
   app carries the root layout's `robots: { index: false, follow: false }`
   metadata; allowing the fetch is what lets Google honour it and drop
   these URLs from the index instead of holding them as blocked entries.
@@ -149,6 +150,18 @@ proved on 2026-12-12. Direct root serving would be an edge
 - Private routes are protected by the middleware session gate first: an
   unauthenticated fetch is redirected to the login page and never reaches
   private HTML. Robots rules are the second layer, never the protection.
+- **The help guide decision (2026-12-21): public to read, not to index.**
+  `/staff/help/guide` is deliberately reachable without sign-in (since
+  2026-08-07) so it can be sent to a school before it registers — that is
+  a sharing decision, not a search one. It is not marketing copy and the
+  staff host is not a search surface, so it stays `noindex, nofollow`
+  (restated in the page's own metadata, not left to the root layout
+  alone) and is crawlable in robots.txt for the entry-page reason above:
+  a crawler that may fetch it sees the noindex and drops it, where a
+  blocked guide could linger as a bare URL. Only the guide path is
+  allowed; the rest of `/staff/help` stays disallowed. If the guide ever
+  becomes public marketing content, that belongs on `schoolkit.ng` in the
+  landing repo, not by indexing the app host.
 
 Two deliberate divergences not to "fix": at a school's own address the
 portal's robots file disallows `/staff` (the canonical staff entry is

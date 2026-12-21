@@ -10,11 +10,11 @@ import robots from "./robots";
 // the first version of this file then disallowed everything, which would
 // have hidden the entry pages' noindex from crawlers forever.
 describe("staff app robots.txt", () => {
-  it("allows exactly the public entry pages and render assets, disallows the rest", () => {
+  it("allows exactly the public entry pages, the help guide and render assets, disallows the rest", () => {
     expect(robots()).toEqual({
       rules: {
         userAgent: "*",
-        allow: ["/staff/login", "/staff/signup", "/staff/forgot-password", "/staff/super-admin/login", "/staff/_next/static/"],
+        allow: ["/staff/login", "/staff/signup", "/staff/forgot-password", "/staff/super-admin/login", "/staff/help/guide", "/staff/_next/static/"],
         disallow: "/",
       },
     });
@@ -36,5 +36,18 @@ describe("staff app robots.txt", () => {
     expect(allow).not.toContain("/staff/");
     expect(allow).not.toContain("/");
     expect(allow).not.toContain("/staff");
+  });
+});
+
+describe("help guide indexing decision (2026-12-21)", () => {
+  it("allows only the guide path under /staff/help, so its noindex can be seen", () => {
+    // The guide is public by link (sent to schools before sign-up) but is
+    // not a search surface: noindex, nofollow on the page, crawlable here
+    // so the noindex is honoured — the #572 entry-page reasoning. Allowing
+    // "/staff/help" or "/staff/help/" would open more than the guide.
+    const { allow } = robots().rules as { allow: string[] };
+    expect(allow).toContain("/staff/help/guide");
+    expect(allow).not.toContain("/staff/help");
+    expect(allow).not.toContain("/staff/help/");
   });
 });
