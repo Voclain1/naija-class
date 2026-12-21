@@ -40,6 +40,7 @@ import { ConsoleHeading } from "./console-shell";
 import { usePlatformLoad } from "./platform-load";
 import { ownerStatusOf } from "./school-manage";
 import { SchoolManageDialog } from "./school-manage-dialog";
+import { ResendSyncCard } from "./resend-sync-card";
 
 // The Schools page (2026-10-30 console redesign): search and filter, five
 // columns, and everything else about a school in its Manage dialog (switches,
@@ -150,6 +151,8 @@ export function SchoolsPanel() {
           </Button>
         }
       />
+
+      <ResendSyncCard />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative min-w-0 flex-1">

@@ -13,3 +13,4 @@ export * from "./platform-admin-set-ai-budget.dto.js";
 export * from "./platform-admin-school-lifecycle.dto.js";
 export * from "./platform-admin-audit-log.dto.js";
 export * from "./platform-admin-assistant-activation.dto.js";
+export * from "./platform-admin-resend-sync.dto.js";

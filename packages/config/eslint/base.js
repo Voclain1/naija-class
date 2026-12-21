@@ -400,6 +400,10 @@ export const baseConfig = [
       // booking from `schools` (no RLS) and writes the platform-admin audit
       // row; each booking is read and changed under its school's GUC.
       "**/modules/onboarding-call/onboarding-call-platform.service.ts",
+      // resend-sync.service.ts — platform-admin Resend audience sync: basePrisma
+      // lists schools (no RLS) and writes the platform-admin audit row; owners,
+      // bookers, preferences and suppressions are read under each school's GUC.
+      "**/modules/platform-admin/resend-sync.service.ts",
     ],
     rules: {
       // Exempts basePrisma ONLY. The Anthropic ban is deliberately re-asserted

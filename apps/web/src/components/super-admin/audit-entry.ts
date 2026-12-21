@@ -63,6 +63,10 @@ export function describeAuditEntry(e: Pick<PlatformAdminAuditEntryDto, "action" 
       return "Viewed the Paystack setup queue";
     case "platform_admin.schools.deletion-check":
       return "Checked whether the school can be deleted";
+    case "platform_admin.resend-sync.dry-run":
+      return "Counted Resend audience contacts";
+    case "platform_admin.resend-sync.sync":
+      return "Synced school contacts to Resend";
     case "platform_admin.audit-log.read":
       return "Viewed this activity log";
     default:
