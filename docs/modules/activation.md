@@ -32,6 +32,34 @@ the same ones the dashboard checklist reads (`SetupStateService`).
 **Stuck** means stage 1 to 3 and a week or more since sign-up
 (`isStuck`, `STUCK_AFTER_DAYS = 7`).
 
+## The welcome email (2026-12-21)
+
+The moment a school registers — `AuthService.signupOwner`, as soon as the
+school and owner rows commit and before the welcome questions — the owner
+gets one brief welcome email (`apps/api/src/modules/auth/welcome-email.ts`):
+the four setup steps in order (welcome questions, students into classes,
+fees, invite staff then parents), a **Continue setup** button, the Getting
+started guide, the sign-in email they just used, and SchoolKit's contacts.
+Plain words, no feature tour; the guide carries the detail.
+
+- **Best-effort, honestly reported.** It sends through
+  `EmailService.sendWithOutcome` (purpose `school-welcome`) and the outcome
+  rides back as `SignupOwnerResponse.welcomeEmailDelivery`
+  (`ACCEPTED` / `REJECTED` / `UNKNOWN` / `NOT_CONFIGURED`). A mail failure
+  never fails a sign-up that already committed, and nothing may claim
+  "we emailed you" unless the provider accepted it.
+- **No duplicates.** Sign-up is one-shot — the same email or phone again is
+  refused (`EMAIL_TAKEN` / `PHONE_TAKEN`) before any row exists, so a
+  retry or double-submit never reaches the send twice — and the provider
+  idempotency key is `school-welcome-<schoolId>`, so even a replayed send
+  for one school is one email.
+- **Not a reminder.** It is not tracked in `activation_emails`, carries no
+  stop link (it is the registration receipt, sent once), and does not
+  change the reminder schedule below: a school still stuck at day two gets
+  FIRST as before. Platform-admin-provisioned schools do not get it — their
+  owner already receives the invitation email, and accepting it is not a
+  self-serve registration.
+
 ## Setup reminders
 
 `ActivationService` (`apps/api/src/modules/activation/`) runs daily at 07:41

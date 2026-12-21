@@ -121,7 +121,7 @@ Do these steps in order the first time. Each one builds on the one before.
 4. Tick the box to confirm that you are allowed to set up SchoolKit for your school, that your school will get each parent's consent before adding their child, and that you accept the Terms of Service and the Data Processing Agreement. The underlined names open those documents.
 5. Press **Create school**.
 
-The welcome questions start straight away.
+The welcome questions start straight away. SchoolKit also emails you a short welcome message at once, with the setup steps in order and a link back in — keep it, in case you stop halfway and finish later.
 
 **Next time you come back,** go to your school's own address followed by **/staff**, for example **virgo-fidelis.schoolkit.ng/staff**, and sign in with the same email and password. (**app.schoolkit.ng** still works too.) If you forget your password, press **Forgot password?** on that page.
 

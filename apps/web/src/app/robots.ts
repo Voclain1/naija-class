@@ -4,8 +4,10 @@ import type { MetadataRoute } from "next";
 // Crawl prevention and index prevention are different tools, and this file
 // is only the first:
 //
-//   - The public entry pages — login, signup, forgot-password and the
-//     platform-admin login — are deliberately ALLOWED below. They are
+//   - The public entry pages — login, signup, forgot-password, the
+//     platform-admin login and the Getting started guide
+//     (/staff/help/guide, public by link since 2026-08-07 so it can be sent
+//     to a school before it signs up) — are deliberately ALLOWED below. They are
 //     already discoverable (the marketing site links to signup; the pages
 //     returned 200 with no noindex before 2026-11-28), and every page of
 //     this app carries the root layout's `robots: noindex, nofollow`
@@ -41,11 +43,18 @@ import type { MetadataRoute } from "next";
 // At a school's own address, /robots.txt is the PORTAL's file and its
 // `Disallow: /staff` there is deliberate and unchanged: the canonical
 // staff entry is this host, and school-host staff pages are duplicates.
+// The guide is public to READ, not to index (decision 2026-12-21, in line
+// with the #572 staff-host policy in docs/technical-seo.md): it carries
+// noindex, nofollow metadata — the root layout's, restated on the page
+// itself — and it is allowed here for the same reason the entry pages are,
+// so a crawler can fetch it, see the noindex, and keep it out of the index
+// instead of holding it as a blocked bare URL. Only the guide path is
+// allowed; the rest of /staff/help stays disallowed with everything else.
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: "*",
-      allow: ["/staff/login", "/staff/signup", "/staff/forgot-password", "/staff/super-admin/login", "/staff/_next/static/"],
+      allow: ["/staff/login", "/staff/signup", "/staff/forgot-password", "/staff/super-admin/login", "/staff/help/guide", "/staff/_next/static/"],
       disallow: "/",
     },
   };
