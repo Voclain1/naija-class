@@ -365,6 +365,12 @@ export class ResendSyncService {
           },
           select: { email: true, firstName: true, lastName: true },
         });
+        const suppressions = await db.emailSuppression.findMany({
+          select: { email: true },
+        });
+        const suppressed = new Set(
+          suppressions.map((x) => x.email.trim().toLowerCase()),
+        );
         const bookings = await db.onboardingCallBooking.findMany({
           select: { bookedBy: true },
           distinct: ["bookedBy"],
@@ -384,8 +390,12 @@ export class ResendSyncService {
         return {
           optedOut: false,
           rows: [
-            ...owners.map((u) => ({ ...u, schoolName: school.name, source: "registered_school" as const })),
-            ...bookers.map((u) => ({ ...u, schoolName: school.name, source: "setup_call" as const })),
+            ...owners
+              .filter((u) => !suppressed.has((u.email ?? "").trim().toLowerCase()))
+              .map((u) => ({ ...u, schoolName: school.name, source: "registered_school" as const })),
+            ...bookers
+              .filter((u) => !suppressed.has((u.email ?? "").trim().toLowerCase()))
+              .map((u) => ({ ...u, schoolName: school.name, source: "setup_call" as const })),
           ],
         };
       });
