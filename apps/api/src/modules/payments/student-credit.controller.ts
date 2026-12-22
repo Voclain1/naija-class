@@ -30,6 +30,7 @@ import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import {
   assertStudentCreditAdjustAllowed,
   FinanceOption,
+  studentCreditAdjustState,
 } from "../../common/auth/finance-visibility.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
@@ -58,7 +59,12 @@ export class StudentCreditController {
   @Permissions("payment.read")
   @FinanceOption("payments")
   async getConfig(@CurrentUser() authCtx: AuthContext): Promise<StudentCreditConfigDto> {
-    return withTenant(authCtx.schoolId, (db) => this.credit.config(db, authCtx.schoolId));
+    const canAdjust = (await studentCreditAdjustState(authCtx)) === "allowed";
+    return withTenant(authCtx.schoolId, async (db) => ({
+      ...(await this.credit.config(db, authCtx.schoolId)),
+      canAdjust,
+      hasCreditEntries: await this.credit.hasCreditEntries(db, authCtx.schoolId),
+    }));
   }
 
   @Patch("config")
@@ -70,11 +76,13 @@ export class StudentCreditController {
     @Ip() ip: string,
   ): Promise<StudentCreditConfigDto> {
     await assertStudentCreditAdjustAllowed(authCtx);
-    return withTenant(authCtx.schoolId, (db) =>
-      this.credit.setAutoApply(db, {
+    return withTenant(authCtx.schoolId, async (db) => ({
+      ...(await this.credit.setAutoApply(db, {
         schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip, autoApply: dto.autoApply,
-      }),
-    );
+      })),
+      canAdjust: true,
+      hasCreditEntries: await this.credit.hasCreditEntries(db, authCtx.schoolId),
+    }));
   }
 
   @Get("students/:studentId")
@@ -84,13 +92,14 @@ export class StudentCreditController {
     @CurrentUser() authCtx: AuthContext,
     @Param("studentId") studentId: string,
   ): Promise<StudentCreditBalanceDto> {
+    const canAdjust = (await studentCreditAdjustState(authCtx)) === "allowed";
     return withTenant(authCtx.schoolId, async (db) => {
       const [balanceKobo, entries, config] = await Promise.all([
         this.credit.balance(db, authCtx.schoolId, studentId),
         this.credit.listEntries(db, authCtx.schoolId, studentId),
         this.credit.config(db, authCtx.schoolId),
       ]);
-      return { studentId, balanceKobo, enabled: config.enabled, autoApply: config.autoApply, entries: entries.map(toDto) };
+      return { studentId, balanceKobo, enabled: config.enabled, autoApply: config.autoApply, canAdjust, entries: entries.map(toDto) };
     });
   }
 

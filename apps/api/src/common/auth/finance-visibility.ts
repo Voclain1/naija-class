@@ -3,6 +3,7 @@ import { SetMetadata } from "@nestjs/common";
 import { withTenant, type PrismaClient } from "@school-kit/db";
 import {
   ForbiddenError,
+  PERMISSION_WILDCARD,
   UnauthorizedError,
   resolveFinanceVisibility,
   studentCreditAdjustDisabledByGrant,
@@ -137,7 +138,31 @@ export async function assertFinanceOption(
 export async function assertStudentCreditAdjustAllowed(
   authCtx: { schoolId: string; userId: string },
 ): Promise<void> {
-  const allowed = await withTenant(authCtx.schoolId, async (db) => {
+  const allowed = await studentCreditAdjustState(authCtx);
+  if (allowed === "inactive") {
+    throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
+  }
+  if (allowed === "denied") {
+    throw new ForbiddenError(
+      "Student-credit adjustments are switched off for your role. An owner or admin can switch them on in Settings → Finance visibility.",
+    );
+  }
+}
+
+/**
+ * The full adjust decision in one place, for the assert above and for the
+ * `canAdjust` flag the bursary UI renders from (config/balance DTOs): the
+ * caller holds `student-credit.adjust` by role (owner wildcard, admin,
+ * bursar by default) or an explicit `student_credit` finance grant, AND
+ * no admin grant has switched it off for the bursar role/person. The UI
+ * permission list alone cannot show the switched-off case — /auth/me
+ * keeps the bursar's role permission — so the server resolves it here.
+ * Presentation only for the DTO; the assert remains the gate.
+ */
+export async function studentCreditAdjustState(
+  authCtx: { schoolId: string; userId: string },
+): Promise<"allowed" | "denied" | "inactive"> {
+  return withTenant(authCtx.schoolId, async (db) => {
     const user = await db.user.findUnique({
       where: { id: authCtx.userId },
       select: { isActive: true },
@@ -145,9 +170,15 @@ export async function assertStudentCreditAdjustAllowed(
     if (!user?.isActive) return "inactive" as const;
     const grants = await db.userRole.findMany({
       where: { userId: authCtx.userId },
-      select: { role: { select: { key: true } } },
+      select: { role: { select: { key: true, permissions: true } } },
     });
     const roleKeys = grants.map((g) => g.role.key);
+    const permissions = new Set<string>();
+    for (const g of grants) {
+      if (Array.isArray(g.role.permissions)) {
+        for (const p of g.role.permissions) if (typeof p === "string") permissions.add(p);
+      }
+    }
     const rows = await db.financeVisibilityGrant.findMany({
       where: {
         schoolId: authCtx.schoolId,
@@ -158,16 +189,15 @@ export async function assertStudentCreditAdjustAllowed(
       },
       select: { subjectType: true, roleKey: true, userId: true, level: true, options: true },
     });
-    return studentCreditAdjustDisabledByGrant(roleKeys, authCtx.userId, rows.map(coerceFinanceGrant))
-      ? ("denied" as const)
-      : ("allowed" as const);
+    const coerced = rows.map(coerceFinanceGrant);
+    if (studentCreditAdjustDisabledByGrant(roleKeys, authCtx.userId, coerced)) {
+      return "denied" as const;
+    }
+    const visibility = resolveFinanceVisibility(roleKeys, authCtx.userId, coerced);
+    const holds =
+      permissions.has(PERMISSION_WILDCARD) ||
+      permissions.has("student-credit.adjust") ||
+      visibility.explicitOptions.includes("student_credit");
+    return holds ? ("allowed" as const) : ("denied" as const);
   });
-  if (allowed === "inactive") {
-    throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
-  }
-  if (allowed === "denied") {
-    throw new ForbiddenError(
-      "Student-credit adjustments are switched off for your role. An owner or admin can switch them on in Settings → Finance visibility.",
-    );
-  }
 }
