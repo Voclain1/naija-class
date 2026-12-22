@@ -21,10 +21,10 @@ test("signed-in staff can read what changed, and the page is noindex", async ({ 
       session.page.getByRole("heading", { level: 1, name: "What's new" }),
     ).toBeVisible({ timeout: 60_000 });
     await expect(
-      session.page.getByRole("heading", { name: "18 December 2026" }),
+      session.page.getByRole("heading", { name: "21 December 2026" }),
     ).toBeVisible();
     for (const heading of ["New", "Improved", "Fixed"]) {
-      await expect(session.page.getByRole("heading", { name: heading })).toBeVisible();
+      await expect(session.page.getByRole("heading", { name: heading }).first()).toBeVisible();
     }
     await expect(
       session.page.getByText("More staff roles that match real schools"),
