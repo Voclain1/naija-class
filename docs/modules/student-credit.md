@@ -1,11 +1,12 @@
 # Student credit balances
 
-Status: **Phase B (draft) — excess hooks, auto-apply, refund/cancel guards
-and controller landed; feature-flagged off, bursary/parent UI deferred.**
-Merging this changes no behaviour for any school while the `student-credit`
-switch is off: excess stays unapplied with an OPEN exception exactly as
-before, auto-apply defaults OFF, and only balance reads, reversals and
-refund-out of existing credit work flag-off.
+Status: **Phase A+B merged (PR #668, main `0fb6b4a`); bursary/parent UI
+built on a draft PR, feature-flagged off.** Merging the UI changes no
+behaviour for any school while the `student-credit` switch is off: excess
+stays unapplied with an OPEN exception exactly as before, auto-apply
+defaults OFF, the credit section is hidden while a school holds no credit
+entries, and only balance reads, reversals and refund-out of existing
+credit work flag-off.
 
 Context: overpayment credit, arrears and wrong-account correction (the
 enterprise scope a large school asked for). Today real-money excess sits as
@@ -232,7 +233,12 @@ caller, never a client-supplied id.
   `POST …/students/:studentId/{grant,apply,manual-grant,adjust,refund-out}`,
   `POST /student-credit/entries/:entryId/reverse`,
   `POST /student-credit/wrong-account`. DTOs in
-  `packages/types/src/finance/student-credit.dto.ts`.
+  `packages/types/src/finance/student-credit.dto.ts`. Config/balance DTOs
+  also carry `canAdjust` (the caller's resolved adjust decision — role
+  permission or explicit grant, minus an admin switch-off — so the UI can
+  hide adjust forms for a switched-off bursar; presentation only, the
+  controller still re-checks) and config carries `hasCreditEntries` (the
+  flag-off reachability signal below).
 
 ## 6. Enablement blockers — do not switch a school on until these land
 
@@ -242,15 +248,25 @@ permission gate + parent payload (3), real-Postgres integration tests for
 the hooks and append-only trigger (4, partial — RLS insert refusal and
 TRUNCATE as `app_user` still belong to the RLS suite).
 
+Landed in the UI draft PR: bursary section at Finance → Student credit
+(student search, balance, ledger history, grant-from-unapplied, apply,
+manual grant/adjust, refund-out, entry reversal, wrong-account move with
+evidence, auto-apply config) and the parent portal credit card rendered
+from `creditBalanceKobo`/`creditEntries`. Flag discipline in the UI:
+switch off + no entries = nav hidden and the page is a blocked notice
+with no forms; switch off + entries = ledger, refund-out and reversal
+stay reachable, grant/apply/manual/wrong-account hidden. Adjust forms
+render only on the server's `canAdjust`. Every mutation sends a
+per-form idempotency reference, so a retry replays instead of
+double-moving. Student portal still never shows credit.
+
 Still open:
 
-1. Bursary UI (balance, ledger, apply modal, wrong-account wizard) and
-   parent portal credit card rendering — deferred to a preview-first UI
-   pass; the API/payload contract is §5/§4.4. A pilot school can be run
-   API-first only with that understood.
-2. Partner API/webhooks (arrears incl. `creditBalanceKobo`,
+1. Partner API/webhooks (arrears incl. `creditBalanceKobo`,
    `overpayment.credited` / `credit.applied` / `credit.reversed` /
    `wrong_account.reallocated`) — Phase C.
+2. Pilot enablement itself: switching a school on remains a maintainer
+   decision after preview; nothing in the UI PR enables the flag.
 
 ## 7. Migration / rollback
 
@@ -287,5 +303,5 @@ supplementary issue, append-only UPDATE/DELETE refusal as `app_user`.
 - **Phase B (this PR):** excess-path hooks, exception/finance
   close-down, auto-apply config, refund/cancel guards, controller +
   permission, parent payload. UI deferred (§6).
-- **Phase C:** bursary/parent UI, wrong-account wizard, partner
-  API/webhooks, pilot school.
+- **UI (draft PR):** bursary section + parent credit card, flag off.
+- **Phase C:** partner API/webhooks, pilot school.

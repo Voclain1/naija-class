@@ -48,6 +48,7 @@ import { StudentPortalAccess } from "@/components/student-portal-access";
 import type { PortalPaymentOptionDto, PortalPaymentOptionsDto } from "@school-kit/types";
 import { portalJson } from "@/lib/portal-api";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
+import { StudentCreditCard } from "@/components/finance/student-credit-card";
 import { GuardianDirectBankTransfer, type GuardianPaymentSelection } from "@/components/finance/direct-bank-transfer";
 import {
   guardianCheckoutRecovery,
@@ -69,6 +70,10 @@ type LoadState =
       invoices: PortalInvoiceDto[];
       historicalReceipts: PortalReceiptEntryDto[];
       withdrawnPendingTransferCount: number;
+      // Student credit held for this child (guardians only). Absent when
+      // the child has no credit entries — the card then renders nothing.
+      creditBalanceKobo?: number;
+      creditEntries?: PortalInvoiceListResponse["creditEntries"];
       // Phase 5 / Slice 5. Fetched alongside the other two, but its failure is
       // NOT allowed to fail the page: a school that has never switched weekly
       // summaries on returns an empty list, and a transient error on this one
@@ -246,7 +251,7 @@ export default function StudentDetailPage() {
         }
 
         const student = (await studentRes.json()) as PortalStudentDto;
-        const { data: invoices, historicalReceipts = [], withdrawnPendingTransferCount = 0 } = (await invoicesRes.json()) as PortalInvoiceListResponse;
+        const { data: invoices, historicalReceipts = [], withdrawnPendingTransferCount = 0, creditBalanceKobo, creditEntries } = (await invoicesRes.json()) as PortalInvoiceListResponse;
 
         let summaries: PortalParentSummaryDto[] = [];
         if (summariesRes?.ok) {
@@ -267,7 +272,7 @@ export default function StudentDetailPage() {
           }
         }
 
-        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, summaries, bankTransfer });
+        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, creditBalanceKobo, creditEntries, summaries, bankTransfer });
       } catch {
         if (!cancelled) {
           setState({
@@ -417,6 +422,13 @@ export default function StudentDetailPage() {
                   : `No balance outstanding for ${state.student.firstName}. Receipts stay below for your records.`}
               </p>
             )}
+
+            <StudentCreditCard
+              firstName={state.student.firstName}
+              creditBalanceKobo={state.creditBalanceKobo}
+              creditEntries={state.creditEntries}
+              invoices={state.invoices}
+            />
 
             {state.invoices.length === 0 && (
               <EmptyState

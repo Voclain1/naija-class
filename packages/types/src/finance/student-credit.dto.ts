@@ -95,6 +95,15 @@ export interface StudentCreditBalanceDto {
   /** Whether new grants/applies are currently allowed for this school. */
   enabled: boolean;
   autoApply: StudentCreditAutoApplyMode;
+  /**
+   * Whether THIS caller may run the adjust handlers (manual grant/adjust,
+   * refund-out, reversal, wrong-account, config) right now: they hold
+   * `student-credit.adjust` (owner/admin/bursar by default) or an explicit
+   * `student_credit` finance grant, AND an admin has not switched it off
+   * for their role/person in Settings → Finance visibility. Presentation
+   * only — the controller re-checks on every adjust request.
+   */
+  canAdjust: boolean;
   entries: StudentCreditEntryDto[];
 }
 
@@ -122,4 +131,13 @@ export interface WrongAccountStudentCreditResultDto {
 export interface StudentCreditConfigDto {
   enabled: boolean;
   autoApply: StudentCreditAutoApplyMode;
+  /** See StudentCreditBalanceDto.canAdjust. */
+  canAdjust: boolean;
+  /**
+   * The school holds at least one credit ledger entry. With the switch off
+   * the bursary UI stays reachable only while this is true, so existing
+   * credit can still be read, reversed or refunded out — flag-off must
+   * never strand a family's money.
+   */
+  hasCreditEntries: boolean;
 }
