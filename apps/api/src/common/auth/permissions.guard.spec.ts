@@ -7,7 +7,11 @@ import { ForbiddenError, UnauthorizedError } from "@school-kit/types";
 
 import { AuthService } from "../../modules/auth/auth.service";
 import type { AuthContext } from "./auth-context";
-import { assertStudentCreditAdjustAllowed, FinanceOption } from "./finance-visibility";
+import {
+  assertStudentCreditAdjustAllowed,
+  FinanceOption,
+  studentCreditAdjustState,
+} from "./finance-visibility";
 import { Permissions } from "./permissions.decorator";
 import { PermissionsGuard } from "./permissions.guard";
 
@@ -307,11 +311,14 @@ describe("PermissionsGuard", () => {
     for (const ctx of [ownerAuthCtx, admin, bursar]) {
       await expect(guard.canActivate(makeCtx(handler, ctx))).resolves.toBe(true);
       await expect(assertStudentCreditAdjustAllowed(ctx)).resolves.toBeUndefined();
+      // The bursary UI's canAdjust flag resolves the same way.
+      await expect(studentCreditAdjustState(ctx)).resolves.toBe("allowed");
     }
     // Teacher holds neither the permission nor a grant.
     await expect(guard.canActivate(makeCtx(handler, teacher))).rejects.toBeInstanceOf(
       ForbiddenError,
     );
+    await expect(studentCreditAdjustState(teacher)).resolves.toBe("denied");
 
     // Admin switches the bursar ROLE off: guard still passes on role
     // permission, the controller re-check denies. Owner/admin unaffected.
@@ -320,6 +327,10 @@ describe("PermissionsGuard", () => {
     await expect(assertStudentCreditAdjustAllowed(bursar)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(assertStudentCreditAdjustAllowed(admin)).resolves.toBeUndefined();
     await expect(assertStudentCreditAdjustAllowed(ownerAuthCtx)).resolves.toBeUndefined();
+    // canAdjust hides the adjust forms for the switched-off bursar only.
+    await expect(studentCreditAdjustState(bursar)).resolves.toBe("denied");
+    await expect(studentCreditAdjustState(admin)).resolves.toBe("allowed");
+    await expect(studentCreditAdjustState(ownerAuthCtx)).resolves.toBe("allowed");
 
     // A person grant ticking student_credit overrides the role OFF.
     await grant(schoolId, {
@@ -329,6 +340,7 @@ describe("PermissionsGuard", () => {
       options: ["student_credit"],
     });
     await expect(assertStudentCreditAdjustAllowed(bursar)).resolves.toBeUndefined();
+    await expect(studentCreditAdjustState(bursar)).resolves.toBe("allowed");
   });
 
   it("student-credit adjust: principal only where an admin enabled finance FULL", async () => {
@@ -342,6 +354,16 @@ describe("PermissionsGuard", () => {
     await expect(guard.canActivate(makeCtx(handler, principal))).rejects.toBeInstanceOf(
       ForbiddenError,
     );
+    await expect(studentCreditAdjustState(principal)).resolves.toBe("denied");
+    await withTenant(schoolId, (db) =>
+      db.financeVisibilityGrant.updateMany({
+        where: { schoolId, subjectType: "ROLE", roleKey: "principal" },
+        data: { level: "FULL" },
+      }),
+    );
+    await expect(guard.canActivate(makeCtx(handler, principal))).resolves.toBe(true);
+    await expect(assertStudentCreditAdjustAllowed(principal)).resolves.toBeUndefined();
+    await expect(studentCreditAdjustState(principal)).resolves.toBe("allowed");
   });
 
   it("rejects when req.user is absent (AuthGuard not run)", async () => {

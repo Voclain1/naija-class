@@ -603,6 +603,17 @@ export class StudentCreditService {
     return { enabled: this.features.isOnFromStored(FEATURE, school.feature_switches), autoApply: args.autoApply };
   }
 
+  /**
+   * Whether the school holds any credit entry at all. Drives the bursary
+   * UI's flag-off reachability: switch off + no entries = no credit UI;
+   * switch off + entries = ledger/refund/reverse stay reachable so credit
+   * is never stranded. Works flag-off.
+   */
+  async hasCreditEntries(db: PrismaClient, schoolId: string): Promise<boolean> {
+    const count = await db.studentCreditEntry.count({ where: { schoolId } });
+    return count > 0;
+  }
+
   /** Ledger history, newest first. Works flag-off. */
   async listEntries(db: PrismaClient, schoolId: string, studentId: string, limit = 100): Promise<StudentCreditEntryRow[]> {
     await this.requireStudent(db, schoolId, studentId, false);
