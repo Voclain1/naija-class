@@ -1,11 +1,12 @@
 # Student credit balances
 
-Status: **Phase B (draft) — excess hooks, auto-apply, refund/cancel guards
-and controller landed; feature-flagged off, bursary/parent UI deferred.**
-Merging this changes no behaviour for any school while the `student-credit`
-switch is off: excess stays unapplied with an OPEN exception exactly as
-before, auto-apply defaults OFF, and only balance reads, reversals and
-refund-out of existing credit work flag-off.
+Status: **Phase A+B merged (PR #668, main `0fb6b4a`); bursary/parent UI
+built on a draft PR, feature-flagged off.** Merging the UI changes no
+behaviour for any school while the `student-credit` switch is off: excess
+stays unapplied with an OPEN exception exactly as before, auto-apply
+defaults OFF, the credit section is hidden while a school holds no credit
+entries, and only balance reads, reversals and refund-out of existing
+credit work flag-off.
 
 Context: overpayment credit, arrears and wrong-account correction (the
 enterprise scope a large school asked for). Today real-money excess sits as
@@ -232,7 +233,12 @@ caller, never a client-supplied id.
   `POST …/students/:studentId/{grant,apply,manual-grant,adjust,refund-out}`,
   `POST /student-credit/entries/:entryId/reverse`,
   `POST /student-credit/wrong-account`. DTOs in
-  `packages/types/src/finance/student-credit.dto.ts`.
+  `packages/types/src/finance/student-credit.dto.ts`. Config/balance DTOs
+  also carry `canAdjust` (the caller's resolved adjust decision — role
+  permission or explicit grant, minus an admin switch-off — so the UI can
+  hide adjust forms for a switched-off bursar; presentation only, the
+  controller still re-checks) and config carries `hasCreditEntries` (the
+  flag-off reachability signal below).
 
 ## 6. Enablement blockers — do not switch a school on until these land
 
@@ -242,75 +248,34 @@ permission gate + parent payload (3), real-Postgres integration tests for
 the hooks and append-only trigger (4, partial — RLS insert refusal and
 TRUNCATE as `app_user` still belong to the RLS suite).
 
+Landed in the UI draft PR: bursary section at Finance → Student credit
+(student search, balance, ledger history, grant-from-unapplied, apply,
+manual grant/adjust, refund-out, entry reversal, wrong-account move with
+evidence, auto-apply config) and the parent portal credit card rendered
+from `creditBalanceKobo`/`creditEntries`. Flag discipline in the UI:
+switch off + no entries = nav hidden and the page is a blocked notice
+with no forms; switch off + entries = ledger, refund-out and reversal
+stay reachable, grant/apply/manual/wrong-account hidden. Adjust forms
+render only on the server's `canAdjust`. Every mutation sends a
+per-form idempotency reference, so a retry replays instead of
+double-moving. Student portal still never shows credit.
+
 Still open:
 
-1. Bursary UI (balance, ledger, apply modal, wrong-account wizard) and
-   parent portal credit card rendering — deferred to a preview-first UI
-   pass; the API/payload contract is §5/§4.4. A pilot school can be run
-   API-first only with that understood.
-2. Partner API/webhooks (arrears incl. `creditBalanceKobo`,
+1. Partner API/webhooks (arrears incl. `creditBalanceKobo`,
    `overpayment.credited` / `credit.applied` / `credit.reversed` /
-   `wrong_account.reallocated`) — Phase C. Foundation check (2026-12-23,
-   main `0fb6b4a`): there is no partner API foundation to build on yet —
-   no partner module, no school-scoped API keys, no outbound webhook
-   delivery/signing in `apps/api` (inbound Paystack/Meta webhooks only).
-   Phase C therefore starts with that foundation (keys, tenant-scoped
-   auth, signed delivery with retries/idempotency), then the credit
-   endpoints/events. Until then the enterprise sample document carries
-   the intended credit payload shapes as draft-only additions; nothing
-   in it is live.
+   `wrong_account.reallocated`) — Phase C.
+2. Pilot enablement itself: switching a school on remains a maintainer
+   decision after preview; nothing in the UI PR enables the flag.
 
 ## 7. Migration / rollback
 
 Additive table + feature key (no seed turns it on). Deploy flag-off = no
 behaviour change; `invoiceAllocatedTotal` is unchanged while no credit
 entries exist. Rollback: disable the flag, revert code; table/rows
-retained, balances readable; never delete the ledger.
-
-### Backfill of existing unapplied exceptions
-
-No automatic backfill runs on deploy or enablement. The operator tool
-(`apps/api/scripts/backfill-student-credit.ts`, logic in
-`student-credit-backfill.ts`) grants a reviewed school's pre-existing
-unapplied queue as credit, mirroring what the live excess paths would
-have done had the switch been on:
-
-```text
-pnpm --filter @school-kit/api backfill-student-credit -- --school-id <uuid>
-pnpm --filter @school-kit/api backfill-student-credit -- --school-id <uuid> \
-  --apply --confirm-school-id <uuid> \
-  --actor-user-id <uuid> --actor-school-id <uuid> [--limit 100]
-```
-
-- **Dry-run by default**, one school per invocation; it prints candidates,
-  skipped rows with reasons, and totals, and writes nothing. It works
-  with the switch off, so a pilot school's queue can be reviewed before
-  enablement. `--apply` requires a platform-admin actor, the exact
-  school id typed back, and the switch **on** for that school — the tool
-  never enables the feature, and `grantFromUnapplied` re-checks the
-  switch under the school row lock for every grant.
-- **Conservative candidates**: open exceptions (`OPEN` / `ACKNOWLEDGED` /
-  `PROVIDER_ESCALATED` / `EVIDENCE_RECORDED`) with `unappliedKobo > 0`
-  that resolve to exactly one SUCCESS payment of the same school/student
-  whose still-unapplied remainder (net of grants already taken from it)
-  equals the exception amount exactly. `BTX-`/`PSK-` references resolve
-  by embedded payment id, payment-link exceptions by provider reference.
-  Everything else — unresolvable, reversed, duplicate exceptions for one
-  payment, amount mismatch, a prior backfill grant (live or reversed) —
-  is skipped with a reason for a human, never guessed at. Exceptions
-  without `unappliedKobo` (verification mismatches etc.) are never
-  candidates.
-- **Idempotent and audited**: grant reference
-  `credit-backfill:{paymentId}`; granted exceptions close
-  `RESOLVED_BY_CREDIT` and leave the queue, so re-running continues or
-  no-ops. Each grant writes the usual `student-credit.granted` audit
-  (actor = the operator) and each non-empty batch a
-  `student-credit.backfilled` summary. One tenant transaction per batch
-  (`--limit`, default 100, max 500): the batch commits whole or not at
-  all, candidates granted in student-id order. Skipped rows stay at the
-  head of the queue — resolve them or raise `--limit` to reach rows
-  behind them. Manual grant from the unapplied queue remains available
-  per school after opt-in for anything the tool skips.
+retained, balances readable; never delete the ledger. Backfill: none
+automatic — existing unapplied exceptions become grantable manually per
+school after opt-in.
 
 ## 8. Tests
 
@@ -329,11 +294,6 @@ cancel blocked with credit applied, permission matrix.
 `student-credit-phase-b.spec.ts` (real Postgres): manual and bank-transfer
 excess flag on/off, refund after apply end-to-end, auto-apply on
 supplementary issue, append-only UPDATE/DELETE refusal as `app_user`.
-`student-credit-backfill.spec.ts` + `.args.spec.ts`: dry-run planning for
-BTX/PSK/provider references, every skip reason, batch limit/truncation,
-apply refused flag-off, grant + batch audit, idempotent rerun; argument
-guards (one school, actor + typed confirmation, bounded limit, unknown
-flags rejected).
 
 ## 9. Phasing
 
@@ -343,8 +303,5 @@ flags rejected).
 - **Phase B (this PR):** excess-path hooks, exception/finance
   close-down, auto-apply config, refund/cancel guards, controller +
   permission, parent payload. UI deferred (§6).
-- **Phase C:** bursary/parent UI, wrong-account wizard, partner
-  API/webhooks (foundation first — §6.2), pilot school. The unapplied-
-  exception backfill tool (§7) lands ahead of Phase C so a pilot school's
-  existing queue can be granted at enablement; it changes nothing while
-  the switch is off and has not been run against production.
+- **UI (draft PR):** bursary section + parent credit card, flag off.
+- **Phase C:** partner API/webhooks, pilot school.
