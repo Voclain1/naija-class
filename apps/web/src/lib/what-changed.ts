@@ -1,4 +1,4 @@
-// "What changed" — the signed-in product-updates page (docs/modules/what-changed.md).
+// "What's new" — the signed-in product-updates page (docs/modules/what-changed.md).
 //
 // CONTENT RULES (owner's direction, 2026-12-18/19):
 //   * Plain language a non-technical member of staff understands first time.
@@ -21,7 +21,7 @@
 export const WHAT_CHANGED_PATH = "/what-changed";
 
 export const WHAT_CHANGED_METADATA = {
-  title: "What changed — SchoolKit",
+  title: "What's new — SchoolKit",
   description: "New features and important fixes in SchoolKit, in plain words.",
   robots: { index: false, follow: false },
 } as const;
@@ -47,6 +47,67 @@ export interface WhatChangedRelease {
 
 /** Newest first. The page starts at 18 December 2026 — nothing earlier. */
 export const WHAT_CHANGED_RELEASES: WhatChangedRelease[] = [
+  {
+    date: "2026-12-21",
+    dateLabel: "21 December 2026",
+    sections: [
+      { heading: "New", items: [
+        { title: "Student sign-in on the school website", body: "Students can now sign in with their school code, admission number and password to see their profile and attendance." },
+        { title: "Welcome email for new schools", body: "When a school registers, we now send a short welcome email with the setup steps in order." },
+        { title: "Helpful guides on our website", body: "New plain-language guides on attendance, timetables, school websites, data protection and second-term resumption." },
+      ]},
+      { heading: "Improved", items: [
+        { title: "A fresher parent home", body: "Parents now see their family balance, quick actions and each child clearly, with a modern menu on phones." },
+        { title: "Teacher quick buttons", body: "Teachers now have one-tap buttons for attendance, gradebook, homework, lesson notes, timetable and messages." },
+      ]},
+      { heading: "Fixed", items: [
+        { body: "The Students sign-in link on school websites now works instead of being a dead card." },
+        { body: "Outdated wording saying students could not sign in has been removed." },
+      ]},
+    ],
+  },
+  {
+    date: "2026-12-20",
+    dateLabel: "20 December 2026",
+    sections: [
+      { heading: "New", items: [
+        { title: "What's new page", body: "This page lists new features and important fixes in plain words, so every member of staff can see what has changed." },
+      ]},
+      { heading: "Improved", items: [
+        { title: "Only the pages for your role", body: "Menus now show the pages each role works on, and opening a page your role does not use by direct link is blocked with a plain explanation." },
+        { title: "Easier on phones", body: "Larger fields and buttons across parent, staff and student pages, with less sideways scrolling and no zoom surprises when typing." },
+        { title: "Safer discount defaults", body: "New discounts now start as a percentage for one term, instead of a full lifetime waiver." },
+      ]},
+      { heading: "Fixed", items: [
+        { body: "Payslips can now be created and viewed after payroll is approved, without transferring salary." },
+        { body: "Scores for a future term are now refused instead of being saved in the wrong place." },
+        { body: "Expense dates now use the Nigerian school day, and a category must be chosen before saving." },
+      ]},
+    ],
+  },
+  {
+    date: "2026-12-19",
+    dateLabel: "19 December 2026",
+    sections: [
+      { heading: "New", items: [
+        { title: "Finance visibility controls", body: "Fee figures are shown only to the owner, administrators and bursar by default. An administrator can choose to show a principal or head teacher a summary, read-only figures, selected options, or full access." },
+        { title: "Staff attendance", body: "Staff can clock in and out, and school leaders can see who is in for the day." },
+        { title: "Parent password help", body: "Staff can send a parent a secure password-reset email. The link goes only to the parent and expires after one hour." },
+      ]},
+      { heading: "Improved", items: [
+        { title: "Parent portal", body: "Parents can now see attendance, a home summary with balance, messages and homework, clearer navigation, and switch between their children more easily." },
+        { title: "Admission application form", body: "Mistakes are shown beside each field, answers are kept if the page refreshes in the same tab, and long class lists can be searched." },
+        { title: "Specialist staff work", body: "Each specialist role opens on its own work queue, and counsellors can pass a case to the right leader with a reason." },
+        { title: "Teacher pages", body: "Homework and lesson-plan pages now explain when no subject has been assigned yet and who to ask." },
+      ]},
+      { heading: "Fixed", items: [
+        { body: "Bursars now open on the finance dashboard instead of a dashboard error." },
+        { body: "Staff totals now include pending invitations, matching the staff list below them." },
+        { body: "Teacher attendance now opens on the Nigerian school day." },
+        { body: "Parents who already have portal access are no longer offered another portal invitation." },
+      ]},
+    ],
+  },
   {
     date: "2026-12-18",
     dateLabel: "18 December 2026",

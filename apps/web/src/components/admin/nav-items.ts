@@ -291,12 +291,12 @@ export const NAV_ITEMS: NavItem[] = [
   // page, which a bursar, health officer, librarian or house master cannot
   // open. No permission: it is about the person themselves.
   { label: "My profile", href: "/settings/profile", icon: UserCircle, keywords: ["BVN", "bank", "my account"], enabled: true },
-  // "What changed" (2026-12-19, docs/modules/what-changed.md): new features
+  // "What's new" (2026-12-19, docs/modules/what-changed.md): new features
   // and important fixes in plain words. No permission and no module: every
   // signed-in member of staff may read it, whatever their role or the areas
   // their school uses. It sits outside the (admin) shell (like /help) so
   // teachers reach the same page from the Help menu in their topbar.
-  { label: "What changed", href: "/what-changed", icon: History, keywords: ["new", "updates", "changes", "what's new", "release notes"], enabled: true },
+  { label: "What's new", href: "/what-changed", icon: History, keywords: ["new", "updates", "changes", "what's new", "release notes"], enabled: true },
 ];
 
 // Unavailable products do not occupy the daily menu. They belong in product

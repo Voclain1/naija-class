@@ -6,7 +6,7 @@
 //                          /finance/*, /insights/*, /events/*, /reports/*,
 //                          /timetable/*, /gradebook/*
 //   (teacher) route group → /teacher/*
-//   what-changed        → the signed-in "What changed" page (real URL
+//   what-changed        → the signed-in "What's new" page (real URL
 //                          segment, outside (admin)/(teacher) so every role
 //                          can read it; docs/modules/what-changed.md).
 //   super-admin/dashboard → the platform-admin surface (real URL segment,
@@ -164,7 +164,7 @@ export const config = {
     "/smart-attendance/:path*",
     "/gate/:path*",
     "/teacher/:path*",
-    // "What changed" (2026-12-19): signed-in only, every role. Added in the
+    // "What's new" (2026-12-19): signed-in only, every role. Added in the
     // same PR as the page; middleware.spec.ts pins it because this route
     // sits outside (admin), so that spec's directory sweep cannot see it.
     "/what-changed/:path*",

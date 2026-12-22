@@ -8,7 +8,7 @@ import { NAV_ITEMS, type NavItem } from "./nav-items";
 // page you are on is lit exactly once.
 
 describe("admin menu families", () => {
-  it("puts every admin page in a family, except Dashboard, Fees & payments, My profile and What changed", () => {
+  it("puts every admin page in a family, except Dashboard, Fees & payments, My profile and What's new", () => {
     // What changed (2026-12-19) stands alone like My profile: it is about
     // the product, not a family of school work, and every role sees it.
     const alone = ["/dashboard", "/finance/dashboard", "/settings/profile", "/what-changed"];

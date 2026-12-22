@@ -11,7 +11,7 @@ import {
 // 18 December 2026, and nothing published before it is live and approved.
 // These tests pin the rules a future edit could break by accident; the
 // wording itself is approved by the owner in the PR that adds it, not here.
-describe("what changed content", () => {
+describe("what's new content", () => {
   it("starts at 18 December 2026 and never goes earlier", () => {
     expect(WHAT_CHANGED_RELEASES.length).toBeGreaterThan(0);
     for (const release of WHAT_CHANGED_RELEASES) {
@@ -37,7 +37,7 @@ describe("what changed content", () => {
   });
 
   it("carries the approved 18 December 2026 entries", () => {
-    const titles = WHAT_CHANGED_RELEASES[0]!.sections.flatMap((s) =>
+    const titles = WHAT_CHANGED_RELEASES[WHAT_CHANGED_RELEASES.length - 1]!.sections.flatMap((s) =>
       s.items.map((i) => i.title ?? i.body),
     );
     expect(titles).toEqual([
@@ -56,13 +56,9 @@ describe("what changed content", () => {
     ]);
   });
 
-  it("does not announce work that was still pending approval in the draft", () => {
-    // Parent-portal / delegated-staff / student-app entries were held back
-    // from the first draft until merged, deployed and approved. If one is
-    // approved later, this test is updated in the same PR that adds it —
-    // deliberately, not by a drive-by content edit.
+  it("does not announce work that is not live yet", () => {
     const text = JSON.stringify(WHAT_CHANGED_RELEASES).toLowerCase();
-    for (const held of ["student app", "parent portal", "delegated"]) {
+    for (const held of ["smart attendance", "ai tutor", "whatsapp"]) {
       expect(text).not.toContain(held);
     }
   });
@@ -75,7 +71,7 @@ describe("what changed content", () => {
   });
 });
 
-describe("what changed search policy", () => {
+describe("what's new search policy", () => {
   it("is noindex, nofollow in its own metadata", () => {
     expect(WHAT_CHANGED_PATH).toBe("/what-changed");
     expect(WHAT_CHANGED_METADATA.robots).toEqual({ index: false, follow: false });

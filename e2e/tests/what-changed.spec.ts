@@ -18,7 +18,7 @@ test("signed-in staff can read what changed, and the page is noindex", async ({ 
     expect(response?.headers()["x-robots-tag"]).toContain("noindex");
 
     await expect(
-      session.page.getByRole("heading", { level: 1, name: "What changed" }),
+      session.page.getByRole("heading", { level: 1, name: "What's new" }),
     ).toBeVisible({ timeout: 60_000 });
     await expect(
       session.page.getByRole("heading", { name: "18 December 2026" }),

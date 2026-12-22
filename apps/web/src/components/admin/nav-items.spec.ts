@@ -200,8 +200,8 @@ describe("admin nav items", () => {
     expect(NAV_ITEMS.every((i) => i.enabled)).toBe(true);
   });
 
-  it("lists What changed as live for every signed-in role, with no permission gate", () => {
-    const item = NAV_ITEMS.find((i) => i.label === "What changed");
+  it("lists What's new as live for every signed-in role, with no permission gate", () => {
+    const item = NAV_ITEMS.find((i) => i.label === "What's new");
     expect(item).toBeDefined();
     expect(item!.enabled).toBe(true);
     expect(item!.href).toBe("/what-changed");

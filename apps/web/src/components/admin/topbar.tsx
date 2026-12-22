@@ -137,7 +137,7 @@ export function AdminTopbar({
               {/* Signed-in only, every role (docs/modules/what-changed.md).
                   This menu is the teacher shell's route to it too, since
                   TeacherTopbar renders this same topbar. */}
-              <Link href="/what-changed">What changed</Link>
+              <Link href="/what-changed">What's new</Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               {/* External (marketing site), so a plain anchor rather than

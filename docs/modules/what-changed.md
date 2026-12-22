@@ -1,4 +1,4 @@
-# Module: What changed
+# Module: What's new
 
 ## Purpose
 
@@ -60,10 +60,12 @@ None.
   redirect to sign-in keeping the destination) and `RequireAuth` with no
   role restriction in the page's layout (any signed-in user; a school
   still in onboarding is sent to finish setup first, as everywhere).
-- Discovery: "What changed" in the admin sidebar (no permission, no school
+- Discovery: "What's new" in the admin sidebar (no permission, no school
   module — every role that reaches that shell sees it), in the Help menu
-  of the shared topbar (the teacher shell's route to it), and therefore in
-  the ⌘K command search, which reads the same nav list.
+  of the shared topbar (the teacher shell's route to it), in the ⌘K
+  command search (same nav list), as a pill on the admin and teacher
+  dashboards, and for parents as a pill on the parent home leading to the
+  parent /whats-new page (parent-relevant entries only, noindex).
 - Search engines: kept out three ways. The page's own metadata and the
   root layout's both say `noindex, nofollow`; middleware sets
   `X-Robots-Tag: noindex, nofollow` on every response for the path,
