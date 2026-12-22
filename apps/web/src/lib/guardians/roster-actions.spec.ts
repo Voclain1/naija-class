@@ -11,12 +11,12 @@ describe("rosterActions", () => {
     expect(rosterActions("EXPIRED")).toEqual(["invite"]);
   });
 
-  it("offers Resend and Cancel while an invitation is live, never a plain Invite — and Switch off", () => {
-    expect(rosterActions("INVITED")).toEqual(["resend", "revoke", "deactivate"]);
+  it("offers Resend and Cancel while an invitation is live — no plain Invite, no Switch off beside Cancel", () => {
+    expect(rosterActions("INVITED")).toEqual(["resend", "revoke"]);
   });
 
-  it("offers an active parent no link — staff must never be handed a set-password link for them — only Switch off", () => {
-    expect(rosterActions("ACTIVE")).toEqual(["deactivate"]);
+  it("offers an active parent Send password reset (link only to their inbox) and Switch off — never Invite", () => {
+    expect(rosterActions("ACTIVE")).toEqual(["send-reset", "deactivate"]);
   });
 
   it("offers a switched-off parent only Turn back on — the API refuses invitations until then", () => {

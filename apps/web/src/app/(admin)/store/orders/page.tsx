@@ -48,6 +48,7 @@ function OrdersPageInner() {
   const params = useSearchParams();
   const { permissions } = useAuth();
   const canSell = hasPermission(permissions, "store.sell");
+  const emptyBody = canSell ? "No sales yet. Use New sale to sell an item." : "No sales yet.";
   const [toCollect, setToCollect] = useState(params.get("toCollect") === "true");
   const classSaleId = params.get("classSale") ?? undefined;
   const [q, setQ] = useState("");
@@ -74,7 +75,7 @@ function OrdersPageInner() {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <PageHeader
         title="Store orders"
-        subtitle="Every sale, and what is still to be handed over."
+        subtitle="Every store sale, and what is still to be handed over."
         actions={
           <div className="flex flex-wrap gap-2">
             <ListExportMenu title="Store orders" csvFilename="store-orders.csv" columns={COLUMNS} getRows={() => orders ?? []} disabled={!orders?.length} />
@@ -138,8 +139,12 @@ function OrdersPageInner() {
         <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
       ) : orders.length === 0 ? (
         <EmptyState
-          title={toCollect ? "Nothing waiting to be collected" : "No orders yet"}
-          body={toCollect ? "Every order has been handed over." : "Sales made on the Sell page appear here."}
+          title={toCollect ? "Nothing waiting to be collected" : "No sales yet"}
+          body={
+            toCollect
+              ? "Every order has been handed over."
+              : emptyBody
+          }
         />
       ) : (
         <div className="overflow-x-auto rounded-md border">

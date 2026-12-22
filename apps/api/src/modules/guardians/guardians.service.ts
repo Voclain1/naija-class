@@ -18,6 +18,7 @@ import {
   type ResendGuardianInviteResponse,
   type RevokeGuardianInviteResponse,
   type GuardianPortalAccessResponse,
+  type SendGuardianPasswordResetResponse,
   type LinkExistingGuardianInput,
   type ListGuardiansQuery,
   type UpdateGuardianInput,
@@ -53,6 +54,7 @@ const AUDIT = {
   guardianInviteRevoke: "guardian.invite-revoke",
   guardianPortalDeactivate: "guardian.portal-deactivate",
   guardianPortalReactivate: "guardian.portal-reactivate",
+  guardianPasswordResetSend: "guardian.password-reset-send",
   linkCreate: "student-guardian.create",
   linkUpdate: "student-guardian.update",
   linkDelete: "student-guardian.delete",
@@ -67,6 +69,8 @@ const MAX_LIMIT = 200;
 // happen to agree, same precedent as the onboarding-step-3 copy
 // users.service.ts already documents.
 const GUARDIAN_INVITATION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+// Same 1-hour TTL as the parent's own Forgot password (portal-auth.service.ts).
+const GUARDIAN_PASSWORD_RESET_TTL_MS = 1000 * 60 * 60;
 
 
 @Injectable()
@@ -622,6 +626,79 @@ export class GuardiansService {
 
       return { guardianId: id, revokedAt: now };
     });
+  }
+
+
+  // Parent QA 2026-12-19 — staff send a password-reset email to an ACTIVE
+  // parent who cannot get in. Before this the only answer staff could give
+  // was "reset it yourself from the sign-in page", a dead end when the
+  // parent is standing in the office. The link goes only to the parent's
+  // inbox: it is never returned here, never shown in the staff UI, and any
+  // earlier unused reset link is burned so exactly one is live.
+  async sendPasswordReset(
+    authCtx: AuthContext,
+    id: string,
+    reqCtx: RequestContext,
+  ): Promise<SendGuardianPasswordResetResponse> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+
+    const prepared = await withTenant(authCtx.schoolId, async (db) => {
+      const existing = await db.guardian.findUnique({
+        where: { id },
+        select: { id: true, firstName: true, email: true, passwordHash: true, portalDisabledAt: true },
+      });
+      if (!existing) throw new NotFoundError("Guardian not found.");
+      if (!existing.email) {
+        throw new ValidationError("GUARDIAN_HAS_NO_EMAIL", "This guardian has no email on file. Add one before sending a password reset.");
+      }
+      if (existing.portalDisabledAt !== null) {
+        throw new ConflictError("GUARDIAN_PORTAL_DISABLED", "Portal access is switched off for this guardian. Turn it back on first.");
+      }
+      if (existing.passwordHash === null) {
+        throw new ConflictError("GUARDIAN_NOT_ACTIVE", "This guardian has not set up portal access yet. Send an invitation instead.");
+      }
+      const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { name: true } });
+      const now = new Date();
+      await db.guardianPasswordResetToken.updateMany({
+        where: { guardianId: id, usedAt: null },
+        data: { usedAt: now },
+      });
+      const rawToken = crypto.randomBytes(32).toString("base64url");
+      await db.guardianPasswordResetToken.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          guardianId: id,
+          tokenHash: crypto.createHash("sha256").update(rawToken).digest("hex"),
+          expiresAt: new Date(now.getTime() + GUARDIAN_PASSWORD_RESET_TTL_MS),
+        },
+      });
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: AUDIT.guardianPasswordResetSend,
+          entityType: "guardian",
+          entityId: id,
+          ipAddress: reqCtx.ipAddress,
+          metadata: { email: redactEmail(existing.email) },
+        },
+      });
+      return { email: existing.email, firstName: existing.firstName, schoolName: school.name, rawToken, sentAt: now };
+    });
+
+    const resetUrl = parentSiteUrl(await schoolSlugOf(authCtx.schoolId), `/reset-password/${prepared.rawToken}`);
+    try {
+      await this.email.send({
+        to: prepared.email,
+        purpose: "guardian-password-reset",
+        schoolName: prepared.schoolName,
+        subject: `Reset your ${prepared.schoolName} parent portal password`,
+        html: `<p>Hi ${prepared.firstName},</p><p>${prepared.schoolName} asked us to send you a link to reset your parent portal password.</p><p>This link expires in 1 hour and can only be used once.</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you did not expect this, you can safely ignore this email — your password will not change.</p>`,
+      });
+    } catch (err) {
+      this.logger.warn(`Guardian password-reset email failed for ${redactEmail(prepared.email)}: ${String(err)}`);
+    }
+    return { guardianId: id, sentAt: prepared.sentAt };
   }
 
   // 2026-10-02 — the school's lever to switch a parent's portal access off.

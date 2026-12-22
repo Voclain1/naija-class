@@ -7,7 +7,7 @@ import { usePortalRouter } from "@/lib/portal-router";
 type Consent = { version: string; wording: string; granted: boolean; phoneOnFile?: string | null };
 type Challenge = { url: string; expiresAt: string };
 const path = "/messaging/whatsapp-consent";
-const btn = "rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50";
+const btn = "min-h-11 rounded-xl border px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 function validLink(value: string): boolean {
   try { const url = new URL(value); return url.origin === "https://wa.me" && !url.username && !url.password && /^\/[1-9]\d{7,14}$/.test(url.pathname); }
   catch { return false; }
@@ -55,7 +55,7 @@ export function WhatsAppConsent() {
       {consent.phoneOnFile ? (
         <p>
           Number the school holds for you:{" "}
-          <span className="font-medium">{consent.phoneOnFile}</span>. WhatsApp
+          <span className="break-all font-medium">{consent.phoneOnFile}</span>. WhatsApp
           messages go to this number — if it is wrong, ask the school to
           update it before verifying.
         </p>
@@ -67,9 +67,9 @@ export function WhatsAppConsent() {
       )}
       <p className="font-medium">{consent.granted ? "Permission granted" : "Permission not verified"}</p>
       {consent.granted ? <button type="button" className={btn} disabled={busy} onClick={() => void withdraw()}>Withdraw permission</button> : <>
-        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={busy} checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the wording and choose to receive these school WhatsApp notifications.</span></label>
+        <label className="flex min-h-11 cursor-pointer items-start gap-3"><input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" disabled={busy} checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>I have read the wording and choose to receive these school WhatsApp notifications.</span></label>
         <button type="button" className={btn} disabled={!agree || busy} onClick={() => void requestChallenge()}>Request verification link</button>
-        {challenge && <div className="space-y-2 rounded-lg border p-3"><p>Valid until {new Date(challenge.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })} (Lagos time). Sending the message is required; opening WhatsApp does not grant consent.</p><a className="inline-block font-semibold text-primary underline" href={challenge.url} target="_blank" rel="noopener noreferrer" onClick={(e) => { if (Date.parse(challenge.expiresAt) <= Date.now()) { e.preventDefault(); setChallenge(null); setError("Verification link expired. Request a fresh link."); } }}>Open WhatsApp to verify</a><button type="button" className={btn} disabled={busy} onClick={() => void withdraw()}>Cancel pending consent</button></div>}
+        {challenge && <div className="space-y-2 rounded-lg border p-3"><p>Valid until {new Date(challenge.expiresAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })} (Lagos time). Sending the message is required; opening WhatsApp does not grant consent.</p><a className="flex min-h-11 items-center font-semibold text-primary underline" href={challenge.url} target="_blank" rel="noopener noreferrer" onClick={(e) => { if (Date.parse(challenge.expiresAt) <= Date.now()) { e.preventDefault(); setChallenge(null); setError("Verification link expired. Request a fresh link."); } }}>Open WhatsApp to verify</a><button type="button" className={btn} disabled={busy} onClick={() => void withdraw()}>Cancel pending consent</button></div>}
       </>}
     </> : !error && <p role="status" className="text-muted-foreground">Checking permission…</p>}
     {error && <p role="alert" className="text-destructive">{error}</p>}{feedback && <p role="status">{feedback}</p>}

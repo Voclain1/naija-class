@@ -197,7 +197,7 @@ export function LoginForm() {
       <CardHeader>
         <CardTitle>Sign in</CardTitle>
         <CardDescription>
-          Use your school owner or admin credentials.
+          Use the email and password your school gave you.
         </CardDescription>
         {headingSchool && <SchoolSignInHeading code={headingSchool} />}
         {/* Why you are looking at this screen (F-10). Rendered only when the

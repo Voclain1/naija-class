@@ -151,6 +151,7 @@ export class BehaviourService {
         categoryName: category?.name ?? null,
         points: category?.points ?? null,
         incident: null,
+        canWithdraw: true,
       };
     });
   }
@@ -165,6 +166,7 @@ export class BehaviourService {
   ): Promise<BehaviourListResponse> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "guidance_counsellor"]);
     const canReadWholeSchool = await this.canReadWholeSchool(authCtx);
+    const canWithdrawOthers = await this.canWithdrawOthers(authCtx);
 
     return withTenant(authCtx.schoolId, async (db) => {
       if (!canReadWholeSchool) await assertTeachesStudent(db, authCtx.userId, query.studentId);
@@ -210,6 +212,7 @@ export class BehaviourService {
         categoryName: row.category?.name ?? null,
         points: row.points,
         incident: row.incident ? { id: row.incident.id, place: row.incident.place } : null,
+        canWithdraw: row.withdrawnAt === null && (canWithdrawOthers || row.recordedBy === authCtx.userId),
       }));
 
       // Withdrawn records are shown (struck through by the UI) but never
@@ -277,6 +280,7 @@ export class BehaviourService {
         categoryName: updated.category?.name ?? null,
         points: updated.points,
         incident: updated.incident ? { id: updated.incident.id, place: updated.incident.place } : null,
+        canWithdraw: false,
       };
     });
   }

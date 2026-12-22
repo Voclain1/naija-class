@@ -16,6 +16,9 @@ export * from './class-subjects/index.js';
 export * from './students/index.js';
 export * from './photos/index.js';
 export * from './id-cards/index.js';
+export * from './smart-attendance/index.js';
+export * from './smart-attendance/extensions.js';
+export * from './smart-attendance/reads.js';
 export * from './store/index.js';
 export * from './announcements/index.js';
 export * from './behaviour/index.js';
@@ -83,3 +86,4 @@ export * from "./assistant/governance.js";
 export * from "./messaging/contract.js";
 
 export * from "./staff/index.js";
+export * from "./staff-attendance/index.js";

@@ -39,6 +39,7 @@ import {
   inviteGuardian,
   resendGuardianInvite,
   revokeGuardianInvite,
+  sendGuardianPasswordReset,
   linkExistingGuardian,
   listGuardians,
   unlinkStudentGuardian,
@@ -413,6 +414,7 @@ function GuardianRow({
               fail. The switch itself lives on the Guardians roster. */}
           {canInvite &&
             guardian.portalStatus !== "DEACTIVATED" &&
+            guardian.portalStatus !== "ACTIVE" &&
             (() => {
               const noEmail = !guardian.email;
               const disabled =
@@ -512,6 +514,29 @@ function GuardianRow({
               <Check className="h-3 w-3" />
               Portal access active
             </span>
+          )}
+          {canInvite && guardian.portalStatus === "ACTIVE" && guardian.email && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy !== null}
+              title="Email this parent a link to choose a new password. The link goes only to their inbox and expires in 1 hour."
+              onClick={async () => {
+                setBusy("invite");
+                try {
+                  await sendGuardianPasswordReset(guardian.id);
+                  toast.success(`Password reset email sent to ${guardian.firstName}. The link expires in 1 hour.`);
+                } catch (e) {
+                  toast.error(e instanceof ApiError ? e.message : "Could not send the password reset email.");
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === "invite" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Send password reset
+            </Button>
           )}
 
           <Button

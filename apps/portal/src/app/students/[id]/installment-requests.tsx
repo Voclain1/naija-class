@@ -50,7 +50,7 @@ export function InstallmentRequests({ invoice }: { invoice: PortalInvoiceDto }) 
 
   return (
     <section className="space-y-3 border-t pt-3" aria-label="Instalment request">
-      {!view && <button type="button" disabled={busy} className="text-sm font-medium text-primary" onClick={() => void update()}>Instalment options</button>}
+      {!view && <button type="button" disabled={busy} className="inline-flex min-h-11 items-center text-sm font-medium text-primary" onClick={() => void update()}>Instalment options</button>}
       {view && !view.policy.enabled && <p className="text-sm text-muted-foreground">The school has paused new instalment requests.</p>}
       {current && (
         <div className="space-y-2 rounded-md border p-3 text-sm">
@@ -59,7 +59,7 @@ export function InstallmentRequests({ invoice }: { invoice: PortalInvoiceDto }) 
           {current.status === "COUNTERED" && (
             <div className="flex flex-wrap gap-2">
               {[true, false].map((accept) => (
-                <button key={String(accept)} type="button" disabled={busy} className="rounded-md border px-3 py-2"
+                <button key={String(accept)} type="button" disabled={busy} className="min-h-11 rounded-md border px-3 py-2"
                   onClick={() => void update(() => api("/" + current.id + "/respond", { revision: current.revision, accept }))}>
                   {accept ? "Accept schedule" : "Decline"}
                 </button>
@@ -72,20 +72,20 @@ export function InstallmentRequests({ invoice }: { invoice: PortalInvoiceDto }) 
         <form onSubmit={submit} className="space-y-3">
           <p className="text-sm">Enter amounts in kobo totalling {formatKobo(invoice.totalDue)}. The school reviews your proposed dates.</p>
           <label className="block text-sm">Number of instalments
-            <select className="ml-2 rounded border p-1" value={count} onChange={(event) => setCount(Number(event.target.value))}>
+            <select className="ml-2 min-h-11 rounded border p-2 text-base sm:text-sm" value={count} onChange={(event) => setCount(Number(event.target.value))}>
               {Array.from({ length: view.policy.maxInstallments - 1 }, (_, index) => <option key={index + 2}>{index + 2}</option>)}
             </select>
           </label>
           {Array.from({ length: count }, (_, index) => (
-            <div key={index} className="grid grid-cols-2 gap-2 text-sm">
-              <label>Amount {index + 1} (kobo)<input className="block w-full rounded border p-2" required type="number" min={1} name={"amount-" + index} /></label>
-              <label>Due date {index + 1}<input className="block w-full rounded border p-2" required type="date" name={"due-" + index} /></label>
+            <div key={index} className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+              <label>Amount {index + 1} (kobo)<input className="mt-1 block min-h-11 w-full rounded border p-2 text-base sm:text-sm" required type="number" min={1} name={"amount-" + index} /></label>
+              <label>Due date {index + 1}<input className="mt-1 block min-h-11 w-full rounded border p-2 text-base sm:text-sm" required type="date" name={"due-" + index} /></label>
             </div>
           ))}
           <label className="block text-sm">Anything the school should know? (optional)
-            <textarea className="mt-1 block w-full rounded border p-2" rows={2} name="explanation" maxLength={500} />
+            <textarea className="mt-1 block min-h-11 w-full rounded border p-2 text-base sm:text-sm" rows={2} name="explanation" maxLength={500} />
           </label>
-          <button type="submit" disabled={busy} className="rounded-md border px-3 py-2 text-sm font-medium">Send request to school</button>
+          <button type="submit" disabled={busy} className="min-h-11 rounded-md border px-3 py-2 text-sm font-medium">Send request to school</button>
         </form>
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

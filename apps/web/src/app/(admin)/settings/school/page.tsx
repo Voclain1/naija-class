@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { AccessGate } from "@/components/auth/permission-gate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +12,7 @@ import { LogoUpload } from "@/components/school/logo-upload";
 import { SchoolAddressCard } from "@/components/school/school-address-card";
 import { useTour } from "@/components/tour/first-login-tour";
 import { ApiError } from "@/lib/api-client";
+import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
 import { patchSchoolMe } from "@/lib/onboarding/schools-api";
 
@@ -18,7 +20,7 @@ import { patchSchoolMe } from "@/lib/onboarding/schools-api";
 // Phase 0 spec named (docs/modules/phase-0.md) but never actually got built
 // until now (2026-07-26, alongside the real logo upload it was meant to
 // house). Owner/admin only — PATCH /schools/me enforces it server-side.
-export default function SchoolSettingsPage() {
+function SchoolSettingsPageInner() {
   const { school, setSchool } = useAuth();
   const { startReplay } = useTour();
 
@@ -121,5 +123,20 @@ export default function SchoolSettingsPage() {
         </Button>
       </div>
     </div>
+  );
+}
+
+// Roles QA (2026-12-20): the editable school-details form rendered for
+// every admin-shell role by direct URL; only Save was refused. Gate it.
+export default function SchoolSettingsPage() {
+  const { permissions } = useAuth();
+  return (
+    <AccessGate
+      allowed={hasPermission(permissions, "school.update")}
+      title="School details"
+      explanation="Your role cannot change the school's details. Ask the school owner or an administrator."
+    >
+      <SchoolSettingsPageInner />
+    </AccessGate>
   );
 }

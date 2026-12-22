@@ -10,9 +10,9 @@ export function LegalLinks({ className }: { className?: string }) {
     [LEGAL_URLS.deleteAccount, "Delete your account"],
   ];
   return (
-    <p className={`flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground ${className ?? ""}`}>
+    <p className={`flex flex-wrap justify-center gap-x-1 gap-y-1 text-xs text-muted-foreground ${className ?? ""}`}>
       {links.map(([href, label]) => (
-        <a key={href} href={href} target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
+        <a key={href} href={href} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center px-2 hover:text-foreground hover:underline">
           {label}
         </a>
       ))}

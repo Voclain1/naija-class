@@ -7,10 +7,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { TeacherAssignmentDto, TermDto } from "@school-kit/types";
 
+import { AccessGate } from "@/components/auth/permission-gate";
 import { PrerequisiteNotice } from "@/components/setup/prerequisite-notice";
 import { Input } from "@/components/ui/input";
 import { listAcademicYears, listTerms } from "@/lib/academic-years/academic-years-api";
 import { ApiError } from "@/lib/api-client";
+import { useAuth } from "@/lib/auth/use-auth";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 import { listYearTeacherAssignments } from "@/lib/gradebook/admin-gradebook-api";
@@ -41,7 +43,7 @@ interface Loaded {
 //
 // The chosen term and class ride in the query string so the grid's back link
 // returns to the same selection.
-export default function AdminGradebookPickerPage() {
+function AdminGradebookPickerPageInner() {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -147,7 +149,7 @@ export default function AdminGradebookPickerPage() {
               <select
                 value={term.id}
                 onChange={(e) => select({ termId: e.target.value })}
-                className="w-56 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full max-w-full rounded-md border bg-background px-3 py-2 text-base sm:w-56 sm:text-sm"
               >
                 {loaded.terms.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -162,7 +164,7 @@ export default function AdminGradebookPickerPage() {
               <select
                 value={armId ?? ""}
                 onChange={(e) => select({ armId: e.target.value })}
-                className="w-56 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full max-w-full rounded-md border bg-background px-3 py-2 text-base sm:w-56 sm:text-sm"
               >
                 <option value="">Choose a class</option>
                 {loaded.arms.map((a) => (
@@ -202,7 +204,7 @@ export default function AdminGradebookPickerPage() {
                 </label>
                 <Link
                   href="/settings/subjects-by-class"
-                  className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+                  className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
                 >
                   <Settings2 className="h-4 w-4" />
                   Choose subjects for this class
@@ -218,7 +220,7 @@ export default function AdminGradebookPickerPage() {
                 <li key={s.id}>
                   <Link
                     href={`/gradebook/${armId}/${s.id}?termId=${term.id}`}
-                    className="flex items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-accent/40"
+                    className="flex min-h-11 items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-accent/40"
                   >
                     <span>{s.name}</span>
                     <span className="text-xs text-muted-foreground" aria-hidden>Open gradebook →</span>
@@ -240,5 +242,28 @@ export default function AdminGradebookPickerPage() {
         </>
       )}
     </div>
+  );
+}
+
+// Roles QA (2026-12-20): this picker enters scores for ANY class/subject
+// and is the owner/admin screen. A Teacher+HOD/Exam/Counsellor holds
+// assessment-score.create for their own subjects, which put this page in
+// their menu and let them browse every class here. Their own gradebook
+// (teacher shell, scoped to their assignments) is the right door; HOD
+// review and Exam collation live in Report cards / Reports.
+export default function AdminGradebookPickerPage() {
+  const { roles } = useAuth();
+  const isOwnerOrAdmin = roles.some((r) => r.key === "owner" || r.key === "admin");
+  const isTeacher = roles.some((r) => r.key === "teacher");
+  return (
+    <AccessGate
+      allowed={isOwnerOrAdmin}
+      title="Gradebook"
+      explanation="This gradebook enters scores for any class and is for the school owner and administrators. Teachers enter scores for their own subjects in their gradebook."
+      actionHref={isTeacher ? "/teacher/gradebook" : undefined}
+      actionLabel={isTeacher ? "Open my gradebook" : undefined}
+    >
+      <AdminGradebookPickerPageInner />
+    </AccessGate>
   );
 }

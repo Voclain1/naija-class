@@ -1,9 +1,9 @@
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Redirect, Stack, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import type { StudentAttendanceTermDto } from "@school-kit/types";
 
-import { EmptyState } from "../../src/components/layout";
+import { EmptyState, ListRow } from "../../src/components/layout";
 import { LoadError } from "../../src/components/load-error";
 import { listStudentAttendance } from "../../src/lib/api/student-portal";
 import { queryKeys } from "../../src/lib/query/keys";
@@ -32,6 +32,7 @@ const ONE_HOUR_MS = 1000 * 60 * 60;
 export default function MyAttendanceScreen() {
   const { status, principal } = useSession();
   const { colors } = useTheme();
+  const router = useRouter();
 
   const query = useQuery({
     queryKey: queryKeys.myAttendance,
@@ -40,6 +41,7 @@ export default function MyAttendanceScreen() {
     staleTime: ONE_HOUR_MS,
   });
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") {
     return <Redirect href="/students" />;
@@ -76,7 +78,7 @@ export default function MyAttendanceScreen() {
               <EmptyState
                 icon="checkbox-outline"
                 title="Nothing marked yet"
-                body="Once your school starts marking the register, your attendance will appear here."
+                body="Once your school starts marking the register, your attendance will appear here. If you think a day was marked wrongly, tell your class teacher."
               />
             ) : (
               terms.map((t) => (
@@ -117,6 +119,12 @@ export default function MyAttendanceScreen() {
             )}
           </>
         )}
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

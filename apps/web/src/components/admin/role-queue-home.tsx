@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import { roleQueueFor } from "@/lib/auth/role-queue";
 import { useAuth } from "@/lib/auth/use-auth";
@@ -14,9 +15,11 @@ import { useAuth } from "@/lib/auth/use-auth";
  */
 export function RoleQueueHome() {
   const { roles, permissions } = useAuth();
+  const pathname = usePathname() ?? undefined;
   const queue = roleQueueFor(
     roles.map((r) => r.key),
     permissions,
+    pathname,
   );
   if (!queue) return null;
   return (

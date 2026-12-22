@@ -194,6 +194,13 @@ export default function LessonPlansPage() {
           </p>
         ) : null}
 
+        {!loading && (levels.length === 0 || subjects.length === 0) && (
+          <p className="mb-4 rounded-md border border-dashed bg-muted/30 p-3 text-sm text-muted-foreground">
+            {levels.length === 0
+              ? "You have no classes assigned yet, so there is nothing to plan a lesson for. Ask your school administrator."
+              : "You have classes assigned, but no subjects yet, so a lesson plan cannot be generated. Ask your school administrator to assign your subjects."}
+          </p>
+        )}
         <form onSubmit={handleGenerate} className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">

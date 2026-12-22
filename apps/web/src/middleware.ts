@@ -96,6 +96,8 @@ export const config = {
     "/settings/:path*",
     "/students/:path*",
     "/staff/:path*",
+    // Staff attendance (2026-12-19), added in the same PR as the page.
+    "/staff-attendance/:path*",
     "/guardians/:path*",
     "/enrollments/:path*",
     "/report-cards/:path*",
@@ -156,6 +158,11 @@ export const config = {
     "/admissions/:path*",
     // Messages (Phase 9 / CP8.1), added in the same PR as the pages.
     "/messages/:path*",
+    // Smart Attendance (issue #618): the admin workspace and the dedicated
+    // gate operator surface are both authenticated; station assignment, not
+    // a teacher/admin role, decides scanner access inside /gate.
+    "/smart-attendance/:path*",
+    "/gate/:path*",
     "/teacher/:path*",
     // "What changed" (2026-12-19): signed-in only, every role. Added in the
     // same PR as the page; middleware.spec.ts pins it because this route

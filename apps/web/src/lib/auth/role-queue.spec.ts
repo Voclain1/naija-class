@@ -34,6 +34,18 @@ describe("roleQueueFor", () => {
     expect(roleQueueFor(["secretary"], [])).toBeNull();
   });
 
+  it("never offers the page already on screen as a queue card", () => {
+    expect(
+      roleQueueFor(["guidance_counsellor"], ALL, "/behaviour")?.cards.map((c) => c.href),
+    ).toEqual(["/messages", "/students"]);
+    expect(
+      roleQueueFor(["secretary"], ALL, "/admissions")?.cards.map((c) => c.href),
+    ).toEqual(["/messages", "/students", "/events"]);
+    expect(
+      roleQueueFor(["hod_coordinator"], ALL, "/reports")?.cards.map((c) => c.href),
+    ).toEqual(["/report-cards", "/timetable"]);
+  });
+
   it("merges two duties without duplicate cards, and leaves owner/admin alone", () => {
     const both = roleQueueFor(["hod_coordinator", "exam_officer"], ALL);
     expect(both?.heading).toBe("Your queue");

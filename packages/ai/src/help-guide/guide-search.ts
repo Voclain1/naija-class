@@ -84,6 +84,7 @@ const WORDS: Readonly<Record<string, string>> = {
   subdomain: "address",
   atm: "card",
   attendance: "register",
+  sms: "message",
   mark: "score",
 };
 

@@ -43,7 +43,7 @@ export function RsvpAnswer({ eventId, title, rsvp: initial }: { eventId: string;
           {rsvp.askCount && (
             <label className="flex items-center gap-2">
               How many people will come?
-              <select className="h-9 rounded-md border bg-background px-2" value={attending} onChange={(e) => setAttending(Number(e.target.value))}>
+              <select className="min-h-11 rounded-md border bg-background px-2 text-base sm:text-sm" value={attending} onChange={(e) => setAttending(Number(e.target.value))}>
                 {Array.from({ length: RSVP_MAX_ATTENDING }, (_, i) => i + 1).map((n) => (
                   <option key={n} value={n}>
                     {n}
@@ -61,7 +61,7 @@ export function RsvpAnswer({ eventId, title, rsvp: initial }: { eventId: string;
                 aria-pressed={answer === a}
                 onClick={() => void send(a)}
                 className={[
-                  "h-9 rounded-md px-4 font-medium disabled:opacity-50",
+                  "min-h-11 rounded-md px-4 font-medium disabled:opacity-50",
                   answer === a ? "bg-primary text-primary-foreground" : "border bg-background",
                 ].join(" ")}
               >

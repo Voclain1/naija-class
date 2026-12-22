@@ -54,6 +54,7 @@ import {
   type PlatformAdminResolvePaystackSetupInput,
   type PlatformAdminResolvePaystackSetupResponse,
   type PlatformAdminSchoolDto,
+  type PlatformAdminResendSyncResult,
   type PlatformAdminSetAiBudgetInput,
   type PlatformAdminSetAiBudgetResponse,
   type PlatformAdminSetAiEnabledInput,
@@ -114,6 +115,7 @@ import { messagingPlatformControls } from "../notifications/messaging/paid-messa
 import { getMessagingReconciliation, getMessagingWallet, reconcileNotificationReservation } from "../notifications/messaging/messaging-wallet";
 import { VoiceAdminService } from "./voice-admin.service";
 import { PlatformAdminService } from "./platform-admin.service";
+import { ResendSyncService } from "./resend-sync.service";
 
 // Genuinely separate top-level surface — see CLAUDE.md's "Platform
 // super-admin" note. /platform-admin/login is the ONLY public route here
@@ -140,6 +142,7 @@ export class PlatformAdminController {
     private readonly paystackInbox: PaystackWebhookInboxService,
     private readonly payments: PaymentsService,
     private readonly messagingTopUps: MessagingTopUpService,
+    private readonly resendSync: ResendSyncService,
   ) {}
 
   // POST /platform-admin/login — same tighter-than-global throttle as
@@ -445,6 +448,32 @@ export class PlatformAdminController {
       ipAddress: ip,
       userAgent: req.header("user-agent") ?? null,
     });
+  }
+
+
+  // POST /platform-admin/resend-sync/dry-run | /sync — Resend audience
+  // sync (registered owners + setup-call bookers). Counts only; see
+  // resend-sync.service.ts for the exclusion/unsubscribe rules.
+  @Post("resend-sync/dry-run")
+  @HttpCode(200)
+  @UseGuards(PlatformAdminGuard)
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  async resendSyncDryRun(
+    @CurrentPlatformAdmin() admin: PlatformAdminContext,
+    @Ip() ip: string,
+  ): Promise<PlatformAdminResendSyncResult> {
+    return this.resendSync.run(admin, ip, true);
+  }
+
+  @Post("resend-sync/sync")
+  @HttpCode(200)
+  @UseGuards(PlatformAdminGuard)
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  async resendSyncRun(
+    @CurrentPlatformAdmin() admin: PlatformAdminContext,
+    @Ip() ip: string,
+  ): Promise<PlatformAdminResendSyncResult> {
+    return this.resendSync.run(admin, ip, false);
   }
 
   @Get("users")

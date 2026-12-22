@@ -362,6 +362,19 @@ export const ADMIN_DASHBOARD_PERMISSIONS = ["dashboard.read"] as const;
 // else sees finance is an owner/admin decision.
 export const FINANCE_VISIBILITY_PERMISSIONS = ["finance-visibility.manage"] as const;
 
+// Staff attendance (2026-12-19): employee clock-in/out with leadership
+// visibility. clock = own record only, granted to every system staff
+// role in the seed/migration; read = whole-school day list (admin +
+// oversight/deputy bundles below; owner by wildcard); manage =
+// corrections, Principal/Head Teacher and admin only — deputies read
+// only. Not student `attendance.*`, not Smart Attendance `presence.*`.
+export const STAFF_ATTENDANCE_PERMISSIONS = [
+  "staff-attendance.clock",
+  "staff-attendance.read",
+  "staff-attendance.manage",
+] as const;
+export const STAFF_ATTENDANCE_CLOCK_PERMISSIONS = ["staff-attendance.clock"] as const;
+
 // School oversight (Sprint 3 expansion, Voclain 2026-12-18): Principal and
 // Head Teacher are appointment roles held alongside a main role. Their duty
 // is whole-school oversight and leadership decisions, not running finance,
@@ -383,6 +396,13 @@ export const FINANCE_VISIBILITY_PERMISSIONS = ["finance-visibility.manage"] as c
 // narrowing this bundle. Deliberately NOT: finance write/payroll,
 // user/role writes, school settings, health records,
 // reports.teacher-activity/export, timetable.manage, term writes, reopen.
+// Smart Attendance presence (2026-12-19 decision): Principal/Head hold
+// presence.read + presence.review (see staff/student gate presence and
+// correct/review it, mirroring attendance.mark whole-school) but NOT
+// presence.export (bulk export stays owner/admin, like
+// reports.teacher-activity/export). Gate arrival is not classroom
+// attendance and a missing scan is not absence. Kept IN SYNC with
+// prisma/migrations/20270321120000_presence_role_grants.
 export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "dashboard.read",
   "student.read",
@@ -396,6 +416,11 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "term.read",
   "attendance.read",
   "attendance.mark",
+  "staff-attendance.clock",
+  "staff-attendance.read",
+  "staff-attendance.manage",
+  "presence.read",
+  "presence.review",
   "timetable.read",
   "report-card.read",
   "report-card.principal-approve",
@@ -436,7 +461,11 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
 // (withdraw own only, no mass email), and report-card approve/release.
 // Exactly SCHOOL_OVERSIGHT_PERMISSIONS minus insight.read (AI spend +
 // at-risk lists), messages.oversee (flagged safeguarding threads stay
-// owner/admin/Principal/Head) and every grading-scheme WRITE (deputies
+// owner/admin/Principal/Head), staff-attendance.manage corrections
+// (deputies read the staff day list only), presence.review (deputies see
+// gate presence read-only — presence.read — corrections/offline reviews
+// stay owner/admin/Principal/Head, 2026-12-19) and every grading-scheme
+// WRITE (deputies
 // read the scheme; changing it is Exam Officer/Principal/Head — Sprint 3
 // defaults, Voclain 2026-12-18). Promotion status and the principal's
 // note are likewise Principal/Head-only: deputies hold the shared
@@ -461,6 +490,9 @@ export const DEPUTY_OVERSIGHT_PERMISSIONS = [
   "term.read",
   "attendance.read",
   "attendance.mark",
+  "staff-attendance.clock",
+  "staff-attendance.read",
+  "presence.read",
   "timetable.read",
   "report-card.read",
   "report-card.principal-approve",
@@ -1111,6 +1143,8 @@ export const ASSET_PERMISSIONS = ["asset.read", "asset.manage"] as const;
 // it. Owner and admin.
 export const WEBSITE_MANAGE_PERMISSIONS = ["website.manage"] as const;
 
+export const PRESENCE_PERMISSIONS = ["presence.read", "presence.review", "presence.export"] as const;
+
 export const ALL_PERMISSIONS = [
   "messaging-wallet.top-up",
   "messaging-whatsapp.manage",
@@ -1156,10 +1190,12 @@ export const ALL_PERMISSIONS = [
   ...EXAM_PAPER_PERMISSIONS,
   ...CBT_PERMISSIONS,
   ...ID_CARD_PERMISSIONS,
+  ...PRESENCE_PERMISSIONS,
   ...STORE_PERMISSIONS,
   ...ASSET_PERMISSIONS,
   ...WEBSITE_MANAGE_PERMISSIONS,
   ...FINANCE_VISIBILITY_PERMISSIONS,
+  ...STAFF_ATTENDANCE_PERMISSIONS,
   /* extend per phase */
 ] as const;
 

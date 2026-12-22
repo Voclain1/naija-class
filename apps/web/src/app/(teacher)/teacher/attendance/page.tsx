@@ -6,20 +6,17 @@ import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { lagosTodayIso } from "@school-kit/types";
+
 import { isAuthForcedNavigation } from "@/lib/auth/session-end-navigation";
 
 import { PrerequisiteNotice } from "@/components/setup/prerequisite-notice";
 import { RegisterEditor } from "@/components/teacher/attendance/register-editor";
 import { useAttendanceScope } from "@/components/teacher/attendance/use-attendance-scope";
 
-// Today's date as a YYYY-MM-DD string in the viewer's LOCAL timezone (not UTC) —
-// the register is a calendar day in the school's locale. Doubles as the date
-// input's `max` so the UI can't pick the future (the server defends too).
-function todayLocalIso(): string {
-  const d = new Date();
-  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 10);
-}
+// School day is Africa/Lagos, never the viewer's browser timezone: a teacher
+// travelling (or a browser set ahead of Nigeria) must not default to a date
+// the server rightly refuses as future. Also the date input's max.
 
 // "Last marked at 18:23" — local time-of-day (24h), matching the report-cards
 // HH:MM convention. The selected date is already shown in the date picker, so
@@ -33,7 +30,7 @@ function formatMarkedTime(d: Date): string {
 // today) → the RegisterEditor loads the roster and handles marking + saving.
 export default function AttendanceRegisterPage() {
   const { state } = useAttendanceScope();
-  const today = useMemo(() => todayLocalIso(), []);
+  const today = useMemo(() => lagosTodayIso(), []);
 
   const [armId, setArmId] = useState<string | null>(null);
   const [date, setDate] = useState<string>(today);
@@ -143,7 +140,7 @@ export default function AttendanceRegisterPage() {
         actions={
           <Link
             href="/teacher/attendance/summary"
-            className="inline-flex min-h-10 items-center rounded-lg border px-3 text-sm font-medium text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-medium text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             Term summary
           </Link>
@@ -186,7 +183,7 @@ export default function AttendanceRegisterPage() {
               <select
                 value={armId ?? ""}
                 onChange={(e) => changeArm(e.target.value)}
-                className="w-full min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full min-w-0 rounded-md border bg-background px-3 py-2 text-base sm:text-sm"
               >
                 <option value="" disabled>
                   Select a class…
@@ -206,7 +203,7 @@ export default function AttendanceRegisterPage() {
                 value={date}
                 max={today}
                 onChange={(e) => changeDate(e.target.value)}
-                className="w-full min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
+                className="min-h-11 w-full min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-base sm:text-sm"
               />
             </label>
           </div>

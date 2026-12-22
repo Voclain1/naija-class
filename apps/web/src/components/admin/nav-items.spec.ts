@@ -150,6 +150,17 @@ describe("admin nav items", () => {
     // picker lists only the viewer's own teaching assignments.
     expect(item!.href).toBe("/gradebook");
     expect(item!.requiredPermission).toBe("assessment-score.create");
+    // Roles QA (2026-12-20): every teacher holds that permission for
+    // their own subjects, so permission alone put the any-class admin
+    // picker in a Teacher+HOD/Exam/Counsellor menu. Owner/admin only.
+    expect(item!.requiredRoleKeys).toEqual(["owner", "admin"]);
+  });
+
+  it("gates Health and Store nav on their read permissions (roles QA 2026-12-20)", () => {
+    // Counsellor/HOD/Exam hold neither: health is owner/admin/health
+    // officer only, store is owner/admin/storekeeper/bursar.
+    expect(NAV_ITEMS.find((i) => i.href === "/health")!.requiredPermission).toBe("health.read");
+    expect(NAV_ITEMS.find((i) => i.href === "/store")!.requiredPermission).toBe("store.read");
   });
 
   it("lists Guardians as live, pointing at the roster, gated on guardian.read", () => {
@@ -244,5 +255,13 @@ describe("sprint 3 duty nav", () => {
     expect(teacherDutyNavItems(["teacher"], ["reports.completeness.read", "behaviour.read"]))
       .toEqual([]);
     expect(teacherDutyNavItems(["vice_principal"], ["reports.completeness.read"])).toEqual([]);
+  });
+
+  it("gates Settings on school.update, not school.read (roles QA 2026-12-20)", () => {
+    for (const href of ["/settings", "/settings/modules"]) {
+      const item = NAV_ITEMS.find((i) => i.href === href);
+      expect(item, href).toBeDefined();
+      expect(item!.requiredPermission).toBe("school.update");
+    }
   });
 });

@@ -29,6 +29,7 @@ import {
   type ResendGuardianInviteResponse,
   type RevokeGuardianInviteResponse,
   type GuardianPortalAccessResponse,
+  type SendGuardianPasswordResetResponse,
   type LinkExistingGuardianInput,
   type ListGuardiansQuery,
   type UpdateGuardianInput,
@@ -150,6 +151,20 @@ export class GuardiansController {
   // `guardian.invite` permission as resend/revoke, for the same reason: this
   // is "may issue or withdraw portal access for a parent", and a school that
   // can grant access must be able to take it back.
+  // Parent QA 2026-12-19 — staff trigger the reset email for an active
+  // parent; the link itself goes only to the parent's inbox.
+  @Post("guardians/:id/portal/send-password-reset")
+  @HttpCode(200)
+  @Permissions("guardian.invite")
+  async sendPasswordReset(
+    @Param("id") id: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Ip() ip: string,
+    @Req() req: Request,
+  ): Promise<SendGuardianPasswordResetResponse> {
+    return this.service.sendPasswordReset(authCtx, id, requestContext(ip, req));
+  }
+
   @Post("guardians/:id/portal/deactivate")
   @HttpCode(200)
   @Permissions("guardian.invite")

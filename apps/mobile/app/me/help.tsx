@@ -6,7 +6,7 @@ import { getStudentMe } from "../../src/lib/api/student-portal";
 import { queryKeys } from "../../src/lib/query/keys";
 import { useSession } from "../../src/lib/auth/session";
 import { spacing } from "../../src/theme/tokens";
-import { Body, Card, Heading, Notice, Screen } from "../../src/components/ui";
+import { Body, Button, Card, Heading, Notice, Screen } from "../../src/components/ui";
 import { ListRow, SectionHeader } from "../../src/components/layout";
 import { CallSchool } from "../../src/components/call-school";
 
@@ -90,6 +90,15 @@ export default function MyHelpScreen() {
             </Body>
             <CallSchool phone={phone} variant="primary" />
           </>
+        ) : meQuery.isError && !school ? (
+          <Card style={styles.card}>
+            <Body muted>
+              We could not load your school&apos;s phone number just now.
+              That does not mean your school has no number. Check your
+              connection and try again, or ask at the school office.
+            </Body>
+            <Button title="Try again" variant="secondary" onPress={() => void meQuery.refetch()} />
+          </Card>
         ) : (
           <Card style={styles.card}>
             <Body muted>
@@ -99,6 +108,30 @@ export default function MyHelpScreen() {
             </Body>
           </Card>
         )}
+
+        <SectionHeader title="If the app is not working" />
+        <Card style={styles.card}>
+          <Heading>A page will not load</Heading>
+          <Body muted>
+            Check your connection, then pull the page down to try again. If
+            it still will not load, it is not your fault — tell your class
+            teacher or the school office what page you were on.
+          </Body>
+          <Heading>You cannot sign in</Heading>
+          <Body muted>
+            You need your admission number, your school code and your
+            password. If you have forgotten your password, use
+            &quot;Forgot password&quot; on the sign-in page. If that does
+            not work, ask the school office — do not ask another student to
+            sign in for you.
+          </Body>
+          <Heading>Something looks wrong</Heading>
+          <Body muted>
+            If your timetable, homework, attendance or results look wrong or
+            empty when they should not be, tell your class teacher. The app
+            only shows what your school put in — only the school can fix it.
+          </Body>
+        </Card>
 
         <SectionHeader title="About this app" />
         <Card style={styles.card}>

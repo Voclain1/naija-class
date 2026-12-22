@@ -83,7 +83,7 @@ test("admin creates an event and hides a holiday; their guardian sees exactly th
 
     // ---- 3. This school's guardian sees the event, not the hidden holiday
     await signIn(guardianPage, guardian);
-    await guardianPage.getByRole("link", { name: "School calendar →" }).click();
+    await guardianPage.getByRole("link", { name: "Quick action: Calendar" }).click();
     await expect(guardianPage.getByRole("heading", { name: "School calendar" })).toBeVisible();
     await expect(guardianPage.getByText(eventTitle)).toBeVisible();
     await expect(guardianPage.getByText("Bring white canvas shoes.")).toBeVisible();

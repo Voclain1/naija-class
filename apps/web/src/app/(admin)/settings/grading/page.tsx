@@ -5,15 +5,20 @@ import { useCallback, useEffect, useState } from "react";
 
 import type { GradingSchemeDto } from "@school-kit/types";
 
+import { AccessGate } from "@/components/auth/permission-gate";
 import { SchemeEditor } from "@/components/settings/grading/scheme-editor";
 import { ApiError } from "@/lib/api-client";
+import { hasPermission } from "@/lib/auth/has-permission";
+import { useAuth } from "@/lib/auth/use-auth";
 import { getGradingScheme } from "@/lib/grading/grading-api";
 
 // /settings/grading — the component-weight scheme editor. Each school has
 // exactly one scheme (seeded at signup); the grid edits its components, and
 // Save bulk-replaces the whole set (weights must sum to 100, re-checked
 // server-side).
-export default function GradingSchemePage() {
+function GradingSchemePageInner() {
+  const { permissions } = useAuth();
+  const canUpdate = hasPermission(permissions, "grading-scheme.update");
   const [scheme, setScheme] = useState<GradingSchemeDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,9 +44,9 @@ export default function GradingSchemePage() {
       <header className="flex flex-col gap-2">
         <h1 className="font-serif text-2xl font-medium tracking-tight text-foreground">Grading scheme</h1>
         <p className="text-sm text-muted-foreground">
-          Define how each subject&apos;s term score is split across continuous
-          assessment and exams. Weights must total exactly 100. This scheme
-          applies to every subject in your school.
+          {canUpdate
+            ? "Define how each subject's term score is split across continuous assessment and exams. Weights must total exactly 100. This scheme applies to every subject in your school."
+            : "How each subject's term score is split across continuous assessment and exams. Your role can view this scheme; changing it is for the owner, administrators, Principal, Head Teacher and Exam Officer."}
         </p>
       </header>
 
@@ -57,8 +62,25 @@ export default function GradingSchemePage() {
       ) : scheme ? (
         // Remount when the persisted scheme identity changes so the form's
         // defaultValues re-seed from fresh server state.
-        <SchemeEditor key={scheme.updatedAt.toString()} scheme={scheme} />
+        <SchemeEditor key={scheme.updatedAt.toString()} scheme={scheme} readOnly={!canUpdate} />
       ) : null}
     </div>
+  );
+}
+
+// Roles QA (2026-12-20): HOD/deputies hold grading-scheme.read (review
+// only) and Exam Officer holds update; roles with neither met the full
+// editor shell by direct URL. Gate on read, render read-only without
+// update — the API remains the authority on Save.
+export default function GradingSchemePage() {
+  const { permissions } = useAuth();
+  return (
+    <AccessGate
+      allowed={hasPermission(permissions, "grading-scheme.read")}
+      title="Grading scheme"
+      explanation="Your role cannot view the grading scheme. Ask the school owner or an administrator."
+    >
+      <GradingSchemePageInner />
+    </AccessGate>
   );
 }

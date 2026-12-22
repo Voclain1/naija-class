@@ -28,6 +28,8 @@ export function useVisibleAdminNavItems(): { items: NavItem[]; laterPhaseItems: 
       (!item.requiredPermission || hasPermission(permissions, item.requiredPermission)) &&
       (!item.requiredAnyPermission ||
         item.requiredAnyPermission.some((p) => hasPermission(permissions, p))) &&
+      (!item.requiredRoleKeys ||
+        item.requiredRoleKeys.some((key) => roles.some((r) => r.key === key))) &&
       !(item.hiddenWithPermission && hasPermission(permissions, item.hiddenWithPermission)),
   );
   // "Coming soon" placeholders are only meaningful to owner/admin — bursar's

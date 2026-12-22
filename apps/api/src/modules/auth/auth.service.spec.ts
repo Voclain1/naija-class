@@ -99,6 +99,10 @@ describe("AuthService.signupOwner (Phase 0 Prompt 3)", () => {
     schoolIdsToCleanup.add(result.school.id);
 
     expect(result.school.slug).toBe(input.schoolSlug);
+    // No mail provider is injected into this bare AuthService, so the
+    // welcome email reports NOT_CONFIGURED — and the sign-up still succeeds.
+    // A delivery failure must never fail a registration that committed.
+    expect(result.welcomeEmailDelivery).toBe("NOT_CONFIGURED");
     expect(result.user.email).toBe(input.ownerEmail);
     expect(result.user.firstName).toBe(input.ownerFirstName);
     expect(result.user.schoolId).toBe(result.school.id);
@@ -156,6 +160,50 @@ describe("AuthService.signupOwner (Phase 0 Prompt 3)", () => {
       expect(sessions[0]!.tokenHash).not.toBe(result.token);
       expect(sessions[0]!.tokenHash).toHaveLength(64); // sha256 hex
     });
+  });
+
+  it("welcome email — sent once on registration, and a resubmit sends no second copy", async () => {
+    const sent: { to: string; idempotencyKey?: string; subject: string }[] = [];
+    const fakeEmail = {
+      isConfigured: true,
+      sendWithOutcome: async (params: {
+        to: string;
+        subject: string;
+        html: string;
+        idempotencyKey?: string;
+        purpose: string;
+      }) => {
+        sent.push(params);
+        return { status: "ACCEPTED" as const, providerRef: "msg-welcome" };
+      },
+    };
+    const withEmail = new AuthService(
+      undefined,
+      null as never,
+      fakeEmail as never,
+    );
+    const input = signupOwnerSchema.parse(
+      validInput({
+        schoolSlug: `welcome-${runId}`,
+        ownerEmail: `welcome-${runId}@example.test`,
+        ownerPhone: `+234809${phoneSuffix}`,
+      }),
+    );
+    const result = await withEmail.signupOwner(input, ctx);
+    schoolIdsToCleanup.add(result.school.id);
+    expect(result.welcomeEmailDelivery).toBe("ACCEPTED");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe(input.ownerEmail);
+    expect(sent[0]!.idempotencyKey).toBe(`school-welcome-${result.school.id}`);
+    expect(sent[0]!.subject).toContain("Welcome to SchoolKit");
+
+    // The same registration submitted again (double-click, lost response,
+    // retry) is refused before any row is created, so no second welcome
+    // email can go out.
+    await expect(withEmail.signupOwner(input, ctx)).rejects.toMatchObject({
+      code: "EMAIL_TAKEN",
+    });
+    expect(sent).toHaveLength(1);
   });
 
   it("slug already taken — throws ConflictError SCHOOL_SLUG_TAKEN and persists nothing", async () => {

@@ -36,6 +36,7 @@ Every button name in **bold** in this guide is exactly what you will see on your
 **Part 2 — Everyday jobs**
 
 - [Taking the daily register](#taking-the-daily-register)
+- [Smart Attendance at the gate](#smart-attendance-at-the-gate)
 - [Billing parents for school fees](#billing-parents-for-school-fees)
 - [When a parent pays at the school](#when-a-parent-pays-at-the-school)
 - [Following up unpaid fees](#following-up-unpaid-fees)
@@ -120,7 +121,7 @@ Do these steps in order the first time. Each one builds on the one before.
 4. Tick the box to confirm that you are allowed to set up SchoolKit for your school, that your school will get each parent's consent before adding their child, and that you accept the Terms of Service and the Data Processing Agreement. The underlined names open those documents.
 5. Press **Create school**.
 
-The welcome questions start straight away.
+The welcome questions start straight away. SchoolKit also emails you a short welcome message at once, with the setup steps in order and a link back in — keep it, in case you stop halfway and finish later.
 
 **Next time you come back,** go to your school's own address followed by **/staff**, for example **virgo-fidelis.schoolkit.ng/staff**, and sign in with the same email and password. (**app.schoolkit.ng** still works too.) If you forget your password, press **Forgot password?** on that page.
 
@@ -381,6 +382,60 @@ The **form teacher** normally takes the register each morning, from **Attendance
 **If you need to take a register yourself** (for example when a teacher is away), press **Attendance** on the Dashboard, press the **Attendance today** card, or choose **Attendance** in the main menu. Searching for “attendance” or “class register” opens the same page. Owners and admins can mark any class there.
 
 Only the class's form teacher, you and your admins can mark a class register. If a teacher cannot see their class, check [Step 8](#step-8-choose-a-form-teacher-for-each-class).
+
+## Smart Attendance at the gate
+
+Smart Attendance records who came in and who went out at the school gate,
+using the QR code on each student and staff ID card. It works alongside
+the class register — it does not replace it. A gate arrival does not mark
+the class register, and a missing gate scan never means a student is
+absent. Form teachers confirm classroom attendance separately (below),
+and the daily register still works as usual.
+
+**Setting it up** (owner or admin, under **Smart Attendance → Policy** and
+**Smart Attendance → Stations**):
+
+1. Switch Smart Attendance on and set the arrival times for students and
+   staff, plus how many minutes of grace count as on time.
+2. Create a station for each gate or desk, and assign the member of staff
+   who will work it (for example, your security officer or front-desk
+   staff). Only the assigned person can scan at that station.
+3. Make sure students and staff have ID cards issued — see **ID cards**
+   under [More things SchoolKit can do](#more-things-schoolkit-can-do).
+
+**At the gate:** the assigned person opens the **Gate** page, chooses
+**IN** or **OUT**, and scans each card. The person's name appears first —
+check it is really them, then press **Confirm**. If the card will not
+scan, type the code on the card instead. If someone was already recorded
+coming in, the page says so and does not record them twice. If someone
+tries to leave without a recorded arrival, the page says that too, so you
+can sort it out on the spot.
+
+**In the classroom (mobile app):** a form teacher opens **Smart
+Attendance**, chooses their class, and confirms students either by
+scanning each student's ID card — the same card used at the gate — or by
+**quick roster**: tap the students who are present, review the names,
+then confirm. Only the form teacher (or an owner/admin) can confirm a
+class. If a student is already marked present or late, the app says so
+and changes nothing; if they are marked absent or excused, the scan does
+not overwrite that mark — correct the register if it is wrong. Cancelled,
+replaced and expired cards are refused with the reason shown. The
+register shows how each mark was made: by QR card, by quick roster, or in
+the register.
+
+**Checking the day:** **Smart Attendance** shows who is in, who is late
+and who has not checked out — for students and staff. Owners and admins
+see and can export everything; the Principal or Head Teacher can see and
+correct records; Vice Principals and Assistant Head Teachers can see
+them read-only. **Exceptions** lists the scans that need a
+second look (for example, a missed scan), where an admin (or the
+Principal/Head Teacher) can correct the record with a reason. Nothing is ever deleted — corrections are added to
+the history.
+
+**Please note:** web gate scanning needs an internet connection. An enrolled
+SchoolKit mobile device can capture scans offline, but they stay
+**provisional** until the server accepts them — never treat a provisional
+scan as confirmed attendance.
 
 ## Billing parents for school fees
 

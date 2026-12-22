@@ -18,7 +18,7 @@ import { PortalNav } from "@/components/portal-nav";
 import { portalJson } from "@/lib/portal-api";
 import { usePortalRouter } from "@/lib/portal-router";
 
-const FIELD = "w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm";
+const FIELD = "min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm";
 
 export default function NewMessagePage() {
   const router = usePortalRouter();
@@ -68,16 +68,16 @@ export default function NewMessagePage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
       <div className="flex flex-col gap-2">
-        <Link href="/messages" className="self-start text-sm text-muted-foreground hover:underline">
+        <Link href="/messages" className="flex min-h-11 items-center self-start text-sm font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           ← Messages
         </Link>
         <PageHeader title="Write a message" subtitle="First choose who the message is about, then who to send it to. Only that person or office will see it." />
       </div>
-      <form onSubmit={send} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-5" aria-label="New message">
+      <form onSubmit={send} className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-4 sm:p-5" aria-label="New message">
         <label className="flex flex-col gap-1 text-sm">
           <span className="font-medium">About</span>
           <select className={FIELD} value={studentId} onChange={(e) => setStudentId(e.target.value)} disabled={children === null}>
@@ -107,8 +107,8 @@ export default function NewMessagePage() {
               </p>
             )}
             {options?.map((o) => (
-              <label key={o.recipient} className="flex items-start gap-2">
-                <input type="radio" name="recipient" className="mt-1" checked={recipient === o.recipient} onChange={() => setRecipient(o.recipient)} />
+              <label key={o.recipient} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+                <input type="radio" name="recipient" className="h-5 w-5 shrink-0" checked={recipient === o.recipient} onChange={() => setRecipient(o.recipient)} />
                 <span className="min-w-0 break-words">
                   {o.label}
                   {o.name ? <span className="text-muted-foreground"> ({o.name})</span> : null}
@@ -141,7 +141,7 @@ export default function NewMessagePage() {
         <button
           type="submit"
           disabled={busy || !recipient || !subject.trim() || (!body.trim() && photos.length === 0)}
-          className="h-10 self-start rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+          className="min-h-11 self-start rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
           Send
         </button>

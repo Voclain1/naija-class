@@ -85,8 +85,21 @@ export interface SignupOwnerSchoolDto {
   updatedAt: string | Date;
 }
 
+// What happened to the welcome email sent as soon as the school registered
+// (apps/api/src/modules/auth/welcome-email.ts). ACCEPTED: the provider took
+// it — not a promise it reached the inbox. REJECTED: it refused. UNKNOWN:
+// delivery is uncertain and is never auto-retried. NOT_CONFIGURED: no mail
+// provider configured on this server. The sign-up succeeds either way; this
+// field exists so no surface claims "we emailed you" on a guess.
+export type WelcomeEmailDelivery =
+  | "ACCEPTED"
+  | "REJECTED"
+  | "UNKNOWN"
+  | "NOT_CONFIGURED";
+
 export interface SignupOwnerResponse {
   user: SignupOwnerUserDto;
   school: SignupOwnerSchoolDto;
   token: string;
+  welcomeEmailDelivery: WelcomeEmailDelivery;
 }

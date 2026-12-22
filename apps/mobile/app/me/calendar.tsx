@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Redirect, Stack, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 
 import { getStudentCalendar } from "../../src/lib/api/student-portal";
@@ -12,6 +12,7 @@ import { useTheme } from "../../src/theme/theme-provider";
 import { spacing } from "../../src/theme/tokens";
 import { Body, Button, CenteredMessage, Notice, Screen } from "../../src/components/ui";
 import { FreshnessLabel, useIsOnline } from "../../src/components/freshness-label";
+import { ListRow } from "../../src/components/layout";
 
 // Phase 8 / CP1 — the school calendar for a student (docs/modules/phase-8.md §15).
 // The same merged calendar a guardian sees (D27), keyed under "me" like every
@@ -23,6 +24,7 @@ export default function MyCalendarScreen() {
   const { status, principal } = useSession();
   const { colors } = useTheme();
   const online = useIsOnline();
+  const router = useRouter();
   // The month on screen drives the window, so paging back to last term is
   // an ordinary thing to do rather than the edge of a fixed six-month span.
   const [month, setMonth] = useState(() => monthOf(new Date().toISOString().slice(0, 10)));
@@ -36,6 +38,7 @@ export default function MyCalendarScreen() {
     staleTime: ONE_DAY_MS,
   });
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") return <Redirect href="/calendar" />;
 
@@ -70,6 +73,13 @@ export default function MyCalendarScreen() {
         {query.data && (
           <>
             <FreshnessLabel updatedAt={query.dataUpdatedAt} />
+            {query.data.entries.length === 0 ? (
+              <Notice tone="info">
+                Nothing is on the calendar for this month yet. Holidays,
+                exams and events your school adds will show here. Use the
+                arrows to look at another month.
+              </Notice>
+            ) : null}
             <CalendarView
               entries={query.data.entries}
               month={month}
@@ -83,6 +93,12 @@ export default function MyCalendarScreen() {
             />
           </>
         )}
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

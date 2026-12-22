@@ -51,6 +51,7 @@ import { redactEmail } from "../../common/redact";
 import { portalBaseUrl } from "../../common/portal-url";
 import { generateUniqueSchoolSlug } from "../../common/slug/school-slug.js";
 import { TotpService } from "./totp.service.js";
+import { deliverWelcomeEmail } from "./welcome-email.js";
 import { publicSiteUrls } from "../../common/school-site-url.js";
 import { staffSiteUrl } from "../../common/school-site-url";
 import { signInSchoolScope } from "../../common/slug/school-code.js";
@@ -310,6 +311,26 @@ export class AuthService {
       throw translatePrismaError(err);
     }
 
+    // The welcome email goes out now — the school and owner rows have
+    // committed, and the owner is about to start the welcome questions.
+    // Sending before those steps (not after them) means an owner who stops
+    // halfway still has the setup steps and the way back in their inbox.
+    // Best-effort: deliverWelcomeEmail never throws, so a mail failure
+    // cannot fail a sign-up that already succeeded; the outcome rides back
+    // in the response instead of being guessed at. A resubmitted sign-up
+    // never reaches here again (EMAIL_TAKEN / PHONE_TAKEN above), and the
+    // provider idempotency key is the school id, so there is no second
+    // copy. See welcome-email.ts.
+    const welcomeEmailDelivery = await deliverWelcomeEmail(this.email, {
+      to: input.ownerEmail,
+      ownerFirstName: input.ownerFirstName,
+      schoolName: created.school.name,
+      schoolId: created.schoolId,
+      continueSetupUrl: staffSiteUrl(created.school.slug, "/onboarding"),
+      guideUrl: staffSiteUrl(created.school.slug, "/help/guide"),
+      signInUrl: staffSiteUrl(created.school.slug, "/login"),
+    });
+
     // Session creation outside the school+user transaction (see method
     // comment for why). Goes through withTenant so the RLS policy on
     // `sessions` is satisfied.
@@ -319,6 +340,7 @@ export class AuthService {
       user: created.user,
       school: created.school,
       token: rawToken,
+      welcomeEmailDelivery,
     };
   }
 

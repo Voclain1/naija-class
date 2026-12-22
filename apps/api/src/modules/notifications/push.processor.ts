@@ -1,3 +1,4 @@
+import { gateNoticeCurrent } from "../smart-attendance/presence-notice.js";
 import { InjectQueue, Processor, WorkerHost } from "@nestjs/bullmq";
 import { Logger, Optional } from "@nestjs/common";
 import { Job, Queue } from "bullmq";
@@ -237,6 +238,7 @@ export class PushProcessor extends WorkerHost {
     verify: NonNullable<PushSendJobData["verify"]>,
   ): Promise<boolean> {
     return withTenant(schoolId, async (db) => {
+      if (verify.kind === "guardian-gate-presence") return gateNoticeCurrent(db, schoolId, verify.eventId, verify.guardianId);
       const links = await db.studentGuardian.findMany({
         where: { guardianId: verify.guardianId },
         select: { studentId: true },

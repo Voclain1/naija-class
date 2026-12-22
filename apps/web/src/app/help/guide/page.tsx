@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import type { ComponentPropsWithoutRef } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeSlug from "rehype-slug";
@@ -18,6 +19,18 @@ import guideMarkdown from "../../../../../../docs/onboarding-guide.md";
 // react-markdown renders a plain <a> otherwise, and following it in-place
 // would drop the reader out of the app mid-guide. Internal anchor links
 // (#9-fee-catalog and friends) are left exactly as they were.
+// Public to read, not to index (decision 2026-12-21, docs/technical-seo.md
+// "Staff app host"): the guide is deliberately reachable without sign-in so
+// it can be sent to a school before it registers, but the staff app is not
+// a search surface (#572) and the guide is not marketing copy. Restated
+// here rather than left to the root layout alone, so the decision survives
+// a layout change; robots.ts allows this one path so crawlers can fetch
+// the page and honour the noindex instead of indexing a blocked bare URL.
+export const metadata: Metadata = {
+  title: "Getting started guide — SchoolKit",
+  robots: { index: false, follow: false },
+};
+
 const markdownComponents = {
   a({ href, children, ...props }: ComponentPropsWithoutRef<"a">) {
     const isExternal = href?.startsWith("http");

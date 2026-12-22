@@ -141,6 +141,7 @@ export default function HandInWorkScreen() {
       ),
   });
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") return <Redirect href="/students" />;
 

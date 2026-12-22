@@ -775,7 +775,9 @@ export default function InvoicesPage() {
                 getRows={fetchExportRows}
                 disabled={invoices.length === 0}
               />}
-              <PrintButton disabled={invoices.length === 0} />
+              {hasPermission(permissions, "export.table") && (
+                <PrintButton disabled={invoices.length === 0} />
+              )}
             </div>
           </div>
 

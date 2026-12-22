@@ -89,13 +89,13 @@ export default function AttendancePage() {
   }, [params.id, router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
       <div className="flex flex-col gap-2">
         <Link
           href={`/students/${params.id}`}
-          className="self-start text-sm text-muted-foreground hover:underline"
+          className="flex min-h-11 items-center self-start text-sm font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           ← Back to child
         </Link>
@@ -166,8 +166,8 @@ export default function AttendancePage() {
                       key={record.date}
                       className="flex items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm shadow-sm"
                     >
-                      <span>{formatDay(record.date)}</span>
-                      <span className="font-medium">
+                      <span className="min-w-0">{formatDay(record.date)}</span>
+                      <span className="shrink-0 font-medium">
                         {attendanceStatusLabel(record.status)}
                       </span>
                     </li>
@@ -178,7 +178,7 @@ export default function AttendancePage() {
           )}
           <p className="text-sm text-muted-foreground">
             Think a mark is wrong?{" "}
-            <Link href="/messages/new" className="font-medium text-primary hover:underline">
+            <Link href="/messages/new" className="inline-flex min-h-11 items-center font-medium text-primary hover:underline">
               Message the school
             </Link>{" "}
             and mention the date.

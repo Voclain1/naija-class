@@ -280,7 +280,7 @@ export function BehaviourTab({ studentId }: { studentId: string }) {
                         <p className="break-words text-xs text-muted-foreground">Part of an incident: {item.incident.place}</p>
                       )}
                     </div>
-                    {!withdrawn && (
+                    {item.canWithdraw && (
                       <Button size="sm" variant="outline" onClick={() => void withdraw(item)}>
                         Withdraw
                       </Button>

@@ -285,14 +285,14 @@ export default function StudentDetailPage() {
   }, [params.id, router, invoiceRefresh]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
       <SchoolBanner />
       <PortalNav />
       {/* Sign out is reachable from EVERY authenticated surface, not just
           the home page — a guardian who lands here from an emailed link
           should not have to navigate back to find it (F-06). */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <Link href="/" className="text-sm text-muted-foreground hover:underline">
+        <Link href="/" className="flex min-h-11 items-center text-sm font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           ← Back to your children
         </Link>
         <SignOutButton />
@@ -361,7 +361,7 @@ export default function StudentDetailPage() {
             </p>
             <Link
               href={`/students/${state.student.id}/results`}
-              className="text-sm font-medium text-primary hover:underline"
+              className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline"
             >
               View released results
             </Link>
@@ -382,7 +382,7 @@ export default function StudentDetailPage() {
             <p className="text-sm text-muted-foreground">Your child&apos;s class timetable for this term, as published by the school.</p>
             <Link
               href={`/students/${state.student.id}/timetable`}
-              className="text-sm font-medium text-primary hover:underline"
+              className="flex min-h-11 items-center text-sm font-medium text-primary hover:underline"
             >
               View class timetable
             </Link>
@@ -402,7 +402,7 @@ export default function StudentDetailPage() {
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                     Week of {formatWeek(s.weekStart)}
                   </p>
-                  <p className="mt-2 text-sm leading-relaxed">{s.summary}</p>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{s.summary}</p>
                 </article>
               ))}
             </section>
@@ -521,16 +521,16 @@ function BankTransferCard({
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         <dt className="text-muted-foreground">Bank</dt>
-        <dd className="font-medium">{details.bankName}</dd>
+        <dd className="min-w-0 break-words font-medium">{details.bankName}</dd>
         <dt className="text-muted-foreground">Account name</dt>
-        <dd className="font-medium">{details.bankAccountName}</dd>
+        <dd className="min-w-0 break-words font-medium">{details.bankAccountName}</dd>
         <dt className="text-muted-foreground">Account number</dt>
         <dd className="flex flex-wrap items-center gap-2">
           <span className="font-medium tabular-nums tracking-wide">{details.bankAccountNumber}</span>
           <button
             type="button"
             onClick={onCopy}
-            className="rounded-md border px-2 py-0.5 text-xs font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-h-11 items-center rounded-md border px-3 py-1 text-xs font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {copied ? "Copied" : "Copy"}
           </button>
@@ -704,8 +704,8 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-sm">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex flex-col gap-0.5">
-          <span className="font-medium">{invoice.term.name}</span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="break-words font-medium">{invoice.term.name}</span>
           {/* Phase 9 / CP5.1 — charges raised after the term's invoice. */}
           {invoice.supplementary && (
             <span className="text-xs text-muted-foreground">Supplementary invoice</span>
@@ -719,7 +719,7 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
           )}
         </div>
         <span
-          className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[invoice.status]}`}
+          className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[invoice.status]}`}
         >
           {invoiceStatusLabel[invoice.status]}
         </span>
@@ -733,19 +733,19 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
       <ul className="flex flex-col gap-1 text-sm">
         {invoice.items.map((item, idx) => (
           <li key={(item.feeItemId ?? item.chargeId ?? "") + idx} className="flex flex-col gap-0.5">
-            <div className="flex items-center justify-between">
-              <span>
+            <div className="flex items-start justify-between gap-3">
+              <span className="min-w-0 break-words">
                 {item.categoryName} — {item.feeName}
               </span>
-              <span>{formatNaira(item.amount)}</span>
+              <span className="shrink-0 tabular-nums">{formatNaira(item.amount)}</span>
             </div>
             {item.discountsApplied.map((discount) => (
               <div
                 key={discount.ruleId}
-                className="flex items-center justify-between pl-4 text-xs text-emerald-600"
+                className="flex items-start justify-between gap-3 pl-4 text-xs text-emerald-600"
               >
-                <span>{discount.ruleName}</span>
-                <span>-{formatNaira(discount.discountAmount)}</span>
+                <span className="min-w-0 break-words">{discount.ruleName}</span>
+                <span className="shrink-0 tabular-nums">-{formatNaira(discount.discountAmount)}</span>
               </div>
             ))}
           </li>
@@ -755,15 +755,15 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
       <div className="flex flex-col gap-1 border-t pt-3 text-sm">
         <div className="flex items-center justify-between font-medium">
           <span>Total due</span>
-          <span>{formatNaira(invoice.totalDue)}</span>
+          <span className="shrink-0 tabular-nums">{formatNaira(invoice.totalDue)}</span>
         </div>
         <div className="flex items-center justify-between text-muted-foreground">
           <span>Paid so far</span>
-          <span>{formatNaira(invoice.totalPaid)}</span>
+          <span className="shrink-0 tabular-nums">{formatNaira(invoice.totalPaid)}</span>
         </div>
         <div className="flex items-center justify-between font-medium">
           <span>Balance</span>
-          <span>{formatNaira(balance)}</span>
+          <span className="shrink-0 tabular-nums">{formatNaira(balance)}</span>
         </div>
       </div>
 
@@ -815,7 +815,7 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
         onPaystack={(installmentId) => void onPay(installmentId)} onPending={setPendingTransfers} />
 
       {canPay && methodsLoading && <p role="status" className="text-sm text-muted-foreground">Checking available payment methods…</p>}
-      {canPay && methodsUnavailable && <p role="alert" className="text-sm">Could not check payment methods. <button type="button" className="underline" onClick={onRetryMethods}>Retry</button> or contact the school.</p>}
+      {canPay && methodsUnavailable && <p role="alert" className="text-sm">Could not check payment methods. <button type="button" className="inline-flex min-h-11 items-center px-2 font-medium underline" onClick={onRetryMethods}>Retry</button> or contact the school.</p>}
       {canPay && noMethod && <p className="text-sm text-muted-foreground">No payment method is available online. Contact the school to pay this invoice.</p>}
       {Boolean(invoice.receipts?.length) && <section aria-label="Receipts" className="grid gap-2 border-t pt-3">
         <h4 className="font-semibold">Receipts</h4>

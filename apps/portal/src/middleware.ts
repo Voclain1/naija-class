@@ -32,6 +32,7 @@ const STAFF_PREFIX = "/staff";
 // mistake: the token is opaque here (validating it means a DB round-trip
 // through the SECURITY DEFINER resolver, which is exactly what the API does).
 const COOKIE_NAME = "sk_portal_session";
+const STUDENT_COOKIE_NAME = "sk_student_session";
 
 // The signed-in surfaces. Since 2026-10-22 middleware runs on every page (a
 // school's own address is routed below), so this list, not the matcher, now
@@ -48,6 +49,7 @@ export function middleware(req: NextRequest): NextResponse {
     return response;
   }
   if (code) return schoolAddress(req, code);
+  if (req.nextUrl.pathname === "/student") return requireStudentSession(req);
   if (!PROTECTED.some((re) => re.test(req.nextUrl.pathname))) return NextResponse.next();
   return requireSession(req);
 }
@@ -83,6 +85,11 @@ function schoolAddress(req: NextRequest, code: string): NextResponse {
   // For search engines and link previews (docs/modules/school-website.md, "Search").
   if (path === "/share-image" || path === "/school-logo") return rewrite(`/school/${code}${path}`);
   if (path.startsWith("/id/")) return NextResponse.next();
+  // Student sign-in/home on the school's own address (2026-12-21): short
+  // paths like /parents, guarded by the student cookie, never the
+  // guardian one.
+  if (path === "/student/login") return rewrite("/student/login");
+  if (path === "/student") return requireStudentSession(req, () => rewrite("/student"));
   if (path === STAFF_PREFIX || path.startsWith(`${STAFF_PREFIX}/`)) return staffArea(req, path);
   if (path === PARENTS_PREFIX || path.startsWith(`${PARENTS_PREFIX}/`)) {
     const inner = path.slice(PARENTS_PREFIX.length) || "/";
@@ -113,6 +120,22 @@ function staffArea(req: NextRequest, path: string): NextResponse {
 // The portal's pages that take a school code in the path. At a school's
 // address they are reached by their short forms above, never under /parents.
 const PUBLIC_ONLY = [/^\/school(\/|$)/, /^\/apply(\/|$)/, /^\/result-checker(\/|$)/];
+
+function requireStudentSession(
+  req: NextRequest,
+  pass: () => NextResponse = () => NextResponse.next(),
+): NextResponse {
+  if (!req.cookies.get(STUDENT_COOKIE_NAME)?.value) {
+    const login = new URL("/student/login", req.url);
+    const code = schoolCodeFromHost(req.headers.get("host"));
+    if (code) login.searchParams.set("school", code);
+    return NextResponse.redirect(login);
+  }
+  const res = pass();
+  res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  res.headers.set("Pragma", "no-cache");
+  return res;
+}
 
 function requireSession(
   req: NextRequest,

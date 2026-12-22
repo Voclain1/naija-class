@@ -1,5 +1,5 @@
 import { RefreshControl, ScrollView, StyleSheet } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Redirect, Stack, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 
 import { getMyTimetable } from "../../src/lib/api/student-portal";
@@ -9,6 +9,7 @@ import { useTheme } from "../../src/theme/theme-provider";
 import { spacing } from "../../src/theme/tokens";
 import { Body, Button, CenteredMessage, Notice, Screen } from "../../src/components/ui";
 import { FamilyTimetable } from "../../src/components/family-timetable";
+import { ListRow } from "../../src/components/layout";
 import { FreshnessLabel, useIsOnline } from "../../src/components/freshness-label";
 
 // Phase 8 / CP4 — a student's class timetable (docs/modules/phase-8.md §18 D39, D45).
@@ -20,6 +21,7 @@ export default function MyTimetableScreen() {
   const { status, principal } = useSession();
   const { colors } = useTheme();
   const online = useIsOnline();
+  const router = useRouter();
 
   const query = useQuery({
     queryKey: queryKeys.myTimetable,
@@ -28,6 +30,7 @@ export default function MyTimetableScreen() {
     staleTime: ONE_HOUR_MS,
   });
 
+  if (status === "locked") return <Redirect href="/unlock" />;
   if (status === "guest") return <Redirect href="/login" />;
   if (status === "authenticated" && principal !== "student") return <Redirect href="/students" />;
 
@@ -59,8 +62,21 @@ export default function MyTimetableScreen() {
           <>
             <FreshnessLabel updatedAt={query.dataUpdatedAt} />
             <FamilyTimetable data={query.data} />
+            {query.data.state !== "PUBLISHED" ? (
+              <Body muted>
+                This is normal until your school publishes it. If your class
+                already has a timetable on the wall, tell your class teacher
+                it is not showing here.
+              </Body>
+            ) : null}
           </>
         )}
+        <ListRow
+          icon="help-circle-outline"
+          title="Help"
+          subtitle="Talk to someone, or call the school"
+          onPress={() => router.push("/me/help")}
+        />
       </ScrollView>
     </Screen>
   );

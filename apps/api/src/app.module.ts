@@ -47,8 +47,10 @@ import { InvitationsModule } from "./modules/invitations/invitations.module";
 import { AnnouncementsModule } from "./modules/announcements/announcements.module";
 import { BehaviourModule } from "./modules/behaviour/behaviour.module";
 import { HealthModule } from "./modules/health/health.module";
+import { StaffAttendanceModule } from "./modules/staff-attendance/staff-attendance.module";
 import { PhotosModule } from "./modules/photos/photos.module";
 import { IdCardsModule } from "./modules/id-cards/id-cards.module";
+import { SmartAttendanceModule } from "./modules/smart-attendance/smart-attendance.module";
 import { StoreModule } from "./modules/store/store.module";
 import { SchoolWebsiteModule } from "./modules/school-website/school-website.module";
 import { AccountDeletionModule } from "./modules/account-deletion/account-deletion.module";
@@ -174,8 +176,10 @@ const isProd = process.env.NODE_ENV === "production";
     HomeworkModule,
     BehaviourModule,
     HealthModule,
+    StaffAttendanceModule,
     PhotosModule,
     IdCardsModule,
+    SmartAttendanceModule,
     StoreModule,
     SchoolWebsiteModule,
     AccountDeletionModule,

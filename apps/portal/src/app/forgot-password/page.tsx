@@ -130,7 +130,7 @@ export default function ForgotPasswordPage() {
             autoComplete="email"
             autoFocus
             placeholder="you@example.com"
-            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            className="h-11 rounded-md border border-input bg-background px-3 text-base sm:text-sm"
             aria-invalid={Boolean(form.formState.errors.email)}
             aria-describedby={form.formState.errors.email ? "email-error" : undefined}
             {...form.register("email")}
@@ -151,7 +151,7 @@ export default function ForgotPasswordPage() {
         <button
           type="submit"
           disabled={submitting}
-          className="h-10 rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-11 rounded-md bg-primary text-base font-medium sm:text-sm text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
         >
           {submitting ? "Sending…" : "Send reset link"}
         </button>

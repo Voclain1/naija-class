@@ -16,6 +16,7 @@ export const PLATFORM_AUDIT_VIEW_ACTIONS = [
   "platform_admin.paystack-setup.list",
   "platform_admin.schools.deletion-check",
   "platform_admin.audit-log.read",
+  "platform_admin.resend-sync.dry-run",
 ] as const;
 
 export const PLATFORM_AUDIT_PAGE_SIZE = 50;

@@ -11,6 +11,7 @@ import {
   Megaphone,
   CalendarClock,
   CalendarCheck,
+  ScanLine,
   CalendarDays,
   Globe,
   ClipboardList,
@@ -60,6 +61,12 @@ export interface NavItem {
   // Visible when the person holds ANY of these (finance visibility grants
   // can open one finance section without the dashboard, 2026-12-19).
   requiredAnyPermission?: string[];
+  // Visible only to holders of one of these roles, on top of any
+  // permission gate: for owner/admin screens whose permission a narrower
+  // role also holds for a scoped purpose (the admin Gradebook picker —
+  // every teacher holds assessment-score.create for their own subjects,
+  // roles QA 2026-12-20).
+  requiredRoleKeys?: string[];
   // The family this page belongs to in the menu (nav-groups.ts). Omitted ->
   // the item stands on its own (Dashboard, Profile).
   group?: NavGroupKey;
@@ -111,6 +118,11 @@ export const NAV_ITEMS: NavItem[] = [
   // time. Gated on guardian.read, which owner and admin hold.
   { label: "Parents & guardians", href: "/guardians", icon: Contact, group: "students", module: "parent-communication", keywords: ["guardians", "parents", "families"], enabled: true, requiredPermission: "guardian.read" },
   { label: "Staff", href: "/staff", icon: Users, group: "staff", keywords: ["teachers", "employees", "salary", "invite"], enabled: true, requiredPermission: "user.read" },
+  // Staff attendance (2026-12-19): employee clock-in/out. Leadership
+  // (staff-attendance.read) sees the whole school; any staff member in
+  // this shell (bursar, secretary…) clocks themselves in. Student
+  // registers stay under "Attendance" below.
+  { label: "Staff attendance", href: "/staff-attendance", icon: CalendarClock, group: "staff", keywords: ["clock in", "clock out", "staff present", "late", "absent staff"], enabled: true, requiredAnyPermission: ["staff-attendance.read", "staff-attendance.clock"] },
   { label: "Students in classes", href: "/enrollments", icon: UserPlus, group: "students", module: "students", keywords: ["enrollments", "classes", "placement", "promote", "term"], enabled: true, requiredPermission: "enrollment.read" },
   {
     id: "attendance",
@@ -122,6 +134,27 @@ export const NAV_ITEMS: NavItem[] = [
     keywords: ["class register", "register", "mark attendance", "take attendance", "roll call", "mark class"],
     enabled: true,
     requiredPermission: "attendance.read",
+  },
+  {
+    id: "smart-attendance",
+    label: "Smart Attendance",
+    href: "/smart-attendance",
+    icon: ScanLine,
+    group: "academics",
+    module: "attendance",
+    keywords: ["gate", "check in", "check out", "presence", "qr scan", "clock in"],
+    enabled: true,
+    requiredPermission: "presence.read",
+  },
+  {
+    id: "gate-scanner",
+    label: "Gate scanner",
+    href: "/gate",
+    icon: ScanLine,
+    group: "academics",
+    module: "attendance",
+    keywords: ["scan id card", "gate desk", "operator"],
+    enabled: true,
   },
   // Phase 9 / CP7.1 — admission applications (docs/modules/phase-9.md §16.8).
   // admission.read: owner, admin and Admissions officers.
@@ -167,7 +200,7 @@ export const NAV_ITEMS: NavItem[] = [
   // teachers to enter marks. Gated on assessment-score.create: owner (wildcard)
   // and admin hold it; bursar does not; teachers hold it but use the teacher
   // shell's own Gradebook and never see this sidebar.
-  { label: "Gradebook", href: "/gradebook", icon: ClipboardList, group: "results", module: "results", keywords: ["scores", "marks", "CA"], enabled: true, requiredPermission: "assessment-score.create" },
+  { label: "Gradebook", href: "/gradebook", icon: ClipboardList, group: "results", module: "results", keywords: ["scores", "marks", "CA"], enabled: true, requiredPermission: "assessment-score.create", requiredRoleKeys: ["owner", "admin"] },
   // Phase 8c / CP5c (§22.3). Promoted from "Coming soon" as "Assessments &
   // Exams": papers set from the bank, printed or exported. Cross-shell, as above.
   { label: "Exam papers", href: "/teacher/exam-papers", icon: ScrollText, group: "results", module: "results", keywords: ["exams", "papers"], enabled: true, requiredPermission: "exam-paper.read" },
@@ -251,8 +284,8 @@ export const NAV_ITEMS: NavItem[] = [
   // showing just Finance, matching what they can actually do here.
   { label: "Sessions & classes", href: "/settings/academic", icon: BarChart3, group: "setup", keywords: ["academics", "sessions", "terms", "classes", "subjects", "arms"], enabled: true, requiredPermission: "academic-year.create" },
   { label: "Grading", href: "/settings/grading", icon: SlidersHorizontal, group: "setup", keywords: ["grades", "grading scheme"], enabled: true, requiredPermission: "grading-scheme.read" },
-  { label: "Settings", href: "/settings", icon: Settings, group: "setup", keywords: ["profile", "logo", "SMS", "sign in"], enabled: true, requiredPermission: "school.read" },
-  { label: "Features your school uses", href: "/settings/modules", icon: Settings, group: "setup", keywords: ["modules", "features", "hide menu", "show menu"], enabled: true, requiredPermission: "school.read" },
+  { label: "Settings", href: "/settings", icon: Settings, group: "setup", keywords: ["profile", "logo", "SMS", "sign in"], enabled: true, requiredPermission: "school.update" },
+  { label: "Features your school uses", href: "/settings/modules", icon: Settings, group: "setup", keywords: ["modules", "features", "hide menu", "show menu"], enabled: true, requiredPermission: "school.update" },
   // 2026-10-19 (the role audit). Every member of staff has their own
   // profile (their BVN for payroll), but it was linked only from the Settings
   // page, which a bursar, health officer, librarian or house master cannot

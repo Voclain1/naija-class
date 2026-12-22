@@ -60,6 +60,8 @@ export interface BehaviourRecordDto {
   points: number | null;
   /** Phase 9 / CP2.2. Set when the record is one student's part of an incident. */
   incident: { id: string; place: string } | null;
+  /** Whether the viewer may withdraw it: its author, or owner/admin. */
+  canWithdraw: boolean;
 }
 
 export interface BehaviourListResponse {

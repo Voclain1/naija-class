@@ -71,11 +71,11 @@ export default function ResultsPage() {
   }, [params.id, router]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-24 pt-10 sm:pb-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
       <div className="flex flex-col gap-2">
-        <Link href={`/students/${params.id}`} className="self-start text-sm text-muted-foreground hover:underline">
+        <Link href={`/students/${params.id}`} className="flex min-h-11 items-center self-start text-sm font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           ← Back to child
         </Link>
         <PageHeader
@@ -118,7 +118,7 @@ export default function ResultsPage() {
               {state.results.map((result) => (
                 <article key={result.reportCardId} className="rounded-lg border bg-card p-4 shadow-sm">
                   <h2 className="font-semibold">
-                    <Link href={`/students/${params.id}/results/${result.termId}`} className="hover:underline">
+                    <Link href={`/students/${params.id}/results/${result.termId}`} className="flex min-h-11 items-center break-words hover:underline">
                       {result.termName}
                     </Link>
                   </h2>
@@ -133,10 +133,10 @@ export default function ResultsPage() {
                       </Link>
                     </p>
                   ) : (
-                    <dl className="mt-3 grid grid-cols-3 gap-3 text-sm">
-                      <div><dt className="text-muted-foreground">Average</dt><dd>{formatAverage(result.overallAverage)}</dd></div>
-                      <div><dt className="text-muted-foreground">Subjects</dt><dd>{result.subjectsCount ?? "—"}</dd></div>
-                      <div><dt className="text-muted-foreground">Class</dt><dd>{result.classArmName}</dd></div>
+                    <dl className="mt-3 grid grid-cols-3 gap-2 text-sm sm:gap-3">
+                      <div className="min-w-0"><dt className="text-muted-foreground">Average</dt><dd>{formatAverage(result.overallAverage)}</dd></div>
+                      <div className="min-w-0"><dt className="text-muted-foreground">Subjects</dt><dd>{result.subjectsCount ?? "—"}</dd></div>
+                      <div className="min-w-0"><dt className="text-muted-foreground">Class</dt><dd className="break-words">{result.classArmName}</dd></div>
                     </dl>
                   )}
                 </article>

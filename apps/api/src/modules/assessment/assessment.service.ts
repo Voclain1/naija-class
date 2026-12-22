@@ -86,6 +86,12 @@ const BULK_SAVE_TRANSACTION_TIMEOUT_MS = 15_000;
 // The tenant-scoped Prisma handle (the `db` passed into withTenant's callback).
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
+/** QA (2026-12-20): scores cannot be entered for a term that has not started. */
+export function isFutureTermStart(startDate: Date, now = new Date()): boolean {
+  const lagosToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(now);
+  return startDate.toISOString().slice(0, 10) > lagosToday;
+}
+
 @Injectable()
 export class AssessmentService {
   // =========================================================================
@@ -106,6 +112,7 @@ export class AssessmentService {
       await lockAcademicConfigShared(db, authCtx.schoolId);
       const scoped = this.isTeacherScoped(await this.resolveRoleKeys(db, authCtx.userId));
 
+      await this.assertTermStarted(db, input.termId);
       // a) component (RLS-scoped) → live weight is the strict ceiling.
       const weight = await this.requireComponentWeight(db, authCtx.schoolId, input.componentId, input.termId, { subjectId: input.subjectId, studentId: input.studentId });
       // b) strict 0..weight against the live component.
@@ -308,7 +315,7 @@ export class AssessmentService {
       // b) term once → academicYearId for the scope check.
       const term = await db.term.findUnique({
         where: { id: input.termId },
-        select: { academicYearId: true },
+        select: { academicYearId: true, startDate: true, name: true },
       });
       if (!term) {
         throw new ValidationError("Unknown term.", {
@@ -316,6 +323,11 @@ export class AssessmentService {
         });
       }
 
+      if (isFutureTermStart(term.startDate)) {
+        throw new ValidationError(`Scores cannot be entered yet — ${term.name} has not started.`, {
+          issues: [{ path: ["termId"], code: "future_term", message: "This term has not started yet." }],
+        });
+      }
       // c) components: a column save spans several components (CA1/CA2/Exam) —
       // resolve every referenced one ONCE; RLS scopes the lookup to this school.
       const componentIds = [...new Set(input.rows.map((r) => r.componentId))];
@@ -751,6 +763,15 @@ export class AssessmentService {
           code: "missing_component",
           message: "All components must be scored before sign-off.",
         })),
+      });
+    }
+  }
+
+  private async assertTermStarted(db: TenantDb, termId: string): Promise<void> {
+    const term = await db.term.findUnique({ where: { id: termId }, select: { startDate: true, name: true } });
+    if (term && isFutureTermStart(term.startDate)) {
+      throw new ValidationError(`Scores cannot be entered yet — ${term.name} has not started.`, {
+        issues: [{ path: ["termId"], code: "future_term", message: "This term has not started yet." }],
       });
     }
   }

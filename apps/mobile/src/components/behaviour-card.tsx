@@ -199,7 +199,7 @@ export function BehaviourCard({
                 {item.recordedByName ?? "Staff"}
                 {withdrawn ? " · withdrawn" : ""}
               </Label>
-              {!withdrawn && (
+              {item.canWithdraw && (
                 <Button title="Withdraw" variant="secondary" onPress={() => confirmWithdraw(item)} />
               )}
             </View>

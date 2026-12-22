@@ -17,6 +17,7 @@ import { MESSAGE_LIMITS, type PortalMessageThreadDto } from "@school-kit/types";
 import { PageHeader, PageSkeleton } from "@school-kit/ui";
 
 import { MessagePhotos, PhotoPicker, type PickedPhoto } from "@/components/message-photos";
+import { PortalNav } from "@/components/portal-nav";
 import { SchoolBanner } from "@/components/school-banner";
 import { messageTime, portalJson } from "@/lib/portal-api";
 import { usePortalRouter } from "@/lib/portal-router";
@@ -71,10 +72,11 @@ export default function MessageThreadPage() {
   const lastMine = thread ? [...thread.messages].reverse().find((m) => m.mine) : undefined;
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-10 sm:pb-10">
       <SchoolBanner />
+      <PortalNav />
       <div className="flex flex-col gap-2">
-        <Link href="/messages" className="self-start text-sm text-muted-foreground hover:underline">
+        <Link href="/messages" className="inline-flex min-h-11 items-center self-start text-sm text-muted-foreground hover:underline">
           ← Messages
         </Link>
         <PageHeader title={thread?.subject ?? "Message"} subtitle={thread ? `With ${thread.withLabel}${thread.childName ? ` · about ${thread.childName}` : ""}` : undefined} />
@@ -112,7 +114,7 @@ export default function MessageThreadPage() {
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium">Reply</span>
             <textarea
-              className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm"
+              className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-base sm:text-sm"
               rows={4}
               value={reply}
               maxLength={MESSAGE_LIMITS.body}
@@ -121,7 +123,7 @@ export default function MessageThreadPage() {
             />
           </label>
           <PhotoPicker photos={photos} onChange={setPhotos} onError={setError} />
-          <button type="submit" disabled={busy || (!reply.trim() && photos.length === 0)} className="h-10 self-start rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
+          <button type="submit" disabled={busy || (!reply.trim() && photos.length === 0)} className="min-h-11 self-start rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
             Send
           </button>
         </form>
@@ -132,7 +134,7 @@ export default function MessageThreadPage() {
         </p>
       )}
       {thread && !thread.reported && !reporting && (
-        <button type="button" onClick={() => setReporting(true)} className="self-start text-sm text-muted-foreground underline">
+        <button type="button" onClick={() => setReporting(true)} className="inline-flex min-h-11 items-center self-start text-sm text-muted-foreground underline">
           Report this conversation
         </button>
       )}
@@ -144,7 +146,7 @@ export default function MessageThreadPage() {
           <label className="flex flex-col gap-1">
             <span className="font-medium">What worries you? (optional)</span>
             <textarea
-              className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm"
+              className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-base sm:text-sm"
               rows={3}
               maxLength={MESSAGE_LIMITS.flagNote}
               value={reportNote}
@@ -152,10 +154,10 @@ export default function MessageThreadPage() {
             />
           </label>
           <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={busy} className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
+            <button type="submit" disabled={busy} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
               Report
             </button>
-            <button type="button" onClick={() => setReporting(false)} className="h-10 rounded-md px-4 text-sm">
+            <button type="button" onClick={() => setReporting(false)} className="min-h-11 rounded-md px-4 text-sm">
               Cancel
             </button>
           </div>

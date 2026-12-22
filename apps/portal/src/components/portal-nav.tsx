@@ -25,6 +25,24 @@ import type {
 import { childIdFromPath, stripParentsPrefix, switchChildPath } from "@/lib/parent-home";
 import { usePortalRouter } from "@/lib/portal-router";
 
+
+const NAV_ICONS: Record<string, string> = {
+  Home: "m4 11 8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1v-9Z",
+  Child: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0",
+  Attendance: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm0 4h15M8 3v4m8-4v4m-7 8 2 2 4-4",
+  Messages: "M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",
+  Notices: "M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7Zm-4 11a2 2 0 0 1-4 0",
+  Settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z",
+};
+
+function NavIcon({ label, className = "h-6 w-6" }: { label: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d={NAV_ICONS[label] ?? NAV_ICONS.Home} />
+    </svg>
+  );
+}
+
 export function PortalNav() {
   const pathname = stripParentsPrefix(usePathname() ?? "/");
   const router = usePortalRouter();
@@ -58,6 +76,7 @@ export function PortalNav() {
   }, []);
 
   const currentChildId = childIdFromPath(pathname) ?? children[0]?.id ?? null;
+  const currentChild = children.find((child) => child.id === currentChildId);
   const items: { href: string; label: string; badge?: number; active: boolean }[] = [
     { href: "/", label: "Home", active: pathname === "/" },
     ...(currentChildId
@@ -94,8 +113,8 @@ export function PortalNav() {
 
   const linkClass = (active: boolean) =>
     [
-      "flex min-h-11 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium",
-      active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+      "flex min-h-11 items-center justify-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      active ? "border-emerald-800 bg-emerald-800 text-white" : "bg-card text-muted-foreground hover:text-foreground",
     ].join(" ");
 
   const badge = (count?: number) =>
@@ -108,7 +127,7 @@ export function PortalNav() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={children.length > 1 ? "flex flex-wrap items-center gap-2" : "hidden flex-wrap items-center gap-2 sm:flex"}>
         <nav aria-label="Parent" className="hidden flex-wrap items-center gap-1 sm:flex">
           {items.map((item) => (
             <Link
@@ -117,6 +136,7 @@ export function PortalNav() {
               aria-current={item.active ? "page" : undefined}
               className={linkClass(item.active)}
             >
+              <NavIcon label={item.label} className="h-5 w-5" />
               {item.label}
               {badge(item.badge)}
             </Link>
@@ -127,7 +147,8 @@ export function PortalNav() {
             <span className="text-muted-foreground">Child</span>
             <select
               aria-label="Switch child"
-              className="min-h-11 min-w-0 max-w-[60vw] truncate rounded-md border border-input bg-background px-2 py-2 text-sm font-medium"
+              title={currentChild ? `${currentChild.firstName} ${currentChild.lastName}` : undefined}
+              className="min-h-11 min-w-0 max-w-[62vw] truncate rounded-md border border-input bg-background px-2 py-2 text-base font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
               value={currentChildId}
               onChange={(event) => router.push(switchChildPath(pathname, event.target.value))}
             >
@@ -140,22 +161,31 @@ export function PortalNav() {
           </label>
         )}
       </div>
-      {/* Phone bottom bar. Pages add bottom padding (pb-24 sm:pb-10) so the
-          bar never covers the last control. */}
+      {/* Phone bottom bar — floating pill, icon + label, active item filled
+          emerald. Pages add bottom padding so it never covers the last
+          control. */}
       <nav
         aria-label="Parent"
-        className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden"
+        className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 rounded-full border bg-card/95 shadow-xl shadow-emerald-950/15 backdrop-blur sm:hidden"
       >
-        <ul className="mx-auto flex max-w-2xl items-stretch justify-between px-1">
+        <ul className="mx-auto flex w-full max-w-2xl items-stretch justify-between gap-1 p-1.5">
           {items.map((item) => (
             <li key={item.label} className="min-w-0 flex-1">
               <Link
                 href={item.href}
                 aria-current={item.active ? "page" : undefined}
-                className={`${linkClass(item.active).replace("px-3","px-0.5")} w-full min-w-0 flex-col gap-0.5 text-[11px] leading-tight`}
+                className={`relative flex min-h-14 w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-0.5 py-1.5 text-[10px] font-semibold leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  item.active ? "bg-emerald-800 text-white shadow-md" : "text-muted-foreground hover:text-foreground"
+                }`}
               >
-                <span className="max-w-full truncate">{item.label}</span>
-                {badge(item.badge)}
+                <NavIcon label={item.label} />
+                <span className="max-w-full truncate text-center" title={item.label}>{item.label}</span>
+                {item.badge && item.badge > 0 ? (
+                  <span className="absolute right-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold leading-none text-white">
+                    {item.badge}
+                    <span className="sr-only"> unread</span>
+                  </span>
+                ) : null}
               </Link>
             </li>
           ))}

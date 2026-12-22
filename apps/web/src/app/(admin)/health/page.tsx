@@ -5,14 +5,17 @@ import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { HealthStudentListResponse } from "@school-kit/types";
 
+import { AccessGate } from "@/components/auth/permission-gate";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { ApiError } from "@/lib/api-client";
+import { hasPermission } from "@/lib/auth/has-permission";
+import { useAuth } from "@/lib/auth/use-auth";
 import { listHealthStudents } from "@/lib/health/health-api";
 
 // Phase 9 / CP3.1 — the Health page (docs/modules/phase-9.md §10). The Health
 // officer's home, and a way in for owner and admin. The list carries names
 // and flags only; the record itself opens on the child's own page.
-export default function HealthPage() {
+function HealthPageInner() {
   const [q, setQ] = useState("");
   const [armId, setArmId] = useState("");
   const [data, setData] = useState<HealthStudentListResponse | null>(null);
@@ -102,5 +105,21 @@ export default function HealthPage() {
         <p className="text-xs text-muted-foreground">Showing the first 100. Search or pick a class to narrow it.</p>
       )}
     </div>
+  );
+}
+
+// Roles QA (2026-12-20): health records are owner/admin/health-officer
+// only (#630) — counsellor, HOD, exam officer and teachers must meet a
+// plain explanation here, not a search shell over a refused list.
+export default function HealthPage() {
+  const { permissions } = useAuth();
+  return (
+    <AccessGate
+      allowed={hasPermission(permissions, "health.read")}
+      title="Health"
+      explanation="Health records are only for the school owner, administrators and the health officer."
+    >
+      <HealthPageInner />
+    </AccessGate>
   );
 }
