@@ -8,6 +8,7 @@ import {
   Clock,
   Loader2,
   MessagesSquare,
+  History,
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
@@ -95,6 +96,7 @@ export default function TeacherDashboardPage() {
           { label: "Lesson notes", href: "/teacher/lesson-plans", icon: Sparkles },
           { label: "My timetable", href: "/teacher/timetable", icon: Clock },
           { label: "Messages", href: "/teacher/messages", icon: MessagesSquare },
+          { label: "What's new", href: "/what-changed", icon: History },
         ].map((item) => (
           <Link
             key={item.href}

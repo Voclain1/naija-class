@@ -200,6 +200,18 @@ describe("admin nav items", () => {
     expect(NAV_ITEMS.every((i) => i.enabled)).toBe(true);
   });
 
+  it("lists What's new as live for every signed-in role, with no permission gate", () => {
+    const item = NAV_ITEMS.find((i) => i.label === "What's new");
+    expect(item).toBeDefined();
+    expect(item!.enabled).toBe(true);
+    expect(item!.href).toBe("/what-changed");
+    // No permission and no school module: a bursar, librarian or secretary
+    // who reaches this shell must see it too (docs/modules/what-changed.md).
+    expect(item!.requiredPermission).toBeUndefined();
+    expect(item!.requiredAnyPermission).toBeUndefined();
+    expect(item!.module).toBeUndefined();
+  });
+
   it("uses unique hrefs across both lists", () => {
     const hrefs = [...NAV_ITEMS, ...LATER_PHASE_ITEMS].map((i) => i.href);
     expect(new Set(hrefs).size).toBe(hrefs.length);

@@ -246,13 +246,16 @@ export default function DashboardPage() {
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-5 px-4 pb-32 pt-6 sm:pb-12 sm:pt-10">
       <SchoolBanner />
       <PortalNav />
-      <header className="flex items-center justify-between gap-3">
-        <div>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight">Your children</h1>
           <p className="text-sm text-muted-foreground">Fees, attendance, homework and messages in one place.</p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Link href="/settings" className="flex min-h-11 items-center rounded-full border bg-card px-4 py-2 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/whats-new" className="flex min-h-11 items-center rounded-full border bg-card px-3 py-2 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
+            What&apos;s new
+          </Link>
+          <Link href="/settings" className="flex min-h-11 items-center rounded-full border bg-card px-3 py-2 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
             Settings →
           </Link>
           <SignOutButton />

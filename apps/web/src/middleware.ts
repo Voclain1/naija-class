@@ -6,6 +6,9 @@
 //                          /finance/*, /insights/*, /events/*, /reports/*,
 //                          /timetable/*, /gradebook/*
 //   (teacher) route group → /teacher/*
+//   what-changed        → the signed-in "What's new" page (real URL
+//                          segment, outside (admin)/(teacher) so every role
+//                          can read it; docs/modules/what-changed.md).
 //   super-admin/dashboard → the platform-admin surface (real URL segment,
 //                          not a route group — see CLAUDE.md's "Platform
 //                          super-admin" note). Gated on its OWN cookie,
@@ -42,13 +45,34 @@ function redirectTo(req: NextRequest, path: string, search = ""): NextResponse {
   return NextResponse.redirect(url);
 }
 
+// /what-changed is signed-in only AND kept out of search engines. The
+// page carries noindex metadata (and the root layout's, and robots.ts
+// disallows the path), but a crawler that is disallowed never fetches the
+// page to see that metadata — so the header below is the signal that
+// travels with every response for this path, including the sign-in
+// redirect an unauthenticated fetch gets. It is in no sitemap.
+export const WHAT_CHANGED_PATH = "/what-changed";
+export const WHAT_CHANGED_ROBOTS_HEADER = "noindex, nofollow";
+
+function withWhatChangedRobotsHeader(req: NextRequest, res: NextResponse): NextResponse {
+  if (
+    req.nextUrl.pathname === WHAT_CHANGED_PATH ||
+    req.nextUrl.pathname.startsWith(`${WHAT_CHANGED_PATH}/`)
+  ) {
+    res.headers.set("X-Robots-Tag", WHAT_CHANGED_ROBOTS_HEADER);
+  }
+  return res;
+}
+
 export function middleware(req: NextRequest): NextResponse {
   if (req.nextUrl.pathname.startsWith("/super-admin")) {
     if (req.cookies.has(PLATFORM_ADMIN_COOKIE_NAME)) return NextResponse.next();
     return redirectTo(req, "/super-admin/login");
   }
 
-  if (req.cookies.has(COOKIE_NAME)) return NextResponse.next();
+  if (req.cookies.has(COOKIE_NAME)) {
+    return withWhatChangedRobotsHeader(req, NextResponse.next());
+  }
 
   // Remember where they were going (F-10). Before this, the destination was
   // simply lost — and worse, `clone()` kept the ORIGINAL query string while
@@ -63,7 +87,7 @@ export function middleware(req: NextRequest): NextResponse {
   const params = new URLSearchParams();
   if (target && target !== "/" && !target.startsWith("/login")) params.set("next", target);
   const query = params.toString();
-  return redirectTo(req, "/login", query ? `?${query}` : "");
+  return withWhatChangedRobotsHeader(req, redirectTo(req, "/login", query ? `?${query}` : ""));
 }
 
 export const config = {
@@ -140,6 +164,10 @@ export const config = {
     "/smart-attendance/:path*",
     "/gate/:path*",
     "/teacher/:path*",
+    // "What's new" (2026-12-19): signed-in only, every role. Added in the
+    // same PR as the page; middleware.spec.ts pins it because this route
+    // sits outside (admin), so that spec's directory sweep cannot see it.
+    "/what-changed/:path*",
     "/super-admin/dashboard/:path*",
   ],
 };
