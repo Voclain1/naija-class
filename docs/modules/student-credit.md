@@ -250,16 +250,67 @@ Still open:
    API-first only with that understood.
 2. Partner API/webhooks (arrears incl. `creditBalanceKobo`,
    `overpayment.credited` / `credit.applied` / `credit.reversed` /
-   `wrong_account.reallocated`) — Phase C.
+   `wrong_account.reallocated`) — Phase C. Foundation check (2026-12-23,
+   main `0fb6b4a`): there is no partner API foundation to build on yet —
+   no partner module, no school-scoped API keys, no outbound webhook
+   delivery/signing in `apps/api` (inbound Paystack/Meta webhooks only).
+   Phase C therefore starts with that foundation (keys, tenant-scoped
+   auth, signed delivery with retries/idempotency), then the credit
+   endpoints/events. Until then the enterprise sample document carries
+   the intended credit payload shapes as draft-only additions; nothing
+   in it is live.
 
 ## 7. Migration / rollback
 
 Additive table + feature key (no seed turns it on). Deploy flag-off = no
 behaviour change; `invoiceAllocatedTotal` is unchanged while no credit
 entries exist. Rollback: disable the flag, revert code; table/rows
-retained, balances readable; never delete the ledger. Backfill: none
-automatic — existing unapplied exceptions become grantable manually per
-school after opt-in.
+retained, balances readable; never delete the ledger.
+
+### Backfill of existing unapplied exceptions
+
+No automatic backfill runs on deploy or enablement. The operator tool
+(`apps/api/scripts/backfill-student-credit.ts`, logic in
+`student-credit-backfill.ts`) grants a reviewed school's pre-existing
+unapplied queue as credit, mirroring what the live excess paths would
+have done had the switch been on:
+
+```text
+pnpm --filter @school-kit/api backfill-student-credit -- --school-id <uuid>
+pnpm --filter @school-kit/api backfill-student-credit -- --school-id <uuid> \
+  --apply --confirm-school-id <uuid> \
+  --actor-user-id <uuid> --actor-school-id <uuid> [--limit 100]
+```
+
+- **Dry-run by default**, one school per invocation; it prints candidates,
+  skipped rows with reasons, and totals, and writes nothing. It works
+  with the switch off, so a pilot school's queue can be reviewed before
+  enablement. `--apply` requires a platform-admin actor, the exact
+  school id typed back, and the switch **on** for that school — the tool
+  never enables the feature, and `grantFromUnapplied` re-checks the
+  switch under the school row lock for every grant.
+- **Conservative candidates**: open exceptions (`OPEN` / `ACKNOWLEDGED` /
+  `PROVIDER_ESCALATED` / `EVIDENCE_RECORDED`) with `unappliedKobo > 0`
+  that resolve to exactly one SUCCESS payment of the same school/student
+  whose still-unapplied remainder (net of grants already taken from it)
+  equals the exception amount exactly. `BTX-`/`PSK-` references resolve
+  by embedded payment id, payment-link exceptions by provider reference.
+  Everything else — unresolvable, reversed, duplicate exceptions for one
+  payment, amount mismatch, a prior backfill grant (live or reversed) —
+  is skipped with a reason for a human, never guessed at. Exceptions
+  without `unappliedKobo` (verification mismatches etc.) are never
+  candidates.
+- **Idempotent and audited**: grant reference
+  `credit-backfill:{paymentId}`; granted exceptions close
+  `RESOLVED_BY_CREDIT` and leave the queue, so re-running continues or
+  no-ops. Each grant writes the usual `student-credit.granted` audit
+  (actor = the operator) and each non-empty batch a
+  `student-credit.backfilled` summary. One tenant transaction per batch
+  (`--limit`, default 100, max 500): the batch commits whole or not at
+  all, candidates granted in student-id order. Skipped rows stay at the
+  head of the queue — resolve them or raise `--limit` to reach rows
+  behind them. Manual grant from the unapplied queue remains available
+  per school after opt-in for anything the tool skips.
 
 ## 8. Tests
 
@@ -278,6 +329,11 @@ cancel blocked with credit applied, permission matrix.
 `student-credit-phase-b.spec.ts` (real Postgres): manual and bank-transfer
 excess flag on/off, refund after apply end-to-end, auto-apply on
 supplementary issue, append-only UPDATE/DELETE refusal as `app_user`.
+`student-credit-backfill.spec.ts` + `.args.spec.ts`: dry-run planning for
+BTX/PSK/provider references, every skip reason, batch limit/truncation,
+apply refused flag-off, grant + batch audit, idempotent rerun; argument
+guards (one school, actor + typed confirmation, bounded limit, unknown
+flags rejected).
 
 ## 9. Phasing
 
@@ -288,4 +344,7 @@ supplementary issue, append-only UPDATE/DELETE refusal as `app_user`.
   close-down, auto-apply config, refund/cancel guards, controller +
   permission, parent payload. UI deferred (§6).
 - **Phase C:** bursary/parent UI, wrong-account wizard, partner
-  API/webhooks, pilot school.
+  API/webhooks (foundation first — §6.2), pilot school. The unapplied-
+  exception backfill tool (§7) lands ahead of Phase C so a pilot school's
+  existing queue can be granted at enablement; it changes nothing while
+  the switch is off and has not been run against production.
