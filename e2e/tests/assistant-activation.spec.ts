@@ -95,10 +95,12 @@ test("the platform admin, and only the platform admin, switches the Assistant on
     }
     await expect(item("student-intake").getByText("The Assistant panel is not working for this school, so staff cannot reach it.")).toBeVisible();
     // The Assistant’s switches are not repeated in the generic pilot list.
-    // Help, voice and the new opt-in bank-transfer feature remain in that list.
+    // Help, voice, the opt-in bank-transfer feature and student credit
+    // balances (flag off by default) remain in that list.
     const pilot = dialog.getByRole("region", { name: "Pilot features" });
-    await expect(pilot.getByRole("listitem")).toHaveCount(3);
+    await expect(pilot.getByRole("listitem")).toHaveCount(4);
     await expect(pilot.getByText("Direct bank transfer", { exact: true })).toBeVisible();
+    await expect(pilot.getByText("Student credit balances", { exact: true })).toBeVisible();
 
     const release = section.getByRole("region", { name: "AI release governance" });
     const evidence = release.getByRole("textbox", { name: "Release authorisation evidence reference" });
