@@ -334,6 +334,8 @@ export interface StaffBankTransferClaimDto {
     verifiedKobo: number | null;
     appliedKobo: number | null;
     unappliedKobo: number | null;
+    /** Surplus held as student credit, kobo (excluded from unappliedKobo). */
+    creditGrantedKobo?: number;
     bankTransactionId: string | null;
     bankCreditedAt: string | null;
     paymentId: string | null;

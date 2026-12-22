@@ -17,11 +17,14 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 
 // Settings → Finance visibility (2026-12-19, Voclain). Owner/admin decide
 // who beyond owner/admin/bursar may see the school's money, per leadership
-// role or per person. Every change is audited in the same transaction.
+// role or per person — and, since 2026-12-23, whether the bursar role (or
+// one bursar) keeps student-credit adjustments, which are on by default.
+// Every change is audited in the same transaction.
 // The guard (PermissionsGuard + @FinanceOption) is the enforcement; this
 // service only stores the choice.
 
 const ROLE_LABELS: Record<string, string> = {
+  bursar: "Bursar",
   principal: "Principal",
   head_teacher: "Head Teacher",
   vice_principal: "Vice Principal",

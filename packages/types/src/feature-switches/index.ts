@@ -63,6 +63,13 @@ export const FEATURE_KEYS = [
   // credit before anything posts. No gateway, no model. This is the platform's
   // rollout switch; the school also opts in itself. Off by default.
   "direct-bank-transfer",
+  // Student credit balances (docs/modules/student-credit.md): overpayment /
+  // unapplied funds held as an append-only credit ledger for a student and
+  // applied to later invoices. Off by default; turning it off stops new
+  // grants/applies/reallocations but never strands existing credit (balance
+  // reads, reversals and refund-out still work). Excess hooks, auto-apply
+  // and the controller are built; bursary/parent UI is deferred.
+  "student-credit",
 ] as const;
 
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
@@ -83,6 +90,7 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   "assistant-model-routing": "SchoolKit Assistant: AI understanding",
   "assistant-voice": "SchoolKit Assistant: voice",
   "direct-bank-transfer": "Direct bank transfer",
+  "student-credit": "Student credit balances",
 };
 
 /** Narrows an arbitrary string (an audit row, an env entry) to a known key. */

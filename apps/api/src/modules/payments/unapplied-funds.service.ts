@@ -5,7 +5,7 @@ import { ConflictError, NotFoundError } from "@school-kit/types";
 
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
 import { PaymentPlanService } from "./payment-plan.service.js";
-import { computeInvoiceStatus } from "./payments.service.js";
+import { computeInvoiceStatus } from "./invoice-status.js";
 
 // ─── The shared re-apply primitive (PR #605 phase 2, §6) ────────────────────
 //
@@ -91,7 +91,17 @@ export class UnappliedFundsService {
     // definition" (payment-invoice-allocations.ts), so there is nothing
     // unapplied to move.
     const allocated = payment.allocatedKobo ?? payment.amount;
-    const unapplied = payment.amount - allocated;
+    // Student credit (docs/modules/student-credit.md): funds granted as
+    // credit from this payment are consumed even though allocatedKobo does
+    // not move, so they are no longer unapplied here. Without this, a
+    // grant-then-repoint would move the same kobo twice. REVERSE_GRANT
+    // rows carry the source payment with a negative amount, so the net
+    // granted is a plain sum. No credit entries (feature off) = no change.
+    const granted = await db.studentCreditEntry.aggregate({
+      where: { schoolId: args.schoolId, sourcePaymentId: payment.id, kind: { in: ["GRANT", "REVERSE_GRANT"] } },
+      _sum: { amountKobo: true },
+    });
+    const unapplied = payment.amount - allocated - (granted._sum.amountKobo ?? 0);
     if (unapplied <= 0) {
       throw new ConflictError("PAYMENT_ALREADY_APPLIED", "These funds have already been applied.");
     }

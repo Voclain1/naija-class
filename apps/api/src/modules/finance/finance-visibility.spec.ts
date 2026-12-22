@@ -5,6 +5,7 @@ import {
   financeVisibilityOptionsForLevel,
   financeVisibilityPermissions,
   resolveFinanceVisibility,
+  studentCreditAdjustDisabledByGrant,
   type FinanceVisibilityGrantLike,
 } from "@school-kit/types";
 
@@ -104,15 +105,20 @@ describe("resolveFinanceVisibility", () => {
     expect(resolved.summaryCounts).toBe(true);
   });
 
-  it("FULL is every option including export, record and refunds", () => {
+  it("FULL is every option including export, record, refunds and student credit", () => {
     const resolved = resolveFinanceVisibility(
       ["assistant_head_teacher"],
       "u1",
       [roleGrant("assistant_head_teacher", "FULL")],
     );
-    expect(resolved.options).toHaveLength(8);
+    expect(resolved.options).toHaveLength(9);
     expect(financeVisibilityPermissions(resolved.options)).toEqual(
-      expect.arrayContaining(["export.table", "payment.record", "payment.refund"]),
+      expect.arrayContaining([
+        "export.table",
+        "payment.record",
+        "payment.refund",
+        "student-credit.adjust",
+      ]),
     );
   });
 
@@ -161,7 +167,7 @@ describe("financeVisibilityOptionsForLevel / option coverage", () => {
     expect(financeVisibilityOptionsForLevel("OFF")).toEqual([]);
     expect(financeVisibilityOptionsForLevel("SUMMARY")).toEqual([]);
     expect(financeVisibilityOptionsForLevel("CUSTOM", ["receipts"])).toEqual(["receipts"]);
-    expect(financeVisibilityOptionsForLevel("FULL")).toHaveLength(8);
+    expect(financeVisibilityOptionsForLevel("FULL")).toHaveLength(9);
   });
 
   it("an option covers only its own permission (bulk PDF is reports_export)", () => {
@@ -171,5 +177,82 @@ describe("financeVisibilityOptionsForLevel / option coverage", () => {
     expect(financeOptionCoversPermission("record_payment", "payment.record")).toBe(true);
     expect(financeOptionCoversPermission("reports_export", "invoice.read")).toBe(true);
     expect(financeOptionCoversPermission("receipts", "payment.refund")).toBe(false);
+    expect(financeOptionCoversPermission("student_credit", "student-credit.adjust")).toBe(true);
+    expect(financeOptionCoversPermission("payments", "student-credit.adjust")).toBe(false);
+  });
+});
+
+// Student-credit adjustments (Voclain, 2026-12-23): on for owner/admin/
+// bursar by default; an admin grant for the bursar role or one person
+// without the student_credit option switches them off.
+describe("studentCreditAdjustDisabledByGrant", () => {
+  it("bursar, owner and admin are on by default (no grant)", () => {
+    for (const role of ["bursar", "owner", "admin"]) {
+      expect(studentCreditAdjustDisabledByGrant([role], "u1", []), role).toBe(false);
+    }
+  });
+
+  it("a bursar role grant without student_credit switches adjust off; FULL/CUSTOM tick keeps it on", () => {
+    for (const level of ["OFF", "SUMMARY", "READ_ONLY"] as const) {
+      expect(
+        studentCreditAdjustDisabledByGrant(["bursar"], "u1", [roleGrant("bursar", level)]),
+        level,
+      ).toBe(true);
+    }
+    expect(
+      studentCreditAdjustDisabledByGrant(["bursar"], "u1", [
+        roleGrant("bursar", "CUSTOM", ["payments", "refunds"]),
+      ]),
+    ).toBe(true);
+    expect(
+      studentCreditAdjustDisabledByGrant(["bursar"], "u1", [roleGrant("bursar", "FULL")]),
+    ).toBe(false);
+    expect(
+      studentCreditAdjustDisabledByGrant(["bursar"], "u1", [
+        roleGrant("bursar", "CUSTOM", ["student_credit"]),
+      ]),
+    ).toBe(false);
+  });
+
+  it("a person grant overrides the bursar role grant, both ways", () => {
+    expect(
+      studentCreditAdjustDisabledByGrant(["bursar"], "u1", [
+        roleGrant("bursar", "FULL"),
+        personGrant("u1", "OFF"),
+      ]),
+    ).toBe(true);
+    expect(
+      studentCreditAdjustDisabledByGrant(["bursar"], "u1", [
+        roleGrant("bursar", "OFF"),
+        personGrant("u1", "CUSTOM", ["student_credit"]),
+      ]),
+    ).toBe(false);
+    // Another bursar still follows the role grant.
+    expect(
+      studentCreditAdjustDisabledByGrant(["bursar"], "u2", [
+        roleGrant("bursar", "OFF"),
+        personGrant("u1", "FULL"),
+      ]),
+    ).toBe(true);
+  });
+
+  it("owner/admin are never switched off by a grant", () => {
+    for (const role of ["owner", "admin"]) {
+      expect(
+        studentCreditAdjustDisabledByGrant([role, "bursar"], "u1", [
+          roleGrant("bursar", "OFF"),
+          personGrant("u1", "OFF"),
+        ]),
+        role,
+      ).toBe(false);
+    }
+  });
+
+  it("a leadership role grant held alongside bursar does not remove the bursar default", () => {
+    expect(
+      studentCreditAdjustDisabledByGrant(["bursar", "principal"], "u1", [
+        roleGrant("principal", "OFF"),
+      ]),
+    ).toBe(false);
   });
 });

@@ -33,6 +33,8 @@ import {
 import { PaymentPlanService } from "./payment-plan.service.js";
 import { installmentOutstanding } from "./installment-progress.js";
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
+import { computeInvoiceStatus } from "./invoice-status.js";
+import { StudentCreditService } from "./student-credit.service.js";
 import { issueReceipt, loadReceiptLogo } from "./receipt.js";
 import { classifyReceiptError, deriveReceiptState } from "./receipt-state.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
@@ -117,25 +119,7 @@ export async function assertNoPaystackInFlight(
 // Pure helpers (exported for unit tests)
 // ---------------------------------------------------------------------------
 
-// Derives the correct InvoiceStatus from totalPaid, totalDue, and an optional
-// dueDate. CANCELLED and REFUNDED are terminal — the caller must reject payment
-// before reaching this function (it is never called for terminal invoices).
-//
-// dueDate is optional (absent for payment-recording callers that never go DOWN
-// the status ladder). Pass dueDate when the status may need to stay OVERDUE
-// after a reversal, i.e. when totalPaid could drop below totalDue.
-export function computeInvoiceStatus(
-  totalPaid: number,
-  totalDue: number,
-  dueDate?: Date | null,
-): InvoiceStatus {
-  if (totalPaid >= totalDue) return "PAID";
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const isOverdue = !!dueDate && dueDate < today;
-  if (totalPaid <= 0) return isOverdue ? "OVERDUE" : "ISSUED";
-  return isOverdue ? "OVERDUE" : "PARTIALLY_PAID";
-}
+export { computeInvoiceStatus } from "./invoice-status.js";
 
 // Parses a Paystack reference of the form "PSK-{schoolId}-{paymentId}" (77 chars).
 // Returns null for any string that does not match the exact structure.
@@ -247,6 +231,10 @@ export class PaymentsService {
     // The family's confirmation of an online payment (email + push), sent once
     // whichever success path saw it first. Optional for the same reason.
     @Optional() private readonly confirmations?: PaymentConfirmationService,
+    // Student credit excess hooks (docs/modules/student-credit.md). Optional
+    // for direct-construction specs; Nest provides it in production. Absent
+    // (or switch off) = excess stays unapplied exactly as before.
+    @Optional() private readonly studentCredit?: StudentCreditService,
   ) {}
 
   // ─── Record manual payment ────────────────────────────────────────────────
@@ -269,7 +257,7 @@ export class PaymentsService {
   ): Promise<ManualPaymentResultDto> {
     if (dto.idempotencyKey) {
       const prior = await this.findByIdempotencyKey(authCtx.schoolId, dto.idempotencyKey);
-      if (prior) return this.replay(prior, dto);
+      if (prior) return this.replay(authCtx.schoolId, prior, dto);
     }
 
     let result: ManualPaymentResultDto;
@@ -278,7 +266,7 @@ export class PaymentsService {
     } catch (e) {
       if (dto.idempotencyKey && isUniqueViolation(e)) {
         const prior = await this.findByIdempotencyKey(authCtx.schoolId, dto.idempotencyKey);
-        if (prior) return this.replay(prior, dto);
+        if (prior) return this.replay(authCtx.schoolId, prior, dto);
       }
       throw e;
     }
@@ -298,7 +286,9 @@ export class PaymentsService {
     );
   }
 
-  private replay(prior: PaymentRow, dto: RecordManualPaymentInput): ManualPaymentResultDto {
+  private async replay(
+    schoolId: string, prior: PaymentRow, dto: RecordManualPaymentInput, db?: PrismaClient,
+  ): Promise<ManualPaymentResultDto> {
     const same =
       prior.invoiceId === dto.invoiceId &&
       (prior.installmentId ?? null) === (dto.installmentId ?? null) &&
@@ -314,7 +304,16 @@ export class PaymentsService {
       );
     }
     this.logger.log(`Manual payment replayed for key on payment ${prior.id}; nothing new recorded.`);
-    return { ...toDto(prior), replayed: true };
+    // Excess granted as credit is not unapplied money; report both plainly.
+    const granted = db
+      ? await netCreditGranted(db, schoolId, prior.id)
+      : await withTenant(schoolId, (tx) => netCreditGranted(tx, schoolId, prior.id));
+    return {
+      ...toDto(prior),
+      ...(prior.allocatedKobo == null ? {} : { unappliedKobo: Math.max(0, prior.amount - prior.allocatedKobo - granted) }),
+      ...(granted > 0 ? { creditGrantedKobo: granted } : {}),
+      replayed: true,
+    };
   }
 
   private async recordManualOnce(
@@ -323,12 +322,21 @@ export class PaymentsService {
     reqCtx: { ipAddress: string | null; userAgent?: string | null },
   ): Promise<ManualPaymentResultDto> {
     return withTenant(authCtx.schoolId, async (db) => {
+      // Student credit: with confirmCredit, take the student lock before the
+      // invoice lock (global lock order) when the switch is on.
+      let creditEnabled = false;
+      if (dto.confirmCredit && this.studentCredit) {
+        const target = await db.invoice.findFirst({
+          where: { id: dto.invoiceId, schoolId: authCtx.schoolId }, select: { studentId: true },
+        });
+        if (target) creditEnabled = await this.studentCredit.prepareExcess(db, authCtx.schoolId, target.studentId);
+      }
       await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${authCtx.schoolId} AND id = ${dto.invoiceId} FOR UPDATE`;
       if (dto.idempotencyKey) {
         const prior = await db.payment.findUnique({
           where: { schoolId_idempotencyKey: { schoolId: authCtx.schoolId, idempotencyKey: dto.idempotencyKey } },
         });
-        if (prior) return this.replay(prior as PaymentRow, dto);
+        if (prior) return this.replay(authCtx.schoolId, prior as PaymentRow, dto, db);
       }
       // Direct Bank Transfer: a bank transaction id the school has already
       // confirmed through a parent's claim must not be posted a second time by
@@ -361,18 +369,33 @@ export class PaymentsService {
         );
       }
 
-      // 2. Overpayment guard — REJECT (D1). Remaining = totalDue − totalPaid.
+      // 2. Overpayment guard — REJECT (D1), unless the bursar explicitly
+      // confirms the excess is held as student credit (confirmCredit) and
+      // the school's student-credit switch is on. Remaining = totalDue −
+      // totalPaid; an instalment target caps allocation the same way.
       const invoiceBalance = invoice.totalDue - invoice.totalPaid;
       const targetBalance = dto.installmentId
         ? await installmentOutstanding(db, authCtx.schoolId, dto.invoiceId, dto.installmentId, invoice.totalPaid)
         : invoiceBalance;
       if (targetBalance === null) throw new NotFoundError("Instalment not found.");
-      const remaining = Math.min(invoiceBalance, targetBalance);
+      const remaining = Math.max(0, Math.min(invoiceBalance, targetBalance));
+      let allocated = dto.amount;
+      let creditExcess = 0;
       if (dto.amount > remaining) {
-        throw new ConflictError(
-          "PAYMENT_WOULD_EXCEED_BALANCE",
-          `Payment of ${formatKoboForMessage(dto.amount)} would exceed the outstanding balance of ${formatKoboForMessage(remaining)}.`,
-        );
+        if (!dto.confirmCredit) {
+          throw new ConflictError(
+            "PAYMENT_WOULD_EXCEED_BALANCE",
+            `Payment of ${formatKoboForMessage(dto.amount)} would exceed the outstanding balance of ${formatKoboForMessage(remaining)}.`,
+          );
+        }
+        if (!creditEnabled) {
+          throw new ConflictError(
+            "STUDENT_CREDIT_DISABLED",
+            "Student credit balances are switched off for this school, so the excess cannot be held as credit. Record the outstanding balance or less.",
+          );
+        }
+        allocated = remaining;
+        creditExcess = dto.amount - remaining;
       }
 
       // 3. Create payment row. Status is SUCCESS (D3 — manual = confirmed-in-hand).
@@ -382,6 +405,7 @@ export class PaymentsService {
           invoiceId: dto.invoiceId,
           studentId: invoice.studentId,
           amount: dto.amount,
+          ...(creditExcess > 0 ? { allocatedKobo: allocated } : {}),
           installmentId: dto.installmentId,
           method: dto.method,
           status: "SUCCESS",
@@ -391,6 +415,13 @@ export class PaymentsService {
           idempotencyKey: dto.idempotencyKey ?? null,
         },
       });
+
+      if (creditExcess > 0) {
+        await this.studentCredit!.grantExcessIfEnabled(db, {
+          schoolId: authCtx.schoolId, studentId: invoice.studentId, paymentId: payment.id,
+          amountKobo: creditExcess, actorUserId: authCtx.userId, ipAddress: reqCtx.ipAddress,
+        });
+      }
 
       // 4. Recompute totalPaid from all SUCCESS rows (D2 — idempotent, self-heals on
       //    the next write if this invoice update below fails).
@@ -424,6 +455,7 @@ export class PaymentsService {
             amount: dto.amount,
             installmentId: dto.installmentId,
             method: dto.method,
+            ...(creditExcess > 0 ? { allocatedKobo: allocated, creditGrantedKobo: creditExcess } : {}),
             newInvoiceStatus: newStatus,
             newTotalPaid,
           },
@@ -440,7 +472,11 @@ export class PaymentsService {
         dto.installmentId,
       );
 
-      return { ...toDto(payment as PaymentRow), replayed: false };
+      return {
+        ...toDto(payment as PaymentRow),
+        ...(creditExcess > 0 ? { unappliedKobo: 0, creditGrantedKobo: creditExcess } : {}),
+        replayed: false,
+      };
     });
   }
 
@@ -491,7 +527,15 @@ export class PaymentsService {
       requireFullAllocation?: boolean;
       ipAddress: string | null;
     },
-  ): Promise<{ payment: PaymentRow; allocated: number; unapplied: number; invoiceStatus: InvoiceStatus; totalPaid: number }> {
+  ): Promise<{ payment: PaymentRow; allocated: number; unapplied: number; creditGrantedKobo: number; invoiceStatus: InvoiceStatus; totalPaid: number }> {
+    // Student credit: student lock before invoice lock when the switch is on.
+    let creditEnabled = false;
+    if (this.studentCredit) {
+      const target = await db.invoice.findFirst({
+        where: { id: input.invoiceId, schoolId: input.schoolId }, select: { studentId: true },
+      });
+      if (target) creditEnabled = await this.studentCredit.prepareExcess(db, input.schoolId, target.studentId);
+    }
     await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${input.schoolId} AND id = ${input.invoiceId} FOR UPDATE`;
     const invoice = await db.invoice.findUnique({
       where: { id: input.invoiceId },
@@ -556,7 +600,17 @@ export class PaymentsService {
       await this.paymentLinkInvalidation?.markForArchive(db, input.schoolId, input.invoiceId, undefined, input.installmentId);
     }
 
-    if (unapplied > 0) {
+    // Surplus becomes student credit when the switch is on (no exception —
+    // the money has a home); flag off keeps the reconciliation queue.
+    let creditGrantedKobo = 0;
+    if (unapplied > 0 && creditEnabled && this.studentCredit) {
+      const grant = await this.studentCredit.grantExcessIfEnabled(db, {
+        schoolId: input.schoolId, studentId: invoice.studentId, paymentId: payment.id,
+        amountKobo: unapplied, actorUserId: input.recordedBy, ipAddress: input.ipAddress,
+      });
+      if (grant) creditGrantedKobo = unapplied;
+    }
+    if (unapplied > 0 && creditGrantedKobo === 0) {
       await recordPaystackException(
         db,
         input.schoolId,
@@ -569,6 +623,7 @@ export class PaymentsService {
         unapplied,
       );
     }
+    const remainingUnapplied = unapplied - creditGrantedKobo;
 
     await db.auditLog.create({
       data: {
@@ -584,7 +639,8 @@ export class PaymentsService {
           invoiceId: input.invoiceId,
           amount: input.amount,
           allocatedKobo: allocated,
-          unappliedKobo: unapplied,
+          unappliedKobo: remainingUnapplied,
+          ...(creditGrantedKobo > 0 ? { creditGrantedKobo } : {}),
           installmentId: input.installmentId,
           method: "BANK_TRANSFER",
           newInvoiceStatus: invoiceStatus,
@@ -593,7 +649,7 @@ export class PaymentsService {
       },
     });
 
-    return { payment: payment as PaymentRow, allocated, unapplied, invoiceStatus, totalPaid };
+    return { payment: payment as PaymentRow, allocated, unapplied: remainingUnapplied, creditGrantedKobo, invoiceStatus, totalPaid };
   }
 
   // ─── Initiate Paystack payment ─────────────────────────────────────────────
@@ -868,6 +924,14 @@ export class PaymentsService {
     const providerPaidAt = transaction.paid_at ? new Date(transaction.paid_at) : null;
     const paidAt = providerPaidAt && Number.isFinite(providerPaidAt.getTime()) ? providerPaidAt : null;
     const applied = await withTenant(schoolId, async (db) => {
+      // Student credit: student lock before invoice lock when the switch is on.
+      let creditEnabled = false;
+      if (this.studentCredit) {
+        const target = await db.invoice.findFirst({
+          where: { id: invoiceId, schoolId }, select: { studentId: true },
+        });
+        if (target) creditEnabled = await this.studentCredit.prepareExcess(db, schoolId, target.studentId);
+      }
       await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${schoolId} AND id = ${invoiceId} FOR UPDATE`;
       const invoice = await db.invoice.findUnique({ where: { id: invoiceId } });
       if (!invoice || invoice.schoolId !== schoolId) return null;
@@ -898,8 +962,9 @@ export class PaymentsService {
         : link.amount;
       const allocated = reason ? 0 : Math.min(link.amount, targetBalance, Math.max(0, invoice.totalDue - invoice.totalPaid));
       const surplus = link.amount - allocated;
-      if (surplus) await recordPaystackException(db, schoolId, invoiceId, reference, reason ?? "INVOICE_OVERPAYMENT",
-        link.amount, transaction.amount, transaction.currency, surplus);
+      // The exception is recorded after the payment row exists, below: when
+      // student credit is on the surplus is granted as credit instead and
+      // no exception is opened.
       // PAID transition under the link row lock taken above. Preserve an
       // active archival lease (ARCHIVE_CLAIM token in failure_code, with its
       // last_attempt_at ownership stamp untouched) so the holder can still
@@ -931,12 +996,28 @@ export class PaymentsService {
             paidAt,
           },
       });
+      let creditGrantedKobo = 0;
+      if (surplus > 0 && creditEnabled && this.studentCredit) {
+        const grant = await this.studentCredit.grantExcessIfEnabled(db, {
+          schoolId, studentId: invoice.studentId, paymentId: payment.id,
+          amountKobo: surplus, actorUserId: null,
+        });
+        if (grant) creditGrantedKobo = surplus;
+      }
+      if (surplus > 0 && creditGrantedKobo === 0) {
+        await recordPaystackException(db, schoolId, invoiceId, reference, reason ?? "INVOICE_OVERPAYMENT",
+          link.amount, transaction.amount, transaction.currency, surplus);
+      }
       if (allocated === 0) {
         await db.auditLog.create({
           data: {
             schoolId, userId: null, action: "payment.funds-received-unapplied",
             entityType: "payment", entityId: payment.id,
-            metadata: { invoiceId, receivedKobo: link.amount, allocatedKobo: 0, reason: reason ?? "INVOICE_OVERPAYMENT" },
+            metadata: {
+              invoiceId, receivedKobo: link.amount, allocatedKobo: 0,
+              reason: reason ?? "INVOICE_OVERPAYMENT",
+              ...(creditGrantedKobo > 0 ? { creditGrantedKobo } : {}),
+            },
           },
         });
         return { id: payment.id, allocated };
@@ -1119,7 +1200,11 @@ export class PaymentsService {
         }),
         db.payment.count({ where }),
       ]);
-      return { data: rows.map((r) => toDto(r as PaymentRow)), total, page: input.page, limit: input.limit };
+      const granted = await netCreditGrantedByPayment(db, authCtx.schoolId, rows.map((r) => r.id));
+      return {
+        data: rows.map((r) => withCredit(toDto(r as PaymentRow), granted.get(r.id) ?? 0)),
+        total, page: input.page, limit: input.limit,
+      };
     });
   }
 
@@ -1131,7 +1216,7 @@ export class PaymentsService {
       if (!row || row.schoolId !== authCtx.schoolId) {
         throw new NotFoundError("Payment not found.");
       }
-      return toDto(row as PaymentRow);
+      return withCredit(toDto(row as PaymentRow), await netCreditGranted(db, authCtx.schoolId, row.id));
     });
   }
 
@@ -1377,6 +1462,11 @@ export class PaymentsService {
     paystackData: Record<string, unknown>,
     paidAt: Date,
   ): Promise<boolean> {
+    // Student credit: student lock before invoice lock when the switch is on.
+    let creditEnabled = false;
+    if (this.studentCredit) {
+      creditEnabled = await this.studentCredit.prepareExcess(db, payment.schoolId, payment.studentId);
+    }
     await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${payment.schoolId} AND id = ${payment.invoiceId} FOR UPDATE`;
     const invoice = await db.invoice.findUniqueOrThrow({
       where: { id: payment.invoiceId }, select: { totalDue: true, totalPaid: true, status: true },
@@ -1432,11 +1522,22 @@ export class PaymentsService {
     }
 
     // Keep receipt and provider amounts intact. Only the outstanding balance
-    // is applied to the invoice and the surplus remains in reconciliation.
+    // is applied to the invoice; the surplus is granted as student credit
+    // when the switch is on, otherwise it remains in reconciliation.
     const excess = payment.amount - allocated;
     if (excess > 0) {
-      await recordPaystackException(db, payment.schoolId, payment.invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
-        closed ? "CLOSED_INVOICE" : payment.installmentId ? "INSTALLMENT_OVERPAYMENT" : "INVOICE_OVERPAYMENT", payment.amount, paystackData.amount, paystackData.currency, excess);
+      let creditGrantedKobo = 0;
+      if (creditEnabled && this.studentCredit) {
+        const grant = await this.studentCredit.grantExcessIfEnabled(db, {
+          schoolId: payment.schoolId, studentId: payment.studentId, paymentId: payment.id,
+          amountKobo: excess, actorUserId: null,
+        });
+        if (grant) creditGrantedKobo = excess;
+      }
+      if (creditGrantedKobo === 0) {
+        await recordPaystackException(db, payment.schoolId, payment.invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
+          closed ? "CLOSED_INVOICE" : payment.installmentId ? "INSTALLMENT_OVERPAYMENT" : "INVOICE_OVERPAYMENT", payment.amount, paystackData.amount, paystackData.currency, excess);
+      }
       await db.auditLog.create({
         data: {
           schoolId: payment.schoolId,
@@ -1448,19 +1549,26 @@ export class PaymentsService {
             invoiceId: payment.invoiceId,
             amount: payment.amount,
             excess,
+            ...(creditGrantedKobo > 0 ? { creditGrantedKobo } : {}),
             totalDue: invoice.totalDue,
             newTotalPaid,
           },
         },
       });
-      this.logger.warn(
-        `Paystack payment ${payment.id} overpaid invoice ${payment.invoiceId} by ${excess} kobo (school ${payment.schoolId}); review unapplied funds.`,
-      );
-      Sentry.captureMessage("Paystack payment overpaid an invoice", {
-        level: "warning",
-        tags: { schoolId: payment.schoolId },
-        extra: { paymentId: payment.id, invoiceId: payment.invoiceId, excessKobo: excess },
-      });
+      if (creditGrantedKobo > 0) {
+        this.logger.log(
+          `Paystack payment ${payment.id} overpaid invoice ${payment.invoiceId} by ${excess} kobo (school ${payment.schoolId}); held as student credit.`,
+        );
+      } else {
+        this.logger.warn(
+          `Paystack payment ${payment.id} overpaid invoice ${payment.invoiceId} by ${excess} kobo (school ${payment.schoolId}); review unapplied funds.`,
+        );
+        Sentry.captureMessage("Paystack payment overpaid an invoice", {
+          level: "warning",
+          tags: { schoolId: payment.schoolId },
+          extra: { paymentId: payment.id, invoiceId: payment.invoiceId, excessKobo: excess },
+        });
+      }
     }
 
     // 6. Audit log (userId null — webhook has no authenticated user).
@@ -1532,4 +1640,41 @@ async function recordPaystackException(
       metadata: { reference, reason, expectedKobo, unappliedKobo: unappliedKobo ?? null },
     },
   });
+}
+
+/** Net credit granted from a payment (GRANT minus REVERSE_GRANT), kobo. */
+async function netCreditGranted(db: PrismaClient, schoolId: string, paymentId: string): Promise<number> {
+  const granted = await db.studentCreditEntry.aggregate({
+    where: { schoolId, sourcePaymentId: paymentId, kind: { in: ["GRANT", "REVERSE_GRANT"] } },
+    _sum: { amountKobo: true },
+  });
+  return Math.max(0, granted._sum.amountKobo ?? 0);
+}
+
+/** Net credit granted per payment id (GRANT minus REVERSE_GRANT), kobo. */
+async function netCreditGrantedByPayment(
+  db: PrismaClient, schoolId: string, paymentIds: string[],
+): Promise<Map<string, number>> {
+  if (paymentIds.length === 0) return new Map();
+  const rows = await db.studentCreditEntry.groupBy({
+    by: ["sourcePaymentId"],
+    where: { schoolId, sourcePaymentId: { in: paymentIds }, kind: { in: ["GRANT", "REVERSE_GRANT"] } },
+    _sum: { amountKobo: true },
+  });
+  return new Map(
+    rows.filter((row) => row.sourcePaymentId)
+      .map((row) => [row.sourcePaymentId!, Math.max(0, row._sum.amountKobo ?? 0)]),
+  );
+}
+
+/** Granted credit is held for the student, not unapplied money. */
+function withCredit(dto: PaymentDto, creditGrantedKobo: number): PaymentDto {
+  if (creditGrantedKobo <= 0) return dto;
+  return {
+    ...dto,
+    ...(dto.unappliedKobo !== undefined
+      ? { unappliedKobo: Math.max(0, dto.unappliedKobo - creditGrantedKobo) }
+      : {}),
+    creditGrantedKobo,
+  };
 }

@@ -47,6 +47,7 @@ import {
   ASSET_PERMISSIONS,
   WEBSITE_MANAGE_PERMISSIONS,
   FINANCE_VISIBILITY_PERMISSIONS,
+  STUDENT_CREDIT_PERMISSIONS,
   STAFF_ATTENDANCE_PERMISSIONS,
   STAFF_ATTENDANCE_CLOCK_PERMISSIONS,
   PRESENCE_PERMISSIONS,
@@ -235,6 +236,12 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // deputies read-only via the oversight bundles above. Kept IN SYNC with
   // prisma/migrations/20270321120000_presence_role_grants.
   ...PRESENCE_PERMISSIONS,
+  // Student credit adjust (docs/modules/student-credit.md): owner/admin and
+  // bursar by default (bursar via PHASE_3_BURSAR_PERMISSIONS), switchable
+  // off per bursar role/person in finance visibility. Kept IN SYNC with
+  // prisma/migrations/20270323120000_student_credit_phase_b (admin) and
+  // 20270324120000_student_credit_bursar_grant (bursar).
+  ...STUDENT_CREDIT_PERMISSIONS,
 ];
 
 // System roles are global (school_id = NULL, is_system = true) and referenced
@@ -486,10 +493,11 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
   },
   // Phase 3 / Slice 15 — `bursar` role wire-up + RBAC close-out. Finance-only
   // system role: fee catalog, discounts, invoices, payments (not refunds),
-  // payment plans, debtor reminders, expenses, the finance dashboard, and
-  // (payroll CP3) running payroll — no academic, roster, staff, or
-  // school-settings access, and no payroll.transfer (moving real money is
-  // owner+admin only). Brand-new role row (unlike the admin/refund/BVN
+  // payment plans, debtor reminders, expenses, the finance dashboard,
+  // student-credit adjustments (2026-12-23, switchable off in finance
+  // visibility), and (payroll CP3) running payroll — no academic, roster,
+  // staff, or school-settings access, and no payroll.transfer (moving real
+  // money is owner+admin only). Brand-new role row (unlike the admin/refund/BVN
   // migrations, which UPDATE an existing row), so it needs an
   // INSERT-if-not-exists migration for already-provisioned DBs alongside
   // this seed entry. See PHASE_3_BURSAR_PERMISSIONS for the exclusion
@@ -501,7 +509,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     key: "bursar",
     name: "Bursar",
     description:
-      "Finance operator — fee catalog, discounts, invoices, payments (excluding refunds), payment plans, debtor reminders, expenses, the finance dashboard, and running payroll (excluding the actual bank transfer). Read-only access to academic years/terms/class arms to scope finance work. No staff or school-settings access. Phase 3 slice 15 RBAC close-out, extended payroll CP3.",
+      "Finance operator — fee catalog, discounts, invoices, payments (excluding refunds), payment plans, debtor reminders, expenses, the finance dashboard, student-credit adjustments, and running payroll (excluding the actual bank transfer). Read-only access to academic years/terms/class arms to scope finance work. No staff or school-settings access. Phase 3 slice 15 RBAC close-out, extended payroll CP3.",
     // Phase 8 / CP1 — plus calendar read (D4 "visible to all users", D28). The
     // one non-finance grant bursar holds; the calendar carries no academic,
     // roster or financial data.

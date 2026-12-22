@@ -14,16 +14,33 @@ oversight dashboard used to show — unless an owner/admin switches it on in
 | `SUMMARY` | Dashboard counts only: invoices fully paid, families still owing. No amounts, no finance endpoints. |
 | `READ_ONLY` | Dashboard figures, debtors, invoices, payments, receipts. No recording, refunds or export. |
 | `CUSTOM` | Exactly the ticked options. |
-| `FULL` | Every option, including reports/export, record payment, refunds. |
+| `FULL` | Every option, including reports/export, record payment, refunds, student-credit adjustments. |
 
 Options: `dashboard_summary`, `debtors`, `invoices`, `payments`, `receipts`,
-`reports_export`, `record_payment`, `refunds`.
+`reports_export`, `record_payment`, `refunds`, `student_credit`.
 
 A **person grant overrides role grants completely** (including switching one
 person off while their role is on). With no person grant, role grants union
 across leadership roles held. Owner/admin/bursar always see figures and
 cannot be switched off here; a bursar still cannot refund unless an admin
 grants that person the `refunds` option explicitly.
+
+**Bursar student-credit adjustments (Voclain, 2026-12-23).** The bursar
+has almost the same finance privileges as the owner by default, except
+where an owner/admin turns it off here. `student-credit.adjust` (manual
+grant / adjust / refund-out / reversal / wrong-account / auto-apply
+config) is in the bursar grant, so it is **on by default**; the bursar
+role is settable in this screen and a bursar role or person grant is
+authoritative for the `student_credit` option — FULL or CUSTOM with the
+tick keeps adjustments on, OFF / SUMMARY / READ_ONLY / CUSTOM without
+the tick switches them off, and clearing the grant ("Use default")
+restores on. A person grant overrides the bursar role grant. Figures
+and the bursar's other finance permissions are unaffected, and
+owner/admin are never switched off by a grant. Grants set before the
+option existed (e.g. a bursar CUSTOM [refunds] person grant) now also
+switch adjustments off until `student_credit` is ticked — student credit
+ships flag-off, so no live privilege is lost. Leadership/teacher reach
+adjust only via an explicit FULL / `student_credit` grant, like refunds.
 
 ## How it is enforced (server first)
 
@@ -41,7 +58,12 @@ grants that person the `refunds` option explicitly.
   list/detail/PDF + student balances (`invoices`), payments
   list/detail/reconciliation + payment-link reads (`payments`), receipts
   list/URL (`receipts`), bulk invoice PDF (`reports_export`), manual
-  payment recording (`record_payment`), refunds (`refunds`).
+  payment recording (`record_payment`), refunds (`refunds`),
+  student-credit adjustments (`student_credit`).
+- Student-credit adjust is the one deny path: the bursar passes the guard
+  on role permission, so the controller re-checks
+  `assertStudentCreditAdjustAllowed` (person grant, else bursar role
+  grant, else default on; owner/admin exempt).
 - Services that re-checked the owner/admin/bursar role (student balances,
   receipts) now re-check default-viewer-or-option (`assertFinanceOption`).
 - `GET /dashboard` nulls `fees` / `outstanding`, empties
@@ -79,9 +101,13 @@ grants that person the `refunds` option explicitly.
 
 ## Tests
 
-- `finance-visibility.spec.ts` — resolver per role/level/person override.
+- `finance-visibility.spec.ts` — resolver per role/level/person override;
+  `studentCreditAdjustDisabledByGrant` matrix (bursar default on, role/
+  person grant off, person override, owner/admin exempt).
 - `permissions.guard.spec.ts` — principal off/SUMMARY denied, READ_ONLY
-  opens marked reads only, person OFF overrides FULL role, bursar refund.
+  opens marked reads only, person OFF overrides FULL role, bursar refund;
+  student-credit adjust bursar default on / grant off / teacher denied /
+  owner+admin on / principal READ_ONLY denied.
 - `dashboard.service.spec.ts` — leadership roles get null figures by
   default, SUMMARY counts, READ_ONLY figures + debtors alert.
 - `finance-visibility.service.spec.ts` — owner/admin only, audit rows,

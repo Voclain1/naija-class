@@ -78,8 +78,24 @@ export interface PortalInvoiceDto {
 // No pagination — same reasoning as PortalStudentListResponse: a student
 // has a small, bounded number of invoices (roughly one per term), not a
 // roster-scale list.
+/** One student-credit ledger line a guardian may see (docs/modules/student-credit.md). */
+export interface PortalStudentCreditEntryDto {
+  id: string;
+  kind: string;
+  amountKobo: number; // signed
+  targetInvoiceId: string | null;
+  createdAt: Date;
+}
+
 export interface PortalInvoiceListResponse {
   data: PortalInvoiceDto[];
+  /**
+   * Student credit held for this child, kobo. Guardians only — the student
+   * portal never carries credit (no fees for students). Present only when
+   * the child has credit entries; readable even if the feature is off.
+   */
+  creditBalanceKobo?: number;
+  creditEntries?: PortalStudentCreditEntryDto[];
   /** Financial history for withdrawn invoices, separate from payable bills. Guardians only. */
   historicalReceipts?: PortalReceiptEntryDto[];
   /** Pending claims for withdrawn invoices, without exposing a payable invoice. Guardians only. */

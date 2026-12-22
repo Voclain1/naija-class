@@ -25,6 +25,11 @@ import {
 // see no finance — not even on their dashboard — unless an admin switches
 // it on here, per role or per person. A person's own setting overrides
 // their role's. Every change is recorded in the audit log.
+//
+// Bursar (2026-12-23): figures and finance work are on by default and
+// cannot be switched off here; the bursar role/person setting governs
+// student-credit adjustments only — on by default, off where an admin
+// sets a grant without the Student credit option.
 
 const LEVELS: { value: FinanceVisibilityLevel; label: string; help: string }[] = [
   { value: "OFF", label: "Off", help: "No finance figures at all." },
@@ -36,13 +41,13 @@ const LEVELS: { value: FinanceVisibilityLevel; label: string; help: string }[] =
   {
     value: "READ_ONLY",
     label: "Read-only figures",
-    help: "Dashboard figures, debtors, invoices, payments and receipts. Cannot record, refund, export or print finance lists.",
+    help: "Dashboard figures, debtors, invoices, payments and receipts. Cannot record, refund, adjust student credit, export or print finance lists.",
   },
   { value: "CUSTOM", label: "Selected options", help: "Only the options ticked below." },
   {
     value: "FULL",
     label: "Full",
-    help: "Everything below, including recording payments and refunds.",
+    help: "Everything below, including recording payments, refunds and student-credit adjustments.",
   },
 ];
 
@@ -55,6 +60,7 @@ const OPTION_LABELS: Record<FinanceVisibilityOption, string> = {
   reports_export: "Reports / export (includes printing finance lists)",
   record_payment: "Record payment",
   refunds: "Refunds",
+  student_credit: "Student credit adjustments",
 };
 
 interface Draft {
@@ -217,7 +223,8 @@ export default function FinanceVisibilitySettingsPage() {
         <p className="text-sm text-muted-foreground">
           Money figures are for the owner, admins and the bursar. The Principal, Head Teacher
           and deputies see no finance — not even on their dashboard — unless you switch it on
-          here. Set it for a whole role, or for one person; a person&apos;s own setting
+          here. For the bursar, this setting only controls student-credit adjustments, which
+          are on by default. Set it for a whole role, or for one person; a person&apos;s own setting
           overrides their role&apos;s. Changes are recorded in the audit log and apply at once.
         </p>
       </div>
@@ -233,6 +240,11 @@ export default function FinanceVisibilitySettingsPage() {
               key={role.roleKey}
               id={`role-${role.roleKey}`}
               title={role.label}
+              help={
+                role.roleKey === "bursar"
+                  ? "The bursar always sees figures and does finance work. This only controls student-credit adjustments: on by default — choose Off, or Selected options without Student credit adjustments ticked, to turn them off. Use default restores them."
+                  : undefined
+              }
               grant={role.grant}
               saving={saving}
               onSave={(draft) =>
@@ -253,8 +265,9 @@ export default function FinanceVisibilitySettingsPage() {
           <h2 className="font-serif text-xl font-medium">By person</h2>
           <p className="text-sm text-muted-foreground">
             A person&apos;s setting overrides their role&apos;s — including switching finance
-            off for one person while their role stays on. Owner, admins and the bursar always
-            see figures; their rows cannot be switched off here.
+            off for one person while their role stays on. The owner and admins always see
+            figures and cannot be switched off here. The bursar always sees figures too; a
+            bursar&apos;s setting here only switches their student-credit adjustments off or on.
           </p>
           <label className="grid max-w-md gap-1 text-sm">
             Find a person
@@ -279,7 +292,10 @@ export default function FinanceVisibilitySettingsPage() {
               help={person.roleKeys.join(", ")}
               effective={
                 person.isDefaultFinanceViewer
-                  ? "Always sees figures (owner/admin/bursar)."
+                  ? person.roleKeys.includes("bursar") &&
+                    !person.roleKeys.some((role) => role === "owner" || role === "admin")
+                    ? "Always sees figures. Student-credit adjustments are on unless switched off here."
+                    : "Always sees figures (owner/admin/bursar)."
                   : `Currently: ${LEVELS.find((l) => l.value === person.effectiveLevel)?.label ?? person.effectiveLevel}${person.grant ? " (own setting)" : " (from role)"}.`
               }
               grant={person.grant}

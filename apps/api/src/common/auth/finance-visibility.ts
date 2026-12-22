@@ -5,6 +5,7 @@ import {
   ForbiddenError,
   UnauthorizedError,
   resolveFinanceVisibility,
+  studentCreditAdjustDisabledByGrant,
   type FinanceVisibilityGrantLike,
   type FinanceVisibilityLevel,
   type FinanceVisibilityOption,
@@ -38,6 +39,7 @@ const OPTIONS: readonly string[] = [
   "reports_export",
   "record_payment",
   "refunds",
+  "student_credit",
 ];
 
 /** Defensive coercion of a grant row: unknown level/option values (a future
@@ -117,5 +119,55 @@ export async function assertFinanceOption(
   }
   if (allowed === "denied") {
     throw new ForbiddenError("Finance figures are not enabled for your role.");
+  }
+}
+
+/**
+ * Second gate for the student-credit adjust handlers (manual grant /
+ * adjust / refund-out / reversal / wrong-account / auto-apply config).
+ * PermissionsGuard has already passed the caller on `student-credit.adjust`
+ * (owner wildcard, admin, bursar by default) or on an explicit
+ * `student_credit` finance grant; this refuses the one case the guard
+ * cannot see — an owner/admin has switched student-credit adjustments off
+ * for the bursar role or this person in Settings → Finance visibility
+ * (Voclain, 2026-12-23; see studentCreditAdjustDisabledByGrant in
+ * @school-kit/types). Replaces the old owner/admin role re-check, which
+ * contradicted the bursar-by-default decision.
+ */
+export async function assertStudentCreditAdjustAllowed(
+  authCtx: { schoolId: string; userId: string },
+): Promise<void> {
+  const allowed = await withTenant(authCtx.schoolId, async (db) => {
+    const user = await db.user.findUnique({
+      where: { id: authCtx.userId },
+      select: { isActive: true },
+    });
+    if (!user?.isActive) return "inactive" as const;
+    const grants = await db.userRole.findMany({
+      where: { userId: authCtx.userId },
+      select: { role: { select: { key: true } } },
+    });
+    const roleKeys = grants.map((g) => g.role.key);
+    const rows = await db.financeVisibilityGrant.findMany({
+      where: {
+        schoolId: authCtx.schoolId,
+        OR: [
+          { subjectType: "USER", userId: authCtx.userId },
+          { subjectType: "ROLE", roleKey: { in: [...roleKeys] } },
+        ],
+      },
+      select: { subjectType: true, roleKey: true, userId: true, level: true, options: true },
+    });
+    return studentCreditAdjustDisabledByGrant(roleKeys, authCtx.userId, rows.map(coerceFinanceGrant))
+      ? ("denied" as const)
+      : ("allowed" as const);
+  });
+  if (allowed === "inactive") {
+    throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
+  }
+  if (allowed === "denied") {
+    throw new ForbiddenError(
+      "Student-credit adjustments are switched off for your role. An owner or admin can switch them on in Settings → Finance visibility.",
+    );
   }
 }
