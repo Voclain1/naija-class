@@ -7,6 +7,8 @@ import { PaystackModule } from "../../common/paystack/paystack.module.js";
 
 import { PaidMessagingModule } from "../notifications/messaging/paid-messaging.module";
 import { StudentChargeService } from "../finance/student-charge.service.js";
+import { PaymentPlanService } from "../payments/payment-plan.service.js";
+import { StudentCreditService } from "../payments/student-credit.service.js";
 import { InvoiceGenerationService } from "./invoice-generation.service.js";
 import { InvoicePdfService } from "./invoice-pdf.service.js";
 import { InvoicesController } from "./invoices.controller.js";
@@ -19,7 +21,11 @@ import { PaymentLinksService } from "./payment-links.service.js";
   controllers: [InvoicesController, BillingRunsController],
   // StudentChargeService is stateless; provided here too so invoices need not
   // import the finance module (which sends reminders and email).
-  providers: [BillingRunsService, InvoiceGenerationService, InvoicePdfService, PaymentLinksService, PaymentLinkInvalidationService, PaymentLinkArchiveSweeperService, StudentChargeService],
+  providers: [BillingRunsService, InvoiceGenerationService, InvoicePdfService, PaymentLinksService, PaymentLinkInvalidationService, PaymentLinkArchiveSweeperService, StudentChargeService,
+    // Stateless; provided here too (like StudentChargeService) so invoice
+    // issue can auto-apply student credit without importing PaymentsModule,
+    // which imports this module.
+    PaymentPlanService, StudentCreditService],
   // BillingRunsService: the SchoolKit Assistant prepares (never approves) runs through it.
   exports: [InvoiceGenerationService, InvoicePdfService, PaymentLinksService, PaymentLinkInvalidationService, PaymentLinkArchiveSweeperService, BillingRunsService],
 })

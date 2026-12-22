@@ -5,7 +5,7 @@ import { ConflictError, NotFoundError } from "@school-kit/types";
 
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
 import { PaymentPlanService } from "./payment-plan.service.js";
-import { computeInvoiceStatus } from "./payments.service.js";
+import { computeInvoiceStatus } from "./invoice-status.js";
 
 // ─── The shared re-apply primitive (PR #605 phase 2, §6) ────────────────────
 //

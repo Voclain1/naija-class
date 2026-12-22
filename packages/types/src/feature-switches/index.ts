@@ -67,7 +67,8 @@ export const FEATURE_KEYS = [
   // unapplied funds held as an append-only credit ledger for a student and
   // applied to later invoices. Off by default; turning it off stops new
   // grants/applies/reallocations but never strands existing credit (balance
-  // reads and reversals still work). No UI or payment-path hook yet.
+  // reads, reversals and refund-out still work). Excess hooks, auto-apply
+  // and the controller are built; bursary/parent UI is deferred.
   "student-credit",
 ] as const;
 

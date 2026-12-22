@@ -13,7 +13,8 @@ import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { PaymentLinkInvalidationService } from "../invoices/payment-link-invalidation.service.js";
 import { PaymentPlanService } from "./payment-plan.service.js";
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
-import { computeInvoiceStatus } from "./payments.service.js";
+import { computeInvoiceStatus } from "./invoice-status.js";
+import { StudentCreditService } from "./student-credit.service.js";
 
 const AUDIT_REFUND_CREATE = "refund.create";
 
@@ -29,10 +30,22 @@ export class RefundsService {
     private readonly paystack: PaystackService,
     private readonly paymentPlan: PaymentPlanService,
     @Optional() private readonly paymentLinkInvalidation?: PaymentLinkInvalidationService,
+    // Student credit (docs/modules/student-credit.md §4.4): credit granted
+    // from this payment is reversed before the refund, or the refund blocks.
+    // Optional for direct-construction specs; Nest provides it.
+    @Optional() private readonly studentCredit?: StudentCreditService,
   ) {}
 
   async create(authCtx: AuthContext, dto: CreateRefundInput): Promise<RefundDto> {
     const result = await withTenant(authCtx.schoolId, async (db) => {
+      // Student credit lock order: student before invoice, so reversing
+      // credit applications cannot deadlock a concurrent apply.
+      if (this.studentCredit) {
+        const target = await db.payment.findFirst({
+          where: { id: dto.paymentId, schoolId: authCtx.schoolId }, select: { studentId: true },
+        });
+        if (target) await this.studentCredit.lockStudentForCredit(db, authCtx.schoolId, target.studentId);
+      }
       // Lock the invoice before rereading the payment and calling the provider.
       // This matches the payment and link paths and serializes competing reversals.
       await db.$queryRaw`
@@ -45,6 +58,7 @@ export class RefundsService {
           id: true,
           schoolId: true,
           invoiceId: true,
+          studentId: true,
           amount: true,
           allocatedKobo: true,
           method: true,
@@ -85,6 +99,16 @@ export class RefundsService {
           `Invoice is in terminal status ${invoice.status} and cannot have payments reversed.`,
         );
       }
+
+      // 3b. Student credit granted from this payment: reverse applications
+      // then grants in this transaction (or block if already paid out), so
+      // the refund below cannot pay the same money twice. A provider
+      // failure throws and rolls these reversals back with everything else.
+      const creditReversal = this.studentCredit
+        ? await this.studentCredit.reverseCreditForPaymentRefund(db, {
+            schoolId: authCtx.schoolId, paymentId: payment.id, actorUserId: authCtx.userId,
+          })
+        : { grantKobo: 0, reversedApplies: 0 };
 
       // 4. For Paystack payments, call the Paystack refund API before any DB writes.
       //    On API failure: create a FAILED Refund record (audit trail), do NOT
@@ -173,12 +197,18 @@ export class RefundsService {
         await this.paymentLinkInvalidation?.markForArchive(db, authCtx.schoolId, payment.invoiceId);
       }
 
-      // Direct Bank Transfer (issue #577): funds a bank transfer left UNAPPLIED
-      // are returned by this same full reversal, so their reconciliation row is
-      // closed here rather than left OPEN forever. Scoped to the BTX- reference
-      // of THIS payment; Paystack rows (PSK-…) are untouched.
+      // Funds this payment left UNAPPLIED (or granted as credit, reversed
+      // above) are returned by this same full reversal, so their
+      // reconciliation rows close here rather than staying OPEN forever.
+      // Every reference this payment's excess can sit under: bank transfer
+      // (BTX-), Paystack checkout (PSK-) and payment link (provider ref).
+      const exceptionRefs = [...new Set([
+        `BTX-${payment.id}`,
+        `PSK-${authCtx.schoolId}-${payment.id}`,
+        ...(payment.paystackReference ? [payment.paystackReference] : []),
+      ])];
       const resolved = await db.paystackPaymentException.updateMany({
-        where: { schoolId: authCtx.schoolId, reference: `BTX-${payment.id}`, NOT: { reviewStatus: "RESOLVED_BY_REFUND" } },
+        where: { schoolId: authCtx.schoolId, reference: { in: exceptionRefs }, NOT: { reviewStatus: "RESOLVED_BY_REFUND" } },
         data: { reviewStatus: "RESOLVED_BY_REFUND", reviewedAt: new Date() },
       });
       if (resolved.count > 0) {
@@ -188,7 +218,7 @@ export class RefundsService {
             userId: authCtx.userId,
             action: "payment.reconciliation.review",
             entityType: "paystack_exception",
-            entityId: `BTX-${payment.id}`,
+            entityId: exceptionRefs[0]!,
             metadata: { status: "RESOLVED_BY_REFUND", paymentId: payment.id, refundId: refund.id },
           },
         });
@@ -207,6 +237,9 @@ export class RefundsService {
             amount: dto.amount,
             method: payment.method,
             paystackRefundRef,
+            ...(creditReversal.grantKobo > 0
+              ? { creditReversedKobo: creditReversal.grantKobo, creditAppliesReversed: creditReversal.reversedApplies }
+              : {}),
             newInvoiceStatus: newStatus,
             newTotalPaid,
           },

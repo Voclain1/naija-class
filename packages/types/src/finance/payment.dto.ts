@@ -48,7 +48,10 @@ export interface PaymentDto {
   createdAt: Date;
   updatedAt: Date;
   allocatedKobo?: number;
+  /** Still awaiting allocation; surplus granted as student credit is excluded. */
   unappliedKobo?: number;
+  /** Surplus held as student credit (docs/modules/student-credit.md), kobo. */
+  creditGrantedKobo?: number;
   /** v1.2: where the receipt stands, on every payment surface. */
   receiptStatus?: ReceiptStatus;
   receiptAttempts?: number;
@@ -87,6 +90,12 @@ export const recordManualPaymentSchema = z.object({
   // first payment (replayed: true) and records nothing. Optional: the website
   // sends none and behaves exactly as before.
   idempotencyKey: z.string().uuid().optional(),
+  // Student credit (docs/modules/student-credit.md): explicit confirmation
+  // that any amount above the invoice balance is held as credit on the
+  // student's account. Without it an overpayment is rejected as before;
+  // with it, the excess is granted as credit — which still requires the
+  // school's student-credit switch to be on.
+  confirmCredit: z.boolean().optional(),
 });
 export type RecordManualPaymentInput = z.infer<typeof recordManualPaymentSchema>;
 
@@ -97,6 +106,8 @@ export type RecordManualPaymentInput = z.infer<typeof recordManualPaymentSchema>
  */
 export interface ManualPaymentResultDto extends PaymentDto {
   replayed: boolean;
+  /** Excess granted as student credit (confirmCredit), kobo. Absent/0 = none. */
+  creditGrantedKobo?: number;
 }
 
 export const listPaymentsSchema = z.object({

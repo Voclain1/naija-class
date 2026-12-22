@@ -1,12 +1,15 @@
 import { Injectable } from "@nestjs/common";
 
 import type { PrismaClient } from "@school-kit/db";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@school-kit/types";
+import {
+  ConflictError, ForbiddenError, NotFoundError, ValidationError,
+  STUDENT_CREDIT_AUTO_APPLY_MODES, type StudentCreditAutoApplyMode,
+} from "@school-kit/types";
 
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
 import { invoiceAllocatedTotal } from "./payment-invoice-allocations.js";
 import { PaymentPlanService } from "./payment-plan.service.js";
-import { computeInvoiceStatus } from "./payments.service.js";
+import { computeInvoiceStatus } from "./invoice-status.js";
 
 // ─── Student credit balances (docs/modules/student-credit.md) ───────────────
 //
@@ -16,12 +19,13 @@ import { computeInvoiceStatus } from "./payments.service.js";
 // (student_credit_entries). Balance = SUM(amount_kobo) per (school,
 // student); there is no mutable balance column.
 //
-// Phase A only: this service, the schema/migration and the feature switch.
-// Nothing calls it yet — no controller, no UI, no hook into the payment
-// paths — and the "student-credit" switch is off by default, so merging
-// this changes no behaviour. The enablement blockers before any school is
-// switched on are listed in docs/modules/student-credit.md (exception
-// close-down on grant, refund-after-grant, permission, UI).
+// Phase B hooks the excess paths (Paystack / payment link / bank transfer /
+// confirmed manual overpayment), auto-apply on invoice issue, refund-after-
+// grant and the controller into this service. The "student-credit" switch
+// is still off by default: with it off, excess stays unapplied with an OPEN
+// exception exactly as before, and only balance reads, reversals and
+// refund-out of existing credit work. Bursary/parent UI is deferred (module
+// doc §6); the API and parent-portal payload carry the figures.
 //
 // Contract for callers (the UnappliedFundsService pattern): every method
 // runs INSIDE the caller's tenant transaction (`withTenant(schoolId, db =>
@@ -158,6 +162,24 @@ export interface ReallocateWrongAccountResult {
   replayed: boolean;
 }
 
+export interface ManualCreditArgs extends ActorArgs {
+  studentId: string;
+  /** Positive kobo, except manualAdjust where it is signed. */
+  amountKobo: number;
+  reason: string;
+}
+
+export interface StudentCreditConfig {
+  enabled: boolean;
+  autoApply: StudentCreditAutoApplyMode;
+}
+
+const AUTO_APPLY_MODES: readonly string[] = STUDENT_CREDIT_AUTO_APPLY_MODES;
+
+function parseAutoApply(raw: string | null | undefined): StudentCreditAutoApplyMode {
+  return (AUTO_APPLY_MODES.includes(raw ?? "") ? raw : "OFF") as StudentCreditAutoApplyMode;
+}
+
 const FEATURE = "student-credit" as const;
 const TERMINAL_INVOICE_STATUSES = ["CANCELLED", "DRAFT", "REFUNDED"];
 
@@ -224,6 +246,7 @@ export class StudentCreditService {
       paymentId: payment.id,
       amountKobo: args.amountKobo,
     });
+    await this.syncExceptionAfterGrant(db, args, payment);
     return { entry, balanceKobo: await this.balanceOf(db, args.schoolId, args.studentId), replayed: false };
   }
 
@@ -335,6 +358,13 @@ export class StudentCreditService {
     });
     if (!original) throw new NotFoundError("Credit entry not found.");
     await this.lockStudent(db, args.schoolId, original.studentId);
+    return this.reverseEntryLocked(db, args, original);
+  }
+
+  /** reverseEntry with the student lock already held (refund path). */
+  private async reverseEntryLocked(
+    db: PrismaClient, args: ReverseEntryArgs, original: StudentCreditEntryRow,
+  ): Promise<StudentCreditResult> {
     const reversalKind: StudentCreditKind | null =
       original.kind === "GRANT" || original.kind === "MANUAL_GRANT"
         ? "REVERSE_GRANT"
@@ -383,6 +413,9 @@ export class StudentCreditService {
     if (reversalKind === "REVERSE_APPLY" && original.targetInvoiceId) {
       const invoice = await this.lockInvoice(db, args.schoolId, original.targetInvoiceId);
       await this.recomputeInvoice(db, args.schoolId, invoice);
+    }
+    if (reversalKind === "REVERSE_GRANT" && original.sourcePaymentId) {
+      await this.syncExceptionAfterGrantReversal(db, args, original.sourcePaymentId);
     }
     await this.audit(db, args, "student-credit.reversed", entry, {
       studentId: original.studentId,
@@ -485,6 +518,7 @@ export class StudentCreditService {
         amountKobo: shortfall,
         wrongAccountReference: args.reference,
       });
+      await this.syncExceptionAfterGrant(db, args, payment);
     }
 
     const shared = {
@@ -531,6 +565,281 @@ export class StudentCreditService {
     };
   }
 
+
+  // ─── Phase B: excess hooks, manual flows, refund, auto-apply ─────────────
+
+  /** Switch + auto-apply config for the school. Readable flag-off. */
+  async config(db: PrismaClient, schoolId: string): Promise<StudentCreditConfig> {
+    const [school] = await db.$queryRaw<{ feature_switches: unknown; student_credit_auto_apply: string }[]>`
+      SELECT feature_switches, student_credit_auto_apply FROM schools WHERE id = ${schoolId}`;
+    if (!school) throw new NotFoundError("School not found.");
+    return {
+      enabled: this.features.isOnFromStored(FEATURE, school.feature_switches),
+      autoApply: parseAutoApply(school.student_credit_auto_apply),
+    };
+  }
+
+  /** Set the auto-apply mode (owner/admin via the controller). Audited.
+   * Allowed while the switch is off so a pilot can be preset; auto-apply
+   * itself still checks the switch inside the issue transaction. */
+  async setAutoApply(
+    db: PrismaClient,
+    args: { schoolId: string; actorUserId: string; ipAddress?: string | null; autoApply: StudentCreditAutoApplyMode },
+  ): Promise<StudentCreditConfig> {
+    if (!AUTO_APPLY_MODES.includes(args.autoApply)) {
+      throw new ValidationError("STUDENT_CREDIT_INVALID_AUTO_APPLY", "Unknown auto-apply mode.");
+    }
+    const [school] = await db.$queryRaw<{ feature_switches: unknown; student_credit_auto_apply: string }[]>`
+      SELECT feature_switches, student_credit_auto_apply FROM schools WHERE id = ${args.schoolId} FOR UPDATE`;
+    if (!school) throw new NotFoundError("School not found.");
+    await db.school.update({ where: { id: args.schoolId }, data: { studentCreditAutoApply: args.autoApply } });
+    await db.auditLog.create({
+      data: {
+        schoolId: args.schoolId, userId: args.actorUserId, action: "student-credit.config",
+        entityType: "school", entityId: args.schoolId, ipAddress: args.ipAddress ?? null,
+        metadata: { autoApply: args.autoApply, previousAutoApply: school.student_credit_auto_apply },
+      },
+    });
+    return { enabled: this.features.isOnFromStored(FEATURE, school.feature_switches), autoApply: args.autoApply };
+  }
+
+  /** Ledger history, newest first. Works flag-off. */
+  async listEntries(db: PrismaClient, schoolId: string, studentId: string, limit = 100): Promise<StudentCreditEntryRow[]> {
+    await this.requireStudent(db, schoolId, studentId, false);
+    return db.studentCreditEntry.findMany({
+      where: { schoolId, studentId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: Math.min(Math.max(limit, 1), 200),
+    });
+  }
+
+  /**
+   * Excess-path preparation: if the switch is on, take the student lock
+   * BEFORE the caller locks the invoice, preserving the global lock order
+   * (school → student → payment → invoice) against a concurrent apply.
+   * Flag off: no student lock, the caller's existing order is untouched.
+   */
+  async prepareExcess(db: PrismaClient, schoolId: string, studentId: string): Promise<boolean> {
+    const state = await this.schoolState(db, schoolId);
+    if (!state.enabled) return false;
+    await this.lockStudent(db, schoolId, studentId);
+    return true;
+  }
+
+  /** Lock the student row (refund path, before the invoice lock). */
+  async lockStudentForCredit(db: PrismaClient, schoolId: string, studentId: string): Promise<void> {
+    await this.lockStudent(db, schoolId, studentId);
+  }
+
+  /**
+   * Grant a payment's surplus as credit when the switch is on; a no-op
+   * returning null when it is off, so excess paths keep today's behaviour
+   * (unapplied funds + OPEN exception) exactly. Reference
+   * `credit-grant:{paymentId}` makes a webhook/approval replay grant once.
+   * The caller must have run prepareExcess (student lock) before locking
+   * the invoice, or accept the grant's own locking.
+   */
+  async grantExcessIfEnabled(
+    db: PrismaClient,
+    args: { schoolId: string; studentId: string; paymentId: string; amountKobo: number; actorUserId: string | null; ipAddress?: string | null },
+  ): Promise<StudentCreditResult | null> {
+    if (args.amountKobo <= 0) return null;
+    const state = await this.schoolState(db, args.schoolId);
+    if (!state.enabled) return null;
+    return this.grantFromUnapplied(db, {
+      schoolId: args.schoolId, actorUserId: args.actorUserId, ipAddress: args.ipAddress ?? null,
+      studentId: args.studentId, paymentId: args.paymentId, amountKobo: args.amountKobo,
+      reference: `credit-grant:${args.paymentId}`,
+      reason: "Overpayment held as credit on the student's account",
+    });
+  }
+
+  /** Manual grant (owner/admin): credit with no payment behind it. Reason required. */
+  async manualGrant(db: PrismaClient, args: ManualCreditArgs): Promise<StudentCreditResult> {
+    return this.manualEntry(db, args, "MANUAL_GRANT", args.amountKobo, "student-credit.manual-granted", true);
+  }
+
+  /** Signed manual adjustment (owner/admin). Never drives the balance negative. */
+  async manualAdjust(db: PrismaClient, args: ManualCreditArgs): Promise<StudentCreditResult> {
+    if (!Number.isInteger(args.amountKobo) || args.amountKobo === 0) {
+      throw new ValidationError("STUDENT_CREDIT_INVALID_AMOUNT", "The adjustment must be a non-zero whole number of kobo.");
+    }
+    return this.manualEntry(db, args, "MANUAL_ADJUST", args.amountKobo, "student-credit.adjusted", true);
+  }
+
+  /**
+   * Pay credit back out to the payer (owner/admin records the school's own
+   * repayment; no provider movement happens here). Works flag-off: turning
+   * the feature off must never strand a family's money.
+   */
+  async refundOut(db: PrismaClient, args: ManualCreditArgs): Promise<StudentCreditResult> {
+    return this.manualEntry(db, args, "REFUND_OUT", -args.amountKobo, "student-credit.refunded-out", false);
+  }
+
+  private async manualEntry(
+    db: PrismaClient, args: ManualCreditArgs, kind: StudentCreditKind,
+    signedAmount: number, auditAction: string, requiresFeature: boolean,
+  ): Promise<StudentCreditResult> {
+    if (kind !== "MANUAL_ADJUST") this.requireAmount(args.amountKobo);
+    this.requireReference(args.reference);
+    if (!args.reason?.trim()) {
+      throw new ValidationError("STUDENT_CREDIT_REASON_REQUIRED", "A reason is required and is recorded on the ledger.");
+    }
+    await this.lockStudent(db, args.schoolId, args.studentId);
+    const existing = await this.findByReference(db, args.schoolId, kind, args.reference);
+    if (existing) {
+      this.requireSameShape(existing, { studentId: args.studentId, amountKobo: signedAmount });
+      return { entry: existing, balanceKobo: await this.balanceOf(db, args.schoolId, args.studentId), replayed: true };
+    }
+    if (requiresFeature) await this.requireFeatureOn(db, args.schoolId);
+    const balance = await this.balanceOf(db, args.schoolId, args.studentId);
+    if (balance + signedAmount < 0) {
+      throw new ConflictError("STUDENT_CREDIT_INSUFFICIENT_BALANCE", "This student does not have that much credit.");
+    }
+    const entry = await this.insertEntry(db, {
+      schoolId: args.schoolId, studentId: args.studentId, kind, amountKobo: signedAmount,
+      reference: args.reference, reason: args.reason, createdBy: args.actorUserId,
+    });
+    await this.audit(db, args, auditAction, entry, { studentId: args.studentId, amountKobo: signedAmount });
+    return { entry, balanceKobo: await this.balanceOf(db, args.schoolId, args.studentId), replayed: false };
+  }
+
+  /**
+   * Refund of a source payment after grant/apply (module doc §4.4): reverse
+   * applications (newest first) until the balance covers the grants taken
+   * from this payment, then reverse those grants — all in the caller's
+   * transaction, before the payment is marked REVERSED, so a provider
+   * failure rolls the whole thing back. Blocks, writing nothing, when the
+   * credit was already paid out / moved wrong-account / adjusted away:
+   * refunding then would pay the same money twice, so it is a manual
+   * finance case. Works flag-off. No credit from this payment = no-op.
+   */
+  async reverseCreditForPaymentRefund(
+    db: PrismaClient,
+    args: { schoolId: string; paymentId: string; actorUserId: string | null; ipAddress?: string | null },
+  ): Promise<{ grantKobo: number; reversedApplies: number }> {
+    const payment = await db.payment.findFirst({
+      where: { id: args.paymentId, schoolId: args.schoolId },
+      select: { id: true, studentId: true },
+    });
+    if (!payment) return { grantKobo: 0, reversedApplies: 0 };
+    await this.lockStudent(db, args.schoolId, payment.studentId);
+    const sourced = await db.studentCreditEntry.findMany({
+      where: { schoolId: args.schoolId, sourcePaymentId: args.paymentId },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    if (sourced.some((e) => e.kind === "WRONG_ACCOUNT_OUT" || e.kind === "WRONG_ACCOUNT_IN")) {
+      throw new ConflictError(
+        "STUDENT_CREDIT_REFUND_BLOCKED",
+        "This payment's money was moved to another student as a wrong-account correction. Refunding it needs a manual finance review first.",
+      );
+    }
+    const reversedIds = new Set(sourced.map((e) => e.reversesEntryId).filter(Boolean));
+    const grants = sourced.filter((e) => e.kind === "GRANT" && !reversedIds.has(e.id));
+    const grantKobo = grants.reduce((sum, e) => sum + e.amountKobo, 0);
+    if (grantKobo <= 0) return { grantKobo: 0, reversedApplies: 0 };
+
+    const applies = (await db.studentCreditEntry.findMany({
+      where: { schoolId: args.schoolId, studentId: payment.studentId, kind: "APPLY" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    })).filter((e) => !reversedIds.has(e.id));
+    // An APPLY reversed by an entry that carries no source payment is not in
+    // `sourced`; check reversals of these applies directly.
+    const applyReversals = applies.length
+      ? await db.studentCreditEntry.findMany({
+          where: { schoolId: args.schoolId, reversesEntryId: { in: applies.map((e) => e.id) } },
+          select: { reversesEntryId: true },
+        })
+      : [];
+    const reversedApplyIds = new Set(applyReversals.map((e) => e.reversesEntryId));
+    const reversible = applies.filter((e) => !reversedApplyIds.has(e.id));
+
+    let balance = await this.balanceOf(db, args.schoolId, payment.studentId);
+    const reversibleKobo = reversible.reduce((sum, e) => sum - e.amountKobo, 0);
+    if (balance + reversibleKobo < grantKobo) {
+      throw new ConflictError(
+        "STUDENT_CREDIT_REFUND_BLOCKED",
+        "Credit from this payment has already been refunded out or moved, so the payment cannot be refunded automatically. Escalate as a manual finance case.",
+      );
+    }
+    let reversedApplies = 0;
+    for (const apply of reversible) {
+      if (balance >= grantKobo) break;
+      await this.reverseEntryLocked(db, {
+        schoolId: args.schoolId, actorUserId: args.actorUserId, ipAddress: args.ipAddress ?? null,
+        entryId: apply.id, reference: `credit-refund:${args.paymentId}:reverse-apply:${apply.id}`,
+        reason: "Source payment refunded",
+      }, apply);
+      balance -= apply.amountKobo; // APPLY is negative; reversing adds it back
+      reversedApplies += 1;
+    }
+    for (const grant of grants) {
+      await this.reverseEntryLocked(db, {
+        schoolId: args.schoolId, actorUserId: args.actorUserId, ipAddress: args.ipAddress ?? null,
+        entryId: grant.id, reference: `credit-refund:${args.paymentId}:reverse-grant:${grant.id}`,
+        reason: "Source payment refunded",
+      }, grant);
+    }
+    return { grantKobo, reversedApplies };
+  }
+
+  /**
+   * Auto-apply on invoice issue (per-school config, default OFF; also needs
+   * the platform switch). ON_INVOICE_ISSUE applies to the new invoice only;
+   * OLDEST_ARREARS_FIRST walks the student's payable invoices oldest due
+   * first (the new invoice included in that order). Partial application is
+   * normal; the remainder stays as credit. Runs in the issue transaction;
+   * the caller sorts bulk students by id so student locks are taken in a
+   * consistent order. Returns kobo applied in total.
+   */
+  async autoApplyOnInvoiceIssue(
+    db: PrismaClient,
+    args: { schoolId: string; studentId: string; invoiceId: string; actorUserId: string | null; ipAddress?: string | null },
+  ): Promise<number> {
+    const state = await this.schoolState(db, args.schoolId);
+    if (!state.enabled || state.autoApply === "OFF") return 0;
+    await this.lockStudent(db, args.schoolId, args.studentId);
+    let balance = await this.balanceOf(db, args.schoolId, args.studentId);
+    if (balance <= 0) return 0;
+    const targets = state.autoApply === "ON_INVOICE_ISSUE"
+      ? [{ id: args.invoiceId }]
+      : await db.invoice.findMany({
+          where: {
+            schoolId: args.schoolId, studentId: args.studentId,
+            status: { in: ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] },
+          },
+          select: { id: true, totalDue: true },
+          orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }],
+          take: 50,
+        });
+    let appliedTotal = 0;
+    for (const target of targets) {
+      if (balance <= 0) break;
+      const invoice = await this.requireInvoice(db, args.schoolId, target.id);
+      if (invoice.studentId !== args.studentId || TERMINAL_INVOICE_STATUSES.includes(invoice.status)) continue;
+      const outstanding = Math.max(0, invoice.totalDue - await invoiceAllocatedTotal(db, args.schoolId, invoice.id));
+      const amount = Math.min(balance, outstanding);
+      if (amount <= 0) continue;
+      const result = await this.applyToInvoice(db, {
+        schoolId: args.schoolId, actorUserId: args.actorUserId, ipAddress: args.ipAddress ?? null,
+        studentId: args.studentId, invoiceId: invoice.id, amountKobo: amount,
+        reference: `credit-auto-apply:${args.invoiceId}:${invoice.id}`,
+        reason: state.autoApply === "OLDEST_ARREARS_FIRST" ? "Auto-applied to oldest arrears on invoice issue" : "Auto-applied on invoice issue",
+      });
+      if (!result.replayed) {
+        appliedTotal += result.appliedKobo;
+        balance -= result.appliedKobo;
+      }
+    }
+    return appliedTotal;
+  }
+
+  /** Auto-apply mode if the switch is on, else OFF (bulk lock ordering). */
+  async autoApplyMode(db: PrismaClient, schoolId: string): Promise<StudentCreditAutoApplyMode> {
+    const state = await this.schoolState(db, schoolId);
+    return state.enabled ? state.autoApply : "OFF";
+  }
+
   // ─── Internals ────────────────────────────────────────────────────────────
 
   private requireAmount(amountKobo: number): void {
@@ -545,13 +854,98 @@ export class StudentCreditService {
     }
   }
 
-  /** The switch check, from the school row locked FOR SHARE in this tx. */
-  private async requireFeatureOn(db: PrismaClient, schoolId: string): Promise<void> {
-    const [school] = await db.$queryRaw<{ feature_switches: unknown }[]>`
-      SELECT feature_switches FROM schools WHERE id = ${schoolId} FOR SHARE`;
+  /** Switch + auto-apply from the school row locked FOR SHARE in this tx. */
+  private async schoolState(db: PrismaClient, schoolId: string): Promise<StudentCreditConfig> {
+    const [school] = await db.$queryRaw<{ feature_switches: unknown; student_credit_auto_apply: string }[]>`
+      SELECT feature_switches, student_credit_auto_apply FROM schools WHERE id = ${schoolId} FOR SHARE`;
     if (!school) throw new NotFoundError("School not found.");
-    if (!this.features.isOnFromStored(FEATURE, school.feature_switches)) {
+    return {
+      enabled: this.features.isOnFromStored(FEATURE, school.feature_switches),
+      autoApply: parseAutoApply(school.student_credit_auto_apply),
+    };
+  }
+
+  private async requireFeatureOn(db: PrismaClient, schoolId: string): Promise<void> {
+    const state = await this.schoolState(db, schoolId);
+    if (!state.enabled) {
       throw new ForbiddenError("STUDENT_CREDIT_DISABLED", "Student credit balances are switched off for this school.");
+    }
+  }
+
+  /**
+   * The reconciliation exception follows granted money (module doc §6.1):
+   * fully granted closes it RESOLVED_BY_CREDIT, partly granted reduces its
+   * unappliedKobo to what is still unapplied, so the queue and finance
+   * totals never double-count credit. References cover every excess path:
+   * bank transfer (BTX-), Paystack checkout (PSK-) and payment link (the
+   * provider reference stored on the payment).
+   */
+  private async syncExceptionAfterGrant(
+    db: PrismaClient, args: ActorArgs,
+    payment: { id: string; amount: number; allocatedKobo: number | null; paystackReference?: string | null },
+  ): Promise<void> {
+    const remaining = await this.unappliedAvailable(db, args.schoolId, payment);
+    const references = exceptionReferences(args.schoolId, payment);
+    const openStatuses = ["OPEN", "ACKNOWLEDGED", "PROVIDER_ESCALATED", "EVIDENCE_RECORDED"];
+    if (remaining <= 0) {
+      const resolved = await db.paystackPaymentException.updateMany({
+        where: { schoolId: args.schoolId, reference: { in: references }, reviewStatus: { in: openStatuses } },
+        data: { reviewStatus: "RESOLVED_BY_CREDIT", unappliedKobo: 0, reviewedAt: new Date() },
+      });
+      if (resolved.count > 0) {
+        await db.auditLog.create({
+          data: {
+            schoolId: args.schoolId, userId: args.actorUserId, action: "payment.reconciliation.review",
+            entityType: "paystack_exception", entityId: references[0]!, ipAddress: args.ipAddress ?? null,
+            metadata: { status: "RESOLVED_BY_CREDIT", paymentId: payment.id },
+          },
+        });
+      }
+    } else {
+      await db.paystackPaymentException.updateMany({
+        where: {
+          schoolId: args.schoolId, reference: { in: references },
+          reviewStatus: { in: openStatuses }, unappliedKobo: { not: null },
+        },
+        data: { unappliedKobo: remaining },
+      });
+    }
+  }
+
+  /** Reversing a grant puts money back into unapplied funds: reopen a
+   * RESOLVED_BY_CREDIT exception (or re-raise its unappliedKobo). A payment
+   * already REVERSED (refunded) keeps its exception closed by the refund. */
+  private async syncExceptionAfterGrantReversal(
+    db: PrismaClient, args: ActorArgs, paymentId: string,
+  ): Promise<void> {
+    const payment = await db.payment.findFirst({
+      where: { id: paymentId, schoolId: args.schoolId },
+      select: { id: true, amount: true, allocatedKobo: true, status: true, paystackReference: true },
+    });
+    if (!payment || payment.status !== "SUCCESS") return;
+    const remaining = await this.unappliedAvailable(db, args.schoolId, payment);
+    if (remaining <= 0) return;
+    const references = exceptionReferences(args.schoolId, payment);
+    const reopened = await db.paystackPaymentException.updateMany({
+      where: { schoolId: args.schoolId, reference: { in: references }, reviewStatus: "RESOLVED_BY_CREDIT" },
+      data: { reviewStatus: "OPEN", unappliedKobo: remaining, reviewedAt: null },
+    });
+    await db.paystackPaymentException.updateMany({
+      where: {
+        schoolId: args.schoolId, reference: { in: references },
+        reviewStatus: { in: ["OPEN", "ACKNOWLEDGED", "PROVIDER_ESCALATED", "EVIDENCE_RECORDED"] },
+        unappliedKobo: { not: null },
+      },
+      data: { unappliedKobo: remaining },
+    });
+    if (reopened.count > 0) {
+      await db.auditLog.create({
+        data: {
+          schoolId: args.schoolId, userId: args.actorUserId, action: "payment.reconciliation.review",
+          entityType: "paystack_exception", entityId: references[0]!, ipAddress: args.ipAddress ?? null,
+          metadata: { status: "OPEN", paymentId: payment.id, reason: "credit grant reversed" },
+        },
+      });
     }
   }
 
@@ -577,7 +971,7 @@ export class StudentCreditService {
     await db.$queryRaw`SELECT id FROM payments WHERE school_id = ${schoolId} AND id = ${paymentId} FOR UPDATE`;
     const payment = await db.payment.findFirst({
       where: { id: paymentId, schoolId },
-      select: { id: true, invoiceId: true, studentId: true, amount: true, allocatedKobo: true, status: true },
+      select: { id: true, invoiceId: true, studentId: true, amount: true, allocatedKobo: true, status: true, paystackReference: true },
     });
     if (!payment) throw new NotFoundError("Payment not found.");
     if (payment.status !== "SUCCESS") {
@@ -725,4 +1119,15 @@ export class StudentCreditService {
       },
     });
   }
+}
+
+/** Every reconciliation-exception reference a payment's excess can sit under. */
+function exceptionReferences(
+  schoolId: string, payment: { id: string; paystackReference?: string | null },
+): string[] {
+  return [...new Set([
+    `BTX-${payment.id}`,
+    `PSK-${schoolId}-${payment.id}`,
+    ...(payment.paystackReference ? [payment.paystackReference] : []),
+  ])];
 }

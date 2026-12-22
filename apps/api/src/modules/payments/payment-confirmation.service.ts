@@ -93,7 +93,14 @@ export class PaymentConfirmationService {
         if (await isSuppressedForAll(db, schoolId, guardian.email)) continue;
         recipients.push({ guardianId: guardian.id, firstName: guardian.firstName, email: guardian.email });
       }
-      return { payment, invoice, termName: term?.name ?? null, student, schoolName: school.name, recipients };
+      const creditGranted = await db.studentCreditEntry.aggregate({
+        where: { schoolId, sourcePaymentId: paymentId, kind: { in: ["GRANT", "REVERSE_GRANT"] } },
+        _sum: { amountKobo: true },
+      });
+      return {
+        payment, invoice, termName: term?.name ?? null, student, schoolName: school.name, recipients,
+        creditKobo: Math.max(0, creditGranted._sum.amountKobo ?? 0),
+      };
     });
     if (!ctx) return;
 
@@ -122,7 +129,7 @@ export class PaymentConfirmationService {
           to: recipient.email,
           purpose: "payment-confirmation",
           schoolName: ctx.schoolName,
-          subject: ctx.payment.allocatedKobo === 0
+          subject: ctx.payment.allocatedKobo === 0 && ctx.creditKobo === 0
             ? "Funds received and awaiting reconciliation"
             : `Payment received: ${studentName}'s school fees`,
           html: buildPaymentConfirmationHtml({
@@ -132,6 +139,7 @@ export class PaymentConfirmationService {
             termName: ctx.termName,
             amount: ctx.payment.amount,
             allocatedKobo: ctx.payment.allocatedKobo ?? ctx.payment.amount,
+            creditKobo: ctx.creditKobo,
             balance: Math.max(0, ctx.invoice.totalDue - ctx.invoice.totalPaid),
             paidAt: ctx.payment.paidAt ?? new Date(),
             reference: ctx.payment.paystackReference,
@@ -151,6 +159,7 @@ export function buildPaymentConfirmationHtml(opts: {
   termName: string | null;
   amount: number;
   allocatedKobo?: number;
+  creditKobo?: number;
   balance: number;
   paidAt: Date;
   reference: string | null;
@@ -160,7 +169,8 @@ export function buildPaymentConfirmationHtml(opts: {
   const row = (label: string, value: string) =>
     `<tr><td style="${cell}">${label}</td><td style="${cell};font-weight:600">${value}</td></tr>`;
   const allocated = opts.allocatedKobo ?? opts.amount;
-  const unapplied = opts.amount - allocated;
+  const credit = Math.max(0, opts.creditKobo ?? 0);
+  const unapplied = Math.max(0, opts.amount - allocated - credit);
   const date = opts.paidAt.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Lagos" });
   return `<!DOCTYPE html>
 <html lang="en">
@@ -170,15 +180,16 @@ export function buildPaymentConfirmationHtml(opts: {
   <p>Dear ${e(opts.guardianFirstName)},</p>
   <p>${e(opts.schoolName)} has received your online payment for <strong>${e(opts.studentName)}</strong>'s school fees.</p>
   <table style="border-collapse:collapse;width:100%">
-    ${row(unapplied > 0 ? "Funds received" : "Amount paid", e(formatKobo(opts.amount)))}
-    ${unapplied > 0 ? row("Applied to this invoice", e(formatKobo(allocated))) : ""}
+    ${row(unapplied + credit > 0 ? "Funds received" : "Amount paid", e(formatKobo(opts.amount)))}
+    ${unapplied + credit > 0 ? row("Applied to this invoice", e(formatKobo(allocated))) : ""}
+    ${credit > 0 ? row("Held as credit on the student's account", e(formatKobo(credit))) : ""}
     ${unapplied > 0 ? row("Awaiting reconciliation", e(formatKobo(unapplied))) : ""}
     ${opts.termName ? row("For", e(opts.termName)) : ""}
     ${row("Date", e(date))}
     ${opts.reference ? row("Payment reference", e(opts.reference)) : ""}
     ${allocated > 0 ? row("Balance left", opts.balance > 0 ? e(formatKobo(opts.balance)) : "Nothing. This bill is fully paid.") : ""}
   </table>
-  <p>${allocated > 0 ? `${e(opts.schoolName)} will issue your receipt${unapplied > 0 ? " for the applied amount" : ""}.` : "Your school will review these funds. This email acknowledges receipt of funds and does not change the invoice."}</p>
+  <p>${allocated > 0 ? `${e(opts.schoolName)} will issue your receipt${unapplied + credit > 0 ? " for the applied amount" : ""}.` : credit > 0 ? "The amount is held as credit on the student's account and will be applied to a future bill." : "Your school will review these funds. This email acknowledges receipt of funds and does not change the invoice."}</p>
   <p style="color:#6b7280;font-size:13px">Online payments are processed by Paystack for SchoolKit, which ${e(opts.schoolName)} uses for school fees. Your bank statement may show SchoolKit.</p>
 </body>
 </html>`;

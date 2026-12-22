@@ -22,6 +22,7 @@ import { ReceiptRetryService } from "./receipt-retry.service.js";
 import { RefundsController } from "./refunds.controller.js";
 import { RefundsService } from "./refunds.service.js";
 import { StudentCreditService } from "./student-credit.service.js";
+import { StudentCreditController } from "./student-credit.controller.js";
 import { UnappliedFundsService } from "./unapplied-funds.service.js";
 
 // StorageService is provided by the global StorageModule (registered in AppModule).
@@ -34,7 +35,7 @@ import { UnappliedFundsService } from "./unapplied-funds.service.js";
 
 @Module({
   imports: [PaystackModule, MessagingWalletModule, PaidMessagingModule, PayrollModule, InvoicesModule, NotificationDispatchModule, EmailModule, FeatureSwitchesModule],
-  controllers: [PaymentsController, PaystackController, PaymentPlansController, RefundsController, PortalReceiptsController],
+  controllers: [PaymentsController, PaystackController, PaymentPlansController, RefundsController, PortalReceiptsController, StudentCreditController],
   providers: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService, UnappliedFundsService, StudentCreditService],
   exports: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService, UnappliedFundsService, StudentCreditService],
 })

@@ -378,7 +378,7 @@ export class FinanceService implements OnModuleInit {
             status: "SUCCESS",
             invoice: { termId },
           },
-          select: { amount: true, allocatedKobo: true, paidAt: true, createdAt: true, invoice: { select: { status: true } } },
+          select: { id: true, amount: true, allocatedKobo: true, paidAt: true, createdAt: true, invoice: { select: { status: true } } },
         }),
         // Deliberately the SAME source getDashboard() uses (invoice-level
         // sums), not a sum of the rows above. If the payment-level series ever
@@ -394,8 +394,23 @@ export class FinanceService implements OnModuleInit {
       const totalCollected = totalsAgg._sum.totalPaid ?? 0;
 
       const grossCashCollected = payments.reduce((total, payment) => total + payment.amount, 0);
+      // Student credit: surplus granted as credit is held for the student,
+      // not awaiting allocation — exclude net grants so unapplied never
+      // double-counts money the ledger already holds (docs/modules/
+      // student-credit.md). No credit entries = the old total exactly.
+      const creditGranted = payments.length
+        ? await db.studentCreditEntry.aggregate({
+            where: {
+              schoolId: authCtx.schoolId,
+              sourcePaymentId: { in: payments.map((payment) => payment.id) },
+              kind: { in: ["GRANT", "REVERSE_GRANT"] },
+            },
+            _sum: { amountKobo: true },
+          })
+        : null;
       const unappliedCashCollected = payments.reduce((total, payment) =>
-        total + payment.amount - (payment.allocatedKobo ?? payment.amount), 0);
+        total + payment.amount - (payment.allocatedKobo ?? payment.amount), 0)
+        - Math.max(0, creditGranted?._sum.amountKobo ?? 0);
 
       // In-term weeks, snapped to Mondays, derived from the stored dates.
       // A term starting mid-week has its first bucket begin on the Monday

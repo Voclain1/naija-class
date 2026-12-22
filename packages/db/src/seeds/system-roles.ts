@@ -47,6 +47,7 @@ import {
   ASSET_PERMISSIONS,
   WEBSITE_MANAGE_PERMISSIONS,
   FINANCE_VISIBILITY_PERMISSIONS,
+  STUDENT_CREDIT_PERMISSIONS,
   STAFF_ATTENDANCE_PERMISSIONS,
   STAFF_ATTENDANCE_CLOCK_PERMISSIONS,
   PRESENCE_PERMISSIONS,
@@ -235,6 +236,10 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // deputies read-only via the oversight bundles above. Kept IN SYNC with
   // prisma/migrations/20270321120000_presence_role_grants.
   ...PRESENCE_PERMISSIONS,
+  // Student credit adjust (docs/modules/student-credit.md): owner/admin only,
+  // absent from the bursar grant. Kept IN SYNC with
+  // prisma/migrations/20270323120000_student_credit_phase_b.
+  ...STUDENT_CREDIT_PERMISSIONS,
 ];
 
 // System roles are global (school_id = NULL, is_system = true) and referenced

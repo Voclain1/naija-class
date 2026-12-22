@@ -323,6 +323,11 @@ model School {
   //                          Always read through parseFeatureSwitches, never
   //                          trusted as typed.
   featureSwitches              Json            @default("{}") @map("feature_switches")
+  // Student credit auto-apply (docs/modules/student-credit.md): OFF (default)
+  // | ON_INVOICE_ISSUE | OLDEST_ARREARS_FIRST. Only acts while the platform
+  // switch `student-credit` is on for the school; CHECK in migration
+  // 20270323120000, vocabulary in @school-kit/types student-credit.dto.
+  studentCreditAutoApply       String          @default("OFF") @map("student_credit_auto_apply")
   // True while some voice session at this school has a provider hang-up still to do (assistant_voice_sessions.hangup_state).
   // The recovery sweep reads only schools where it is true, since the session table is under RLS. No student or staff data.
   voiceHangupPending           Boolean         @default(false) @map("voice_hangup_pending")

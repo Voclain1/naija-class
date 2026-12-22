@@ -1,9 +1,11 @@
 # Student credit balances
 
-Status: **Phase A (draft) — backend ledger only, feature-flagged off, no UI,
-no payment-path hook.** Merging this changes no behaviour for any school:
-the `student-credit` switch is off by default and nothing calls the service
-yet.
+Status: **Phase B (draft) — excess hooks, auto-apply, refund/cancel guards
+and controller landed; feature-flagged off, bursary/parent UI deferred.**
+Merging this changes no behaviour for any school while the `student-credit`
+switch is off: excess stays unapplied with an OPEN exception exactly as
+before, auto-apply defaults OFF, and only balance reads, reversals and
+refund-out of existing credit work flag-off.
 
 Context: overpayment credit, arrears and wrong-account correction (the
 enterprise scope a large school asked for). Today real-money excess sits as
@@ -69,10 +71,11 @@ Table `student_credit_entries`, migration `20270322120000_student_credit_entries
   in `grantFromUnapplied` under the payment row lock.
   `UnappliedFundsService` subtracts the same net grants before re-applying,
   so grant-then-repoint cannot move the same kobo twice (and repoint-then-
-  grant sees the reduced remainder). **Not yet done:** the reconciliation
-  exception is not closed/reduced on grant and finance "unapplied" totals
-  still count granted funds — an enablement blocker (§6), because the
-  queue would double-count until it lands.
+  grant sees the reduced remainder). A grant also closes the payment's
+  reconciliation exception `RESOLVED_BY_CREDIT` (or reduces its
+  `unappliedKobo` when partial; reversing the grant reopens it), and the
+  finance revenue-trajectory unapplied total excludes net grants, so the
+  queue and totals never double-count credit.
 - `invoiceAllocatedTotal` now adds credit: SUCCESS payments' allocated sum
   `− SUM(amount_kobo)` over `APPLY`/`REVERSE_APPLY` entries for the invoice
   (APPLY is negative, its reversal positive, so they net). With no credit
@@ -82,7 +85,9 @@ Table `student_credit_entries`, migration `20270322120000_student_credit_entries
 ## 3. Service — `StudentCreditService`
 
 `apps/api/src/modules/payments/student-credit.service.ts`, wired into
-`PaymentsModule` (with `FeatureSwitchesModule`), exported, **no controller**.
+`PaymentsModule` (with `FeatureSwitchesModule`), exported, with
+`StudentCreditController` (§5). `InvoiceGenerationService` gets a stateless
+instance from `InvoicesModule` for auto-apply on issue.
 
 Caller contract (the `UnappliedFundsService` pattern): methods take the
 tenant transaction client and run inside the caller's
@@ -126,19 +131,28 @@ grant). Same reference + different shape → `STUDENT_CREDIT_REFERENCE_REUSED`.
 
 ## 4. Flows
 
-### 4.1 Overpayment → credit (Phase B, not hooked yet)
+### 4.1 Overpayment → credit
 
-On excess in the Paystack / payment-link / bank-transfer paths, if the
-switch is on: GRANT with reference `credit-grant:{paymentId}`, parent
-wording "held as credit on the student's account". Manual overpayment only
-with an explicit confirm-credit, else rejected as today. Phase A ships only
-the primitive; no payment path calls it.
+On excess in the Paystack checkout / payment-link / verified bank-transfer
+paths, if the switch is on: GRANT with reference `credit-grant:{paymentId}`,
+no reconciliation exception opened, parent wording "held as credit on the
+student's account" (confirmation email and receipt). Manual overpayment
+only with explicit `confirmCredit` on the request, else rejected as today;
+`confirmCredit` with the switch off is a clear `STUDENT_CREDIT_DISABLED`
+rejection. Each excess path takes the student lock before the invoice lock
+(`prepareExcess`) when the switch is on, preserving the global lock order;
+flag off, the existing order and behaviour are untouched.
 
 ### 4.2 Apply credit to invoice
 
-Manual apply first release (§3). Auto-apply on invoice issue
-(OFF / ON_INVOICE_ISSUE / OLDEST_ARREARS_FIRST, per-school config, bulk
-lock ordering by studentId) is Phase C. Default OFF.
+Manual apply (§3, `payment.record`). Auto-apply on invoice issue is
+per-school config `schools.student_credit_auto_apply`
+(OFF default / ON_INVOICE_ISSUE / OLDEST_ARREARS_FIRST), set via
+`PATCH /student-credit/config` (owner/admin) and only acting while the
+platform switch is on. It runs in the issue transaction — term generation,
+supplementary billing and store charges invoices — applying partial credit
+oldest-due-first in the arrears mode, with bulk students sorted by id for
+lock ordering and references `credit-auto-apply:{trigger}:{target}`.
 
 ### 4.3 Wrong-account reallocation (cross-student)
 
@@ -155,26 +169,32 @@ applied to A's invoice, the service refuses — reverse that application
 first, then reallocate. Already refunded/spent beyond reversal: block and
 escalate as a manual finance case. Replay returns the original pair.
 
-Who may authorise (owner/admin, or bursar with owner/admin approval) is a
-permission the future controller must enforce (`student-credit.adjust`,
-owner/admin only, absent from the bursar list) — the service records the
-authorisation it was given but cannot yet check the role. Enablement
-blocker (§6).
+Who may authorise is enforced by the controller: `student-credit.adjust`
+plus an owner/admin role re-check, absent from the bursar grant; the
+authoriser recorded is the signed-in owner/admin, never a client-supplied
+id.
 
-### 4.4 Refund, cancellation, leaving (deferred)
+### 4.4 Refund, cancellation, leaving
 
-- `REFUND_OUT` when credit is refunded to the payer; provider refund of a
-  source payment after grant/apply must reverse APPLY then GRANT in the
-  same transaction, or block with a clear error if the credit was spent.
-  **Until this lands, refunding a payment whose funds were granted as
-  credit would double-pay** — enablement blocker (§6).
-- Cancel blocked if APPLY entries exist (like a SUCCESS payment) unless
-  reversed first. Not yet wired into invoice cancellation.
+- `REFUND_OUT` records credit paid back to the payer (owner/admin, reason
+  required, works flag-off; no provider movement). Refunding a source
+  payment after grant/apply reverses applications newest-first until the
+  balance covers the grants, then reverses the grants, in the refund
+  transaction before the provider call — a provider failure rolls the
+  reversals back. If the credit was already paid out, adjusted away or
+  moved wrong-account, the refund blocks with
+  `STUDENT_CREDIT_REFUND_BLOCKED` and writes nothing: a manual finance
+  case, never a double-pay. The payment's exceptions (BTX-/PSK-/link
+  reference) close `RESOLVED_BY_REFUND`.
+- Cancel blocked while net credit is applied to the invoice
+  (`INVOICE_HAS_CREDIT_APPLIED`, ledger-checked under the invoice lock so
+  a stale `totalPaid` cannot hide it), unless reversed first.
 - Leaving/graduation: balance refunded (`REFUND_OUT`) or moved to a sibling
   only via the authorised dual entry. No expiry by default; deactivated
   students keep a readable ledger. Student portal never shows credit
-  (existing rule: no fees for students); parent portal credit card is
-  Phase B UI.
+  (existing rule: no fees for students); the guardian invoice payload
+  carries `creditBalanceKobo` + ledger lines (parent card rendering is
+  deferred UI, §6).
 
 ## 5. Feature flag & permissions
 
@@ -182,26 +202,37 @@ blocker (§6).
   (`packages/types/src/feature-switches`), label "Student credit balances",
   off by default, `FEATURES_DISABLED` kill switch applies. It appears in
   the platform operator's existing generic feature-switch screen; there is
-  no school-facing UI. Checked inside the money transaction via
+  no school-facing UI yet. Checked inside the money transaction via
   `isOnFromStored` on the locked school row.
-- Permissions (Phase B): read = `payment.read` + finance visibility;
-  grant/apply = `payment.record`; manual grant/adjust/refund-out/
-  wrong-account = new `student-credit.adjust`, owner/admin only.
+- Permissions: read balance/ledger/config = `payment.read` + finance
+  "payments" visibility; grant-from-unapplied/apply = `payment.record`
+  (owner/admin/bursar); manual grant/adjust/refund-out/reversal/
+  wrong-account/config = `student-credit.adjust` **and** an owner/admin
+  role re-check in the controller. The permission is in `ALL_PERMISSIONS`,
+  granted to admin in the seed and by migration `20270323120000`, and
+  deliberately absent from the bursar grant (like `payment.refund`).
+- API: `GET /student-credit/config`, `PATCH /student-credit/config`,
+  `GET /student-credit/students/:studentId`,
+  `POST …/students/:studentId/{grant,apply,manual-grant,adjust,refund-out}`,
+  `POST /student-credit/entries/:entryId/reverse`,
+  `POST /student-credit/wrong-account`. DTOs in
+  `packages/types/src/finance/student-credit.dto.ts`.
 
 ## 6. Enablement blockers — do not switch a school on until these land
 
-1. Grant closes/reduces the reconciliation exception
-   (`RESOLVED_BY_CREDIT` CHECK widen or `unappliedKobo` reduction) and
-   finance unapplied totals exclude granted funds.
-2. Refund-after-grant/apply handling (§4.4); invoice-cancel guard for
-   APPLY entries.
-3. Controller + `student-credit.adjust` permission + role re-check for
-   wrong-account authorisation; bursary UI (balance, ledger, apply modal,
-   wrong-account wizard); parent visibility.
-4. Integration tests against real Postgres: RLS insert refusal,
-   append-only UPDATE/DELETE/TRUNCATE as `app_user`, grant/repoint race,
-   webhook-replay grant idempotency once §4.1 is hooked.
-5. Partner API/webhooks (arrears incl. `creditBalanceKobo`,
+Landed in Phase B: exception close-down + finance totals (1),
+refund-after-grant/apply + cancel guard (2), controller + permission +
+role re-check + parent payload (3), real-Postgres integration tests for
+the hooks and append-only trigger (4, partial — RLS insert refusal and
+TRUNCATE as `app_user` still belong to the RLS suite).
+
+Still open:
+
+1. Bursary UI (balance, ledger, apply modal, wrong-account wizard) and
+   parent portal credit card rendering — deferred to a preview-first UI
+   pass; the API/payload contract is §5/§4.4. A pilot school can be run
+   API-first only with that understood.
+2. Partner API/webhooks (arrears incl. `creditBalanceKobo`,
    `overpayment.credited` / `credit.applied` / `credit.reversed` /
    `wrong_account.reallocated`) — Phase C.
 
@@ -214,7 +245,7 @@ retained, balances readable; never delete the ledger. Backfill: none
 automatic — existing unapplied exceptions become grantable manually per
 school after opt-in.
 
-## 8. Tests (Phase A)
+## 8. Tests
 
 `student-credit.service.spec.ts` (in-memory fake modelling row locks and
 the ledger): grant + balance + audit, double-grant replay and
@@ -223,15 +254,22 @@ apply-all, double-apply replay, **concurrent applies cannot overdraw**,
 flag off (grant/apply refused, balance + reversal work), cross-tenant
 invisibility, reverse-apply restoring balance/invoice, spent-grant
 reversal refusal, wrong-account dual entry + replay, wrong-account from
-unapplied funds, missing-authorisation refusal. Real-Postgres RLS/trigger
-coverage is blocker 4 above.
+unapplied funds, missing-authorisation refusal, excess grant closing/
+reducing/reopening the exception, flag-off excess no-op, manual
+grant/adjust/refund-out caps, refund after grant/apply/paid-out/
+wrong-account, auto-apply OFF/ON_INVOICE_ISSUE/OLDEST_ARREARS_FIRST,
+cancel blocked with credit applied, permission matrix.
+`student-credit-phase-b.spec.ts` (real Postgres): manual and bank-transfer
+excess flag on/off, refund after apply end-to-end, auto-apply on
+supplementary issue, append-only UPDATE/DELETE refusal as `app_user`.
 
 ## 9. Phasing
 
 - **Phase A (this PR):** schema + migration, feature key, service + tests,
   allocation-total extension, unapplied-repoint guard. Flag off, no UI, no
   hook into payment paths.
-- **Phase B:** §6 blockers 1–4, excess-path hooks, manual apply UI, parent
-  visibility, pilot school.
-- **Phase C:** auto-apply config, wrong-account wizard, partner
-  API/webhooks.
+- **Phase B (this PR):** excess-path hooks, exception/finance
+  close-down, auto-apply config, refund/cancel guards, controller +
+  permission, parent payload. UI deferred (§6).
+- **Phase C:** bursary/parent UI, wrong-account wizard, partner
+  API/webhooks, pilot school.

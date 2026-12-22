@@ -162,6 +162,8 @@ export interface PortalReceiptEntryDto extends PaymentReceiptStateDto {
   amountKobo: number;
   appliedKobo: number;
   unappliedKobo: number;
+  /** Surplus held as student credit (docs/modules/student-credit.md), kobo. */
+  creditGrantedKobo?: number;
   paidAt: string | null;
   /** True when GET /portal/students/:studentId/payments/:paymentId/receipt.pdf will answer 200. */
   receiptAvailable: boolean;
@@ -316,6 +318,8 @@ export interface RepointBankTransferClaimResultDto {
   paymentId: string;
   appliedKobo: number;
   unappliedKobo: number;
+  /** Surplus held as student credit (docs/modules/student-credit.md), kobo. */
+  creditGrantedKobo?: number;
   sourceInvoiceId: string;
   replacementInvoiceId: string;
   receiptIssued: boolean;
@@ -325,4 +329,4 @@ export interface RepointBankTransferClaimResultDto {
 }
 
 /** Where an approved claim's verified funds ended up. */
-export type BankTransferUnappliedDisposition = "HELD_FOR_REPLACEMENT" | "APPLIED_TO_REPLACEMENT" | "REFUNDED";
+export type BankTransferUnappliedDisposition = "HELD_FOR_REPLACEMENT" | "APPLIED_TO_REPLACEMENT" | "REFUNDED" | "HELD_AS_CREDIT";

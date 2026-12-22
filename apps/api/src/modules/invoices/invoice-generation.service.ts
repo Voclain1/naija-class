@@ -37,6 +37,7 @@ import {
   type FeeItemForSnapshot,
 } from "./invoice-snapshot.js";
 import { PaymentLinkInvalidationService } from "./payment-link-invalidation.service.js";
+import { StudentCreditService } from "../payments/student-credit.service.js";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -103,6 +104,10 @@ export class InvoiceGenerationService {
     // many specs that build this service by hand keep working.
     @Optional() private readonly charges: StudentChargeService = new StudentChargeService(),
     @Optional() private readonly paidNotifications?: PaidMessagingService,
+    // Student credit auto-apply on issue (docs/modules/student-credit.md).
+    // Optional for direct-construction specs; the module provides a
+    // stateless instance. Absent or config OFF = no auto-apply.
+    @Optional() private readonly studentCredit?: StudentCreditService,
   ) {}
 
   // ─── Generate ──────────────────────────────────────────────────────────────
@@ -282,12 +287,21 @@ export class InvoiceGenerationService {
       // (standard enrolment OR confirmed historical fallback); the student
       // is included by that assessment, not by a current enrolment row.
       // Arm-wide generation still iterates ENROLLED enrolments only.
-      const enrollments = replacement
+      const fetchedEnrollments = replacement
         ? [{ studentId: replacement.studentId }]
         : await db.enrollment.findMany({
             where: { schoolId: authCtx.schoolId, classArmId: dto.classArmId, termId: dto.termId, status: "ENROLLED" },
             select: { studentId: true },
           });
+      // Student credit auto-apply takes student locks; sort by studentId so
+      // bulk issue always takes them in the same order. Config OFF (the
+      // default) keeps the existing enrolment order untouched.
+      const autoApplyMode = this.studentCredit
+        ? await this.studentCredit.autoApplyMode(db, authCtx.schoolId)
+        : "OFF";
+      const enrollments = autoApplyMode === "OFF"
+        ? fetchedEnrollments
+        : [...fetchedEnrollments].sort((a, b) => a.studentId.localeCompare(b.studentId));
 
       if (enrollments.length === 0) {
         return { created: 0, skipped: 0, invoices: [] };
@@ -371,6 +385,13 @@ export class InvoiceGenerationService {
           },
         });
 
+        const creditAppliedKobo = this.studentCredit
+          ? await this.studentCredit.autoApplyOnInvoiceIssue(db, {
+              schoolId: authCtx.schoolId, studentId, invoiceId: invoice.id,
+              actorUserId: authCtx.userId, ipAddress: reqCtx.ipAddress,
+            })
+          : 0;
+
         await this.paidNotifications?.queueStudentsInTransaction(
           db, authCtx.schoolId, "messaging.invoice-issued", invoice.id, [studentId],
         );
@@ -392,6 +413,7 @@ export class InvoiceGenerationService {
               totalDiscount: snapshot.totalDiscount,
               totalDue: snapshot.totalDue,
               chargeCount: openCharges.length,
+              ...(creditAppliedKobo > 0 ? { creditAppliedKobo } : {}),
               ...(existing ? { replacesCancelledInvoiceId: existing.id } : {}),
               ...(replacement?.regeneration ? { regeneration: replacement.regeneration } : {}),
               ...(reqCtx.assistantRunId ? { via: "assistant", proposalId: reqCtx.assistantRunId } : {}),
@@ -406,6 +428,16 @@ export class InvoiceGenerationService {
         );
 
         const createdDto = toDto(invoice, snapshot.items, issuerName, studentIdentities.get(studentId) ?? null);
+        if (creditAppliedKobo > 0) {
+          const fresh = await db.invoice.findFirst({
+            where: { id: invoice.id, schoolId: authCtx.schoolId },
+            select: { totalPaid: true, status: true },
+          });
+          if (fresh) {
+            createdDto.totalPaid = fresh.totalPaid;
+            createdDto.status = fresh.status as InvoiceStatus;
+          }
+        }
         createdDto.replacesInvoiceId = existing?.id ?? null;
         created.push(createdDto);
       }
@@ -566,7 +598,13 @@ export class InvoiceGenerationService {
       let chargesBilled = 0;
       let total = 0;
 
-      for (const [studentId, list] of toBill) {
+      const autoApplyMode = this.studentCredit
+        ? await this.studentCredit.autoApplyMode(db, authCtx.schoolId)
+        : "OFF";
+      const billEntries = autoApplyMode === "OFF"
+        ? [...toBill.entries()]
+        : [...toBill.entries()].sort(([a], [b]) => a.localeCompare(b));
+      for (const [studentId, list] of billEntries) {
         const termInvoice = termInvoices.get(studentId)!;
         try {
           const invoice = await this.issueChargesInvoiceInTransaction(db, actor, {
@@ -649,6 +687,12 @@ export class InvoiceGenerationService {
         issuedBy: actor.userId,
       },
     });
+    const creditAppliedKobo = this.studentCredit
+      ? await this.studentCredit.autoApplyOnInvoiceIssue(db, {
+          schoolId: actor.schoolId, studentId: args.studentId, invoiceId: invoice.id,
+          actorUserId: actor.userId, ipAddress: actor.ipAddress,
+        })
+      : 0;
     await this.paidNotifications?.queueStudentsInTransaction(
       db, actor.schoolId, "messaging.invoice-issued", invoice.id, [args.studentId],
     );
@@ -667,6 +711,7 @@ export class InvoiceGenerationService {
           supplementary: true,
           ...(args.source ? { source: args.source } : {}),
           chargeCount: args.charges.length,
+          ...(creditAppliedKobo > 0 ? { creditAppliedKobo } : {}),
           totalAmount: snapshot.totalAmount,
           totalDiscount: snapshot.totalDiscount,
           totalDue: snapshot.totalDue,
@@ -1015,6 +1060,22 @@ export class InvoiceGenerationService {
       throw new ConflictError(
         "INVOICE_HAS_PAYMENTS",
         "Cannot cancel an invoice that has recorded payments.",
+      );
+    }
+
+    // Student credit applied to this invoice is recorded money too, even if
+    // totalPaid is stale: cancel is blocked until the application is
+    // reversed (which returns the credit to the student's balance). The
+    // invoice lock above makes this check race-free against a concurrent
+    // apply, which must take the same lock before inserting its entry.
+    const creditApplied = await db.studentCreditEntry.aggregate({
+      where: { schoolId: actor.schoolId, targetInvoiceId: id, kind: { in: ["APPLY", "REVERSE_APPLY"] } },
+      _sum: { amountKobo: true },
+    });
+    if ((creditApplied._sum.amountKobo ?? 0) < 0) {
+      throw new ConflictError(
+        "INVOICE_HAS_CREDIT_APPLIED",
+        "Cannot cancel an invoice with student credit applied to it. Reverse the credit application first, then cancel.",
       );
     }
 

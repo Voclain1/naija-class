@@ -529,12 +529,13 @@ export class BankTransferStaffService {
           verifiedKobo: input.verifiedAmountKobo,
           appliedKobo: posted.allocated,
           unappliedKobo: posted.unapplied,
+          ...(posted.creditGrantedKobo > 0 ? { creditGrantedKobo: posted.creditGrantedKobo } : {}),
           // An officer changing the figure the parent gave is a decision
           // worth finding later without diffing two numbers.
           amountCorrected: claim.claimedKobo !== input.verifiedAmountKobo,
           destinationChanged,
           destinationChangeAcknowledged: destinationChanged && input.acknowledgeDestinationChange,
-          confirmedUnapplied: posted.unapplied > 0,
+          confirmedUnapplied: posted.unapplied > 0 || posted.creditGrantedKobo > 0,
           // v1.2 evidence: how the credit was identified and what was confirmed.
           identifierKind: identifier.kind,
           identifierSource: identifier.source,
@@ -547,9 +548,11 @@ export class BankTransferStaffService {
     });
     const disposition: BankTransferUnappliedDisposition | undefined = targetInvoiceId
       ? "APPLIED_TO_REPLACEMENT"
-      : posted.unapplied > 0
-        ? "HELD_FOR_REPLACEMENT"
-        : undefined;
+      : posted.creditGrantedKobo > 0 && posted.unapplied === 0
+        ? "HELD_AS_CREDIT"
+        : posted.unapplied > 0
+          ? "HELD_FOR_REPLACEMENT"
+          : undefined;
     return {
       paymentId: posted.payment.id,
       replayed: false,
@@ -1062,6 +1065,20 @@ export class BankTransferStaffService {
     const guardianMap = byId(guardians);
     const invoiceMap = byId(invoices);
     const paymentMap = byId(payments);
+    const creditRows = payments.length
+      ? await db.studentCreditEntry.groupBy({
+          by: ["sourcePaymentId"],
+          where: {
+            schoolId, kind: { in: ["GRANT", "REVERSE_GRANT"] },
+            sourcePaymentId: { in: payments.map((payment) => payment.id) },
+          },
+          _sum: { amountKobo: true },
+        })
+      : [];
+    const creditByPayment = new Map(
+      creditRows.filter((row) => row.sourcePaymentId)
+        .map((row) => [row.sourcePaymentId!, Math.max(0, row._sum.amountKobo ?? 0)]),
+    );
 
     const out: StaffBankTransferClaimDto[] = [];
     for (const row of rows) {
@@ -1127,7 +1144,12 @@ export class BankTransferStaffService {
               decidedBy: row.decidedBy ?? "",
               verifiedKobo: row.verifiedKobo,
               appliedKobo: row.appliedKobo,
-              unappliedKobo: row.verifiedKobo !== null && row.appliedKobo !== null ? row.verifiedKobo - row.appliedKobo : null,
+              unappliedKobo: row.verifiedKobo !== null && row.appliedKobo !== null
+                ? Math.max(0, row.verifiedKobo - row.appliedKobo - (row.paymentId ? creditByPayment.get(row.paymentId) ?? 0 : 0))
+                : null,
+              ...((row.paymentId ? creditByPayment.get(row.paymentId) ?? 0 : 0) > 0
+                ? { creditGrantedKobo: creditByPayment.get(row.paymentId!) }
+                : {}),
               bankTransactionId: row.bankTxnId,
               bankCreditedAt: row.bankCreditedAt ? row.bankCreditedAt.toISOString() : null,
               paymentId: row.paymentId,

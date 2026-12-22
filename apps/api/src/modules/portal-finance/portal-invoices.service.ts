@@ -141,7 +141,7 @@ export class PortalInvoicesService {
       select: { id: true },
     });
 
-    const [payments, pending] = await Promise.all([
+    const [payments, pending, creditEntries] = await Promise.all([
       db.payment.findMany({
         where: {
           schoolId, status: { in: ["SUCCESS", "REVERSED"] },
@@ -161,19 +161,47 @@ export class PortalInvoicesService {
         where: { schoolId, studentId, status: "PENDING", invoiceId: { in: [...invoiceIds, ...withdrawn.map(({ id }) => id)] } },
         _count: { _all: true },
       }),
+      // Student credit held for this child (guardians only — this method is
+      // never on the student-portal path). Readable flag-off.
+      db.studentCreditEntry.findMany({
+        where: { schoolId, studentId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 50,
+        select: { id: true, kind: true, amountKobo: true, targetInvoiceId: true, sourcePaymentId: true, createdAt: true },
+      }),
     ]);
+    const creditBalanceKobo = creditEntries.length
+      ? (await db.studentCreditEntry.aggregate({
+          where: { schoolId, studentId }, _sum: { amountKobo: true },
+        }))._sum.amountKobo ?? 0
+      : 0;
+    const grantedRows = payments.length
+      ? await db.studentCreditEntry.groupBy({
+          by: ["sourcePaymentId"],
+          where: {
+            schoolId, kind: { in: ["GRANT", "REVERSE_GRANT"] },
+            sourcePaymentId: { in: payments.map((payment) => payment.id) },
+          },
+          _sum: { amountKobo: true },
+        })
+      : [];
+    const grantedByPayment = new Map(
+      grantedRows.filter((row) => row.sourcePaymentId).map((row) => [row.sourcePaymentId!, row._sum.amountKobo ?? 0]),
+    );
     const pendingBy = new Map(pending.map((p) => [p.invoiceId, p._count._all]));
     const visible = new Set(invoiceIds);
     const toReceipt = (p: (typeof payments)[number]): PortalReceiptEntryDto => {
       const state = deriveReceiptState(p);
       const applied = p.allocatedKobo ?? p.amount;
+      const creditGrantedKobo = Math.max(0, grantedByPayment.get(p.id) ?? 0);
       return {
         ...state,
         paymentId: p.id,
         method: p.method,
         amountKobo: p.amount,
         appliedKobo: applied,
-        unappliedKobo: p.amount - applied,
+        unappliedKobo: Math.max(0, p.amount - applied - creditGrantedKobo),
+        ...(creditGrantedKobo > 0 ? { creditGrantedKobo } : {}),
         paidAt: p.paidAt ? p.paidAt.toISOString() : null,
         receiptAvailable: state.receiptStatus === "ISSUED",
       };
@@ -189,6 +217,10 @@ export class PortalInvoicesService {
         pendingBankTransferClaims: pendingBy.get(inv.id) ?? 0,
         receipts: payments.filter((p) => p.invoiceId === inv.id).map(toReceipt),
       })),
+      ...(creditEntries.length > 0 ? {
+        creditBalanceKobo,
+        creditEntries: creditEntries.map(({ sourcePaymentId: _sourcePaymentId, ...entry }) => entry),
+      } : {}),
       ...(history.length > 0 ? { historicalReceipts: history } : {}),
       ...(withdrawnPendingTransferCount > 0 ? { withdrawnPendingTransferCount } : {}),
     };

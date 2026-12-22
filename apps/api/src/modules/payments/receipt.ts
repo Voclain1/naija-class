@@ -46,6 +46,7 @@ export interface ReceiptData {
   termLabel: string | null;
   amount: number; // gross, in kobo
   allocatedKobo?: number; // legacy payments were fully allocated
+  creditKobo?: number; // surplus held as student credit (not unapplied)
   method: string; // CASH | POS | BANK_TRANSFER | PAYSTACK
   reference: string | null;
   invoice: { totalDue: number; totalPaidAfter: number }; // kobo, server-computed
@@ -118,7 +119,8 @@ export function buildBrandedReceiptHtml(r: ReceiptData): string {
   const balance = Math.max(r.invoice.totalDue - r.invoice.totalPaidAfter, 0);
   const settled = balance === 0;
   const allocated = r.allocatedKobo ?? r.amount;
-  const unapplied = r.amount - allocated;
+  const credit = Math.max(0, r.creditKobo ?? 0);
+  const unapplied = Math.max(0, r.amount - allocated - credit);
   const method = METHOD_LABELS[r.method] ?? r.method.replace(/_/g, " ").toLowerCase();
   const contact = [r.school.phone, r.school.email].filter((x): x is string => !!x && x.trim() !== "");
 
@@ -300,16 +302,17 @@ export function buildBrandedReceiptHtml(r: ReceiptData): string {
 
   <div class="amount">
     <div>
-      <div class="label">${unapplied > 0 ? "Gross funds received" : "Amount received"}</div>
+      <div class="label">${unapplied + credit > 0 ? "Gross funds received" : "Amount received"}</div>
       <div class="figure">${e(formatKobo(r.amount))}</div>
     </div>
     <div class="chip">${settled ? "Paid in full" : `${e(formatKobo(balance))} outstanding`}</div>
   </div>
   <div class="words">${e(receiptAmountInWords(r.amount))}</div>
 
-  ${unapplied > 0 ? `<div class="ledger">
+  ${unapplied + credit > 0 ? `<div class="ledger">
     <div><div class="k">Applied to this invoice</div><div class="v">${e(formatKobo(allocated))}</div></div>
-    <div><div class="k">Unapplied funds</div><div class="v">${e(formatKobo(unapplied))}</div></div>
+    ${credit > 0 ? `<div><div class="k">Held as credit on the student's account</div><div class="v">${e(formatKobo(credit))}</div></div>` : ""}
+    ${unapplied > 0 ? `<div><div class="k">Unapplied funds</div><div class="v">${e(formatKobo(unapplied))}</div></div>` : ""}
   </div>` : ""}
   <div class="ledger">
     <div><div class="k">Invoice total</div><div class="v">${e(formatKobo(r.invoice.totalDue))}</div></div>
@@ -437,6 +440,10 @@ export async function buildReceiptData(
     },
   });
   const paidAt = payment.paidAt ?? payment.createdAt;
+  const creditGranted = await db.studentCreditEntry.aggregate({
+    where: { schoolId: args.schoolId, sourcePaymentId: args.paymentId, kind: { in: ["GRANT", "REVERSE_GRANT"] } },
+    _sum: { amountKobo: true },
+  });
 
   // Only the school and the invoice are required. A missing student or term
   // (plain FKs) yields a plainer receipt, never a refused payment: the money
@@ -496,6 +503,7 @@ export async function buildReceiptData(
     termLabel: term ? `${term.name} ${term.academicYear.label}` : null,
     amount: payment.amount,
     allocatedKobo: payment.allocatedKobo ?? payment.amount,
+    creditKobo: Math.max(0, creditGranted._sum.amountKobo ?? 0),
     method: payment.method,
     reference: payment.reference,
     invoice: { totalDue: invoice.totalDue, totalPaidAfter: args.totalPaidAfter },
