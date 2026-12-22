@@ -717,6 +717,15 @@ export const PHASE_3_BURSAR_PERMISSIONS = [
   "payment.read",
   "payment.record",
 
+  // Student credit manual grant / adjust / refund-out / reversal /
+  // wrong-account / auto-apply config (Voclain, 2026-12-23): the bursar
+  // has almost the same finance privileges as the owner by default, so
+  // this is granted here — an owner/admin can turn it off for the bursar
+  // role or one bursar in Settings → Finance visibility (the
+  // `student_credit` option; see finance-visibility.dto.ts). Routine
+  // grant-from-unapplied and apply ride payment.record above.
+  "student-credit.adjust",
+
   "payment-plan.create",
   "payment-plan.read",
   "payment-plan.delete",
@@ -1146,10 +1155,14 @@ export const WEBSITE_MANAGE_PERMISSIONS = ["website.manage"] as const;
 export const PRESENCE_PERMISSIONS = ["presence.read", "presence.review", "presence.export"] as const;
 
 // Student credit (docs/modules/student-credit.md): manual grant / adjust /
-// refund-out / wrong-account / reversal / auto-apply config. Owner + admin
-// only — deliberately absent from PHASE_3_BURSAR_PERMISSIONS, like
-// payment.refund. Routine grant-from-unapplied and apply ride payment.record,
-// which the bursar already holds.
+// refund-out / wrong-account / reversal / auto-apply config. Owner, admin
+// and bursar by default (Voclain, 2026-12-23 — in
+// PHASE_3_BURSAR_PERMISSIONS); an owner/admin can switch it off for the
+// bursar role or one person in Settings → Finance visibility, and the
+// controller re-checks that grant on every adjust handler. Other roles
+// hold it only where an admin enables finance for them there (FULL or the
+// `student_credit` option). Routine grant-from-unapplied and apply ride
+// payment.record.
 export const STUDENT_CREDIT_PERMISSIONS = ["student-credit.adjust"] as const;
 
 export const ALL_PERMISSIONS = [

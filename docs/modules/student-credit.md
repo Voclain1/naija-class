@@ -148,7 +148,7 @@ flag off, the existing order and behaviour are untouched.
 Manual apply (§3, `payment.record`). Auto-apply on invoice issue is
 per-school config `schools.student_credit_auto_apply`
 (OFF default / ON_INVOICE_ISSUE / OLDEST_ARREARS_FIRST), set via
-`PATCH /student-credit/config` (owner/admin) and only acting while the
+`PATCH /student-credit/config` (`student-credit.adjust`) and only acting while the
 platform switch is on. It runs in the issue transaction — term generation,
 supplementary billing and store charges invoices — applying partial credit
 oldest-due-first in the arrears mode, with bulk students sorted by id for
@@ -170,13 +170,13 @@ first, then reallocate. Already refunded/spent beyond reversal: block and
 escalate as a manual finance case. Replay returns the original pair.
 
 Who may authorise is enforced by the controller: `student-credit.adjust`
-plus an owner/admin role re-check, absent from the bursar grant; the
-authoriser recorded is the signed-in owner/admin, never a client-supplied
-id.
+(owner/admin/bursar by default — Voclain, 2026-12-23) plus the finance-
+visibility re-check below; the authoriser recorded is the signed-in
+caller, never a client-supplied id.
 
 ### 4.4 Refund, cancellation, leaving
 
-- `REFUND_OUT` records credit paid back to the payer (owner/admin, reason
+- `REFUND_OUT` records credit paid back to the payer (`student-credit.adjust`, reason
   required, works flag-off; no provider movement). Refunding a source
   payment after grant/apply reverses applications newest-first until the
   balance covers the grants, then reverses the grants, in the refund
@@ -207,10 +207,26 @@ id.
 - Permissions: read balance/ledger/config = `payment.read` + finance
   "payments" visibility; grant-from-unapplied/apply = `payment.record`
   (owner/admin/bursar); manual grant/adjust/refund-out/reversal/
-  wrong-account/config = `student-credit.adjust` **and** an owner/admin
-  role re-check in the controller. The permission is in `ALL_PERMISSIONS`,
-  granted to admin in the seed and by migration `20270323120000`, and
-  deliberately absent from the bursar grant (like `payment.refund`).
+  wrong-account/config = `student-credit.adjust` **and** not switched off
+  in finance visibility (controller re-check,
+  `assertStudentCreditAdjustAllowed`). The bursar has almost the same
+  finance privileges as the owner by default (Voclain, 2026-12-23), so
+  the permission is granted to admin (seed + migration `20270323120000`)
+  and to bursar (`PHASE_3_BURSAR_PERMISSIONS` + migration
+  `20270324120000`); owner holds the wildcard. An owner/admin turns it
+  off for the bursar role or one person in **Settings → Finance
+  visibility**: a bursar role/person grant without the `student_credit`
+  option (OFF / SUMMARY / READ_ONLY / CUSTOM unticked) denies the adjust
+  handlers, a person grant overrides the role grant, and clearing the
+  grant restores the default. Owner/admin are never switched off by a
+  grant. Principal/teacher and other roles hold neither the permission
+  nor the option by default; they reach adjust only where an admin
+  enables finance for them there (FULL, or CUSTOM with `student_credit`
+  ticked). There is no role-permission CRUD and system roles are global
+  rows, so this per-school choice lives in `finance_visibility_grants`,
+  not in a permission edit. Boundary: switching adjust off does not
+  remove grant-from-unapplied/apply (`payment.record`) or credit reads
+  (`payment.read`) — those remain ordinary bursar finance work.
 - API: `GET /student-credit/config`, `PATCH /student-credit/config`,
   `GET /student-credit/students/:studentId`,
   `POST …/students/:studentId/{grant,apply,manual-grant,adjust,refund-out}`,
@@ -222,7 +238,7 @@ id.
 
 Landed in Phase B: exception close-down + finance totals (1),
 refund-after-grant/apply + cancel guard (2), controller + permission +
-role re-check + parent payload (3), real-Postgres integration tests for
+permission gate + parent payload (3), real-Postgres integration tests for
 the hooks and append-only trigger (4, partial — RLS insert refusal and
 TRUNCATE as `app_user` still belong to the RLS suite).
 

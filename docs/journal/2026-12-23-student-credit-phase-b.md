@@ -57,3 +57,12 @@ flag on/off, refund after apply, auto-apply oldest-arrears, append-only
 trigger), targeted payments/refunds/webhook/invoice/bank-transfer/
 finance/portal/permissions specs, API typecheck. Nothing merged,
 deployed or production-verified.
+
+Addendum (2026-12-23, Voclain): bursar has almost the same finance
+privileges as the owner by default, except where owner/admin turns it
+off in settings. `student-credit.adjust` is now granted to bursar
+(`PHASE_3_BURSAR_PERMISSIONS`, migration
+`20270324120000_student_credit_bursar_grant`); the off switch is
+Settings → Finance visibility (`student_credit` option, bursar
+role/person grant), re-checked in the controller. The owner/admin-only
+note above is superseded. Flag remains off; draft PR #668.

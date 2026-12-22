@@ -14,12 +14,25 @@ import { z } from "zod";
 //   READ_ONLY — dashboard figures, debtors, invoices, payments and receipts,
 //               read-only. No recording, no refunds, no export.
 //   CUSTOM    — exactly the options ticked (see FINANCE_VISIBILITY_OPTIONS).
-//   FULL      — every option, including reports/export, recording a payment
-//               and refunds.
+//   FULL      — every option, including reports/export, recording a payment,
+//               refunds and student-credit adjustments.
 //
 // A per-person grant overrides the person's role grant(s) completely, so an
 // admin can turn finance off for one principal while the role stays on (and
 // the other way round). With no person grant, role grants union.
+//
+// Bursar exception (Voclain, 2026-12-23): the bursar has almost the same
+// finance privileges as the owner by default — including
+// `student-credit.adjust` — except where an owner/admin turns it off here.
+// Figures and the bursar's other finance permissions still cannot be
+// switched off in this screen; what a bursar role/person grant controls is
+// the `student_credit` option. With no grant, student-credit adjustments
+// are on for the bursar; once an admin sets a bursar role or person grant,
+// that grant is authoritative for the option (FULL or CUSTOM with
+// `student_credit` ticked keeps it on; OFF / SUMMARY / READ_ONLY / CUSTOM
+// without the tick turns it off), and clearing the grant restores the
+// default. Owner/admin are never switched off by a grant. See
+// studentCreditAdjustDisabledByGrant below.
 //
 // The grant is NOT a role-permission edit: system roles are global rows
 // shared by every school, so a per-school choice lives in its own tenant
@@ -37,6 +50,7 @@ export const FINANCE_VISIBILITY_OPTIONS = [
   "reports_export",
   "record_payment",
   "refunds",
+  "student_credit",
 ] as const;
 export type FinanceVisibilityOption = (typeof FINANCE_VISIBILITY_OPTIONS)[number];
 
@@ -49,8 +63,12 @@ export const FINANCE_VISIBILITY_LEVELS = [
 ] as const;
 export type FinanceVisibilityLevel = (typeof FINANCE_VISIBILITY_LEVELS)[number];
 
-/** Leadership roles an admin can set finance visibility for as a role. */
+/** Roles an admin can set finance visibility for as a role: the leadership
+ *  roles (finance off by default, switchable on) plus the bursar (finance
+ *  on by default; a grant here only governs the `student_credit` option —
+ *  see the header). */
 export const FINANCE_VISIBILITY_ROLE_KEYS = [
+  "bursar",
   "principal",
   "head_teacher",
   "vice_principal",
@@ -60,7 +78,9 @@ export type FinanceVisibilityRoleKey = (typeof FINANCE_VISIBILITY_ROLE_KEYS)[num
 
 /** Roles that see figures by default, grant or no grant. Bursar still
  *  cannot refund by default (payment.refund stays owner/admin) unless an
- *  admin grants that person the refunds option explicitly. */
+ *  admin grants that person the refunds option explicitly; student-credit
+ *  adjustments are the reverse — on by default for the bursar, off only
+ *  where an admin grant says so (studentCreditAdjustDisabledByGrant). */
 export const FINANCE_DEFAULT_ROLE_KEYS = ["owner", "admin", "bursar"] as const;
 
 const READ_ONLY_OPTIONS: readonly FinanceVisibilityOption[] = [
@@ -213,6 +233,7 @@ const OPTION_PERMISSIONS: Record<FinanceVisibilityOption, readonly string[]> = {
   reports_export: ["export.table"],
   record_payment: ["payment.record"],
   refunds: ["payment.refund"],
+  student_credit: ["student-credit.adjust"],
 };
 
 export function financeVisibilityPermissions(
@@ -235,6 +256,47 @@ export function financeOptionCoversPermission(
   // opens it for a granted viewer is reports_export.
   if (option === "reports_export" && permission === "invoice.read") return true;
   return OPTION_PERMISSIONS[option].includes(permission);
+}
+
+/**
+ * Whether an admin's finance-visibility grant has switched student-credit
+ * adjustments OFF for this person (Voclain, 2026-12-23).
+ *
+ * `student-credit.adjust` is held by owner (wildcard), admin and — by
+ * default — bursar, so unlike the other options this one needs a deny
+ * path, not just an open path: PermissionsGuard passes the bursar on role
+ * permission alone, and the student-credit controller re-checks here.
+ *
+ * Precedence mirrors the rest of finance visibility: a person grant
+ * overrides role grants completely; with no person grant, only a bursar
+ * ROLE grant is authoritative for switching the default off (a leadership
+ * role grant held alongside the bursar role must not silently remove a
+ * bursar privilege). A grant that includes `student_credit` (FULL, or
+ * CUSTOM with the tick) leaves adjustments on; any other explicit grant
+ * (OFF / SUMMARY / READ_ONLY / CUSTOM without the tick) turns them off.
+ * No grant at all = the default stays on. Owner/admin are exempt: an
+ * admin turns the bursar off, never themselves.
+ *
+ * Note for grants set before this option existed (e.g. a bursar person
+ * grant of CUSTOM [refunds]): that grant is now authoritative and turns
+ * student-credit adjustments off until `student_credit` is ticked or the
+ * grant is cleared. Student credit itself ships flag-off, so no school
+ * loses a live privilege; the settings screen shows the tick.
+ */
+export function studentCreditAdjustDisabledByGrant(
+  roleKeys: readonly string[],
+  userId: string,
+  grants: readonly FinanceVisibilityGrantLike[],
+): boolean {
+  if (roleKeys.includes("owner") || roleKeys.includes("admin")) return false;
+  const person = grants.find((g) => g.subjectType === "USER" && g.userId === userId);
+  const authoritative =
+    person ??
+    grants.find((g) => g.subjectType === "ROLE" && g.roleKey === "bursar" && roleKeys.includes("bursar"));
+  if (!authoritative) return false;
+  return !financeVisibilityOptionsForLevel(authoritative.level, authoritative.options).includes(
+    "student_credit",
+  );
 }
 
 // ─── Settings API contract ──────────────────────────────────────────────────
@@ -268,7 +330,8 @@ export interface FinanceVisibilityPersonDto {
   id: string;
   name: string;
   roleKeys: string[];
-  /** Owner/admin/bursar: figures by default; a grant cannot switch them off. */
+  /** Owner/admin/bursar: figures by default; a grant cannot switch figures
+   *  off (for a bursar it can switch student-credit adjustments off). */
   isDefaultFinanceViewer: boolean;
   /** The person's own grant, if an admin set one. */
   grant: FinanceVisibilityGrantDto | null;

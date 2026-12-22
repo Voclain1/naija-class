@@ -27,10 +27,12 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
-import { FinanceOption } from "../../common/auth/finance-visibility.js";
+import {
+  assertStudentCreditAdjustAllowed,
+  FinanceOption,
+} from "../../common/auth/finance-visibility.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
-import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { StudentCreditService, type StudentCreditEntryRow } from "./student-credit.service.js";
 
@@ -39,9 +41,12 @@ import { StudentCreditService, type StudentCreditEntryRow } from "./student-cred
 //   read balance/ledger/config  payment.read + finance "payments" visibility
 //   grant from unapplied, apply payment.record (owner/admin/bursar)
 //   manual grant/adjust, refund-out, reversal, wrong-account, config
-//                               student-credit.adjust AND owner/admin role
-//                               re-checked here (bursar deliberately absent,
-//                               like payment.refund)
+//                               student-credit.adjust (owner/admin/bursar by
+//                               default, Voclain 2026-12-23) AND not switched
+//                               off for the bursar role/person in Settings →
+//                               Finance visibility (re-checked here); other
+//                               roles only where an admin enabled the
+//                               student_credit finance option for them
 // The platform switch gates new grants/applies inside the service; reads,
 // reversals and refund-out work with it off so credit is never stranded.
 @Controller("student-credit")
@@ -58,13 +63,13 @@ export class StudentCreditController {
 
   @Patch("config")
   @Permissions("student-credit.adjust")
-  @FinanceOption("payments")
+  @FinanceOption("student_credit")
   async setConfig(
     @CurrentUser() authCtx: AuthContext,
     @Body(new ZodValidationPipe(studentCreditConfigSchema)) dto: StudentCreditConfigInput,
     @Ip() ip: string,
   ): Promise<StudentCreditConfigDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertStudentCreditAdjustAllowed(authCtx);
     return withTenant(authCtx.schoolId, (db) =>
       this.credit.setAutoApply(db, {
         schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip, autoApply: dto.autoApply,
@@ -136,14 +141,14 @@ export class StudentCreditController {
   @Post("students/:studentId/manual-grant")
   @HttpCode(201)
   @Permissions("student-credit.adjust")
-  @FinanceOption("payments")
+  @FinanceOption("student_credit")
   async manualGrant(
     @CurrentUser() authCtx: AuthContext,
     @Param("studentId") studentId: string,
     @Body(new ZodValidationPipe(manualStudentCreditSchema)) dto: ManualStudentCreditInput,
     @Ip() ip: string,
   ): Promise<StudentCreditMutationDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertStudentCreditAdjustAllowed(authCtx);
     const result = await withTenant(authCtx.schoolId, (db) =>
       this.credit.manualGrant(db, {
         schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip,
@@ -156,14 +161,14 @@ export class StudentCreditController {
   @Post("students/:studentId/adjust")
   @HttpCode(201)
   @Permissions("student-credit.adjust")
-  @FinanceOption("payments")
+  @FinanceOption("student_credit")
   async adjust(
     @CurrentUser() authCtx: AuthContext,
     @Param("studentId") studentId: string,
     @Body(new ZodValidationPipe(adjustStudentCreditSchema)) dto: AdjustStudentCreditInput,
     @Ip() ip: string,
   ): Promise<StudentCreditMutationDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertStudentCreditAdjustAllowed(authCtx);
     const result = await withTenant(authCtx.schoolId, (db) =>
       this.credit.manualAdjust(db, {
         schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip,
@@ -176,14 +181,14 @@ export class StudentCreditController {
   @Post("students/:studentId/refund-out")
   @HttpCode(201)
   @Permissions("student-credit.adjust")
-  @FinanceOption("payments")
+  @FinanceOption("student_credit")
   async refundOut(
     @CurrentUser() authCtx: AuthContext,
     @Param("studentId") studentId: string,
     @Body(new ZodValidationPipe(manualStudentCreditSchema)) dto: ManualStudentCreditInput,
     @Ip() ip: string,
   ): Promise<StudentCreditMutationDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertStudentCreditAdjustAllowed(authCtx);
     const result = await withTenant(authCtx.schoolId, (db) =>
       this.credit.refundOut(db, {
         schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip,
@@ -196,14 +201,14 @@ export class StudentCreditController {
   @Post("entries/:entryId/reverse")
   @HttpCode(201)
   @Permissions("student-credit.adjust")
-  @FinanceOption("payments")
+  @FinanceOption("student_credit")
   async reverse(
     @CurrentUser() authCtx: AuthContext,
     @Param("entryId") entryId: string,
     @Body(new ZodValidationPipe(reverseStudentCreditSchema)) dto: ReverseStudentCreditInput,
     @Ip() ip: string,
   ): Promise<StudentCreditMutationDto> {
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await assertStudentCreditAdjustAllowed(authCtx);
     const result = await withTenant(authCtx.schoolId, (db) =>
       this.credit.reverseEntry(db, {
         schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip,
@@ -216,14 +221,15 @@ export class StudentCreditController {
   @Post("wrong-account")
   @HttpCode(201)
   @Permissions("student-credit.adjust")
-  @FinanceOption("payments")
+  @FinanceOption("student_credit")
   async wrongAccount(
     @CurrentUser() authCtx: AuthContext,
     @Body(new ZodValidationPipe(wrongAccountStudentCreditSchema)) dto: WrongAccountStudentCreditInput,
     @Ip() ip: string,
   ): Promise<WrongAccountStudentCreditResultDto> {
-    // The authoriser is the signed-in owner/admin, never a client-supplied id.
-    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    // The authoriser is the signed-in caller (owner/admin/bursar unless
+    // switched off in finance visibility), never a client-supplied id.
+    await assertStudentCreditAdjustAllowed(authCtx);
     const result = await withTenant(authCtx.schoolId, (db) =>
       this.credit.reallocateWrongAccount(db, {
         schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip,

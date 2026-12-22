@@ -37,10 +37,11 @@ export const reverseStudentCreditSchema = z.object({
 }).strict();
 export type ReverseStudentCreditInput = z.infer<typeof reverseStudentCreditSchema>;
 
-// Manual grant / adjust / refund-out are owner/admin only
-// (`student-credit.adjust`, absent from the bursar grant): they create,
-// change or pay out credit without a payment behind it, so a reason is
-// always required and recorded.
+// Manual grant / adjust / refund-out need `student-credit.adjust`
+// (owner/admin/bursar by default; an owner/admin can switch it off for
+// the bursar role or one person in Settings → Finance visibility):
+// they create, change or pay out credit without a payment behind it,
+// so a reason is always required and recorded.
 export const manualStudentCreditSchema = z.object({
   amountKobo,
   reference,

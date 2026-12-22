@@ -7,7 +7,7 @@ import { ForbiddenError, UnauthorizedError } from "@school-kit/types";
 
 import { AuthService } from "../../modules/auth/auth.service";
 import type { AuthContext } from "./auth-context";
-import { FinanceOption } from "./finance-visibility";
+import { assertStudentCreditAdjustAllowed, FinanceOption } from "./finance-visibility";
 import { Permissions } from "./permissions.decorator";
 import { PermissionsGuard } from "./permissions.guard";
 
@@ -51,6 +51,12 @@ class FakeController {
   @Permissions("payment.refund")
   @FinanceOption("refunds")
   refund(): void {}
+
+  // Student-credit adjust handlers (2026-12-23): bursar by default,
+  // switchable off in finance visibility (controller re-check).
+  @Permissions("student-credit.adjust")
+  @FinanceOption("student_credit")
+  studentCreditAdjust(): void {}
 
   // Deliberately undecorated — exercises the fail-closed branch.
   undeclared(): void {}
@@ -288,6 +294,54 @@ describe("PermissionsGuard", () => {
     await expect(
       guard.canActivate(makeCtx(FakeController.prototype.refund, bursar)),
     ).resolves.toBe(true);
+  });
+
+  it("student-credit adjust: bursar on by default, off by grant; teacher denied; owner/admin on", async () => {
+    const { schoolId, ownerAuthCtx } = await createSchoolWithOwner("fv-credit");
+    const bursar = await createUser(schoolId, "fv-credit", "bursar");
+    const admin = await createUser(schoolId, "fv-credit-admin", "admin");
+    const teacher = await createUser(schoolId, "fv-credit-teacher", "teacher");
+    const handler = FakeController.prototype.studentCreditAdjust;
+
+    // Default: owner (wildcard), admin and bursar pass guard + re-check.
+    for (const ctx of [ownerAuthCtx, admin, bursar]) {
+      await expect(guard.canActivate(makeCtx(handler, ctx))).resolves.toBe(true);
+      await expect(assertStudentCreditAdjustAllowed(ctx)).resolves.toBeUndefined();
+    }
+    // Teacher holds neither the permission nor a grant.
+    await expect(guard.canActivate(makeCtx(handler, teacher))).rejects.toBeInstanceOf(
+      ForbiddenError,
+    );
+
+    // Admin switches the bursar ROLE off: guard still passes on role
+    // permission, the controller re-check denies. Owner/admin unaffected.
+    await grant(schoolId, { subjectType: "ROLE", roleKey: "bursar", level: "OFF" });
+    await expect(guard.canActivate(makeCtx(handler, bursar))).resolves.toBe(true);
+    await expect(assertStudentCreditAdjustAllowed(bursar)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(assertStudentCreditAdjustAllowed(admin)).resolves.toBeUndefined();
+    await expect(assertStudentCreditAdjustAllowed(ownerAuthCtx)).resolves.toBeUndefined();
+
+    // A person grant ticking student_credit overrides the role OFF.
+    await grant(schoolId, {
+      subjectType: "USER",
+      userId: bursar.userId,
+      level: "CUSTOM",
+      options: ["student_credit"],
+    });
+    await expect(assertStudentCreditAdjustAllowed(bursar)).resolves.toBeUndefined();
+  });
+
+  it("student-credit adjust: principal only where an admin enabled finance FULL", async () => {
+    const { schoolId } = await createSchoolWithOwner("fv-credit-principal");
+    const principal = await createUser(schoolId, "fv-credit-principal", "principal");
+    const handler = FakeController.prototype.studentCreditAdjust;
+    await expect(guard.canActivate(makeCtx(handler, principal))).rejects.toBeInstanceOf(
+      ForbiddenError,
+    );
+    await grant(schoolId, { subjectType: "ROLE", roleKey: "principal", level: "READ_ONLY" });
+    await expect(guard.canActivate(makeCtx(handler, principal))).rejects.toBeInstanceOf(
+      ForbiddenError,
+    );
   });
 
   it("rejects when req.user is absent (AuthGuard not run)", async () => {

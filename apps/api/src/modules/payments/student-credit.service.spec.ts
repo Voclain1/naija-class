@@ -704,13 +704,23 @@ describe("StudentCreditService Phase B", () => {
     expect(await db.tx((tx) => svc.balance(tx, SCHOOL, "student-a"))).toBe(90_000);
   });
 
-  it("student-credit.adjust is owner/admin only, never bursar", () => {
+  it("student-credit.adjust is owner/admin/bursar by default, never teacher/principal", () => {
+    // Voclain, 2026-12-23: bursar has almost the same finance privileges
+    // as the owner by default; an owner/admin can switch adjust off for
+    // the bursar role/person in finance visibility (asserted in
+    // finance-visibility.spec.ts + permissions.guard.spec.ts).
     expect(ALL_PERMISSIONS).toContain("student-credit.adjust");
-    expect(PHASE_3_BURSAR_PERMISSIONS).not.toContain("student-credit.adjust");
+    expect(PHASE_3_BURSAR_PERMISSIONS).toContain("student-credit.adjust");
     const admin = SYSTEM_ROLE_SEEDS.find((role) => role.key === "admin")!;
     const bursar = SYSTEM_ROLE_SEEDS.find((role) => role.key === "bursar")!;
+    const owner = SYSTEM_ROLE_SEEDS.find((role) => role.key === "owner")!;
+    expect(owner.permissions).toEqual(["*"]);
     expect(admin.permissions).toContain("student-credit.adjust");
-    expect(bursar.permissions).not.toContain("student-credit.adjust");
+    expect(bursar.permissions).toContain("student-credit.adjust");
+    for (const key of ["teacher", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]) {
+      const role = SYSTEM_ROLE_SEEDS.find((r) => r.key === key)!;
+      expect(role.permissions, key).not.toContain("student-credit.adjust");
+    }
     // Routine grant/apply ride payment.record, which the bursar holds.
     expect(bursar.permissions).toContain("payment.record");
   });
