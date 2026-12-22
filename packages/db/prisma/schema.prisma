@@ -420,6 +420,7 @@ model School {
   termiiMessagingEvents   MessagingTermiiEvent[]
   messagingGuardianConsents MessagingGuardianConsent[]
   reminderFrequency         MessagingReminderFrequency[]
+  studentCreditEntries      StudentCreditEntry[]
 
   @@map("schools")
 }
@@ -3241,6 +3242,58 @@ model Payment {
   @@index([schoolId, invoiceId])
   @@index([schoolId, studentId])
   @@map("payments")
+}
+
+
+// ---------- Student credit balances (docs/modules/student-credit.md) ----------
+//
+// Append-only ledger of money held for a student: overpayment / unapplied
+// funds granted as credit, applied to later invoices, reversed, or moved
+// between students by the authorised wrong-account flow. The balance is
+// SUM(amount_kobo) per (school, student); there is deliberately no mutable
+// balance column to drift from the ledger.
+//
+// amount_kobo is SIGNED and the migration CHECKs the direction per kind:
+// GRANT / MANUAL_GRANT / WRONG_ACCOUNT_IN / REVERSE_APPLY > 0, APPLY /
+// REFUND_OUT / WRONG_ACCOUNT_OUT / REVERSE_GRANT < 0, MANUAL_ADJUST either
+// sign but never zero. kind is a plain String (not a Prisma enum) so the
+// vocabulary lives in one CHECK, like MessagingWalletEntry.kind.
+//
+// student_id / source_payment_id / target_invoice_id are plain FKs validated
+// in StudentCreditService under row locks (the Invoice.studentId pattern):
+// a credit entry must survive student/invoice/payment lifecycle changes as
+// historical finance attribution, and the service is the one writer.
+// school_id is a real FK, Restrict: a school with credit history cannot be
+// deleted out from under its ledger (whole-school deletion removes the
+// entries first through the immutability trigger's deletion escape).
+//
+// Idempotency is UNIQUE (school_id, kind, reference): a replayed grant /
+// apply / reallocation leg returns the original entry. reverses_entry_id
+// has a partial unique index in the migration (Prisma cannot express it):
+// an entry is reversed at most once. No updated_at: rows never change.
+model StudentCreditEntry {
+  id               String   @id @default(uuid())
+  schoolId         String   @map("school_id")
+  studentId        String   @map("student_id") // plain-FK — validated in service
+  kind             String // CHECK in migration; keep in sync with StudentCreditKind in student-credit.service.ts
+  amountKobo       Int      @map("amount_kobo") // signed kobo, never zero
+  sourcePaymentId  String?  @map("source_payment_id") // plain-FK provenance
+  sourceInvoiceId  String?  @map("source_invoice_id") // plain-FK provenance
+  targetInvoiceId  String?  @map("target_invoice_id") // plain-FK; APPLY / REVERSE_APPLY only
+  reversesEntryId  String?  @map("reverses_entry_id") // partial unique in migration
+  reference        String // idempotency reference, unique per (school, kind)
+  reason           String?
+  evidenceNote     String?  @map("evidence_note") // wrong-account payer evidence note
+  createdBy        String?  @map("created_by") // userId; null = system
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([schoolId, kind, reference], map: "student_credit_entries_school_kind_reference_key")
+  @@index([schoolId, studentId, createdAt, id], map: "student_credit_entries_school_student_created_idx")
+  @@index([schoolId, sourcePaymentId], map: "student_credit_entries_school_source_payment_idx")
+  @@index([schoolId, targetInvoiceId], map: "student_credit_entries_school_target_invoice_idx")
+  @@map("student_credit_entries")
 }
 
 // ---------- Phase 3 / Slice 11 — Refunds ----------

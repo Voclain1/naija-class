@@ -2,6 +2,7 @@ import { InstallmentRequestsService } from "./installment-requests.service.js";
 import { Module } from "@nestjs/common";
 
 import { EmailModule } from "../../common/email/email.module.js";
+import { FeatureSwitchesModule } from "../../common/features/feature-switches.module.js";
 import { MessagingWalletModule } from "../notifications/messaging/messaging-wallet.module";
 import { PaidMessagingModule } from "../notifications/messaging/paid-messaging.module";
 import { NotificationDispatchModule } from "../notifications/notification-dispatch.module";
@@ -20,6 +21,7 @@ import { ReceiptPdfService } from "./receipt-pdf.service.js";
 import { ReceiptRetryService } from "./receipt-retry.service.js";
 import { RefundsController } from "./refunds.controller.js";
 import { RefundsService } from "./refunds.service.js";
+import { StudentCreditService } from "./student-credit.service.js";
 import { UnappliedFundsService } from "./unapplied-funds.service.js";
 
 // StorageService is provided by the global StorageModule (registered in AppModule).
@@ -31,9 +33,9 @@ import { UnappliedFundsService } from "./unapplied-funds.service.js";
 // -> PayrollModule -> PaystackModule, no cycle.
 
 @Module({
-  imports: [PaystackModule, MessagingWalletModule, PaidMessagingModule, PayrollModule, InvoicesModule, NotificationDispatchModule, EmailModule],
+  imports: [PaystackModule, MessagingWalletModule, PaidMessagingModule, PayrollModule, InvoicesModule, NotificationDispatchModule, EmailModule, FeatureSwitchesModule],
   controllers: [PaymentsController, PaystackController, PaymentPlansController, RefundsController, PortalReceiptsController],
-  providers: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService, UnappliedFundsService],
-  exports: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService, UnappliedFundsService],
+  providers: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService, UnappliedFundsService, StudentCreditService],
+  exports: [InstallmentRequestsService, ReceiptPdfService, ReceiptRetryService, PaymentsService, PaymentPlanService, RefundsService, PaymentConfirmationService, PaystackWebhookInboxService, UnappliedFundsService, StudentCreditService],
 })
 export class PaymentsModule {}
