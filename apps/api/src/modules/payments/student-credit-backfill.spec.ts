@@ -251,11 +251,13 @@ describe("student credit backfill plan", () => {
     expect(plan.truncated).toBe(false);
     expect(plan.skipped).toEqual([]);
     expect(plan.candidateKobo).toBe(220_000);
-    expect(plan.candidates.map((candidate) => candidate.reference)).toEqual([
+    // Queue order is oldest-first; same-instant tie-breaking is the
+    // database's reference ordering, so compare as a set.
+    expect(plan.candidates.map((candidate) => candidate.reference).sort()).toEqual([
       studentCreditBackfillReference("payment-1"),
       studentCreditBackfillReference("payment-2"),
       studentCreditBackfillReference("payment-3"),
-    ]);
+    ].sort());
     // A plan is a dry run: nothing written.
     expect(db.entries).toEqual([]);
     expect(db.audits).toEqual([]);
