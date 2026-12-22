@@ -14,7 +14,7 @@ export default function WhatChangedPage() {
   return (
     <div className="mx-auto w-full max-w-3xl">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-        What's new
+        What&apos;s new
       </h1>
       <p className="mt-2 text-sm leading-6 text-muted-foreground sm:text-base">
         New features and important fixes in SchoolKit, in plain words. Only

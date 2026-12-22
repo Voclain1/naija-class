@@ -253,7 +253,7 @@ export default function DashboardPage() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Link href="/whats-new" className="flex min-h-11 items-center rounded-full border bg-card px-4 py-2 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            What's new
+            What&apos;s new
           </Link>
           <Link href="/settings" className="flex min-h-11 items-center rounded-full border bg-card px-4 py-2 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             Settings →
