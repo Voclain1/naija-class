@@ -79,19 +79,26 @@ export default function StudentHomePage() {
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-5 px-4 pb-16 pt-6 sm:pt-10">
-      <section className="overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0e7a55] via-[#0e5c43] to-[#083d2c] p-6 text-white shadow-lg shadow-emerald-900/20">
-        <p className="text-sm font-medium text-emerald-50/85">{school.name}</p>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight">
-          Hi, {student.firstName}
-        </h1>
-        <p className="mt-1.5 text-sm text-emerald-50/85">
-          {enrollment
-            ? `${enrollment.classArm.name} · Admission ${student.admissionNumber}`
-            : `Admission ${student.admissionNumber}`}
-        </p>
+      <section className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12936a] via-[#0e5c43] to-[#063626] p-6 text-white shadow-xl shadow-emerald-900/25 ring-1 ring-emerald-950/10 sm:p-7">
+        <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10" />
+        <span aria-hidden className="pointer-events-none absolute -bottom-20 right-16 h-40 w-40 rounded-full bg-amber-300/15" />
+        <div className="relative flex items-center gap-4">
+          <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/15 text-xl font-bold ring-4 ring-white/20">
+            {student.firstName.charAt(0)}{student.lastName.charAt(0)}
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-emerald-50/85">{school.name}</p>
+            <h1 className="mt-0.5 break-words text-3xl font-bold tracking-tight">Hi, {student.firstName}</h1>
+            <p className="mt-1 flex flex-wrap gap-1.5 text-xs font-medium">
+              {enrollment ? <span className="rounded-full bg-white/15 px-2.5 py-1">{enrollment.classArm.name}</span> : null}
+              <span className="rounded-full bg-white/15 px-2.5 py-1">Admission {student.admissionNumber}</span>
+              <span className="rounded-full bg-emerald-300/25 px-2.5 py-1">Active</span>
+            </p>
+          </div>
+        </div>
       </section>
 
-      <section aria-label="Your attendance" className="rounded-[1.75rem] border bg-card p-5 shadow-sm sm:p-6">
+      <section aria-label="Your attendance" className="rounded-[2rem] border border-emerald-950/5 bg-card p-5 shadow-lg shadow-emerald-950/5 sm:p-6">
         <h2 className="text-lg font-bold tracking-tight">Your attendance</h2>
         {state.attendance.data.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">
@@ -102,7 +109,7 @@ export default function StudentHomePage() {
             {state.attendance.data.map((term) => (
               <li
                 key={term.termId}
-                className="flex items-center justify-between gap-4 rounded-3xl bg-emerald-700/5 p-4"
+                className="rounded-3xl bg-gradient-to-br from-emerald-700/[0.07] to-amber-500/[0.07] p-4 ring-1 ring-emerald-950/5"
               >
                 <span>
                   <span className="block font-semibold">
@@ -113,8 +120,14 @@ export default function StudentHomePage() {
                     {term.absentCount} absent · {term.excusedCount} excused
                   </span>
                 </span>
-                <span className="shrink-0 rounded-full bg-emerald-800 px-3.5 py-2 text-sm font-bold text-white">
-                  {(term.attendanceRate / 100).toFixed(1)}%
+                <span className="flex items-center justify-between gap-4">
+                  <span className="text-xs font-medium text-muted-foreground">Attendance rate</span>
+                  <span className="shrink-0 rounded-full bg-emerald-800 px-3.5 py-2 text-sm font-bold text-white">
+                    {(term.attendanceRate / 100).toFixed(1)}%
+                  </span>
+                </span>
+                <span aria-hidden className="mt-3 block h-2 overflow-hidden rounded-full bg-emerald-900/10">
+                  <span className="block h-full rounded-full bg-gradient-to-r from-emerald-600 to-amber-400" style={{ width: `${Math.min(100, Math.max(0, term.attendanceRate / 100))}%` }} />
                 </span>
               </li>
             ))}

@@ -12,6 +12,9 @@ import {
   MessagesSquare,
   ReceiptText,
   UserPlus,
+  Wallet,
+  CalendarClock,
+  Inbox,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -35,6 +38,9 @@ const ICONS: Record<DashboardActionKey, typeof UserPlus> = {
   "report-cards": FileText,
   messages: MessagesSquare,
   announcements: Megaphone,
+  fees: Wallet,
+  timetable: CalendarClock,
+  admissions: Inbox,
 };
 
 // On phones only the first MOBILE_VISIBLE shortcuts show, with the last cell a

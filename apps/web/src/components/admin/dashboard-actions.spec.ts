@@ -27,19 +27,22 @@ describe("dashboard header quick actions", () => {
       "record-payment",
       "add-student",
       "enter-scores",
-      "report-cards",
       "students",
       "messages",
       "announcements",
+      "fees",
+      "report-cards",
+      "timetable",
+      "admissions",
     ]);
   });
 
-  it("gives a bursar Record payment only", () => {
+  it("gives a bursar payments and fees only", () => {
     // Bursar's real grant holds payment.record but neither insight.read nor
     // student.create, so this is the gate doing actual work rather than
     // decorating a role that already has everything.
     const actions = resolveDashboardActions(BURSAR);
-    expect(actions.map((a) => a.key)).toEqual(["record-payment"]);
+    expect(actions.map((a) => a.key)).toEqual(["record-payment", "fees"]);
   });
 
   it("gives an admin the daily tasks covered by their explicit grants", () => {
@@ -76,6 +79,9 @@ describe("dashboard header quick actions", () => {
     expect(byKey["report-cards"]).toBe("/report-cards");
     expect(byKey["messages"]).toBe("/messages");
     expect(byKey["announcements"]).toBe("/announcements");
+    expect(byKey["fees"]).toBe("/finance/dashboard");
+    expect(byKey["timetable"]).toBe("/timetable");
+    expect(byKey["admissions"]).toBe("/admissions");
   });
 
   it("labels attendance plainly and hides modules a school switched off", () => {

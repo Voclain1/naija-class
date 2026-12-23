@@ -8,7 +8,9 @@ import {
   Clock,
   Loader2,
   MessagesSquare,
-  History,
+  BookOpen,
+  CalendarDays,
+  FileText,
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
@@ -91,12 +93,14 @@ export default function TeacherDashboardPage() {
       <nav aria-label="Quick actions" className="flex flex-wrap gap-2">
         {[
           { label: "Attendance", href: "/teacher/attendance", icon: CalendarCheck },
+          { label: "My classes", href: "/teacher/classes", icon: BookOpen },
           { label: "Gradebook", href: "/teacher/gradebook", icon: ClipboardList },
           { label: "Homework", href: "/teacher/homework", icon: BookMarked },
-          { label: "Lesson notes", href: "/teacher/lesson-plans", icon: Sparkles },
           { label: "My timetable", href: "/teacher/timetable", icon: Clock },
           { label: "Messages", href: "/teacher/messages", icon: MessagesSquare },
-          { label: "What's new", href: "/what-changed", icon: History },
+          { label: "Report cards", href: "/teacher/report-cards", icon: FileText },
+          { label: "Lesson notes", href: "/teacher/lesson-plans", icon: Sparkles },
+          { label: "Calendar", href: "/teacher/calendar", icon: CalendarDays },
         ].map((item) => (
           <Link
             key={item.href}

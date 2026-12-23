@@ -15,7 +15,10 @@ export type DashboardActionKey =
   | "students"
   | "report-cards"
   | "messages"
-  | "announcements";
+  | "announcements"
+  | "fees"
+  | "timetable"
+  | "admissions";
 
 export interface DashboardAction {
   key: DashboardActionKey;
@@ -37,10 +40,13 @@ const DASHBOARD_LABELS: Partial<Record<DashboardActionKey, string>> = {
 // Extra shortcuts to pages staff open most. Each reuses the permission its nav
 // item already requires, so a role never sees a button that would 403.
 const EXTRA_ACTIONS: DashboardAction[] = [
-  { key: "report-cards", label: "Report cards", href: "/report-cards", permission: "report-card.read", emphasis: "secondary" },
   { key: "students", label: "Students", href: "/students", permission: "student.read", emphasis: "secondary" },
   { key: "messages", label: "Messages", href: "/messages", permission: "messages.read", emphasis: "secondary" },
   { key: "announcements", label: "Notices", href: "/announcements", permission: "announcement.create", emphasis: "secondary" },
+  { key: "fees", label: "Fees", href: "/finance/dashboard", permission: "finance.dashboard.read", emphasis: "secondary" },
+  { key: "report-cards", label: "Report cards", href: "/report-cards", permission: "report-card.read", emphasis: "secondary" },
+  { key: "timetable", label: "Timetable", href: "/timetable", permission: "timetable.read", emphasis: "secondary" },
+  { key: "admissions", label: "Admissions", href: "/admissions", permission: "admission.read", emphasis: "secondary" },
 ];
 
 const ACTIONS: DashboardAction[] = [
@@ -76,5 +82,7 @@ function taskModule(key: DashboardActionKey): string {
   if (key === "record-payment") return "fees";
   if (key === "add-student" || key === "students") return "students";
   if (key === "messages" || key === "announcements") return "parent-communication";
+  if (key === "fees") return "fees";
+  if (key === "timetable" || key === "admissions") return "students";
   return "results";
 }
