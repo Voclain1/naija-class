@@ -145,7 +145,9 @@ test("bursary sees wallet top-ups and the ledger label", async ({ page }) => {
       id: schoolId, name: "Fixture School", status: "ACTIVE",
     } });
     if (path === "/api/v1/student-credit/config") return route.fulfill({ json: {
-      enabled: true, autoApply: "OFF", canAdjust: true, hasCreditEntries: true,
+      enabled: true, schoolEnabled: true, platformDisabled: false,
+      paymentPreference: "PARENT_CHOOSES", autoApply: "OFF",
+      canAdjust: true, canConfigureWallet: false, hasCreditEntries: true,
     } });
     if (path === "/api/v1/finance/student-balances") return route.fulfill({ json: {
       currentTerm: null, total: 1, page: 1, limit: 10,
@@ -180,7 +182,7 @@ test("bursary sees wallet top-ups and the ledger label", async ({ page }) => {
     return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "Unavailable in this fixture" } } });
   });
   await page.goto(`${web}/staff/finance/student-credit`);
-  await expect(page.getByRole("heading", { name: "Student credit", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Student wallet", level: 1 })).toBeVisible();
   await page.getByLabel(/Student name or admission number/).fill("Ada");
   await page.getByRole("button", { name: /Ada Fixture/ }).click();
   await expect(page.getByRole("heading", { name: "Wallet top-ups" })).toBeVisible();
