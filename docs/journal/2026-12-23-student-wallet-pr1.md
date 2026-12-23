@@ -21,3 +21,15 @@ entries, help-guide section (index regenerated).
 
 ## Verification
 Recorded in the PR body with exact commands/results and CI links.
+
+## CI fix (run 51412862009, e2e shards 1+2 red)
+Root cause: the announcement banner's aria-labels ("New: student
+wallet", "Dismiss student wallet announcement") contain "student", so
+the discounts page's `getByLabel("Student")` (substring match) hit a
+strict-mode violation in a11y-wave3a (shard 1) and
+discount-rule-deactivation (shard 2). Both locators now use
+`exact: true` — the select's label is exactly "Student". Reproduced
+locally on production builds + real API/DB before the fix; both specs
+pass after it, with assistant-activation, student-credit-ui,
+direct-bank-transfer-ui, assistant-workspace, checkout-v2-guardian and
+finance money-path/invoice-journey also green locally.
