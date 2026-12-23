@@ -207,8 +207,9 @@ test.describe("session-expiry communication (F-10)", () => {
     await expect(status).toBeVisible();
     await expect(status).toContainText(/your session expired/i);
 
-    // And never in our vocabulary.
-    const body = (await page.locator("body").textContent()) ?? "";
+    // And never in our vocabulary. innerText = visible text only;
+    // textContent includes <script> payloads where "401" can appear.
+    const body = (await page.locator("body").innerText()) ?? "";
     for (const leak of ["401", "SESSION_EXPIRED", "INVALID_SESSION", "MISSING_BEARER_TOKEN", "bearer"]) {
       expect(body).not.toContain(leak);
     }
@@ -425,8 +426,11 @@ test.describe("guardian portal — session expiry and deep links (F-10)", () => 
     await expect(status).toBeVisible();
     await expect(status).toContainText(/your session expired/i);
 
-    // No technical vocabulary reaches the parent.
-    const body = (await page.locator("body").textContent()) ?? "";
+    // No technical vocabulary reaches the parent. innerText, not
+    // textContent: textContent also returns <script> contents (Next RSC
+    // payload/chunk hashes), where a bare "401" substring appears
+    // legitimately and is never visible to the parent.
+    const body = (await page.locator("body").innerText()) ?? "";
     for (const leak of ["401", "SESSION_EXPIRED", "INVALID_SESSION", "bearer"]) {
       expect(body).not.toContain(leak);
     }
