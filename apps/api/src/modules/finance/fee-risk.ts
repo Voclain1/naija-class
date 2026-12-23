@@ -132,6 +132,7 @@ export async function computeFeeRisks(
   const paidByDue = new Map<string, number>();
   const dueOf = new Map(judged.map((i) => [i.id, isoDate(i.dueDate)!]));
   for (const p of payments) {
+    if (!p.invoiceId) continue; // wallet top-up: not invoice history
     if (sickbayDayOf(p.paidAt ?? p.createdAt) <= dueOf.get(p.invoiceId)!) {
       paidByDue.set(p.invoiceId, (paidByDue.get(p.invoiceId) ?? 0) + p.amount);
     }

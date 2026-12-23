@@ -201,7 +201,11 @@ function PaymentCallbackContent() {
             {state.payment.status === "SUCCESS" && (
               <dl className="grid gap-1 text-sm">
                 <div className="flex justify-between gap-6"><dt className="text-muted-foreground">Funds received</dt><dd className="font-medium tabular-nums">{formatKobo(amount)}</dd></div>
-                <div className="flex justify-between gap-6"><dt className="text-muted-foreground">Applied to invoice</dt><dd className="font-medium tabular-nums">{formatKobo(allocatedKobo ?? 0)}</dd></div>
+                {state.payment.purpose === "WALLET" ? (
+                  <div className="flex justify-between gap-6"><dt className="text-muted-foreground">Added to wallet</dt><dd className="font-medium tabular-nums">{formatKobo(state.payment.creditGrantedKobo ?? amount)}</dd></div>
+                ) : (
+                  <div className="flex justify-between gap-6"><dt className="text-muted-foreground">Applied to invoice</dt><dd className="font-medium tabular-nums">{formatKobo(allocatedKobo ?? 0)}</dd></div>
+                )}
                 {(unappliedKobo ?? 0) > 0 && (
                   <div className="flex justify-between gap-6"><dt className="text-muted-foreground">Held for school review</dt><dd className="font-medium tabular-nums">{formatKobo(unappliedKobo ?? 0)}</dd></div>
                 )}
@@ -225,7 +229,7 @@ function PaymentCallbackContent() {
           href={`/students/${state.payment.studentId}`}
           className="text-sm text-primary underline"
         >
-          Back to invoice
+          {state.payment.purpose === "WALLET" ? "Back to your child's page" : "Back to invoice"}
         </Link>
       )}
       {(state.kind === "unresolved" || state.kind === "error") && (

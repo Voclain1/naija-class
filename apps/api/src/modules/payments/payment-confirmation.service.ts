@@ -62,6 +62,7 @@ export class PaymentConfirmationService {
         select: {
           schoolId: true,
           invoiceId: true,
+          purpose: true,
           studentId: true,
           amount: true,
           allocatedKobo: true,
@@ -73,11 +74,15 @@ export class PaymentConfirmationService {
       });
       if (!payment || payment.schoolId !== schoolId) return null;
       if (payment.status !== "SUCCESS" || payment.method !== "PAYSTACK") return null;
-      const invoice = await db.invoice.findUniqueOrThrow({
-        where: { id: payment.invoiceId },
-        select: { termId: true, totalDue: true, totalPaid: true },
-      });
-      const term = await db.term.findUnique({ where: { id: invoice.termId }, select: { name: true } });
+      const invoice = payment.invoiceId
+        ? await db.invoice.findUniqueOrThrow({
+            where: { id: payment.invoiceId },
+            select: { termId: true, totalDue: true, totalPaid: true },
+          })
+        : null;
+      const term = invoice
+        ? await db.term.findUnique({ where: { id: invoice.termId }, select: { name: true } })
+        : null;
       const student = await db.student.findUniqueOrThrow({
         where: { id: payment.studentId },
         select: { firstName: true, lastName: true },
@@ -129,9 +134,11 @@ export class PaymentConfirmationService {
           to: recipient.email,
           purpose: "payment-confirmation",
           schoolName: ctx.schoolName,
-          subject: ctx.payment.allocatedKobo === 0 && ctx.creditKobo === 0
-            ? "Funds received and awaiting reconciliation"
-            : `Payment received: ${studentName}'s school fees`,
+          subject: ctx.payment.purpose === "WALLET"
+            ? `Wallet top-up received: ${studentName}'s student wallet`
+            : ctx.payment.allocatedKobo === 0 && ctx.creditKobo === 0
+              ? "Funds received and awaiting reconciliation"
+              : `Payment received: ${studentName}'s school fees`,
           html: buildPaymentConfirmationHtml({
             schoolName: ctx.schoolName,
             guardianFirstName: recipient.firstName,
@@ -140,7 +147,8 @@ export class PaymentConfirmationService {
             amount: ctx.payment.amount,
             allocatedKobo: ctx.payment.allocatedKobo ?? ctx.payment.amount,
             creditKobo: ctx.creditKobo,
-            balance: Math.max(0, ctx.invoice.totalDue - ctx.invoice.totalPaid),
+            balance: ctx.invoice ? Math.max(0, ctx.invoice.totalDue - ctx.invoice.totalPaid) : 0,
+            walletTopUp: ctx.payment.purpose === "WALLET",
             paidAt: ctx.payment.paidAt ?? new Date(),
             reference: ctx.payment.paystackReference,
           }),
@@ -163,6 +171,8 @@ export function buildPaymentConfirmationHtml(opts: {
   balance: number;
   paidAt: Date;
   reference: string | null;
+  /** Parent wallet top-up: no invoice, the full amount is wallet credit. */
+  walletTopUp?: boolean;
 }): string {
   const e = escapeHtml;
   const cell = "padding:8px;border:1px solid #e5e7eb";
@@ -178,18 +188,22 @@ export function buildPaymentConfirmationHtml(opts: {
 <body style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
   <h2 style="color:#1a1a1a">${e(opts.schoolName)}</h2>
   <p>Dear ${e(opts.guardianFirstName)},</p>
-  <p>${e(opts.schoolName)} has received your online payment for <strong>${e(opts.studentName)}</strong>'s school fees.</p>
+  <p>${opts.walletTopUp
+    ? `${e(opts.schoolName)} has received your wallet top-up for <strong>${e(opts.studentName)}</strong>. It has been added to the student's wallet.`
+    : `${e(opts.schoolName)} has received your online payment for <strong>${e(opts.studentName)}</strong>'s school fees.`}</p>
   <table style="border-collapse:collapse;width:100%">
     ${row(unapplied + credit > 0 ? "Funds received" : "Amount paid", e(formatKobo(opts.amount)))}
-    ${unapplied + credit > 0 ? row("Applied to this invoice", e(formatKobo(allocated))) : ""}
-    ${credit > 0 ? row("Held as credit on the student's account", e(formatKobo(credit))) : ""}
+    ${!opts.walletTopUp && unapplied + credit > 0 ? row("Applied to this invoice", e(formatKobo(allocated))) : ""}
+    ${credit > 0 ? row(opts.walletTopUp ? "Added to the student's wallet" : "Held as credit on the student's account", e(formatKobo(credit))) : ""}
     ${unapplied > 0 ? row("Awaiting reconciliation", e(formatKobo(unapplied))) : ""}
     ${opts.termName ? row("For", e(opts.termName)) : ""}
     ${row("Date", e(date))}
     ${opts.reference ? row("Payment reference", e(opts.reference)) : ""}
     ${allocated > 0 ? row("Balance left", opts.balance > 0 ? e(formatKobo(opts.balance)) : "Nothing. This bill is fully paid.") : ""}
   </table>
-  <p>${allocated > 0 ? `${e(opts.schoolName)} will issue your receipt${unapplied + credit > 0 ? " for the applied amount" : ""}.` : credit > 0 ? "The amount is held as credit on the student's account and will be applied to a future bill." : "Your school will review these funds. This email acknowledges receipt of funds and does not change the invoice."}</p>
+  <p>${opts.walletTopUp
+    ? "The wallet balance can be applied to a future bill by the school, or refunded — contact the bursary if you would like either. You can see the balance and history in the parent portal."
+    : allocated > 0 ? `${e(opts.schoolName)} will issue your receipt${unapplied + credit > 0 ? " for the applied amount" : ""}.` : credit > 0 ? "The amount is held as credit on the student's account and will be applied to a future bill." : "Your school will review these funds. This email acknowledges receipt of funds and does not change the invoice."}</p>
   <p style="color:#6b7280;font-size:13px">Online payments are processed by Paystack for SchoolKit, which ${e(opts.schoolName)} uses for school fees. Your bank statement may show SchoolKit.</p>
 </body>
 </html>`;

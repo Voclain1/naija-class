@@ -27,3 +27,19 @@ export type PortalPayInput = { returnTo?: PortalPayReturnTo; installmentId?: str
 
 /** Where the app listens for the end of checkout. Must match app.json's scheme. */
 export const APP_PAYMENT_RETURN_URL = "schoolkit://payments/callback";
+
+// Body of POST /portal/students/:id/wallet/top-up — a parent adds any
+// amount to the student's wallet (docs/modules/student-credit.md). The
+// amount is the parent's choice, so unlike invoice checkout it IS accepted
+// from the client, bounded to whole kobo the ledger can hold. Minimum
+// ₦1 (100 kobo): below that Paystack will not take the charge. The server
+// still decides whether the wallet is on for the school and whether
+// Paystack is enabled; the client amount never implies either.
+export const WALLET_TOP_UP_MIN_KOBO = 100;
+export const WALLET_TOP_UP_MAX_KOBO = 2_147_483_647;
+export const portalWalletTopUpSchema = z.object({
+  amountKobo: z.number().int().min(WALLET_TOP_UP_MIN_KOBO).max(WALLET_TOP_UP_MAX_KOBO),
+  returnTo: z.enum(PORTAL_PAY_RETURN_TO).default("portal"),
+  requestId: z.string().uuid().optional(),
+}).strict();
+export type PortalWalletTopUpInput = z.infer<typeof portalWalletTopUpSchema>;

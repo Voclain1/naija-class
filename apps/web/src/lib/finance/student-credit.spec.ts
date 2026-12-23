@@ -4,6 +4,7 @@ import {
   PAYMENT_PREFERENCE_LABELS,
   signedKoboLabel,
   studentCreditActions,
+  studentCreditEntryLabel,
   studentCreditKindLabel,
   studentCreditReachable,
   studentCreditReference,
@@ -92,5 +93,16 @@ describe("labels and references", () => {
     expect(a).toMatch(/^ui-apply:/);
     expect(a).not.toBe(b);
     expect(a.length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe("studentCreditEntryLabel", () => {
+  it("labels a parent wallet top-up distinctly from an overpayment grant", () => {
+    expect(studentCreditEntryLabel({ kind: "GRANT", reference: "wallet-topup:abc" }))
+      .toBe("Parent wallet top-up");
+    expect(studentCreditEntryLabel({ kind: "GRANT", reference: "credit-grant:abc" }))
+      .toBe("Overpayment held in wallet");
+    expect(studentCreditEntryLabel({ kind: "APPLY", reference: "wallet-topup:abc" }))
+      .toBe("Applied to an invoice");
   });
 });

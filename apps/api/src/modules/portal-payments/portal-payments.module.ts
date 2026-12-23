@@ -2,12 +2,13 @@ import { PortalInstallmentRequestsController } from "./portal-installment-reques
 import { Module } from "@nestjs/common";
 
 import { PaystackModule } from "../../common/paystack/paystack.module.js";
+import { FeatureSwitchesModule } from "../../common/features/feature-switches.module.js";
 import { PaymentsModule } from "../payments/payments.module.js";
 import { PortalPaymentsController } from "./portal-payments.controller";
 import { PortalPaymentsService } from "./portal-payments.service";
 
 @Module({
-  imports: [PaystackModule, PaymentsModule],
+  imports: [PaystackModule, PaymentsModule, FeatureSwitchesModule],
   controllers: [PortalPaymentsController, PortalInstallmentRequestsController],
   providers: [PortalPaymentsService],
 })

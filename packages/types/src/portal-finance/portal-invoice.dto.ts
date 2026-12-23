@@ -26,6 +26,7 @@ import type {
   InvoiceLineItemDto,
   InvoiceStatus,
 } from "../finance/invoice.dto.js";
+import type { StudentWalletPaymentPreference } from "../finance/student-credit.dto.js";
 
 export interface PortalInvoiceTermRefDto {
   id: string;
@@ -84,7 +85,24 @@ export interface PortalStudentCreditEntryDto {
   kind: string;
   amountKobo: number; // signed
   targetInvoiceId: string | null;
+  /** True when this GRANT came from a parent wallet top-up, not an overpayment. */
+  walletTopUp?: boolean;
   createdAt: Date;
+}
+
+/**
+ * The student's wallet as a guardian may see it. Present on every guardian
+ * invoice payload (never the student portal's): `enabled` is the school's
+ * student-credit switch, `topUpAvailable` additionally requires Paystack
+ * checkout to be live for the school, and `paymentPreference` orders the
+ * portal calls to action. Balance/history stay readable while disabled so
+ * held money is never stranded behind a hidden card.
+ */
+export interface PortalStudentWalletDto {
+  enabled: boolean;
+  topUpAvailable: boolean;
+  balanceKobo: number;
+  paymentPreference: StudentWalletPaymentPreference;
 }
 
 export interface PortalInvoiceListResponse {
@@ -96,6 +114,7 @@ export interface PortalInvoiceListResponse {
    */
   creditBalanceKobo?: number;
   creditEntries?: PortalStudentCreditEntryDto[];
+  wallet?: PortalStudentWalletDto;
   /** Financial history for withdrawn invoices, separate from payable bills. Guardians only. */
   historicalReceipts?: PortalReceiptEntryDto[];
   /** Pending claims for withdrawn invoices, without exposing a payable invoice. Guardians only. */

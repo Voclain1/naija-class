@@ -134,7 +134,7 @@ export async function readPaidEventFacts(job: NotificationDelivery, now: Date): 
       where: { schoolId, id: eventId, status: "SUCCESS", method: "PAYSTACK", paidAt: { not: null }, studentId: { in: studentIds } },
       select: { studentId: true, invoiceId: true, amount: true, allocatedKobo: true },
     });
-    if (!payment || payment.allocatedKobo === 0) return null;
+    if (!payment || payment.allocatedKobo === 0 || !payment.invoiceId) return null;
     const student = links.find(({ studentId }) => studentId === payment.studentId)?.student;
     const invoice = await db.invoice.findFirst({
       where: { schoolId, id: payment.invoiceId }, select: { totalDue: true, totalPaid: true },

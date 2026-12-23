@@ -439,6 +439,12 @@ export async function buildReceiptData(
       createdAt: true,
     },
   });
+  if (!payment.invoiceId) {
+    // Wallet top-ups are acknowledged by email + the ledger, not an invoice
+    // receipt (docs/modules/student-credit.md).
+    throw new Error(`Payment ${args.paymentId} is a wallet top-up and has no invoice receipt.`);
+  }
+  const invoiceId = payment.invoiceId;
   const paidAt = payment.paidAt ?? payment.createdAt;
   const creditGranted = await db.studentCreditEntry.aggregate({
     where: { schoolId: args.schoolId, sourcePaymentId: args.paymentId, kind: { in: ["GRANT", "REVERSE_GRANT"] } },
@@ -458,7 +464,7 @@ export async function buildReceiptData(
       select: { firstName: true, middleName: true, lastName: true, admissionNumber: true },
     }),
     db.invoice.findUniqueOrThrow({
-      where: { id: payment.invoiceId },
+      where: { id: invoiceId },
       select: { totalDue: true, termId: true, classArmId: true },
     }),
   ]);

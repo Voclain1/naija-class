@@ -462,7 +462,7 @@ export class FinanceService implements OnModuleInit {
         );
       }
       for (const pay of payments) {
-        if (BILLED_EXCLUDED_STATUSES.some((status) => status === pay.invoice.status)) continue;
+        if (!pay.invoice || BILLED_EXCLUDED_STATUSES.some((status) => status === pay.invoice!.status)) continue;
         place(
           pay.paidAt ?? pay.createdAt,
           pay.allocatedKobo ?? pay.amount,
