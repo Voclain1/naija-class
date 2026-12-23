@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 
 import { installmentOutstanding } from "../payments/installment-progress.js";
 import { withGuardian, withTenant } from "@school-kit/db";
 import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   type PaymentDto,
   type PaystackInitResponseDto,
@@ -18,6 +19,7 @@ import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { portalBaseUrl } from "../../common/portal-url";
 import { parentSiteUrl } from "../../common/school-site-url.js";
 import { assertNoPaystackInFlight, GUARDIAN_CHECKOUT_KEY_PREFIX, PAYSTACK_IN_FLIGHT_WINDOW_MS, parsePaystackReference, PaymentsService } from "../payments/payments.service.js";
+import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -36,6 +38,8 @@ function toPortalPaymentDto(dto: PaymentDto): PortalPaymentDto {
   return {
     id: dto.id,
     invoiceId: dto.invoiceId,
+    purpose: dto.purpose,
+    ...(dto.creditGrantedKobo !== undefined ? { creditGrantedKobo: dto.creditGrantedKobo } : {}),
     studentId: dto.studentId,
     amount: dto.amount,
     installmentId: dto.installmentId,
@@ -55,6 +59,9 @@ export class PortalPaymentsService {
   constructor(
     private readonly paystack: PaystackService,
     private readonly paymentsService: PaymentsService,
+    // Wallet top-up switch check. Optional for direct-construction specs;
+    // absent = wallet closed (fail closed on a money path).
+    @Optional() private readonly features?: FeatureSwitchesService,
   ) {}
 
   // POST /portal/students/:id/invoices/:invoiceId/pay
@@ -246,6 +253,165 @@ export class PortalPaymentsService {
     );
     if (stored.count !== 1) throw recover();
     return this.initiate(guardianCtx, studentId, invoiceId, reqCtx, returnTo, installmentId, stableRequestId);
+  }
+
+  // POST /portal/students/:id/wallet/top-up
+  //
+  // A parent adds any amount to the student's wallet (the student-credit
+  // ledger, docs/modules/student-credit.md). Unlike invoice checkout the
+  // amount is the parent's choice; everything else is server-decided: the
+  // school's student-credit switch must be on, Paystack must be enabled
+  // with a subaccount (money settles to the school; the wallet is only the
+  // ledger), and the guardian must be linked to the student. The payment
+  // row carries purpose = WALLET and no invoice; verified success grants
+  // the full amount to the ledger (PaymentsService.applyPaystackSuccess).
+  //
+  // Idempotency mirrors invoice checkout: one requestId per top-up form,
+  // reused on retry, so a lost response resumes the same checkout instead
+  // of minting a second charge. A different requestId is a different
+  // top-up — parents may legitimately top up more than once, so there is
+  // no one-in-flight-per-student block here.
+  async initiateWalletTopUp(
+    guardianCtx: GuardianAuthContext,
+    studentId: string,
+    amountKobo: number,
+    reqCtx: RequestContext,
+    returnTo: PortalPayReturnTo = "portal",
+    requestId?: string,
+  ): Promise<PaystackInitResponseDto> {
+    const stableRequestId = requestId ?? randomUUID();
+    const key = `${GUARDIAN_CHECKOUT_KEY_PREFIX}${guardianCtx.guardianId}:wallet:${stableRequestId}`;
+    const reservation = await withTenant(
+      guardianCtx.schoolId,
+      (db) =>
+        withGuardian(guardianCtx.guardianId, studentId, db, async (db2) => {
+          await db2.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+          const student = await db2.student.findFirst({
+            where: { id: studentId, schoolId: guardianCtx.schoolId },
+            select: { id: true },
+          });
+          if (!student) throw new NotFoundError("Student not found.");
+          const existing = await db2.payment.findFirst({
+            where: { schoolId: guardianCtx.schoolId, idempotencyKey: key },
+            select: { id: true, invoiceId: true, purpose: true, studentId: true, amount: true, status: true,
+              paystackReference: true, publicCheckoutUrl: true, publicCheckoutSubaccount: true, createdAt: true, paystackData: true },
+          });
+          if (existing) {
+            if (existing.purpose !== "WALLET" || existing.invoiceId !== null ||
+                existing.studentId !== studentId || existing.amount !== amountKobo ||
+                (existing.status === "PENDING" && JSON.stringify(existing.paystackData) !== JSON.stringify({ guardianCheckoutReturnTo: returnTo }))) {
+              throw new ConflictError("IDEMPOTENCY_CONFLICT", "This request belongs to a different payment target.");
+            }
+            if (existing.status !== "PENDING") {
+              throw new ConflictError("GUARDIAN_CHECKOUT_RECOVER", "Check this payment before starting another.", {
+                paymentId: existing.id, reference: existing.paystackReference,
+              });
+            }
+          }
+          const school = await db2.school.findUnique({
+            where: { id: guardianCtx.schoolId },
+            select: { paystackPaymentsEnabled: true, paystackSubaccountCode: true, slug: true, featureSwitches: true },
+          });
+          // Wallet-off guard, checked on the school row inside the
+          // transaction (never the cached read): no top-up row is created
+          // for a school that has not switched the wallet on. A replay of
+          // an already-created checkout is refused too — the parent is
+          // told plainly instead of being sent to pay into a closed wallet.
+          if (!this.features?.isOnFromStored("student-credit", school?.featureSwitches)) {
+            throw new ForbiddenError(
+              "STUDENT_CREDIT_DISABLED",
+              "The student wallet is not switched on for this school. Please pay an invoice or contact the school.",
+            );
+          }
+          if (!school?.paystackPaymentsEnabled || !school.paystackSubaccountCode) {
+            throw new ConflictError(
+              "PAYSTACK_NOT_ENABLED",
+              "Online payment is not enabled for this school. Please contact the school to add money to the wallet.",
+            );
+          }
+          if (existing) {
+            const reusable = existing.status === "PENDING" &&
+              existing.publicCheckoutSubaccount === school.paystackSubaccountCode &&
+              Date.now() - existing.createdAt.getTime() < PAYSTACK_IN_FLIGHT_WINDOW_MS;
+            if (reusable && existing.publicCheckoutUrl && existing.paystackReference) {
+              return { kind: "REPLAY" as const, paymentId: existing.id, reference: existing.paystackReference,
+                authorizationUrl: existing.publicCheckoutUrl };
+            }
+            throw new ConflictError("GUARDIAN_CHECKOUT_RECOVER", "Check this payment before starting another.", {
+              paymentId: existing.id, reference: existing.paystackReference,
+            });
+          }
+          const guardian = await db2.guardian.findUnique({
+            where: { id: guardianCtx.guardianId },
+            select: { email: true },
+          });
+          const resolvedEmail =
+            guardian?.email ?? `noreply-guardian-${guardianCtx.guardianId.slice(0, 8)}@schoolkit.ng`;
+          const id = randomUUID();
+          const reference = `PSK-${guardianCtx.schoolId}-${id}`;
+          const payment = await db2.payment.create({
+            data: {
+              id, schoolId: guardianCtx.schoolId,
+              invoiceId: null, purpose: "WALLET",
+              studentId,
+              amount: amountKobo,
+              method: "PAYSTACK",
+              status: "PENDING", paystackReference: reference, idempotencyKey: key,
+              publicCheckoutSubaccount: school.paystackSubaccountCode, paystackData: { guardianCheckoutReturnTo: returnTo },
+              recordedBy: null,
+            },
+            select: { id: true },
+          });
+          await db2.auditLog.create({
+            data: {
+              schoolId: guardianCtx.schoolId,
+              userId: guardianCtx.guardianId,
+              action: AUDIT_INIT,
+              entityType: "payment",
+              entityId: payment.id,
+              ipAddress: reqCtx.ipAddress,
+              metadata: { purpose: "WALLET", studentId, amount: amountKobo },
+            },
+          });
+          return {
+            kind: "NEW" as const, paymentId: payment.id, reference,
+            customerEmail: resolvedEmail,
+            amount: amountKobo,
+            subaccountCode: school.paystackSubaccountCode,
+            schoolCode: school.slug,
+          };
+        }),
+    );
+
+    const { paymentId, reference } = reservation;
+    if (reservation.kind === "REPLAY") return { authorizationUrl: reservation.authorizationUrl, paymentId, reference };
+    const recover = () => new ConflictError(
+      "GUARDIAN_CHECKOUT_RECOVER", "Check this payment before starting another.", { paymentId, reference },
+    );
+    let authorizationUrl: string;
+    try {
+      const init = await this.paystack.initializeTransaction({
+        amount: reservation.amount,
+        email: reservation.customerEmail,
+        reference,
+        subaccount: reservation.subaccountCode,
+        callbackUrl: paymentCallbackUrl(returnTo, reservation.schoolCode),
+      });
+      const url = new URL(init.authorization_url);
+      if (init.reference !== reference || url.origin !== "https://checkout.paystack.com" ||
+          url.username || url.password || url.pathname === "/") throw recover();
+      authorizationUrl = url.toString();
+    } catch {
+      throw recover();
+    }
+    const stored = await withTenant(guardianCtx.schoolId, (db) =>
+      db.payment.updateMany({
+        where: { schoolId: guardianCtx.schoolId, id: paymentId, status: "PENDING" },
+        data: { publicCheckoutUrl: authorizationUrl },
+      }),
+    );
+    if (stored.count !== 1) throw recover();
+    return this.initiateWalletTopUp(guardianCtx, studentId, amountKobo, reqCtx, returnTo, stableRequestId);
   }
 
   // GET /portal/payments/:reference

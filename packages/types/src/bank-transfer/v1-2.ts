@@ -85,7 +85,8 @@ export interface BankTransferDuplicateRecordDto {
   kind: "CLAIM" | "PAYMENT";
   claimId: string | null;
   paymentId: string | null;
-  invoiceId: string;
+  /** Null only if the matching payment is a wallet top-up (no invoice). */
+  invoiceId: string | null;
   studentName: string;
   admissionNumber: string;
   amountKobo: number;

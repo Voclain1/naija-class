@@ -15,6 +15,13 @@ export type ManualPaymentMethod = (typeof manualPaymentMethodValues)[number];
 export const paymentStatusValues = ["PENDING", "SUCCESS", "FAILED", "REVERSED"] as const;
 export type PaymentStatus = (typeof paymentStatusValues)[number];
 
+// INVOICE settles an invoice; WALLET is a parent top-up of any amount into
+// the student wallet (student-credit ledger) with no invoice behind it
+// (docs/modules/student-credit.md). Wallet money reaches an invoice only
+// later, via a ledger APPLY entry.
+export const paymentPurposeValues = ["INVOICE", "WALLET"] as const;
+export type PaymentPurpose = (typeof paymentPurposeValues)[number];
+
 // ---------------------------------------------------------------------------
 // DTO
 // ---------------------------------------------------------------------------
@@ -33,7 +40,9 @@ export type ReceiptStatus = (typeof receiptStatusValues)[number];
 export interface PaymentDto {
   id: string;
   schoolId: string;
-  invoiceId: string;
+  /** Null only for a WALLET top-up, which has no invoice. */
+  invoiceId: string | null;
+  purpose: PaymentPurpose;
   installmentId?: string | null;
   studentId: string;
   amount: number; // kobo

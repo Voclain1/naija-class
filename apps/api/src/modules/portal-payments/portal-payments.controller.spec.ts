@@ -598,7 +598,7 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
       .set("Authorization", `Bearer ${token}`);
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(
-      ["id", "invoiceId", "studentId", "installmentId", "receiptStatus", "amount", "method", "status", "paidAt", "createdAt", "updatedAt"].sort(),
+      ["id", "invoiceId", "purpose", "studentId", "installmentId", "receiptStatus", "amount", "method", "status", "paidAt", "createdAt", "updatedAt"].sort(),
     );
   });
 
@@ -760,6 +760,143 @@ describe("PortalPaymentsController (Phase 4 / Slice 5)", () => {
     );
     expect(invoiceAfterSecond.totalPaid).toBe(invoiceAfterFirst.totalPaid);
     expect(invoiceAfterSecond.status).toBe(invoiceAfterFirst.status);
+  });
+
+  // ---------------------------------------------------------------------
+  // Student wallet top-up (docs/modules/student-credit.md): any amount,
+  // purpose = WALLET, no invoice; verified success grants the ledger.
+  // ---------------------------------------------------------------------
+
+  it("wallet top-up: any amount, replay resumes, verified success grants once", async () => {
+    await basePrisma.school.update({
+      where: { id: schoolA },
+      data: { featureSwitches: { "student-credit": true } },
+    });
+    const requestId = "123e4567-e89b-42d3-a456-426614174000";
+    const amountKobo = 123_456; // ₦1,234.56 — deliberately not an invoice balance
+    const init = await request(app.getHttpServer())
+      .post(`/api/v1/portal/students/${studentA1}/wallet/top-up`)
+      .set("Authorization", `Bearer ${tokenA1}`)
+      .send({ amountKobo, requestId });
+    expect(init.status).toBe(200);
+    expect(init.body.authorizationUrl).toContain("checkout.paystack.com");
+    const { reference, paymentId } = init.body;
+
+    const payment = await withTenant(schoolA, (db) =>
+      db.payment.findUniqueOrThrow({
+        where: { id: paymentId },
+        select: { status: true, purpose: true, invoiceId: true, amount: true, studentId: true },
+      }),
+    );
+    expect(payment).toMatchObject({
+      status: "PENDING", purpose: "WALLET", invoiceId: null,
+      amount: amountKobo, studentId: studentA1,
+    });
+    const initCall = paystackStub.initializeTransaction.mock.calls.at(-1)?.[0];
+    expect(initCall?.amount).toBe(amountKobo);
+
+    // Same requestId + amount replays the same checkout, no second charge.
+    const replay = await request(app.getHttpServer())
+      .post(`/api/v1/portal/students/${studentA1}/wallet/top-up`)
+      .set("Authorization", `Bearer ${tokenA1}`)
+      .send({ amountKobo, requestId });
+    expect(replay.status).toBe(200);
+    expect(replay.body.paymentId).toBe(paymentId);
+    expect(replay.body.reference).toBe(reference);
+
+    // Same requestId, different amount: conflict, never a silent second top-up.
+    const conflict = await request(app.getHttpServer())
+      .post(`/api/v1/portal/students/${studentA1}/wallet/top-up`)
+      .set("Authorization", `Bearer ${tokenA1}`)
+      .send({ amountKobo: amountKobo + 100, requestId });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.code).toBe("IDEMPOTENCY_CONFLICT");
+
+    // Verified success grants the full amount to the wallet ledger.
+    paystackStub.verifyTransaction.mockResolvedValue({
+      status: "success", currency: "NGN", reference, amount: amountKobo,
+      paid_at: new Date().toISOString(),
+    });
+    const verified = await request(app.getHttpServer())
+      .get(`/api/v1/portal/payments/${reference}`)
+      .set("Authorization", `Bearer ${tokenA1}`);
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({
+      status: "SUCCESS", purpose: "WALLET", invoiceId: null,
+      amount: amountKobo, allocatedKobo: 0, creditGrantedKobo: amountKobo,
+      receiptStatus: "NOT_APPLICABLE",
+    });
+
+    const entries = await withTenant(schoolA, (db) =>
+      db.studentCreditEntry.findMany({ where: { schoolId: schoolA, sourcePaymentId: paymentId } }),
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      kind: "GRANT", amountKobo, studentId: studentA1,
+      reference: `wallet-topup:${paymentId}`, reason: "Parent wallet top-up",
+    });
+
+    // Webhook replay after verify: still one grant, one confirm audit.
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { PaymentsService } = await import("../payments/payments.service.js");
+    const { StorageService } = await import("../../common/storage/storage.service.js");
+    const { FilesystemStorageDriver } = await import("../../common/storage/filesystem-storage.driver.js");
+    const { PaymentPlanService } = await import("../payments/payment-plan.service.js");
+    const { StudentCreditService } = await import("../payments/student-credit.service.js");
+    const { FeatureSwitchesService } = await import("../../common/features/feature-switches.service.js");
+    const { ConfigService } = await import("@nestjs/config");
+    const storage = new StorageService(
+      new FilesystemStorageDriver(path.join(os.tmpdir(), `school-kit-wallet-spec-${runId}`), {
+        baseUrl: "http://localhost:4000/api/v1",
+        secret: "wallet-spec-secret",
+      }),
+    );
+    const paymentsSvc = new PaymentsService(
+      storage, makePaystackStub() as never, new PaymentPlanService(),
+      undefined, undefined, undefined,
+      new StudentCreditService(new FeatureSwitchesService(new ConfigService()), new PaymentPlanService()),
+    );
+    await paymentsSvc.handleWebhook({
+      event: "charge.success",
+      data: { reference, status: "success", amount: amountKobo, currency: "NGN", paid_at: new Date().toISOString() },
+    });
+    const entriesAfter = await withTenant(schoolA, (db) =>
+      db.studentCreditEntry.findMany({ where: { schoolId: schoolA, sourcePaymentId: paymentId } }),
+    );
+    expect(entriesAfter).toHaveLength(1);
+    const confirmRows = await withTenant(schoolA, (db) =>
+      db.auditLog.findMany({ where: { action: "payment.paystack-confirm", entityId: paymentId } }),
+    );
+    expect(confirmRows).toHaveLength(1);
+  });
+
+  it("wallet top-up is refused while the wallet is switched off, and for another family's child", async () => {
+    // School B never enabled student-credit.
+    const off = await request(app.getHttpServer())
+      .post(`/api/v1/portal/students/${studentB1}/wallet/top-up`)
+      .set("Authorization", `Bearer ${tokenB1}`)
+      .send({ amountKobo: 50_000 });
+    expect(off.status).toBe(403);
+    expect(off.body.error.code).toBe("STUDENT_CREDIT_DISABLED");
+    const rows = await withTenant(schoolB, (db) =>
+      db.payment.findMany({ where: { schoolId: schoolB, purpose: "WALLET" } }),
+    );
+    expect(rows).toHaveLength(0);
+
+    // Guardian A2 is not linked to student A1.
+    const foreign = await request(app.getHttpServer())
+      .post(`/api/v1/portal/students/${studentA1}/wallet/top-up`)
+      .set("Authorization", `Bearer ${tokenA2}`)
+      .send({ amountKobo: 50_000 });
+    expect([403, 404]).toContain(foreign.status);
+
+    // Below the ₦1 minimum is a validation error, never a checkout.
+    const tiny = await request(app.getHttpServer())
+      .post(`/api/v1/portal/students/${studentA1}/wallet/top-up`)
+      .set("Authorization", `Bearer ${tokenA1}`)
+      .send({ amountKobo: 50 });
+    expect(tiny.status).toBe(400);
   });
 
   // ---------------------------------------------------------------------

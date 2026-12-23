@@ -24,7 +24,7 @@ import { computeInvoiceStatus } from "./invoice-status.js";
 //     (allowPartial: true — whatever the target can take).
 //
 // The payment ROW moves: invoiceAllocatedTotal sums payments by invoice_id,
-// so changing payment.invoiceId (under a conditional update) IS the ledger
+// so changing sourceInvoiceId (under a conditional update) IS the ledger
 // move. The source invoice's total is recomputed down, the target's up, and
 // both statuses are re-derived. A CANCELLED/DRAFT/REFUNDED source keeps its
 // terminal status — only its totalPaid moves.
@@ -75,6 +75,15 @@ export class UnappliedFundsService {
       select: { id: true, invoiceId: true, studentId: true, amount: true, allocatedKobo: true, installmentId: true, status: true, method: true },
     });
     if (!payment) throw new NotFoundError("Payment not found.");
+    if (!payment.invoiceId) {
+      // Wallet top-up money lives on the student-credit ledger; it reaches
+      // an invoice by applying credit, never by re-pointing the payment.
+      throw new ConflictError(
+        "WALLET_TOP_UP_NOT_REALLOCATABLE",
+        "Wallet top-up money is held as student credit. Apply the credit to the invoice instead.",
+      );
+    }
+    const sourceInvoiceId = payment.invoiceId;
     if (payment.status !== "SUCCESS") {
       // Reversed (refunded) money is gone — there is nothing to move.
       throw new ConflictError("PAYMENT_REVERSED", "This payment was reversed and cannot be re-applied.");
@@ -105,14 +114,14 @@ export class UnappliedFundsService {
     if (unapplied <= 0) {
       throw new ConflictError("PAYMENT_ALREADY_APPLIED", "These funds have already been applied.");
     }
-    if (payment.invoiceId === args.targetInvoiceId) {
+    if (sourceInvoiceId === args.targetInvoiceId) {
       throw new ConflictError("PAYMENT_ALREADY_APPLIED", "These funds are already on the target invoice.");
     }
 
     // The source invoice, for the same-term check below and the recompute
     // after the move (loaded here, re-read after the move for fresh totals).
     const source = await db.invoice.findFirst({
-      where: { id: payment.invoiceId, schoolId: args.schoolId },
+      where: { id: sourceInvoiceId, schoolId: args.schoolId },
       select: { id: true, termId: true, status: true, totalDue: true, dueDate: true },
     });
     if (!source) throw new NotFoundError("Source invoice not found.");
@@ -168,7 +177,7 @@ export class UnappliedFundsService {
     // we just read, moves. A concurrent re-point wins the race and this
     // update touches zero rows — never a double move.
     const claimed = await db.payment.updateMany({
-      where: { id: payment.id, schoolId: args.schoolId, invoiceId: payment.invoiceId, allocatedKobo: payment.allocatedKobo },
+      where: { id: payment.id, schoolId: args.schoolId, invoiceId: sourceInvoiceId, allocatedKobo: payment.allocatedKobo },
       data: { invoiceId: target.id, allocatedKobo: allocated + moved },
     });
     if (claimed.count !== 1) {
@@ -177,13 +186,13 @@ export class UnappliedFundsService {
 
     // Recompute BOTH totals from the ledger, never from the stale columns.
     const sourceNow = await db.invoice.findFirst({
-      where: { id: payment.invoiceId, schoolId: args.schoolId },
+      where: { id: sourceInvoiceId, schoolId: args.schoolId },
       select: { id: true, status: true, totalDue: true, dueDate: true },
     });
     // The re-read may return null only if the source row vanished mid-flight
     // (it cannot be deleted while a payment references it under RESTRICT);
     // the fallback keeps the terminal-source behaviour deterministic.
-    const sourceAfter = sourceNow ?? { id: payment.invoiceId, status: "CANCELLED", totalDue: 0, dueDate: null };
+    const sourceAfter = sourceNow ?? { id: sourceInvoiceId, status: "CANCELLED", totalDue: 0, dueDate: null };
     const targetTotalPaid = await invoiceAllocatedTotal(db, args.schoolId, target.id);
     const targetStatus = computeInvoiceStatus(targetTotalPaid, target.totalDue, target.dueDate);
     await db.invoice.update({ where: { id: target.id }, data: { totalPaid: targetTotalPaid, status: targetStatus } });
@@ -238,7 +247,7 @@ export class UnappliedFundsService {
         entityId: payment.id,
         ipAddress: args.ipAddress,
         metadata: {
-          sourceInvoiceId: payment.invoiceId,
+          sourceInvoiceId: sourceInvoiceId,
           targetInvoiceId: target.id,
           movedKobo: moved,
           remainderKobo: remainder,
@@ -258,7 +267,7 @@ export class UnappliedFundsService {
         metadata: {
           paymentId: payment.id,
           appliedKobo: moved,
-          sourceInvoiceId: payment.invoiceId,
+          sourceInvoiceId: sourceInvoiceId,
           newTotalPaid: targetTotalPaid,
           ...(args.claimId ? { claimId: args.claimId } : {}),
         },
@@ -267,7 +276,7 @@ export class UnappliedFundsService {
 
     return {
       paymentId: payment.id,
-      sourceInvoiceId: payment.invoiceId,
+      sourceInvoiceId: sourceInvoiceId,
       appliedToInvoiceId: target.id,
       movedKobo: moved,
       remainderKobo: remainder,

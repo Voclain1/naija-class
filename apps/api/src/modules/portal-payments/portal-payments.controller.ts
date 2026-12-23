@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, Ip, Get, Param, Post, UseGuards } from "@nestjs/common";
-import { portalPaySchema, type PaystackInitResponseDto, type PortalPaymentDto, type PortalPayReturnTo } from "@school-kit/types";
+import { portalPaySchema, portalWalletTopUpSchema, type PaystackInitResponseDto, type PortalPaymentDto, type PortalPayReturnTo, type PortalWalletTopUpInput } from "@school-kit/types";
 
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context";
 import { CurrentGuardian } from "../../common/auth/current-guardian.decorator";
@@ -27,6 +27,17 @@ export class PortalPaymentsController {
     @Ip() ip: string,
   ): Promise<PaystackInitResponseDto> {
     return this.service.initiate(guardianCtx, studentId, invoiceId, { ipAddress: ip }, body.returnTo, body.installmentId, body.requestId);
+  }
+
+  @Post("students/:id/wallet/top-up")
+  @HttpCode(200)
+  async walletTopUp(
+    @CurrentGuardian() guardianCtx: GuardianAuthContext,
+    @Param("id") studentId: string,
+    @Body(new ZodValidationPipe(portalWalletTopUpSchema)) body: PortalWalletTopUpInput,
+    @Ip() ip: string,
+  ): Promise<PaystackInitResponseDto> {
+    return this.service.initiateWalletTopUp(guardianCtx, studentId, body.amountKobo, { ipAddress: ip }, body.returnTo, body.requestId);
   }
 
   @Get("payments/:reference")

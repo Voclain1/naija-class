@@ -3213,10 +3213,15 @@ model Payment {
   installmentId String? @map("installment_id")
   installment PaymentPlanInstallment? @relation(fields: [installmentId], references: [id], onDelete: Restrict)
   allocatedKobo Int? @map("allocated_kobo")
+  // Student wallet top-up (docs/modules/student-credit.md): INVOICE payments
+  // settle an invoice; WALLET payments carry no invoice — on verified
+  // success the full amount is granted to the student-credit ledger.
+  // CHECK in migration 20270326120000 ties purpose to invoice presence.
+  purpose           String        @default("INVOICE") // INVOICE | WALLET
   id                String        @id @default(uuid())
   schoolId          String        @map("school_id")
-  invoiceId         String        @map("invoice_id")
-  studentId         String        @map("student_id") // denormalised from invoice at record time
+  invoiceId         String?       @map("invoice_id") // null only for WALLET
+  studentId         String        @map("student_id") // denormalised from invoice at record time; the wallet's student for WALLET
   amount            Int // kobo — always > 0
   method            PaymentMethod
   status            PaymentStatus @default(SUCCESS) // manual = SUCCESS; Paystack = PENDING (slice 8)
@@ -3239,7 +3244,7 @@ model Payment {
   createdAt         DateTime      @default(now()) @map("created_at")
   updatedAt         DateTime      @updatedAt @map("updated_at")
 
-  invoice Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
   refunds Refund[]
 
   @@unique([schoolId, paystackReference])

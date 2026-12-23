@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 
 import { Prisma, withGuardian, withTenant, type PrismaClient } from "@school-kit/db";
 import {
@@ -13,6 +13,7 @@ import {
 } from "@school-kit/types";
 
 import { allocateSchedule } from "../payments/installment-progress.js";
+import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
 import { deriveReceiptState } from "../payments/receipt-state.js";
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context";
 
@@ -104,6 +105,12 @@ function toPortalInvoiceDto(row: InvoiceRow, term: PortalInvoiceTermRefDto): Por
 
 @Injectable()
 export class PortalInvoicesService {
+  constructor(
+    // Wallet visibility in the guardian payload. Optional for
+    // direct-construction specs; absent reads as wallet off.
+    @Optional() private readonly features?: FeatureSwitchesService,
+  ) {}
+
   // GET /portal/students/:id/invoices — family-visible invoices for one child, most
   // recent first. Same withTenant + withGuardian() composition as
   // PortalStudentsService.findById (Slice 3) — a caller-supplied studentId
@@ -144,7 +151,7 @@ export class PortalInvoicesService {
     const [payments, pending, creditEntries] = await Promise.all([
       db.payment.findMany({
         where: {
-          schoolId, status: { in: ["SUCCESS", "REVERSED"] },
+          schoolId, status: { in: ["SUCCESS", "REVERSED"] }, purpose: "INVOICE",
           OR: [
             { invoiceId: { in: invoiceIds } },
             { invoice: { schoolId, studentId, status: "CANCELLED" } },
@@ -167,7 +174,7 @@ export class PortalInvoicesService {
         where: { schoolId, studentId },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 50,
-        select: { id: true, kind: true, amountKobo: true, targetInvoiceId: true, sourcePaymentId: true, createdAt: true },
+        select: { id: true, kind: true, amountKobo: true, targetInvoiceId: true, sourcePaymentId: true, reference: true, createdAt: true },
       }),
     ]);
     const creditBalanceKobo = creditEntries.length
@@ -175,6 +182,27 @@ export class PortalInvoicesService {
           where: { schoolId, studentId }, _sum: { amountKobo: true },
         }))._sum.amountKobo ?? 0
       : 0;
+    // Student wallet state for the guardian card + top-up CTA. Balance is
+    // the ledger sum even with no entries in the last 50 (and even while
+    // the switch is off — held money stays visible). paymentPreference is
+    // PARENT_CHOOSES until the school-facing setting lands (wallet PR1);
+    // the portal already orders its calls to action by this value.
+    const school = await db.school.findUnique({
+      where: { id: schoolId },
+      select: { featureSwitches: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
+    });
+    const walletEnabled = this.features?.isOnFromStored("student-credit", school?.featureSwitches) ?? false;
+    const walletBalanceKobo = creditEntries.length
+      ? creditBalanceKobo
+      : (await db.studentCreditEntry.aggregate({
+          where: { schoolId, studentId }, _sum: { amountKobo: true },
+        }))._sum.amountKobo ?? 0;
+    const wallet = {
+      enabled: walletEnabled,
+      topUpAvailable: walletEnabled && !!school?.paystackPaymentsEnabled && !!school?.paystackSubaccountCode,
+      balanceKobo: walletBalanceKobo,
+      paymentPreference: "PARENT_CHOOSES" as const,
+    };
     const grantedRows = payments.length
       ? await db.studentCreditEntry.groupBy({
           by: ["sourcePaymentId"],
@@ -206,7 +234,7 @@ export class PortalInvoicesService {
         receiptAvailable: state.receiptStatus === "ISSUED",
       };
     };
-    const history = payments.filter((p) => !visible.has(p.invoiceId)).map(toReceipt);
+    const history = payments.filter((p) => !p.invoiceId || !visible.has(p.invoiceId)).map(toReceipt);
     const withdrawnPendingTransferCount = pending.reduce(
       (count, row) => visible.has(row.invoiceId) ? count : count + row._count._all,
       0,
@@ -219,8 +247,12 @@ export class PortalInvoicesService {
       })),
       ...(creditEntries.length > 0 ? {
         creditBalanceKobo,
-        creditEntries: creditEntries.map(({ sourcePaymentId: _sourcePaymentId, ...entry }) => entry),
+        creditEntries: creditEntries.map(({ sourcePaymentId: _sourcePaymentId, reference, ...entry }) => ({
+          ...entry,
+          ...(reference.startsWith("wallet-topup:") ? { walletTopUp: true } : {}),
+        })),
       } : {}),
+      wallet,
       ...(history.length > 0 ? { historicalReceipts: history } : {}),
       ...(withdrawnPendingTransferCount > 0 ? { withdrawnPendingTransferCount } : {}),
     };

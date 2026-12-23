@@ -74,6 +74,7 @@ type LoadState =
       // the child has no credit entries — the card then renders nothing.
       creditBalanceKobo?: number;
       creditEntries?: PortalInvoiceListResponse["creditEntries"];
+      wallet?: PortalInvoiceListResponse["wallet"];
       // Phase 5 / Slice 5. Fetched alongside the other two, but its failure is
       // NOT allowed to fail the page: a school that has never switched weekly
       // summaries on returns an empty list, and a transient error on this one
@@ -251,7 +252,7 @@ export default function StudentDetailPage() {
         }
 
         const student = (await studentRes.json()) as PortalStudentDto;
-        const { data: invoices, historicalReceipts = [], withdrawnPendingTransferCount = 0, creditBalanceKobo, creditEntries } = (await invoicesRes.json()) as PortalInvoiceListResponse;
+        const { data: invoices, historicalReceipts = [], withdrawnPendingTransferCount = 0, creditBalanceKobo, creditEntries, wallet } = (await invoicesRes.json()) as PortalInvoiceListResponse;
 
         let summaries: PortalParentSummaryDto[] = [];
         if (summariesRes?.ok) {
@@ -272,7 +273,7 @@ export default function StudentDetailPage() {
           }
         }
 
-        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, creditBalanceKobo, creditEntries, summaries, bankTransfer });
+        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, creditBalanceKobo, creditEntries, wallet, summaries, bankTransfer });
       } catch {
         if (!cancelled) {
           setState({
@@ -424,7 +425,9 @@ export default function StudentDetailPage() {
             )}
 
             <StudentCreditCard
+              studentId={state.student.id}
               firstName={state.student.firstName}
+              wallet={state.wallet}
               creditBalanceKobo={state.creditBalanceKobo}
               creditEntries={state.creditEntries}
               invoices={state.invoices}

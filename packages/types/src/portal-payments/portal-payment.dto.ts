@@ -11,11 +11,15 @@
 // receiptUrl (portal clients use the existing guardian receipt route and
 // the coarse receipt status).
 
-import type { PaymentMethod, PaymentStatus, ReceiptStatus } from "../finance/payment.dto.js";
+import type { PaymentMethod, PaymentPurpose, PaymentStatus, ReceiptStatus } from "../finance/payment.dto.js";
 
 export interface PortalPaymentDto {
   id: string;
-  invoiceId: string;
+  /** Null only for a WALLET top-up. */
+  invoiceId: string | null;
+  purpose: PaymentPurpose;
+  /** Wallet top-up granted to the student's wallet, kobo (SUCCESS WALLET). */
+  creditGrantedKobo?: number;
   studentId: string;
   installmentId?: string | null;
   receiptStatus?: ReceiptStatus;

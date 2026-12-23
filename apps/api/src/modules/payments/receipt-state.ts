@@ -38,6 +38,7 @@ export function receiptBackoffMs(attempts: number): number {
 
 export interface ReceiptStateRow {
   status: string;
+  purpose?: string | null;
   amount: number;
   allocatedKobo?: number | null;
   receiptNumber: string | null;
@@ -53,6 +54,9 @@ export function deriveReceiptState(row: ReceiptStateRow): PaymentReceiptStateDto
   let receiptStatus: ReceiptStatus;
   if (row.status === "REVERSED") receiptStatus = "VOID";
   else if (row.status !== "SUCCESS") receiptStatus = "NOT_APPLICABLE";
+  // A wallet top-up has no invoice receipt by design (email + ledger are
+  // the acknowledgement) — NOT_APPLICABLE, never UNAPPLIED awaiting review.
+  else if (row.purpose === "WALLET") receiptStatus = "NOT_APPLICABLE";
   else if ((row.allocatedKobo ?? row.amount) === 0) receiptStatus = "UNAPPLIED";
   else if (row.receiptNumber && row.receiptUrl) receiptStatus = "ISSUED";
   else if (attempts >= RECEIPT_MAX_AUTO_ATTEMPTS) receiptStatus = "FAILED";

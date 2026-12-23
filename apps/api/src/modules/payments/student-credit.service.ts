@@ -665,6 +665,69 @@ export class StudentCreditService {
     });
   }
 
+  /**
+   * Grant a verified wallet top-up (purpose = WALLET, no invoice) in full.
+   * Called inside the Paystack success transaction, after the payment has
+   * been claimed SUCCESS with allocatedKobo = 0, so the whole amount is the
+   * unapplied remainder and the same cap as grantFromUnapplied applies:
+   * allocated + net grants can never exceed the payment amount.
+   *
+   * Deliberately NO switch check: initiation is gated on the switch, but
+   * once Paystack has verified the parent's money the grant must land even
+   * if the school switched the wallet off mid-checkout — refusing would
+   * strand real money with no invoice to reconcile against. Reference
+   * `wallet-topup:{paymentId}` makes webhook/verify replays grant once.
+   */
+  async grantWalletTopUp(
+    db: PrismaClient,
+    args: { schoolId: string; studentId: string; paymentId: string; amountKobo: number; actorUserId: string | null; ipAddress?: string | null },
+  ): Promise<StudentCreditResult> {
+    this.requireAmount(args.amountKobo);
+    const reference = `wallet-topup:${args.paymentId}`;
+    await this.lockStudent(db, args.schoolId, args.studentId);
+    const existing = await this.findByReference(db, args.schoolId, "GRANT", reference);
+    if (existing) {
+      this.requireSameShape(existing, {
+        studentId: args.studentId,
+        amountKobo: args.amountKobo,
+        sourcePaymentId: args.paymentId,
+      });
+      return { entry: existing, balanceKobo: await this.balanceOf(db, args.schoolId, args.studentId), replayed: true };
+    }
+    const payment = await this.lockPayment(db, args.schoolId, args.paymentId);
+    if (payment.purpose !== "WALLET" || payment.invoiceId !== null) {
+      throw new ConflictError("STUDENT_CREDIT_PAYMENT_MISMATCH", "This payment is not a wallet top-up.");
+    }
+    if (payment.studentId !== args.studentId) {
+      throw new ConflictError("STUDENT_CREDIT_PAYMENT_MISMATCH", "This payment belongs to a different student.");
+    }
+    const available = await this.unappliedAvailable(db, args.schoolId, payment);
+    if (args.amountKobo > available) {
+      throw new ConflictError(
+        "STUDENT_CREDIT_INSUFFICIENT_UNAPPLIED",
+        "This top-up does not have that much unapplied money left to grant as credit.",
+      );
+    }
+    const entry = await this.insertEntry(db, {
+      schoolId: args.schoolId,
+      studentId: args.studentId,
+      kind: "GRANT",
+      amountKobo: args.amountKobo,
+      sourcePaymentId: payment.id,
+      sourceInvoiceId: null,
+      reference,
+      reason: "Parent wallet top-up",
+      createdBy: args.actorUserId,
+    });
+    await this.audit(db, { ...args, reference }, "student-credit.granted", entry, {
+      studentId: args.studentId,
+      paymentId: payment.id,
+      amountKobo: args.amountKobo,
+      purpose: "WALLET",
+    });
+    return { entry, balanceKobo: await this.balanceOf(db, args.schoolId, args.studentId), replayed: false };
+  }
+
   /** Manual grant (owner/admin): credit with no payment behind it. Reason required. */
   async manualGrant(db: PrismaClient, args: ManualCreditArgs): Promise<StudentCreditResult> {
     return this.manualEntry(db, args, "MANUAL_GRANT", args.amountKobo, "student-credit.manual-granted", true);
@@ -982,7 +1045,7 @@ export class StudentCreditService {
     await db.$queryRaw`SELECT id FROM payments WHERE school_id = ${schoolId} AND id = ${paymentId} FOR UPDATE`;
     const payment = await db.payment.findFirst({
       where: { id: paymentId, schoolId },
-      select: { id: true, invoiceId: true, studentId: true, amount: true, allocatedKobo: true, status: true, paystackReference: true },
+      select: { id: true, invoiceId: true, purpose: true, studentId: true, amount: true, allocatedKobo: true, status: true, paystackReference: true },
     });
     if (!payment) throw new NotFoundError("Payment not found.");
     if (payment.status !== "SUCCESS") {

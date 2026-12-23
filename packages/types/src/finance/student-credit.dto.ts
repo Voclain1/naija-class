@@ -11,6 +11,22 @@ export const STUDENT_CREDIT_AUTO_APPLY_MODES = [
 ] as const;
 export type StudentCreditAutoApplyMode = (typeof STUDENT_CREDIT_AUTO_APPLY_MODES)[number];
 
+/**
+ * Which way a school wants parents to pay first. INVOICE_FIRST (the
+ * historical behaviour) leads with paying the invoice; WALLET_FIRST leads
+ * with adding money to the wallet; PARENT_CHOOSES offers both equally.
+ * The other route always stays available — this only orders the portal
+ * calls to action. The school-facing setting itself is wallet PR1; until
+ * it lands the portal payload reports PARENT_CHOOSES.
+ */
+export const STUDENT_WALLET_PAYMENT_PREFERENCES = [
+  "INVOICE_FIRST",
+  "WALLET_FIRST",
+  "PARENT_CHOOSES",
+] as const;
+export type StudentWalletPaymentPreference =
+  (typeof STUDENT_WALLET_PAYMENT_PREFERENCES)[number];
+
 const reference = z.string().trim().min(1).max(200);
 const reason = z.string().trim().min(1).max(500);
 const amountKobo = z.number().int().positive().max(2_147_483_647);
