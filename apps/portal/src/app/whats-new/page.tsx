@@ -8,6 +8,12 @@ import { SignOutButton } from "@/components/sign-out-button";
 // words. Staff entries live on the staff page (docs/modules/what-changed.md).
 const ENTRIES = [
   {
+    dateLabel: "23 December 2026",
+    items: [
+      ["Student wallet", "If your school turns on student wallets, money paid above an invoice can be held in your child's wallet for a later invoice. You will see the wallet balance and history on your child's page. Nothing changes unless your school turns it on."],
+    ],
+  },
+  {
     dateLabel: "21 December 2026",
     items: [
       ["A fresher parent home", "Your family balance, quick actions and each child are now clearer, with a modern menu on phones."],

@@ -4,23 +4,35 @@
 // finance-visibility adjust gate on every request — these helpers only
 // decide what to render.
 
-import type { StudentCreditAutoApplyMode } from "@school-kit/types";
+import type { StudentCreditAutoApplyMode, StudentWalletPaymentPreference } from "@school-kit/types";
 
 export const STUDENT_CREDIT_KIND_LABELS: Record<string, string> = {
-  GRANT: "Overpayment held as credit",
+  GRANT: "Overpayment held in wallet",
   APPLY: "Applied to an invoice",
   REVERSE_GRANT: "Credit grant reversed",
   REVERSE_APPLY: "Application reversed",
   REFUND_OUT: "Refunded to payer",
   WRONG_ACCOUNT_OUT: "Moved to another student (wrong account)",
   WRONG_ACCOUNT_IN: "Received from another student (wrong account)",
-  MANUAL_GRANT: "Credit added by bursary",
+  MANUAL_GRANT: "Wallet money added by bursary",
   MANUAL_ADJUST: "Balance adjustment",
 };
 
 export function studentCreditKindLabel(kind: string): string {
   return STUDENT_CREDIT_KIND_LABELS[kind] ?? "Credit entry";
 }
+
+export const PAYMENT_PREFERENCE_LABELS: Record<StudentWalletPaymentPreference, string> = {
+  INVOICE_FIRST: "Invoice first",
+  WALLET_FIRST: "Wallet first",
+  PARENT_CHOOSES: "Parent chooses",
+};
+
+export const PAYMENT_PREFERENCE_DESCRIPTIONS: Record<StudentWalletPaymentPreference, string> = {
+  INVOICE_FIRST: "Parents pay the invoice first. Any extra money goes into the student's wallet.",
+  WALLET_FIRST: "The wallet is presented first on parent payment screens, with invoice payment still available.",
+  PARENT_CHOOSES: "Parents are shown both choices without one being presented as the default.",
+};
 
 export const AUTO_APPLY_LABELS: Record<StudentCreditAutoApplyMode, string> = {
   OFF: "Off — apply credit by hand",
@@ -29,10 +41,10 @@ export const AUTO_APPLY_LABELS: Record<StudentCreditAutoApplyMode, string> = {
 };
 
 /**
- * Whether the Student credit section is reachable at all. Switch on: yes.
- * Switch off: only while the school still holds credit entries, so the
- * ledger, reversal and refund-out stay reachable and no family's money is
- * stranded behind a hidden page. Switch off with no entries: no credit UI.
+ * Whether the Student wallet ledger section has anything to show. The nav
+ * itself is always visible to owner/admin/bursar so the off state can
+ * explain how to turn it on; this helper still distinguishes a live or
+ * money-holding wallet from an empty, switched-off one.
  */
 export function studentCreditReachable(config: {
   enabled: boolean;

@@ -1,8 +1,10 @@
 import { z } from "zod";
 
-// Student credit balances (docs/modules/student-credit.md). Money is signed
-// kobo in the ledger; request amounts are positive kobo except MANUAL_ADJUST,
-// which is signed. The platform switch `student-credit` is off by default.
+// Student wallet / credit balances (docs/modules/student-credit.md). Money
+// is signed kobo in the ledger; request amounts are positive kobo except
+// MANUAL_ADJUST, which is signed. The wallet is off by default; an owner or
+// admin turns it on for their school, and the platform kill switch
+// (`FEATURES_DISABLED`) still wins over the school's choice.
 
 export const STUDENT_CREDIT_AUTO_APPLY_MODES = [
   "OFF",
@@ -10,6 +12,21 @@ export const STUDENT_CREDIT_AUTO_APPLY_MODES = [
   "OLDEST_ARREARS_FIRST",
 ] as const;
 export type StudentCreditAutoApplyMode = (typeof STUDENT_CREDIT_AUTO_APPLY_MODES)[number];
+
+/**
+ * How parent payment screens present the wallet beside an invoice.
+ * INVOICE_FIRST is the default: pay the invoice, any excess goes to the
+ * wallet. WALLET_FIRST presents the wallet first; PARENT_CHOOSES presents
+ * both without a default. The preference is stored in PR1 and consumed by
+ * the parent wallet top-up flow; it never moves money by itself.
+ */
+export const STUDENT_WALLET_PAYMENT_PREFERENCES = [
+  "INVOICE_FIRST",
+  "WALLET_FIRST",
+  "PARENT_CHOOSES",
+] as const;
+export type StudentWalletPaymentPreference =
+  (typeof STUDENT_WALLET_PAYMENT_PREFERENCES)[number];
 
 const reference = z.string().trim().min(1).max(200);
 const reason = z.string().trim().min(1).max(500);
@@ -69,8 +86,16 @@ export const wrongAccountStudentCreditSchema = z.object({
 export type WrongAccountStudentCreditInput = z.infer<typeof wrongAccountStudentCreditSchema>;
 
 export const studentCreditConfigSchema = z.object({
-  autoApply: z.enum(STUDENT_CREDIT_AUTO_APPLY_MODES),
-}).strict();
+  /** School self-serve wallet toggle. Owner/admin only (controller). */
+  enabled: z.boolean().optional(),
+  /** Owner/admin only (controller). */
+  paymentPreference: z.enum(STUDENT_WALLET_PAYMENT_PREFERENCES).optional(),
+  /** Owner/admin/bursar adjust path, as before. */
+  autoApply: z.enum(STUDENT_CREDIT_AUTO_APPLY_MODES).optional(),
+}).strict().refine(
+  (v) => v.enabled !== undefined || v.paymentPreference !== undefined || v.autoApply !== undefined,
+  "Choose at least one student wallet setting to save.",
+);
 export type StudentCreditConfigInput = z.infer<typeof studentCreditConfigSchema>;
 
 export interface StudentCreditEntryDto {
@@ -129,8 +154,16 @@ export interface WrongAccountStudentCreditResultDto {
 }
 
 export interface StudentCreditConfigDto {
+  /** Effective state: school toggle on AND platform not disabling it. */
   enabled: boolean;
+  /** The school's own stored toggle, before the platform kill switch. */
+  schoolEnabled: boolean;
+  /** True while FEATURES_DISABLED forces the wallet off platform-wide. */
+  platformDisabled: boolean;
+  paymentPreference: StudentWalletPaymentPreference;
   autoApply: StudentCreditAutoApplyMode;
+  /** Owner/admin only: may change enabled/paymentPreference. */
+  canConfigureWallet: boolean;
   /** See StudentCreditBalanceDto.canAdjust. */
   canAdjust: boolean;
   /**

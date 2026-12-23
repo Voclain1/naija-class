@@ -35,7 +35,9 @@ file in its own approved PR.
 ## Out of scope
 
 - Public/marketing changelog (this page is signed-in only).
-- Notifications, badges or popups announcing new entries.
+- Notifications, badges or popups announcing new entries. (The student
+  wallet's one-time owner/admin/bursar banner is a feature announcement
+  that links here, not a generic What's new popup.)
 - Per-role or per-school filtering of entries.
 - Entries dated before 18 December 2026.
 

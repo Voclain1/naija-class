@@ -42,6 +42,7 @@ Every button name in **bold** in this guide is exactly what you will see on your
 - [Following up unpaid fees](#following-up-unpaid-fees)
 - [Letting parents pay online](#letting-parents-pay-online)
 - [Letting parents pay by bank transfer](#letting-parents-pay-by-bank-transfer)
+- [Student wallet](#student-wallet)
 - [Sending a message to parents or staff](#sending-a-message-to-parents-or-staff)
 - [The school calendar](#the-school-calendar)
 
@@ -589,6 +590,31 @@ Good to know:
 **Sending a private payment link.** On any unpaid invoice you can create a private bank-transfer payment link to send to a parent. The parent just opens it, with no account needed, and sees what is owed (only their child's first name and the school's name), picks how to pay, gets your bank details, and can follow the progress and download the receipt once you confirm. Links expire (14 days unless you choose otherwise, 60 at most) and you can revoke one at any time. A link only ever works for that one invoice or instalment.
 
 **Receipts.** A parent can download a PDF receipt for any confirmed payment from the parents' area, and from the private link for transfers they sent through it.
+
+## Student wallet
+
+The **student wallet** holds money for a student — for example when a parent pays more than an invoice needs. The extra money can then be applied to a later invoice, refunded to the parent, or moved if it was paid for the wrong child. Every movement is recorded, and parents can see the wallet balance and history on their child's page.
+
+**It is off until your school turns it on.** Nothing changes for parents while it is off: overpayments stay in the unapplied-funds queue exactly as before.
+
+**Turning it on (owner or admin only):**
+
+1. Go to **Settings → Finance → Payments**.
+2. Find **Student wallet** and switch on **Use student wallets**.
+3. Choose how parents are presented payment choices:
+   - **Invoice first** (the default) — parents pay the invoice first; any extra goes into the wallet.
+   - **Wallet first** — the wallet is presented first on parent payment screens, with invoice payment still available.
+   - **Parent chooses** — both choices are shown without one being the default.
+4. Choose **When a new invoice is issued**: leave wallet money to be applied by hand, apply it to the new invoice, or apply it to the oldest arrears first.
+5. Press **Save student wallet settings** and confirm.
+
+The bursar can see the wallet, balances and history under **Fees & payments → Student wallet**, and can apply, refund or correct wallet money where their finance access allows it. Only an owner or admin can turn the wallet on or off or change the payment preference.
+
+**Good to know:**
+
+- Parents still pay invoices as they do today. The payment preference records which choice your school wants presented first; it does not by itself let parents add money to a wallet.
+- If you turn the wallet off later, no new money is added. Money already held stays visible and can still be refunded or reversed — no family's money is removed.
+- Students never see wallet or fee figures in the student portal.
 
 ## Sending a message to parents or staff
 

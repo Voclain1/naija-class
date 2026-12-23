@@ -348,7 +348,7 @@ export async function applyStudentCreditBackfill(
   if (!config.enabled) {
     throw new ForbiddenError(
       "STUDENT_CREDIT_DISABLED",
-      "Student credit balances are switched off for this school. Enable the student-credit switch for the pilot school before applying the backfill; a dry run can still review the queue.",
+      "The student wallet is switched off for this school. An owner/admin must turn it on (or the operator enable the student-credit switch) before applying the backfill; a dry run can still review the queue.",
     );
   }
 

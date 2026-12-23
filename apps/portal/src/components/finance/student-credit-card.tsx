@@ -10,14 +10,14 @@
 import type { PortalInvoiceDto, PortalStudentCreditEntryDto } from "@school-kit/types";
 
 const KIND_LABELS: Record<string, string> = {
-  GRANT: "Overpayment held as credit",
+  GRANT: "Overpayment held in wallet",
   APPLY: "Applied to an invoice",
   REVERSE_GRANT: "Credit grant reversed",
   REVERSE_APPLY: "Application reversed",
   REFUND_OUT: "Refunded to you",
   WRONG_ACCOUNT_OUT: "Moved to another student (wrong account)",
   WRONG_ACCOUNT_IN: "Received from another student (wrong account)",
-  MANUAL_GRANT: "Credit added by the school",
+  MANUAL_GRANT: "Wallet money added by the school",
   MANUAL_ADJUST: "Balance adjustment by the school",
 };
 
@@ -51,19 +51,19 @@ export function StudentCreditCard({
   };
   return (
     <section
-      aria-label={`Credit held for ${firstName}`}
+      aria-label={`Student wallet for ${firstName}`}
       className="flex min-w-0 flex-col gap-3 rounded-lg border border-emerald-300 bg-emerald-50 p-4 shadow-sm dark:border-emerald-800 dark:bg-emerald-950"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold tracking-tight">
-          Credit held for {firstName}
+          Student wallet for {firstName}
         </h3>
         <p className="text-xl font-bold tabular-nums">{formatNaira(creditBalanceKobo)}</p>
       </div>
       <p className="text-sm text-muted-foreground">
         {creditBalanceKobo > 0
-          ? "This money is on your child's account with the school. It can be applied to a later invoice or refunded — contact the bursary if you would like either."
-          : "No credit is currently held. The history below shows how earlier credit was used."}
+          ? "This money is held in your child's wallet with the school. It can be applied to a later invoice or refunded — contact the bursary if you would like either."
+          : "No money is currently held in this wallet. The history below shows how earlier wallet money was used."}
       </p>
       <ul className="divide-y divide-emerald-200/70 dark:divide-emerald-900">
         {creditEntries.map((entry) => {
