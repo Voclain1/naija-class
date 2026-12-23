@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Test } from "@nestjs/testing";
 import { APP_FILTER } from "@nestjs/core";
 import { INestApplication } from "@nestjs/common";
+import { ConfigModule } from "@nestjs/config";
 import request from "supertest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
@@ -41,7 +42,10 @@ describe("PortalInvoicesController (Phase 4 / Slice 4)", () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [PortalFinanceModule],
+      // PortalFinanceModule now imports FeatureSwitchesModule (wallet
+      // visibility), whose service injects ConfigService — global in
+      // app.module.ts, so the isolated harness must supply it too.
+      imports: [ConfigModule.forRoot({ isGlobal: true }), PortalFinanceModule],
       providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
     }).compile();
     app = moduleRef.createNestApplication();

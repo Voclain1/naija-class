@@ -30,7 +30,7 @@ import { StudentCreditService, type StudentCreditEntryRow } from "./student-cred
 
 interface FakeStudent { id: string; schoolId: string }
 interface FakePayment {
-  id: string; schoolId: string; invoiceId: string; studentId: string;
+  id: string; schoolId: string; invoiceId: string | null; purpose?: string; studentId: string;
   amount: number; allocatedKobo: number | null; status: string;
   paystackReference?: string | null;
 }
@@ -766,5 +766,66 @@ describe("StudentCreditService Phase B", () => {
     }
     // Routine grant/apply ride payment.record, which the bursar holds.
     expect(bursar.permissions).toContain("payment.record");
+  });
+});
+
+describe("StudentCreditService wallet top-up", () => {
+  function seedWallet(db: FakeDb) {
+    seed(db);
+    const topUp: FakePayment = {
+      id: "payment-wallet", schoolId: SCHOOL, invoiceId: null, purpose: "WALLET",
+      studentId: "student-a", amount: 250_000, allocatedKobo: 0, status: "SUCCESS",
+    };
+    db.payments.push(topUp);
+    return topUp;
+  }
+  const walletArgs = (over: Record<string, unknown> = {}) => ({
+    schoolId: SCHOOL, actorUserId: null, studentId: "student-a",
+    paymentId: "payment-wallet", amountKobo: 250_000, ...over,
+  });
+
+  it("grants a verified top-up in full with the wallet-topup reference", async () => {
+    const db = new FakeDb(); seedWallet(db);
+    const svc = makeService(db);
+    const result = await db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs()));
+    expect(result.replayed).toBe(false);
+    expect(result.entry).toMatchObject({
+      kind: "GRANT", amountKobo: 250_000, sourcePaymentId: "payment-wallet",
+      sourceInvoiceId: null, reference: "wallet-topup:payment-wallet",
+      reason: "Parent wallet top-up",
+    });
+    expect(result.balanceKobo).toBe(250_000);
+    expect(db.audits.map((a) => a.action)).toEqual(["student-credit.granted"]);
+  });
+
+  it("replay grants once; a different amount conflicts", async () => {
+    const db = new FakeDb(); seedWallet(db);
+    const svc = makeService(db);
+    const first = await db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs()));
+    const replay = await db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs()));
+    expect(replay.replayed).toBe(true);
+    expect(replay.entry.id).toBe(first.entry.id);
+    expect(db.entries).toHaveLength(1);
+    await expect(db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs({ amountKobo: 100_000 }))))
+      .rejects.toMatchObject({ code: "STUDENT_CREDIT_REFERENCE_REUSED" });
+  });
+
+  it("still grants when the switch was turned off after initiation", async () => {
+    const db = new FakeDb(); seedWallet(db);
+    const svc = makeService(db, false);
+    const result = await db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs()));
+    expect(result.balanceKobo).toBe(250_000);
+  });
+
+  it("refuses an invoice payment, another student, and more than the payment", async () => {
+    const db = new FakeDb(); seedWallet(db);
+    const svc = makeService(db);
+    await expect(db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs({ paymentId: "payment-1", amountKobo: 90_000 }))))
+      .rejects.toMatchObject({ code: "STUDENT_CREDIT_PAYMENT_MISMATCH" });
+    await expect(db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs({ studentId: "student-b" }))))
+      .rejects.toMatchObject({ code: "STUDENT_CREDIT_PAYMENT_MISMATCH" });
+    await expect(db.tx((tx) => svc.grantWalletTopUp(tx, walletArgs({ amountKobo: 250_001 }))))
+      .rejects.toMatchObject({ code: "STUDENT_CREDIT_INSUFFICIENT_UNAPPLIED" });
+    expect(db.entries).toHaveLength(0);
   });
 });

@@ -307,4 +307,25 @@ describe("online payment confirmation email", () => {
     expect(html).toContain("fully paid");
     expect(html).toContain("20 October 2026");
   });
+
+  it("wallet top-up wording: added to wallet, no invoice or balance rows", () => {
+    const html = buildPaymentConfirmationHtml({
+      schoolName: "Greenfield",
+      guardianFirstName: "Ngozi",
+      studentName: "Ada Obi",
+      termName: null,
+      amount: 50_000_00,
+      allocatedKobo: 0,
+      creditKobo: 50_000_00,
+      balance: 0,
+      paidAt: new Date("2026-10-20T10:00:00Z"),
+      reference: `PSK-${randomUUID()}`,
+      walletTopUp: true,
+    });
+    expect(html).toContain("wallet top-up");
+    expect(html).toContain("Added to the student's wallet");
+    expect(html).not.toContain("Applied to this invoice");
+    expect(html).not.toContain("Balance left");
+    expect(html).not.toContain("awaiting reconciliation");
+  });
 });

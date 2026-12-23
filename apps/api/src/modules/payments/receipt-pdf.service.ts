@@ -28,7 +28,7 @@ export class ReceiptPdfService {
       if (!payment || payment.schoolId !== schoolId || payment.studentId !== scope.studentId) {
         throw new NotFoundError("Receipt not found.");
       }
-      if (payment.status !== "SUCCESS" || payment.allocatedKobo === 0) throw new NotFoundError("Receipt not found.");
+      if (payment.status !== "SUCCESS" || payment.allocatedKobo === 0 || !payment.invoiceId) throw new NotFoundError("Receipt not found.");
       if (!payment.receiptNumber) {
         throw new ConflictError("RECEIPT_NOT_AVAILABLE", "This receipt is not ready yet. Please try again shortly.");
       }

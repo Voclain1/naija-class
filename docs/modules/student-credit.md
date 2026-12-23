@@ -1,15 +1,14 @@
 # Student wallet (student credit balances)
 
 Status: **Phase A+B merged (PR #668); bursary/parent UI merged (PR #669);
-backfill tool merged (#670, main `82b7d35`), not run. Wallet PR1 (draft):
-school self-serve toggle + payment preference + Finance settings +
-one-time owner/admin/bursar banner + What's new (staff and parent) +
-help-guide section.** The wallet is off by default for every school.
-While it is off, excess stays unapplied with an OPEN exception exactly as
-before, auto-apply defaults OFF, and only balance reads, reversals and
-refund-out of existing credit work. Parent wallet top-up is PR2; the
-payment preference stored here is consumed by that flow and moves no
-money by itself.
+backfill tool merged (#670), not run. Wallet PR1 merged (#671): school
+self-serve toggle + payment preference + Finance settings + one-time
+owner/admin/bursar banner + What's new (staff and parent) + help-guide
+section. Wallet PR2: parent any-amount top-up (purpose=WALLET).** The
+wallet is off by default for every school. While it is off, excess stays
+unapplied with an OPEN exception exactly as before, auto-apply defaults
+OFF, and only balance reads, reversals and refund-out of existing credit
+work.
 
 Context: overpayment credit, arrears and wrong-account correction (the
 enterprise scope a large school asked for). Today real-money excess sits as
@@ -200,6 +199,64 @@ caller, never a client-supplied id.
   carries `creditBalanceKobo` + ledger lines (parent card rendering is
   deferred UI, §6).
 
+### 4.5 Parent wallet top-up (any amount, no invoice)
+
+A guardian may add any amount (minimum ₦1) to the student's wallet ahead
+of future bills: `POST /portal/students/:id/wallet/top-up`
+(`{ amountKobo, returnTo, requestId }`). The payment row carries
+`purpose = 'WALLET'` and no invoice (migration `20270327120000`:
+`payments.purpose` INVOICE/WALLET, `invoice_id` nullable, CHECK ties the
+two shapes apart). Money settles to the school's Paystack subaccount as
+usual; the wallet is only this ledger — no BVN, no virtual account.
+
+- **Initiation guards, server-side inside the transaction:** guardian
+  linked to the student (`withGuardian`), the `student-credit` switch on
+  for the school (read from the school row, never the cache), and
+  Paystack enabled with a subaccount. Wallet off → `403
+  STUDENT_CREDIT_DISABLED`, no payment row created.
+- **Idempotency** mirrors guardian invoice checkout: one `requestId` per
+  top-up form, reused on retry, resumes the same checkout; the same id
+  with a different amount/student is `IDEMPOTENCY_CONFLICT`; a terminal
+  attempt answers `GUARDIAN_CHECKOUT_RECOVER`. A new `requestId` is a new
+  top-up — parents may top up repeatedly, so there is no
+  one-in-flight-per-student block.
+- **Verified success grants in full, once:** webhook and the guardian
+  verify poll share `applyPaystackSuccess`; a WALLET payment is claimed
+  SUCCESS with `allocatedKobo = 0` and `grantWalletTopUp` writes the
+  GRANT (reference `wallet-topup:{paymentId}`, reason "Parent wallet
+  top-up") in the same transaction, under the same unapplied cap as
+  §3. Amount/currency/reference mismatch grants nothing, audits
+  `payment.reconciliation.opened` (there is no invoice to hang an
+  exception on) and leaves the payment PENDING for a correct
+  verification. The grant is deliberately **not** re-gated on the
+  switch: initiation was gated, but money Paystack verified must land
+  even if the school switched the wallet off mid-checkout.
+- **Acknowledgement:** confirmation email in the school's name ("Added
+  to the student's wallet", no invoice/balance rows) and the portal
+  wallet card history ("Added to wallet"). There is no invoice receipt
+  PDF for a top-up (`receiptStatus: NOT_APPLICABLE`); the receipt for
+  the money is issued when credit is applied to an invoice, as today.
+- **Portal:** the guardian invoice payload carries `wallet: { enabled,
+  topUpAvailable, balanceKobo, paymentPreference }` (never the student
+  portal). The card shows balance/history whenever money is held, the
+  top-up form only while `topUpAvailable`, and orders emphasis by
+  `paymentPreference` (INVOICE_FIRST / WALLET_FIRST / PARENT_CHOOSES —
+  the school-facing setting is wallet PR1; until it lands the payload
+  reports PARENT_CHOOSES and both routes stay equally available).
+- **Bursary:** Finance → Student credit lists wallet top-ups per student
+  (amount, date, state) and labels the ledger entry "Parent wallet
+  top-up", distinct from an overpayment grant. Wallet payments appear in
+  the payments list with `purpose: "WALLET"` and `invoiceId: null`;
+  revenue trajectory and invoice totals exclude them (no invoice), so
+  top-up cash is never double-counted as fee collection — it counts when
+  applied.
+- **Refund:** refunding a top-up payment reverses its grant (and any
+  applications first, §4.4) and returns the money via Paystack; if the
+  credit was already paid out or moved, the refund blocks as a manual
+  finance case. Re-pointing unapplied funds refuses wallet payments —
+  wallet money reaches an invoice by applying credit, never by moving
+  the payment row.
+
 ## 5. Feature flag & permissions
 
 - Stored switch `student-credit` in `FEATURE_KEYS`
@@ -374,6 +431,14 @@ cancel blocked with credit applied, permission matrix.
 `student-credit-phase-b.spec.ts` (real Postgres): manual and bank-transfer
 excess flag on/off, refund after apply end-to-end, auto-apply on
 supplementary issue, append-only UPDATE/DELETE refusal as `app_user`.
+Wallet top-up: `student-credit.service.spec.ts` grant/replay/switch-off/
+mismatch cases, `portal-payments.controller.spec.ts` any-amount
+initiation + replay + conflict + verified grant + webhook replay +
+wallet-off/cross-family/minimum guards (real Postgres),
+`refunds.service.spec.ts` top-up refund, confirmation-email wording,
+portal `wallet-topup.spec.ts` (amount parsing, preference CTA, wallet-off
+rendering), `e2e/tests/student-wallet-topup.spec.ts` (mocked portal +
+bursary, phone widths).
 `student-credit-backfill.spec.ts` + `.args.spec.ts`: dry-run planning for
 BTX/PSK/provider references, every skip reason, batch limit/truncation,
 apply refused flag-off, grant + batch audit, idempotent rerun; argument

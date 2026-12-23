@@ -5,6 +5,7 @@ import { describeOutcome, pollPaymentOutcome } from "./poll";
 const base: PortalPaymentDto = {
   id: "pay_1",
   invoiceId: "inv_1",
+  purpose: "INVOICE",
   studentId: "stu_1",
   amount: 5_000_00,
   method: "PAYSTACK",

@@ -73,6 +73,13 @@ describe("paymentOutcomeCopy", () => {
     expect(paymentOutcomeCopy({ status: "PENDING" }).heading).toContain("Still confirming");
     expect(paymentOutcomeCopy({ status: "REVERSED" }).heading).toBe("Payment reversed");
     expect(paymentOutcomeCopy({ status: "FAILED" }).heading).toBe("Payment not completed");
+    const wallet = paymentOutcomeCopy({
+      status: "SUCCESS", purpose: "WALLET", allocatedKobo: 0, unappliedKobo: 0,
+      creditGrantedKobo: 500, receiptStatus: "NOT_APPLICABLE",
+    });
+    expect(wallet.heading).toBe("Wallet top-up successful");
+    expect(wallet.body).toMatch(/added to the student's wallet/);
+    expect(wallet.receiptEligible).toBe(false);
   });
 });
 

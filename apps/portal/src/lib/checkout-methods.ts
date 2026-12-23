@@ -93,10 +93,19 @@ export type PaymentOutcomeCopy = {
  * and never call PENDING a failure.
  */
 export function paymentOutcomeCopy(
-  payment: Pick<PortalPaymentDto, "status" | "allocatedKobo" | "unappliedKobo" | "receiptStatus">,
+  payment: Pick<PortalPaymentDto, "status" | "allocatedKobo" | "unappliedKobo" | "receiptStatus"> &
+    Partial<Pick<PortalPaymentDto, "purpose" | "creditGrantedKobo">>,
 ): PaymentOutcomeCopy {
   switch (payment.status) {
     case "SUCCESS": {
+      if (payment.purpose === "WALLET") {
+        return {
+          heading: "Wallet top-up successful",
+          body: "Your payment has been confirmed and added to the student's wallet. You can see the new balance on your child's page.",
+          tone: "success",
+          receiptEligible: false,
+        };
+      }
       const allocated = payment.allocatedKobo ?? 0;
       const unapplied = payment.unappliedKobo ?? 0;
       if (allocated === 0) {
@@ -139,7 +148,9 @@ export function paymentOutcomeCopy(
     case "REVERSED":
       return {
         heading: "Payment reversed",
-        body: "This payment was reversed, so it no longer counts towards the invoice. Contact the school if you were expecting it to stand.",
+        body: payment.purpose === "WALLET"
+          ? "This top-up was reversed, so it no longer counts in the wallet. Contact the school if you were expecting it to stand."
+          : "This payment was reversed, so it no longer counts towards the invoice. Contact the school if you were expecting it to stand.",
         tone: "danger",
         receiptEligible: false,
       };

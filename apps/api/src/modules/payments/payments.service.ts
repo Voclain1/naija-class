@@ -13,6 +13,7 @@ import {
   type ManualPaymentResultDto,
   type PaginatedPaymentsDto,
   type PaymentDto,
+  type PaymentPurpose,
   type PaymentMethod,
   type PaymentReceiptUrlDto,
   type PaymentStatus,
@@ -148,9 +149,10 @@ function formatKoboForMessage(kobo: number): string {
 // Row shape returned by Prisma for the payments table.
 type PaymentRow = {
   installmentId?: string | null;
+  purpose?: string | null;
   id: string;
   schoolId: string;
-  invoiceId: string;
+  invoiceId: string | null;
   studentId: string;
   amount: number;
   allocatedKobo?: number | null;
@@ -181,9 +183,10 @@ function isUniqueViolation(e: unknown): boolean {
 // Minimal payment shape needed by the Paystack apply helpers.
 type PaymentCore = {
   installmentId?: string | null;
+  purpose?: string | null;
   id: string;
   schoolId: string;
-  invoiceId: string;
+  invoiceId: string | null;
   studentId: string;
   amount: number;
   method: string;
@@ -194,6 +197,7 @@ function toDto(row: PaymentRow): PaymentDto {
     id: row.id,
     schoolId: row.schoolId,
     invoiceId: row.invoiceId,
+    purpose: (row.purpose === "WALLET" ? "WALLET" : "INVOICE") as PaymentPurpose,
     installmentId: row.installmentId ?? null,
     studentId: row.studentId,
     amount: row.amount,
@@ -789,6 +793,7 @@ export class PaymentsService {
           id: true,
           schoolId: true,
           invoiceId: true,
+          purpose: true,
           studentId: true,
           installmentId: true,
           amount: true,
@@ -820,7 +825,7 @@ export class PaymentsService {
       if (eventType === "charge.success") {
         const paidAt = data.paid_at ? new Date(data.paid_at) : new Date();
         succeeded = await this.applyPaystackSuccess(db, payment, data as Record<string, unknown>, paidAt);
-        if (succeeded) {
+        if (succeeded && payment.invoiceId) {
           await this.paymentLinkInvalidation?.markForArchive(db, schoolId, payment.invoiceId, undefined, payment.installmentId);
           balanceChanged = true;
         }
@@ -1121,6 +1126,7 @@ export class PaymentsService {
           id: true,
           schoolId: true,
           invoiceId: true,
+          purpose: true,
           studentId: true,
           installmentId: true,
           amount: true,
@@ -1156,7 +1162,7 @@ export class PaymentsService {
           { reference, status: verifyData.status, amount: verifyData.amount, currency: verifyData.currency, paid_at: verifyData.paid_at },
           paidAt,
         );
-        if (applied) {
+        if (applied && payment.invoiceId) {
           await this.paymentLinkInvalidation?.markForArchive(db, schoolId, payment.invoiceId, undefined, payment.installmentId);
           changedInvoiceId = payment.invoiceId;
         }
@@ -1168,6 +1174,8 @@ export class PaymentsService {
       return toDto(row as PaymentRow);
     }).then(async (dto) => {
       if (dto.status !== "SUCCESS") return dto;
+      dto = await withTenant(schoolId, async (db) =>
+        withCredit(dto, await netCreditGranted(db, schoolId, dto.id)));
       if (changedInvoiceId) await this.paymentLinkInvalidation?.archivePending(schoolId, changedInvoiceId);
       // Sent once per guardian whichever path got here first, so a poll that
       // lost the race to the webhook adds nothing.
@@ -1367,7 +1375,7 @@ export class PaymentsService {
         if (payment.status !== "SUCCESS") {
           throw new ConflictError("RECEIPT_NOT_AVAILABLE", "Only a successful payment has a receipt.");
         }
-        if (payment.allocatedKobo === 0) {
+        if (payment.allocatedKobo === 0 || !payment.invoiceId) {
           throw new ConflictError("RECEIPT_NOT_AVAILABLE", "These funds were received and are awaiting invoice allocation.");
         }
         if (!opts.force && payment.receiptNumber && payment.receiptUrl) {
@@ -1462,25 +1470,90 @@ export class PaymentsService {
     paystackData: Record<string, unknown>,
     paidAt: Date,
   ): Promise<boolean> {
+    // Wallet top-up (purpose = WALLET, no invoice): verified success grants
+    // the full amount to the student-credit ledger in this transaction.
+    // Initiation was gated on the student-credit switch; the grant is not
+    // re-gated, so money Paystack verified can never strand if the school
+    // switched the wallet off mid-checkout (grantWalletTopUp).
+    if (payment.purpose === "WALLET") {
+      if (!this.studentCredit) {
+        throw new Error(`Wallet top-up ${payment.id} cannot be granted: student credit service unavailable.`);
+      }
+      await this.studentCredit.lockStudentForCredit(db, payment.schoolId, payment.studentId);
+      if (payment.method !== "PAYSTACK" || !Number.isSafeInteger(paystackData.amount) ||
+          paystackData.amount !== payment.amount || paystackData.currency !== "NGN" ||
+          paystackData.reference !== payment.paystackReference) {
+        // No invoice to hang a reconciliation exception on: audit + Sentry
+        // are the review surface, and the payment stays PENDING so a later
+        // correct verification can still land it.
+        await db.auditLog.create({
+          data: {
+            schoolId: payment.schoolId, userId: null,
+            action: "payment.reconciliation.opened", entityType: "payment", entityId: payment.id,
+            metadata: {
+              purpose: "WALLET", reason: "VERIFICATION_MISMATCH",
+              expectedKobo: payment.amount,
+              observedKobo: typeof paystackData.amount === "number" && Number.isSafeInteger(paystackData.amount) ? paystackData.amount : null,
+            },
+          },
+        });
+        this.logger.warn(`Wallet top-up ${payment.id} verification mismatch (school ${payment.schoolId}); not granted.`);
+        Sentry.captureMessage("Wallet top-up verification mismatch", {
+          level: "warning", tags: { schoolId: payment.schoolId },
+          extra: { paymentId: payment.id, expectedKobo: payment.amount },
+        });
+        return false;
+      }
+      const claim = await db.payment.updateMany({
+        where: { id: payment.id, status: recoverableCheckout(payment) ? { in: ["PENDING", "FAILED"] } : "PENDING" },
+        data: { status: "SUCCESS", allocatedKobo: 0, paidAt, paystackData: paystackData as object },
+      });
+      if (claim.count === 0) {
+        this.logger.log(`Wallet top-up ${payment.id} already claimed by a concurrent apply — skipping`);
+        return false;
+      }
+      const grant = await this.studentCredit.grantWalletTopUp(db, {
+        schoolId: payment.schoolId, studentId: payment.studentId,
+        paymentId: payment.id, amountKobo: payment.amount, actorUserId: null,
+      });
+      await db.auditLog.create({
+        data: {
+          schoolId: payment.schoolId, userId: null, action: AUDIT_PAYSTACK_CONFIRM,
+          entityType: "payment", entityId: payment.id,
+          metadata: {
+            purpose: "WALLET", amount: payment.amount,
+            creditGrantedKobo: payment.amount, creditEntryId: grant.entry.id,
+            walletBalanceKobo: grant.balanceKobo,
+          },
+        },
+      });
+      return true;
+    }
+    const invoiceId = payment.invoiceId;
+    if (!invoiceId) {
+      // An INVOICE payment without an invoice is data corruption (the DB
+      // CHECK forbids it); never guess an invoice for real money.
+      throw new Error(`Payment ${payment.id} has no invoice and is not a wallet top-up.`);
+    }
     // Student credit: student lock before invoice lock when the switch is on.
     let creditEnabled = false;
     if (this.studentCredit) {
       creditEnabled = await this.studentCredit.prepareExcess(db, payment.schoolId, payment.studentId);
     }
-    await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${payment.schoolId} AND id = ${payment.invoiceId} FOR UPDATE`;
+    await db.$queryRaw`SELECT id FROM invoices WHERE school_id = ${payment.schoolId} AND id = ${invoiceId} FOR UPDATE`;
     const invoice = await db.invoice.findUniqueOrThrow({
-      where: { id: payment.invoiceId }, select: { totalDue: true, totalPaid: true, status: true },
+      where: { id: invoiceId }, select: { totalDue: true, totalPaid: true, status: true },
     });
     if (payment.method !== "PAYSTACK" || !Number.isSafeInteger(paystackData.amount) || paystackData.amount !== payment.amount ||
         (paystackData.currency !== undefined && paystackData.currency !== "NGN") ||
         (recoverableCheckout(payment) && (paystackData.currency !== "NGN" || paystackData.reference !== payment.paystackReference))) {
-      await recordPaystackException(db, payment.schoolId, payment.invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
+      await recordPaystackException(db, payment.schoolId, invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
         "VERIFICATION_MISMATCH", payment.amount, paystackData.amount, paystackData.currency);
       return false;
     }
     const closed = invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED";
     const targetBalance = payment.installmentId
-      ? await installmentOutstanding(db, payment.schoolId, payment.invoiceId, payment.installmentId, invoice.totalPaid) ?? 0
+      ? await installmentOutstanding(db, payment.schoolId, invoiceId, payment.installmentId, invoice.totalPaid) ?? 0
       : payment.amount;
     const allocated = closed ? 0 : Math.min(payment.amount, targetBalance, Math.max(0, invoice.totalDue - invoice.totalPaid));
     // 1. Transition payment to SUCCESS and store Paystack payload — an
@@ -1511,14 +1584,14 @@ export class PaymentsService {
     }
 
     // 2. Recompute totalPaid aggregate (idempotent — includes this payment now it's SUCCESS).
-    const newTotalPaid = allocated ? await invoiceAllocatedTotal(db, payment.schoolId, payment.invoiceId) : invoice.totalPaid;
+    const newTotalPaid = allocated ? await invoiceAllocatedTotal(db, payment.schoolId, invoiceId) : invoice.totalPaid;
 
     // 3. The receipt is issued AFTER this transaction commits, by the caller
     //    (issueReceiptFor) — never inside it.
 
     const newStatus = allocated ? computeInvoiceStatus(newTotalPaid, invoice.totalDue) : invoice.status;
     if (allocated) {
-      await db.invoice.update({ where: { id: payment.invoiceId }, data: { totalPaid: newTotalPaid, status: newStatus } });
+      await db.invoice.update({ where: { id: invoiceId }, data: { totalPaid: newTotalPaid, status: newStatus } });
     }
 
     // Keep receipt and provider amounts intact. Only the outstanding balance
@@ -1535,7 +1608,7 @@ export class PaymentsService {
         if (grant) creditGrantedKobo = excess;
       }
       if (creditGrantedKobo === 0) {
-        await recordPaystackException(db, payment.schoolId, payment.invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
+        await recordPaystackException(db, payment.schoolId, invoiceId, `PSK-${payment.schoolId}-${payment.id}`,
           closed ? "CLOSED_INVOICE" : payment.installmentId ? "INSTALLMENT_OVERPAYMENT" : "INVOICE_OVERPAYMENT", payment.amount, paystackData.amount, paystackData.currency, excess);
       }
       await db.auditLog.create({
@@ -1546,7 +1619,7 @@ export class PaymentsService {
           entityType: "payment",
           entityId: payment.id,
           metadata: {
-            invoiceId: payment.invoiceId,
+            invoiceId: invoiceId,
             amount: payment.amount,
             excess,
             ...(creditGrantedKobo > 0 ? { creditGrantedKobo } : {}),
@@ -1557,16 +1630,16 @@ export class PaymentsService {
       });
       if (creditGrantedKobo > 0) {
         this.logger.log(
-          `Paystack payment ${payment.id} overpaid invoice ${payment.invoiceId} by ${excess} kobo (school ${payment.schoolId}); held as student credit.`,
+          `Paystack payment ${payment.id} overpaid invoice ${invoiceId} by ${excess} kobo (school ${payment.schoolId}); held as student credit.`,
         );
       } else {
         this.logger.warn(
-          `Paystack payment ${payment.id} overpaid invoice ${payment.invoiceId} by ${excess} kobo (school ${payment.schoolId}); review unapplied funds.`,
+          `Paystack payment ${payment.id} overpaid invoice ${invoiceId} by ${excess} kobo (school ${payment.schoolId}); review unapplied funds.`,
         );
         Sentry.captureMessage("Paystack payment overpaid an invoice", {
           level: "warning",
           tags: { schoolId: payment.schoolId },
-          extra: { paymentId: payment.id, invoiceId: payment.invoiceId, excessKobo: excess },
+          extra: { paymentId: payment.id, invoiceId: invoiceId, excessKobo: excess },
         });
       }
     }
@@ -1580,7 +1653,7 @@ export class PaymentsService {
         entityType: "payment",
         entityId: payment.id,
         metadata: {
-          invoiceId: payment.invoiceId,
+          invoiceId: invoiceId,
           amount: payment.amount,
           newInvoiceStatus: newStatus,
           newTotalPaid,
@@ -1590,7 +1663,7 @@ export class PaymentsService {
 
     // 7. Update installment paid flags if an installment plan exists.
     if (allocated) {
-      await this.paymentPlan.recomputeInstallmentsPaid(db, payment.invoiceId, newTotalPaid);
+      await this.paymentPlan.recomputeInstallmentsPaid(db, invoiceId, newTotalPaid);
       await this.confirmations?.queuePaidConfirmation(db, payment.schoolId, payment.id, payment.studentId);
     }
     return true;
@@ -1616,7 +1689,7 @@ export class PaymentsService {
         action: AUDIT_PAYSTACK_FAILED,
         entityType: "payment",
         entityId: payment.id,
-        metadata: { invoiceId: payment.invoiceId, amount: payment.amount },
+        metadata: { invoiceId: payment.invoiceId, purpose: payment.purpose ?? "INVOICE", amount: payment.amount },
       },
     });
   }

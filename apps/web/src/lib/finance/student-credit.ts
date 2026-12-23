@@ -22,6 +22,22 @@ export function studentCreditKindLabel(kind: string): string {
   return STUDENT_CREDIT_KIND_LABELS[kind] ?? "Credit entry";
 }
 
+/**
+ * Ledger label for one entry. A parent wallet top-up is a GRANT like an
+ * overpayment grant, distinguished by its wallet-topup reference (and
+ * reason) so the bursary can tell deliberate top-ups from excess held.
+ */
+export function studentCreditEntryLabel(entry: {
+  kind: string;
+  reference?: string | null;
+  reason?: string | null;
+}): string {
+  if (entry.kind === "GRANT" && entry.reference?.startsWith("wallet-topup:")) {
+    return "Parent wallet top-up";
+  }
+  return studentCreditKindLabel(entry.kind);
+}
+
 export const PAYMENT_PREFERENCE_LABELS: Record<StudentWalletPaymentPreference, string> = {
   INVOICE_FIRST: "Invoice first",
   WALLET_FIRST: "Wallet first",

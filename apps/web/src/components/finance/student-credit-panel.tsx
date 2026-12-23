@@ -40,6 +40,7 @@ import {
   PAYMENT_PREFERENCE_LABELS,
   signedKoboLabel,
   studentCreditActions,
+  studentCreditEntryLabel,
   studentCreditKindLabel,
   studentCreditReachable,
   studentCreditReference,
@@ -222,6 +223,10 @@ export function StudentCreditPanel() {
   const unapplied = payments.filter(
     (p) => p.status === "SUCCESS" && (p.unappliedKobo ?? 0) > 0,
   );
+  // Parent wallet top-ups (purpose = WALLET): granted in full on verified
+  // success, so they never sit in unapplied — list them explicitly so the
+  // bursary can see money parents added ahead of bills.
+  const walletTopUps = payments.filter((p) => p.purpose === "WALLET");
   const payableInvoices = selected
     ? [...selected.arrears, ...selected.currentInvoices].filter(
         (invoice) =>
@@ -241,9 +246,10 @@ export function StudentCreditPanel() {
             <PiggyBank className="size-5 text-primary" aria-hidden /> Student wallet
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Money held for a student — for example an overpayment — kept on their account
-            and applied to a later invoice, refunded, or moved if it was paid for the
-            wrong child. Every movement is recorded on the ledger below.
+            Money held for a student — an overpayment, or a parent wallet top-up paid
+            ahead of future bills — kept on their account and applied to a later
+            invoice, refunded, or moved if it was paid for the wrong child. Every
+            movement is recorded on the ledger below.
           </p>
         </div>
         {!config.enabled && (
@@ -393,6 +399,33 @@ export function StudentCreditPanel() {
                 </section>
               )}
 
+              {walletTopUps.length > 0 && (
+                <section aria-label="Wallet top-ups" className="grid gap-2">
+                  <h3 className="text-sm font-semibold">Wallet top-ups</h3>
+                  <ul className="divide-y rounded-lg border">
+                    {walletTopUps.map((payment) => (
+                      <li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                        <span className="min-w-0 break-words">
+                          Parent wallet top-up
+                          {payment.paidAt ? ` · ${formatDate(payment.paidAt)}` : ` · ${formatDate(payment.createdAt)}`}
+                          {" · "}
+                          <strong className="tabular-nums">{formatKobo(payment.amount)}</strong>
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {payment.status === "SUCCESS"
+                            ? "Added to wallet"
+                            : payment.status === "PENDING"
+                              ? "Checkout not completed yet"
+                              : payment.status === "REVERSED"
+                                ? "Refunded / reversed"
+                                : "Not completed"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
               <section aria-label="Credit ledger" className="grid gap-2">
                 <h3 className="text-sm font-semibold">Credit history</h3>
                 {credit.entries.length === 0 ? (
@@ -405,7 +438,7 @@ export function StudentCreditPanel() {
                       <li key={entry.id} className="grid gap-1 px-3 py-2 text-sm">
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <span className="min-w-0 break-words font-medium">
-                            {studentCreditKindLabel(entry.kind)}
+                            {studentCreditEntryLabel(entry)}
                           </span>
                           <span className="tabular-nums font-semibold">
                             {signedKoboLabel(entry.amountKobo, formatKobo)}

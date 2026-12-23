@@ -58,6 +58,7 @@ export class RefundsService {
           id: true,
           schoolId: true,
           invoiceId: true,
+          purpose: true,
           studentId: true,
           amount: true,
           allocatedKobo: true,
@@ -87,13 +88,18 @@ export class RefundsService {
         );
       }
 
-      // 3. Load the invoice — verify it is not already terminal.
-      const invoice = await db.invoice.findUniqueOrThrow({
-        where: { id: payment.invoiceId },
-        select: { id: true, totalDue: true, totalPaid: true, status: true, dueDate: true },
-      });
-      const affectsInvoice = (payment.allocatedKobo ?? payment.amount) > 0;
-      if (affectsInvoice && (invoice.status === "CANCELLED" || invoice.status === "REFUNDED")) {
+      // 3. Load the invoice — verify it is not already terminal. A wallet
+      // top-up has no invoice: its credit is reversed below (or the refund
+      // blocks if already spent/paid out) and the provider refund returns
+      // the money; no invoice total moves.
+      const invoice = payment.invoiceId
+        ? await db.invoice.findUniqueOrThrow({
+            where: { id: payment.invoiceId },
+            select: { id: true, totalDue: true, totalPaid: true, status: true, dueDate: true },
+          })
+        : null;
+      const affectsInvoice = !!invoice && (payment.allocatedKobo ?? payment.amount) > 0;
+      if (affectsInvoice && invoice && (invoice.status === "CANCELLED" || invoice.status === "REFUNDED")) {
         throw new ConflictError(
           "INVOICE_NOT_REVERSIBLE",
           `Invoice is in terminal status ${invoice.status} and cannot have payments reversed.`,
@@ -184,14 +190,15 @@ export class RefundsService {
 
       // A return of entirely unapplied funds never changes the invoice or
       // its replacement eligibility. The original receipt remains auditable.
-      let newTotalPaid = invoice.totalPaid;
-      let newStatus = invoice.status;
-      if (affectsInvoice) {
+      let newTotalPaid = invoice?.totalPaid ?? 0;
+      let newStatus: string = invoice?.status ?? "WALLET";
+      if (affectsInvoice && invoice && payment.invoiceId) {
         newTotalPaid = await invoiceAllocatedTotal(db, authCtx.schoolId, payment.invoiceId);
-        newStatus = newTotalPaid === 0 ? "REFUNDED" : computeInvoiceStatus(newTotalPaid, invoice.totalDue, invoice.dueDate);
+        const invoiceStatus = newTotalPaid === 0 ? "REFUNDED" as const : computeInvoiceStatus(newTotalPaid, invoice.totalDue, invoice.dueDate);
+        newStatus = invoiceStatus;
         await db.invoice.update({
           where: { id: payment.invoiceId },
-          data: { totalPaid: newTotalPaid, status: newStatus },
+          data: { totalPaid: newTotalPaid, status: invoiceStatus },
         });
         await this.paymentPlan.recomputeInstallmentsPaid(db, payment.invoiceId, newTotalPaid);
         await this.paymentLinkInvalidation?.markForArchive(db, authCtx.schoolId, payment.invoiceId);
@@ -237,6 +244,7 @@ export class RefundsService {
             amount: dto.amount,
             method: payment.method,
             paystackRefundRef,
+            ...(payment.purpose === "WALLET" ? { purpose: "WALLET" } : {}),
             ...(creditReversal.grantKobo > 0
               ? { creditReversedKobo: creditReversal.grantKobo, creditAppliesReversed: creditReversal.reversedApplies }
               : {}),

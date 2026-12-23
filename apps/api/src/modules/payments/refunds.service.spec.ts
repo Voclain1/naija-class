@@ -172,6 +172,57 @@ describe("RefundsService (integration)", () => {
     });
   });
 
+  it("refunds a wallet top-up: credit reversed, provider refunded, no invoice touched", async () => {
+    const { RefundsService } = await import("./refunds.service.js");
+    const { PaymentPlanService } = await import("./payment-plan.service.js");
+    const { StudentCreditService } = await import("./student-credit.service.js");
+    const { FeatureSwitchesService } = await import("../../common/features/feature-switches.service.js");
+    const { ConfigService } = await import("@nestjs/config");
+    const refundCalls: string[] = [];
+    const svc = new RefundsService(
+      { refundTransaction: async (reference: string) => { refundCalls.push(reference); return { id: "fictional-wallet-refund" }; } } as never,
+      new PaymentPlanService(),
+      undefined,
+      new StudentCreditService(new FeatureSwitchesService(new ConfigService()), new PaymentPlanService()),
+    );
+    const { schoolId, ownerId } = await makeSchool("wallet-topup");
+    const { studentId } = await makeInvoice(schoolId, ownerId, { totalDue: 10000 });
+    const payment = await withTenant(schoolId, async (db) => {
+      const row = await db.payment.create({
+        data: {
+          schoolId, invoiceId: null, purpose: "WALLET", studentId, amount: 250_000,
+          allocatedKobo: 0, method: "PAYSTACK", status: "SUCCESS",
+          paystackReference: `PSK-${schoolId}-wallet-fixture`, paidAt: new Date(),
+        },
+      });
+      await db.studentCreditEntry.create({
+        data: {
+          schoolId, studentId, kind: "GRANT", amountKobo: 250_000,
+          sourcePaymentId: row.id, reference: `wallet-topup:${row.id}`,
+          reason: "Parent wallet top-up",
+        },
+      });
+      return row;
+    });
+    const refund = await svc.create(ctx(schoolId, ownerId), {
+      paymentId: payment.id, amount: 250_000, reason: "Parent asked for the top-up back",
+    });
+    expect(refund.status).toBe("PROCESSED");
+    expect(refundCalls).toEqual([`PSK-${schoolId}-wallet-fixture`]);
+    await withTenant(schoolId, async (db) => {
+      expect(await db.payment.findUnique({ where: { id: payment.id } }))
+        .toMatchObject({ status: "REVERSED", purpose: "WALLET", invoiceId: null });
+      const balance = await db.studentCreditEntry.aggregate({
+        where: { schoolId, studentId }, _sum: { amountKobo: true },
+      });
+      expect(balance._sum.amountKobo ?? 0).toBe(0);
+      const kinds = (await db.studentCreditEntry.findMany({
+        where: { schoolId, studentId }, orderBy: { createdAt: "asc" }, select: { kind: true },
+      })).map((e) => e.kind);
+      expect(kinds).toEqual(["GRANT", "REVERSE_GRANT"]);
+    });
+  });
+
   it("reverses a PAID invoice to REFUNDED when all payments are reversed", async () => {
     const { RefundsService } = await import("./refunds.service.js");
     const { PaymentPlanService } = await import("./payment-plan.service.js");
