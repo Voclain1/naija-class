@@ -201,11 +201,11 @@ export class PortalInvoicesService {
       enabled: walletEnabled,
       topUpAvailable: walletEnabled && !!school?.paystackPaymentsEnabled && !!school?.paystackSubaccountCode,
       balanceKobo: walletBalanceKobo,
-      paymentPreference: (["INVOICE_FIRST", "WALLET_FIRST", "PARENT_CHOOSES"].includes(
-        school?.studentWalletPaymentPreference ?? "",
-      )
-        ? school!.studentWalletPaymentPreference
-        : "INVOICE_FIRST") as "INVOICE_FIRST" | "WALLET_FIRST" | "PARENT_CHOOSES",
+      paymentPreference:
+        school?.studentWalletPaymentPreference === "WALLET_FIRST" ||
+        school?.studentWalletPaymentPreference === "PARENT_CHOOSES"
+          ? school.studentWalletPaymentPreference
+          : "INVOICE_FIRST",
     };
     const grantedRows = payments.length
       ? await db.studentCreditEntry.groupBy({
