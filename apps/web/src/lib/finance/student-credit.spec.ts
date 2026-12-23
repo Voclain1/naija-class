@@ -101,7 +101,7 @@ describe("studentCreditEntryLabel", () => {
     expect(studentCreditEntryLabel({ kind: "GRANT", reference: "wallet-topup:abc" }))
       .toBe("Parent wallet top-up");
     expect(studentCreditEntryLabel({ kind: "GRANT", reference: "credit-grant:abc" }))
-      .toBe("Overpayment held as credit");
+      .toBe("Overpayment held in wallet");
     expect(studentCreditEntryLabel({ kind: "APPLY", reference: "wallet-topup:abc" }))
       .toBe("Applied to an invoice");
   });
