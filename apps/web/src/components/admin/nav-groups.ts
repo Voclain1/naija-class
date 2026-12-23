@@ -45,8 +45,35 @@ export type NavBlock =
  * The menu's shape for one person: items grouped by family, in the order each
  * family first appears. An item with no family keeps its place.
  */
+// Daily-importance order (2026-12-24, owner: important school activities
+// must be fastest to locate). Families first, then pages inside each family;
+// standalone Dashboard and Fees & payments lead, My profile and What's new
+// close. Permission filtering happens before this, so ordering can never
+// reveal a page a role cannot open.
+const GROUP_ORDER: NavGroupKey[] = [
+  "students", "academics", "results", "communication", "staff",
+  "welfare", "facilities", "reports", "setup",
+  "my-classes", "lessons", "school",
+];
+const ITEM_PRIORITY: Record<string, number> = {
+  "/dashboard": 0, "/finance/dashboard": 1,
+  "/students": 10, "/guardians": 11, "/admissions": 12, "/enrollments": 13, "/id-cards/students": 14,
+  "/teacher/attendance": 20, "/smart-attendance": 21, "/gate": 22, "/timetable": 23,
+  "/homework": 24, "/teacher/lesson-plans": 25, "/teacher/curriculum": 26, "/teacher/question-bank": 27,
+  "/gradebook": 30, "/report-cards": 31, "/teacher/exam-papers": 32, "/teacher/cbt": 33, "/report-cards/pins": 34,
+  "/messages": 40, "/announcements": 41, "/news": 42, "/events": 43, "/settings/website": 44,
+  "/staff": 50, "/staff-attendance": 51, "/id-cards/staff": 52,
+  "/behaviour": 60, "/health": 61, "/sickbay": 62,
+  "/store": 70, "/transport": 71, "/hostels": 72, "/boarding": 73, "/library": 74,
+  "/reports": 80, "/insights": 81,
+  "/settings/academic": 90, "/settings/grading": 91, "/settings": 92, "/settings/modules": 93,
+  "/settings/profile": 900, "/what-changed": 901,
+};
+const priority = (item: NavItem) => ITEM_PRIORITY[item.href] ?? 500;
+
 export function buildNavBlocks(items: NavItem[]): NavBlock[] {
-  if (items.length <= FLAT_MENU_MAX) return items.map((item) => ({ kind: "item", item }));
+  if (items.length <= FLAT_MENU_MAX)
+    return [...items].sort((a, b) => priority(a) - priority(b)).map((item) => ({ kind: "item", item }));
   const blocks: NavBlock[] = [];
   const byKey = new Map<NavGroupKey, Extract<NavBlock, { kind: "group" }>>();
   for (const item of items) {
@@ -62,6 +89,10 @@ export function buildNavBlocks(items: NavItem[]): NavBlock[] {
     }
     block.items.push(item);
   }
+  for (const b of blocks) if (b.kind === "group") b.items.sort((a, c) => priority(a) - priority(c));
+  const blockRank = (b: NavBlock) =>
+    b.kind === "group" ? 100 + GROUP_ORDER.indexOf(b.key) * 10 : priority(b.item) < 100 ? priority(b.item) : 1000 + priority(b.item);
+  blocks.sort((a, b) => blockRank(a) - blockRank(b));
   // A family of one is just a page.
   return blocks.map((b) => (b.kind === "group" && b.items.length === 1 ? { kind: "item", item: b.items[0]! } : b));
 }

@@ -233,7 +233,6 @@ export default function DashboardPage() {
           under the greeting on narrow screens rather than overflowing it).
           The status pill and the brief line stay inside the greeting block. */}
       <div className="dashboard-welcome flex flex-wrap items-end justify-between gap-4">
-        <Link href="/what-changed" className="flex min-h-11 items-center rounded-full border bg-card px-4 py-2 text-sm font-semibold shadow-sm transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">What&apos;s new →</Link>
         <SchoolDayArt className="dashboard-welcome-art" />
         <div>
         {/* Freshness first, and it is a real claim: `asOf` is stamped by the

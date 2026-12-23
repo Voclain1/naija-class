@@ -227,19 +227,19 @@ export default function DashboardPage() {
   }, [router]);
 
   const firstChild = state.kind === "loaded" ? state.students[0] : undefined;
-  const quickActions: { label: string; icon: string; href: string; badge?: number }[] = [
+  const quickActions: { label: string; icon: string; href: string; badge?: number; tint: string }[] = [
     ...(firstChild
       ? [
-          { label: "Fees", icon: "wallet", href: `/students/${firstChild.id}` },
-          { label: "Attendance", icon: "calendarCheck", href: `/students/${firstChild.id}/attendance` },
-          { label: "Homework", icon: "book", href: `/students/${firstChild.id}` },
-          { label: "Results", icon: "award", href: `/students/${firstChild.id}/results` },
+          { label: "Fees", icon: "wallet", href: `/students/${firstChild.id}` , tint: "bg-emerald-700/10 text-emerald-800 group-hover:bg-emerald-700" },
+          { label: "Attendance", icon: "calendarCheck", href: `/students/${firstChild.id}/attendance` , tint: "bg-teal-600/10 text-teal-800 group-hover:bg-teal-700" },
+          { label: "Homework", icon: "book", href: `/students/${firstChild.id}` , tint: "bg-amber-500/15 text-amber-800 group-hover:bg-amber-500" },
+          { label: "Results", icon: "award", href: `/students/${firstChild.id}/results` , tint: "bg-violet-600/10 text-violet-800 group-hover:bg-violet-700" },
         ]
       : []),
-    { label: "Messages", icon: "message", href: "/messages", badge: unreadMessages },
-    { label: "Notices", icon: "bell", href: "/announcements", badge: unread },
-    { label: "Calendar", icon: "calendar", href: "/calendar" },
-    { label: "Store", icon: "store", href: "/store" },
+    { label: "Messages", icon: "message", href: "/messages", badge: unreadMessages , tint: "bg-sky-600/10 text-sky-800 group-hover:bg-sky-700" },
+    { label: "Notices", icon: "bell", href: "/announcements", badge: unread , tint: "bg-rose-600/10 text-rose-800 group-hover:bg-rose-600" },
+    { label: "Calendar", icon: "calendar", href: "/calendar" , tint: "bg-indigo-600/10 text-indigo-800 group-hover:bg-indigo-700" },
+    { label: "Store", icon: "store", href: "/store" , tint: "bg-orange-600/10 text-orange-800 group-hover:bg-orange-600" },
   ];
 
   return (
@@ -248,7 +248,7 @@ export default function DashboardPage() {
       <PortalNav />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight">Your children</h1>
+          <h1 className="text-[1.7rem] font-bold leading-tight tracking-tight">Your children</h1>
           <p className="text-sm text-muted-foreground">Fees, attendance, homework and messages in one place.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -266,8 +266,10 @@ export default function DashboardPage() {
           the full-width emerald card treatment (OPay-inspired, SchoolKit
           tokens). Silent until the summary loads: no made-up zero. */}
       {family ? (
-        <section aria-label="Family balance" className="overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0e7a55] via-[#0e5c43] to-[#083d2c] p-5 text-white shadow-lg shadow-emerald-900/20 sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+        <section aria-label="Family balance" className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12936a] via-[#0e5c43] to-[#063626] p-5 text-white shadow-xl shadow-emerald-900/25 ring-1 ring-emerald-950/10 sm:p-7">
+          <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10" />
+          <span aria-hidden className="pointer-events-none absolute -bottom-20 right-16 h-40 w-40 rounded-full bg-amber-300/15" />
+          <div className="relative flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-50/90">
                 <Icon name="wallet" className="h-4 w-4" /> Family balance
@@ -286,7 +288,7 @@ export default function DashboardPage() {
             ) : null}
           </div>
           {(homework || latestNotice) && (
-            <div className="mt-5 flex flex-wrap gap-2 text-sm">
+            <div className="relative mt-5 flex flex-wrap gap-2 text-sm">
               {homework && (
                 <span className="rounded-full bg-white/15 px-3 py-1.5 font-medium backdrop-blur">
                   Homework: {homeworkDueLabel(homework.due, homework.overdue)}
@@ -304,12 +306,12 @@ export default function DashboardPage() {
 
       {/* Quick actions — one clean card, circular icon buttons, the eight
           things parents actually come for. */}
-      <nav aria-label="Quick actions" className="rounded-[1.75rem] border bg-card p-4 shadow-sm sm:p-5">
+      <nav aria-label="Quick actions" className="rounded-[2rem] border border-emerald-950/5 bg-card p-4 shadow-lg shadow-emerald-950/5 sm:p-6">
         <ul className="grid grid-cols-4 gap-x-2 gap-y-5">
           {quickActions.map((action) => (
             <li key={action.label}>
               <Link href={action.href} aria-label={`Quick action: ${action.label}`} className="group relative flex min-h-11 flex-col items-center gap-2 rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700/10 text-emerald-800 transition group-hover:bg-emerald-700 group-hover:text-white">
+                <span className={`relative flex h-14 w-14 items-center justify-center rounded-[1.25rem] shadow-inner transition group-hover:text-white ${action.tint}`}>
                   <Icon name={action.icon} />
                   {action.badge && action.badge > 0 ? (
                     <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold leading-none text-white">
@@ -347,9 +349,9 @@ export default function DashboardPage() {
               <li key={student.id}>
                 <Link
                   href={`/students/${student.id}`}
-                  className="flex items-center gap-4 rounded-[1.5rem] border bg-card p-4 shadow-sm transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
+                  className="flex items-center gap-4 rounded-[1.75rem] border border-emerald-950/5 bg-card p-4 shadow-lg shadow-emerald-950/5 transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-emerald-950/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
                 >
-                  <span aria-hidden className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-600 to-emerald-800 text-lg font-bold text-white">
+                  <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-500 to-emerald-800 text-lg font-bold text-white ring-4 ring-emerald-700/10">
                     {student.firstName.charAt(0)}
                     {student.lastName.charAt(0)}
                   </span>
@@ -375,7 +377,7 @@ export default function DashboardPage() {
                       ) : null}
                     </span>
                   </span>
-                  <Icon name="chevron" className="h-5 w-5 shrink-0 text-muted-foreground" />
+                  <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-700/10 text-emerald-800"><Icon name="chevron" className="h-5 w-5" /></span>
                 </Link>
               </li>
             ))}

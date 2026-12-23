@@ -24,14 +24,22 @@ describe("admin menu families", () => {
     const sections = blocks.filter((b) => b.kind === "group").map((b) => b.label);
     expect(sections).toEqual([
       "Students",
-      "Staff",
       "Academics",
       "Examinations & results",
+      "Communication",
+      "Staff",
       "Student welfare",
       "Facilities",
-      "Communication",
       "Reports",
       "School setup",
+    ]);
+    // Daily work first: Fees stands second, right after Dashboard, and
+    // My profile / What's new close the menu.
+    expect(blocks[1]).toMatchObject({ kind: "item", item: { href: "/finance/dashboard" } });
+    expect(blocks.at(-1)).toMatchObject({ kind: "item", item: { href: "/what-changed" } });
+    const students = blocks.find((b) => b.kind === "group" && b.label === "Students");
+    expect(students && students.kind === "group" ? students.items.map((i) => i.href) : []).toEqual([
+      "/students", "/guardians", "/admissions", "/enrollments", "/id-cards/students",
     ]);
     // Bursary (the Finance pages, which have their own tabs) stands alone;
     // Staff is a section now that Staff ID cards sit beside it.
