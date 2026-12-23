@@ -10,6 +10,7 @@ import { SetupCallGate } from "@/components/onboarding/setup-call-gate";
 import { AdminSidebar } from "@/components/admin/sidebar";
 import { AdminTopbar } from "@/components/admin/topbar";
 import { AssistantDock } from "@/components/assistant/assistant-dock";
+import { StudentWalletAnnouncement } from "@/components/finance/student-wallet-announcement";
 import { TourProvider, useTour } from "@/components/tour/first-login-tour";
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
@@ -97,6 +98,9 @@ function AdminShell({
             <CalendarSetupPrompt />
           </div>
           <ReturnAfterSetup key={pathname} />
+          <div className="print:hidden">
+            <StudentWalletAnnouncement />
+          </div>
           {children}
         </main>
       </div>

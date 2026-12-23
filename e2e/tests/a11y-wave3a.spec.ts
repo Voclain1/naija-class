@@ -162,7 +162,9 @@ test.describe("wave 3A — accessibility regressions", () => {
       },
     });
     await admin.page.goto("/finance/discounts", { waitUntil: "domcontentloaded" });
-    const student = admin.page.getByLabel("Student");
+    // Exact: the student-wallet announcement banner's aria-labels also
+    // contain "student", and getByLabel matches by substring.
+    const student = admin.page.getByLabel("Student", { exact: true });
     await expect(student).toBeVisible();
     await student.selectOption({ index: 1 });
     await admin.page.getByRole("button", { name: /assign discount/i }).click();

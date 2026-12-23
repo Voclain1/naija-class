@@ -12,6 +12,7 @@
 // Finance visibility) — and the server re-checks every request anyway.
 // Balances are always the API's figures; nothing is computed here.
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PiggyBank, Search } from "lucide-react";
 
@@ -36,6 +37,7 @@ import { koboToNairaInput, nairaInputToKobo } from "@/lib/finance/naira-input";
 import { listPayments } from "@/lib/finance/payments-api";
 import {
   AUTO_APPLY_LABELS,
+  PAYMENT_PREFERENCE_LABELS,
   signedKoboLabel,
   studentCreditActions,
   studentCreditKindLabel,
@@ -158,7 +160,7 @@ export function StudentCreditPanel() {
   if (configError) {
     return (
       <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-6">
-        <h1 className="text-lg font-semibold sm:text-xl">Student credit</h1>
+        <h1 className="text-lg font-semibold sm:text-xl">Student wallet</h1>
         <p role="alert" className="text-sm text-destructive">
           {configError}{" "}
           <button type="button" className="underline" onClick={() => void loadConfig()}>
@@ -172,8 +174,8 @@ export function StudentCreditPanel() {
   if (!config) {
     return (
       <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-6">
-        <h1 className="text-lg font-semibold sm:text-xl">Student credit</h1>
-        <p role="status" className="text-sm text-muted-foreground">Loading student credit…</p>
+        <h1 className="text-lg font-semibold sm:text-xl">Student wallet</h1>
+        <p role="status" className="text-sm text-muted-foreground">Loading student wallet…</p>
       </section>
     );
   }
@@ -182,14 +184,32 @@ export function StudentCreditPanel() {
     return (
       <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-6">
         <h1 className="flex items-center gap-2 text-lg font-semibold sm:text-xl">
-          <PiggyBank className="size-5 text-primary" aria-hidden /> Student credit
+          <PiggyBank className="size-5 text-primary" aria-hidden /> Student wallet
         </h1>
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Student credit balances are switched off for this school, and no student holds
-          credit yet. Overpayments stay in the unapplied-funds queue exactly as before.
-          When the platform switch is turned on for this school, credit balances, the
-          ledger and these tools appear here.
+          Student wallets are switched off for this school, and no student holds
+          wallet money yet. Overpayments stay in the unapplied-funds queue exactly
+          as before. Payment preference:{" "}
+          <strong className="text-foreground">
+            {PAYMENT_PREFERENCE_LABELS[config.paymentPreference]}
+          </strong>
+          .
         </p>
+        {config.canConfigureWallet ? (
+          <p className="text-sm">
+            <Link
+              href="/settings/finance/payments"
+              className="font-medium text-primary underline underline-offset-2"
+            >
+              Turn on student wallets in payment settings
+            </Link>
+          </p>
+        ) : (
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            Ask an owner or admin to turn student wallets on in Settings →
+            Finance → Payments.
+          </p>
+        )}
       </section>
     );
   }
@@ -218,7 +238,7 @@ export function StudentCreditPanel() {
       <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-6">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-semibold sm:text-xl">
-            <PiggyBank className="size-5 text-primary" aria-hidden /> Student credit
+            <PiggyBank className="size-5 text-primary" aria-hidden /> Student wallet
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
             Money held for a student — for example an overpayment — kept on their account
@@ -228,7 +248,7 @@ export function StudentCreditPanel() {
         </div>
         {!config.enabled && (
           <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-            Student credit is switched off for this school, so no new credit can be added
+            Student wallets are switched off for this school, so no new credit can be added
             or applied. Existing balances stay visible here and can still be refunded or
             reversed, so no family&apos;s money is stranded.
           </p>
@@ -238,6 +258,25 @@ export function StudentCreditPanel() {
             {notice}
           </p>
         )}
+        <p className="text-sm text-muted-foreground">
+          Wallet:{" "}
+          <strong className="text-foreground">{config.enabled ? "On" : "Off"}</strong>
+          {" · "}Payment preference:{" "}
+          <strong className="text-foreground">
+            {PAYMENT_PREFERENCE_LABELS[config.paymentPreference]}
+          </strong>
+          {config.canConfigureWallet && (
+            <>
+              {" · "}
+              <Link
+                href="/settings/finance/payments"
+                className="font-medium text-primary underline underline-offset-2"
+              >
+                Change in payment settings
+              </Link>
+            </>
+          )}
+        </p>
         <AutoApplyConfig config={config} canConfigure={actions.canConfigure} onSaved={refresh} />
       </section>
 
@@ -467,7 +506,7 @@ function AutoApplyConfig({
         </select>
       </label>
       <p className="text-xs text-muted-foreground">
-        Auto-apply only runs while student credit is switched on for this school. You can
+        Auto-apply only runs while the student wallet is switched on for this school. You can
         set it in advance; nothing moves until then.
       </p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

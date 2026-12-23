@@ -100,7 +100,7 @@ test("the platform admin, and only the platform admin, switches the Assistant on
     const pilot = dialog.getByRole("region", { name: "Pilot features" });
     await expect(pilot.getByRole("listitem")).toHaveCount(4);
     await expect(pilot.getByText("Direct bank transfer", { exact: true })).toBeVisible();
-    await expect(pilot.getByText("Student credit balances", { exact: true })).toBeVisible();
+    await expect(pilot.getByText("Student wallet", { exact: true })).toBeVisible();
 
     const release = section.getByRole("region", { name: "AI release governance" });
     const evidence = release.getByRole("textbox", { name: "Release authorisation evidence reference" });

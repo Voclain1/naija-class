@@ -391,7 +391,7 @@ export class PaymentsService {
         if (!creditEnabled) {
           throw new ConflictError(
             "STUDENT_CREDIT_DISABLED",
-            "Student credit balances are switched off for this school, so the excess cannot be held as credit. Record the outstanding balance or less.",
+            "The student wallet is switched off for this school, so the excess cannot be held in the wallet. Record the outstanding balance or less.",
           );
         }
         allocated = remaining;

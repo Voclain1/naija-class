@@ -9,7 +9,10 @@ is not built.
 ## Purpose
 
 This gives the platform operator one way to turn a feature on for one school
-at a time: the pilot step of the plan's rollout ladder. Until now each
+at a time: the pilot step of the plan's rollout ladder. One exception:
+`student-credit` (the student wallet) is also school-writable — an
+owner/admin toggles it in Finance settings (docs/modules/student-credit.md
+§5); the platform kill switch still wins. Until now each
 per-school rollout added its own `School` boolean (`aiEnabled`,
 `smartImportEnabled`, `staffMobileEnabled`…). The agentic plan expects a dozen
 or more pilot features, so they share one column and one endpoint.
@@ -58,6 +61,7 @@ stays 23.
 | `student-corrections` | Reviewed student corrections | Reviewed batch corrections to names, date of birth, gender and email (`docs/modules/student-corrections.md`); no model. `PATCH /students/:id` is not behind it | Backend built; off everywhere |
 | `assistant-workspace` | SchoolKit Assistant | The staff assistant panel (`docs/modules/assistant-workspace.md`); no model. Each task also needs its own switch (`assistant-billing`, `reminder-campaigns`, `student-intake`, `student-corrections`) | Built; off everywhere |
 | `assistant-model-routing` | SchoolKit Assistant: AI understanding (pending approval) | Sends staff requests to the `assistant-orchestrator` prompt (`docs/modules/assistant-workspace.md`, "Model orchestration"). Its allowlist row is NOT approved; production refuses it until `ASSISTANT_ORCHESTRATOR_APPROVAL` is "approved". Needs `assistant-workspace` and AI on for the school | Built; off everywhere; do not switch on |
+| `student-credit` | Student wallet | Overpayment held as student credit (docs/modules/student-credit.md) | Built; off by default; owner/admin self-serve, platform can flip, kill switch wins |
 | `assistant-voice` | SchoolKit Assistant: voice (pending approval) | Realtime voice over the same model-backed turn (`docs/modules/assistant-voice.md`). Audio goes to a speech provider, so it has its own approval; production refuses it, and refuses switching it on, until `ASSISTANT_VOICE_APPROVAL` is "approved". Needs `assistant-model-routing` working and a configured provider | Built; off everywhere; do not switch on |
 
 ## API

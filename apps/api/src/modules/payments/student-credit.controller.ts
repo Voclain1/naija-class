@@ -33,6 +33,7 @@ import {
   studentCreditAdjustState,
 } from "../../common/auth/finance-visibility.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
+import { assertUserActiveAndHasOneOf, getActiveUserRoleKeys } from "../../common/auth/role-check.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { StudentCreditService, type StudentCreditEntryRow } from "./student-credit.service.js";
@@ -41,15 +42,19 @@ import { StudentCreditService, type StudentCreditEntryRow } from "./student-cred
 // matrix, least access:
 //   read balance/ledger/config  payment.read + finance "payments" visibility
 //   grant from unapplied, apply payment.record (owner/admin/bursar)
-//   manual grant/adjust, refund-out, reversal, wrong-account, config
+//   manual grant/adjust, refund-out, reversal, wrong-account, auto-apply
 //                               student-credit.adjust (owner/admin/bursar by
 //                               default, Voclain 2026-12-23) AND not switched
 //                               off for the bursar role/person in Settings →
 //                               Finance visibility (re-checked here); other
 //                               roles only where an admin enabled the
 //                               student_credit finance option for them
-// The platform switch gates new grants/applies inside the service; reads,
-// reversals and refund-out work with it off so credit is never stranded.
+//   wallet on/off + payment preference
+//                               owner/admin role only (re-fetched here);
+//                               bursar can read the config but not change it
+// The school toggle (off by default) gates new grants/applies inside the
+// service, under the platform kill switch; reads, reversals and refund-out
+// work with it off so credit is never stranded.
 @Controller("student-credit")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class StudentCreditController {
@@ -59,10 +64,14 @@ export class StudentCreditController {
   @Permissions("payment.read")
   @FinanceOption("payments")
   async getConfig(@CurrentUser() authCtx: AuthContext): Promise<StudentCreditConfigDto> {
-    const canAdjust = (await studentCreditAdjustState(authCtx)) === "allowed";
+    const [canAdjust, roleKeys] = await Promise.all([
+      studentCreditAdjustState(authCtx).then((state) => state === "allowed"),
+      getActiveUserRoleKeys(authCtx),
+    ]);
     return withTenant(authCtx.schoolId, async (db) => ({
       ...(await this.credit.config(db, authCtx.schoolId)),
       canAdjust,
+      canConfigureWallet: roleKeys.some((key) => key === "owner" || key === "admin"),
       hasCreditEntries: await this.credit.hasCreditEntries(db, authCtx.schoolId),
     }));
   }
@@ -75,14 +84,27 @@ export class StudentCreditController {
     @Body(new ZodValidationPipe(studentCreditConfigSchema)) dto: StudentCreditConfigInput,
     @Ip() ip: string,
   ): Promise<StudentCreditConfigDto> {
-    await assertStudentCreditAdjustAllowed(authCtx);
-    return withTenant(authCtx.schoolId, async (db) => ({
-      ...(await this.credit.setAutoApply(db, {
-        schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip, autoApply: dto.autoApply,
+    const walletSettings = dto.enabled !== undefined || dto.paymentPreference !== undefined;
+    const roleKeys = await getActiveUserRoleKeys(authCtx);
+    if (walletSettings) {
+      // Least access: only the school's owner/admin decides whether the
+      // wallet exists and how parents are presented payment choices. A
+      // bursar (or a finance-visibility grant) cannot widen this.
+      await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    } else {
+      await assertStudentCreditAdjustAllowed(authCtx);
+    }
+    const result = await withTenant(authCtx.schoolId, async (db) => ({
+      ...(await this.credit.setConfig(db, {
+        schoolId: authCtx.schoolId, actorUserId: authCtx.userId, ipAddress: ip,
+        enabled: dto.enabled, paymentPreference: dto.paymentPreference, autoApply: dto.autoApply,
       })),
       canAdjust: true,
+      canConfigureWallet: roleKeys.some((key) => key === "owner" || key === "admin"),
       hasCreditEntries: await this.credit.hasCreditEntries(db, authCtx.schoolId),
     }));
+    this.credit.invalidateConfigCache(authCtx.schoolId);
+    return result;
   }
 
   @Get("students/:studentId")
