@@ -197,15 +197,16 @@ export class PortalInvoicesService {
       : (await db.studentCreditEntry.aggregate({
           where: { schoolId, studentId }, _sum: { amountKobo: true },
         }))._sum.amountKobo ?? 0;
+    const paymentPreference: "INVOICE_FIRST" | "WALLET_FIRST" | "PARENT_CHOOSES" =
+      school?.studentWalletPaymentPreference === "WALLET_FIRST" ||
+      school?.studentWalletPaymentPreference === "PARENT_CHOOSES"
+        ? school.studentWalletPaymentPreference
+        : "INVOICE_FIRST";
     const wallet = {
       enabled: walletEnabled,
       topUpAvailable: walletEnabled && !!school?.paystackPaymentsEnabled && !!school?.paystackSubaccountCode,
       balanceKobo: walletBalanceKobo,
-      paymentPreference:
-        school?.studentWalletPaymentPreference === "WALLET_FIRST" ||
-        school?.studentWalletPaymentPreference === "PARENT_CHOOSES"
-          ? school.studentWalletPaymentPreference
-          : "INVOICE_FIRST",
+      paymentPreference,
     };
     const grantedRows = payments.length
       ? await db.studentCreditEntry.groupBy({
