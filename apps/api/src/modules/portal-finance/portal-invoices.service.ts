@@ -185,11 +185,11 @@ export class PortalInvoicesService {
     // Student wallet state for the guardian card + top-up CTA. Balance is
     // the ledger sum even with no entries in the last 50 (and even while
     // the switch is off — held money stays visible). paymentPreference is
-    // PARENT_CHOOSES until the school-facing setting lands (wallet PR1);
-    // the portal already orders its calls to action by this value.
+    // the school's stored wallet PR1 setting; the portal orders its calls
+    // to action by this value.
     const school = await db.school.findUnique({
       where: { id: schoolId },
-      select: { featureSwitches: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
+      select: { featureSwitches: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true, studentWalletPaymentPreference: true },
     });
     const walletEnabled = this.features?.isOnFromStored("student-credit", school?.featureSwitches) ?? false;
     const walletBalanceKobo = creditEntries.length
@@ -201,7 +201,11 @@ export class PortalInvoicesService {
       enabled: walletEnabled,
       topUpAvailable: walletEnabled && !!school?.paystackPaymentsEnabled && !!school?.paystackSubaccountCode,
       balanceKobo: walletBalanceKobo,
-      paymentPreference: "PARENT_CHOOSES" as const,
+      paymentPreference: (["INVOICE_FIRST", "WALLET_FIRST", "PARENT_CHOOSES"].includes(
+        school?.studentWalletPaymentPreference ?? "",
+      )
+        ? school!.studentWalletPaymentPreference
+        : "INVOICE_FIRST") as "INVOICE_FIRST" | "WALLET_FIRST" | "PARENT_CHOOSES",
     };
     const grantedRows = payments.length
       ? await db.studentCreditEntry.groupBy({

@@ -3,7 +3,9 @@ import { Injectable } from "@nestjs/common";
 import type { PrismaClient } from "@school-kit/db";
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError,
-  STUDENT_CREDIT_AUTO_APPLY_MODES, type StudentCreditAutoApplyMode,
+  parseFeatureSwitches,
+  STUDENT_CREDIT_AUTO_APPLY_MODES, STUDENT_WALLET_PAYMENT_PREFERENCES,
+  type StudentCreditAutoApplyMode, type StudentWalletPaymentPreference,
 } from "@school-kit/types";
 
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
@@ -170,14 +172,29 @@ export interface ManualCreditArgs extends ActorArgs {
 }
 
 export interface StudentCreditConfig {
+  /** Effective: school toggle on and platform kill switch not disabling it. */
   enabled: boolean;
+  schoolEnabled: boolean;
+  platformDisabled: boolean;
+  paymentPreference: StudentWalletPaymentPreference;
   autoApply: StudentCreditAutoApplyMode;
 }
 
 const AUTO_APPLY_MODES: readonly string[] = STUDENT_CREDIT_AUTO_APPLY_MODES;
+const PAYMENT_PREFERENCES: readonly string[] = STUDENT_WALLET_PAYMENT_PREFERENCES;
 
 function parseAutoApply(raw: string | null | undefined): StudentCreditAutoApplyMode {
   return (AUTO_APPLY_MODES.includes(raw ?? "") ? raw : "OFF") as StudentCreditAutoApplyMode;
+}
+
+function parsePaymentPreference(raw: string | null | undefined): StudentWalletPaymentPreference {
+  return (PAYMENT_PREFERENCES.includes(raw ?? "") ? raw : "INVOICE_FIRST") as StudentWalletPaymentPreference;
+}
+
+interface SchoolConfigRow {
+  feature_switches: unknown;
+  student_credit_auto_apply: string;
+  student_wallet_payment_preference: string;
 }
 
 const FEATURE = "student-credit" as const;
@@ -568,39 +585,105 @@ export class StudentCreditService {
 
   // ─── Phase B: excess hooks, manual flows, refund, auto-apply ─────────────
 
-  /** Switch + auto-apply config for the school. Readable flag-off. */
+  /** Wallet toggle + preference + auto-apply for the school. Readable off. */
   async config(db: PrismaClient, schoolId: string): Promise<StudentCreditConfig> {
-    const [school] = await db.$queryRaw<{ feature_switches: unknown; student_credit_auto_apply: string }[]>`
-      SELECT feature_switches, student_credit_auto_apply FROM schools WHERE id = ${schoolId}`;
+    const [school] = await db.$queryRaw<SchoolConfigRow[]>`
+      SELECT feature_switches, student_credit_auto_apply, student_wallet_payment_preference
+      FROM schools WHERE id = ${schoolId}`;
     if (!school) throw new NotFoundError("School not found.");
+    return this.configFromRow(school);
+  }
+
+  private configFromRow(school: SchoolConfigRow): StudentCreditConfig {
     return {
       enabled: this.features.isOnFromStored(FEATURE, school.feature_switches),
+      schoolEnabled: parseFeatureSwitches(school.feature_switches)[FEATURE],
+      platformDisabled: this.features.isPlatformDisabled(FEATURE),
+      paymentPreference: parsePaymentPreference(school.student_wallet_payment_preference),
       autoApply: parseAutoApply(school.student_credit_auto_apply),
     };
   }
 
-  /** Set the auto-apply mode (owner/admin via the controller). Audited.
-   * Allowed while the switch is off so a pilot can be preset; auto-apply
-   * itself still checks the switch inside the issue transaction. */
+  /**
+   * Save wallet settings in one locked, audited write. The controller owns
+   * authorisation: enabled/paymentPreference are owner/admin only;
+   * autoApply keeps the bursar adjust path. The stored toggle reuses the
+   * `student-credit` feature switch, so every money path keeps checking
+   * the same value and FEATURES_DISABLED still wins. Other/unknown switch
+   * keys are preserved. Turning off never strands existing credit.
+   */
+  async setConfig(
+    db: PrismaClient,
+    args: {
+      schoolId: string; actorUserId: string; ipAddress?: string | null;
+      enabled?: boolean; paymentPreference?: StudentWalletPaymentPreference;
+      autoApply?: StudentCreditAutoApplyMode;
+    },
+  ): Promise<StudentCreditConfig> {
+    if (args.enabled === undefined && args.paymentPreference === undefined && args.autoApply === undefined) {
+      throw new ValidationError("STUDENT_WALLET_CONFIG_EMPTY", "Choose at least one student wallet setting to save.");
+    }
+    if (args.autoApply !== undefined && !AUTO_APPLY_MODES.includes(args.autoApply)) {
+      throw new ValidationError("STUDENT_CREDIT_INVALID_AUTO_APPLY", "Unknown auto-apply mode.");
+    }
+    if (args.paymentPreference !== undefined && !PAYMENT_PREFERENCES.includes(args.paymentPreference)) {
+      throw new ValidationError("STUDENT_WALLET_INVALID_PAYMENT_PREFERENCE", "Unknown payment preference.");
+    }
+    const [school] = await db.$queryRaw<SchoolConfigRow[]>`
+      SELECT feature_switches, student_credit_auto_apply, student_wallet_payment_preference
+      FROM schools WHERE id = ${args.schoolId} FOR UPDATE`;
+    if (!school) throw new NotFoundError("School not found.");
+    const previous = this.configFromRow(school);
+    const stored = school.feature_switches;
+    const featureSwitches = {
+      ...(stored !== null && typeof stored === "object" && !Array.isArray(stored)
+        ? (stored as Record<string, unknown>) : {}),
+      ...(args.enabled === undefined ? {} : { [FEATURE]: args.enabled }),
+    };
+    await db.school.update({
+      where: { id: args.schoolId },
+      data: {
+        featureSwitches: featureSwitches as never,
+        ...(args.paymentPreference === undefined
+          ? {} : { studentWalletPaymentPreference: args.paymentPreference }),
+        ...(args.autoApply === undefined ? {} : { studentCreditAutoApply: args.autoApply }),
+      },
+    });
+    const next: StudentCreditConfig = {
+      ...previous,
+      schoolEnabled: args.enabled ?? previous.schoolEnabled,
+      enabled: !previous.platformDisabled && (args.enabled ?? previous.schoolEnabled),
+      paymentPreference: args.paymentPreference ?? previous.paymentPreference,
+      autoApply: args.autoApply ?? previous.autoApply,
+    };
+    await db.auditLog.create({
+      data: {
+        schoolId: args.schoolId, userId: args.actorUserId,
+        action: args.enabled === undefined && args.paymentPreference === undefined
+          ? "student-credit.config" : "student-wallet.config",
+        entityType: "school", entityId: args.schoolId, ipAddress: args.ipAddress ?? null,
+        metadata: {
+          enabled: next.schoolEnabled, previousEnabled: previous.schoolEnabled,
+          paymentPreference: next.paymentPreference,
+          previousPaymentPreference: previous.paymentPreference,
+          autoApply: next.autoApply, previousAutoApply: previous.autoApply,
+        },
+      },
+    });
+    return next;
+  }
+
+  /** Back-compat wrapper for the auto-apply-only callers/tests. */
   async setAutoApply(
     db: PrismaClient,
     args: { schoolId: string; actorUserId: string; ipAddress?: string | null; autoApply: StudentCreditAutoApplyMode },
   ): Promise<StudentCreditConfig> {
-    if (!AUTO_APPLY_MODES.includes(args.autoApply)) {
-      throw new ValidationError("STUDENT_CREDIT_INVALID_AUTO_APPLY", "Unknown auto-apply mode.");
-    }
-    const [school] = await db.$queryRaw<{ feature_switches: unknown; student_credit_auto_apply: string }[]>`
-      SELECT feature_switches, student_credit_auto_apply FROM schools WHERE id = ${args.schoolId} FOR UPDATE`;
-    if (!school) throw new NotFoundError("School not found.");
-    await db.school.update({ where: { id: args.schoolId }, data: { studentCreditAutoApply: args.autoApply } });
-    await db.auditLog.create({
-      data: {
-        schoolId: args.schoolId, userId: args.actorUserId, action: "student-credit.config",
-        entityType: "school", entityId: args.schoolId, ipAddress: args.ipAddress ?? null,
-        metadata: { autoApply: args.autoApply, previousAutoApply: school.student_credit_auto_apply },
-      },
-    });
-    return { enabled: this.features.isOnFromStored(FEATURE, school.feature_switches), autoApply: args.autoApply };
+    return this.setConfig(db, args);
+  }
+
+  /** Call after the config transaction commits, so this process sees it now. */
+  invalidateConfigCache(schoolId: string): void {
+    this.features.invalidate(schoolId);
   }
 
   /**
@@ -928,21 +1011,19 @@ export class StudentCreditService {
     }
   }
 
-  /** Switch + auto-apply from the school row locked FOR SHARE in this tx. */
+  /** Wallet config from the school row locked FOR SHARE in this tx. */
   private async schoolState(db: PrismaClient, schoolId: string): Promise<StudentCreditConfig> {
-    const [school] = await db.$queryRaw<{ feature_switches: unknown; student_credit_auto_apply: string }[]>`
-      SELECT feature_switches, student_credit_auto_apply FROM schools WHERE id = ${schoolId} FOR SHARE`;
+    const [school] = await db.$queryRaw<SchoolConfigRow[]>`
+      SELECT feature_switches, student_credit_auto_apply, student_wallet_payment_preference
+      FROM schools WHERE id = ${schoolId} FOR SHARE`;
     if (!school) throw new NotFoundError("School not found.");
-    return {
-      enabled: this.features.isOnFromStored(FEATURE, school.feature_switches),
-      autoApply: parseAutoApply(school.student_credit_auto_apply),
-    };
+    return this.configFromRow(school);
   }
 
   private async requireFeatureOn(db: PrismaClient, schoolId: string): Promise<void> {
     const state = await this.schoolState(db, schoolId);
     if (!state.enabled) {
-      throw new ForbiddenError("STUDENT_CREDIT_DISABLED", "Student credit balances are switched off for this school.");
+      throw new ForbiddenError("STUDENT_CREDIT_DISABLED", "The student wallet is switched off for this school.");
     }
   }
 

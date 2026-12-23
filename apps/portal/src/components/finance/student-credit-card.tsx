@@ -30,14 +30,14 @@ import { portalPath, schoolCodeHere } from "@/lib/portal-path";
 import { walletAmountToKobo, walletCta } from "@/lib/wallet-topup";
 
 const KIND_LABELS: Record<string, string> = {
-  GRANT: "Overpayment held as credit",
+  GRANT: "Overpayment held in wallet",
   APPLY: "Applied to an invoice",
   REVERSE_GRANT: "Credit grant reversed",
   REVERSE_APPLY: "Application reversed",
   REFUND_OUT: "Refunded to you",
   WRONG_ACCOUNT_OUT: "Moved to another student (wrong account)",
   WRONG_ACCOUNT_IN: "Received from another student (wrong account)",
-  MANUAL_GRANT: "Credit added by the school",
+  MANUAL_GRANT: "Wallet money added by the school",
   MANUAL_ADJUST: "Balance adjustment by the school",
 };
 

@@ -1,13 +1,14 @@
-# Student credit balances
+# Student wallet (student credit balances)
 
-Status: **Phase A+B merged (PR #668, main `0fb6b4a`); bursary/parent UI
-merged (PR #669, main `aede912`); backfill tool merged (#670); parent
-wallet top-up on a draft PR (wallet PR2), feature-flagged off.** None of this changes behaviour for any school
-while the `student-credit` switch is off: excess stays unapplied with
-an OPEN exception exactly as before, auto-apply
-defaults OFF, the credit section is hidden while a school holds no credit
-entries, and only balance reads, reversals and refund-out of existing
-credit work flag-off.
+Status: **Phase A+B merged (PR #668); bursary/parent UI merged (PR #669);
+backfill tool merged (#670), not run. Wallet PR1 merged (#671): school
+self-serve toggle + payment preference + Finance settings + one-time
+owner/admin/bursar banner + What's new (staff and parent) + help-guide
+section. Wallet PR2: parent any-amount top-up (purpose=WALLET).** The
+wallet is off by default for every school. While it is off, excess stays
+unapplied with an OPEN exception exactly as before, auto-apply defaults
+OFF, and only balance reads, reversals and refund-out of existing credit
+work.
 
 Context: overpayment credit, arrears and wrong-account correction (the
 enterprise scope a large school asked for). Today real-money excess sits as
@@ -203,7 +204,7 @@ caller, never a client-supplied id.
 A guardian may add any amount (minimum ₦1) to the student's wallet ahead
 of future bills: `POST /portal/students/:id/wallet/top-up`
 (`{ amountKobo, returnTo, requestId }`). The payment row carries
-`purpose = 'WALLET'` and no invoice (migration `20270326120000`:
+`purpose = 'WALLET'` and no invoice (migration `20270327120000`:
 `payments.purpose` INVOICE/WALLET, `invoice_id` nullable, CHECK ties the
 two shapes apart). Money settles to the school's Paystack subaccount as
 usual; the wallet is only this ledger — no BVN, no virtual account.
@@ -258,12 +259,23 @@ usual; the wallet is only this ledger — no BVN, no virtual account.
 
 ## 5. Feature flag & permissions
 
-- Platform switch `student-credit` in `FEATURE_KEYS`
-  (`packages/types/src/feature-switches`), label "Student credit balances",
-  off by default, `FEATURES_DISABLED` kill switch applies. It appears in
-  the platform operator's existing generic feature-switch screen; there is
-  no school-facing UI yet. Checked inside the money transaction via
+- Stored switch `student-credit` in `FEATURE_KEYS`
+  (`packages/types/src/feature-switches`), label "Student wallet", off by
+  default. It is the one school-writable feature switch: an owner/admin
+  turns it on or off in **Settings → Finance → Payments**
+  (`PATCH /student-credit/config` with `enabled`), audited as
+  `student-wallet.config`, other switch keys preserved under the school
+  row lock. The platform operator can still flip it in the generic
+  feature-switch screen, and `FEATURES_DISABLED` still wins over the
+  school's choice (config DTO separates `schoolEnabled`, `platformDisabled`
+  and effective `enabled`). Checked inside the money transaction via
   `isOnFromStored` on the locked school row.
+- Payment preference `schools.student_wallet_payment_preference`
+  (`INVOICE_FIRST` default / `WALLET_FIRST` / `PARENT_CHOSES`, migration
+  `20270326120000`, additive): owner/admin only, same audited config
+  write. It orders parent payment choices in the top-up flow (PR2); in
+  PR1 parents still pay invoices as today and excess goes to the wallet
+  while it is on. Bursar can read config/preference, not change them.
 - Permissions: read balance/ledger/config = `payment.read` + finance
   "payments" visibility; grant-from-unapplied/apply = `payment.record`
   (owner/admin/bursar); manual grant/adjust/refund-out/reversal/
@@ -287,7 +299,11 @@ usual; the wallet is only this ledger — no BVN, no virtual account.
   not in a permission edit. Boundary: switching adjust off does not
   remove grant-from-unapplied/apply (`payment.record`) or credit reads
   (`payment.read`) — those remain ordinary bursar finance work.
-- API: `GET /student-credit/config`, `PATCH /student-credit/config`,
+- API: `GET /student-credit/config` (also `schoolEnabled`,
+  `platformDisabled`, `paymentPreference`, `canConfigureWallet`),
+  `PATCH /student-credit/config` (any of `enabled`, `paymentPreference`,
+  `autoApply`; the first two owner/admin role re-fetched server-side,
+  auto-apply keeps the adjust path),
   `GET /student-credit/students/:studentId`,
   `POST …/students/:studentId/{grant,apply,manual-grant,adjust,refund-out}`,
   `POST /student-credit/entries/:entryId/reverse`,
@@ -311,13 +327,22 @@ Landed in the UI PR (#669): bursary section at Finance → Student credit
 (student search, balance, ledger history, grant-from-unapplied, apply,
 manual grant/adjust, refund-out, entry reversal, wrong-account move with
 evidence, auto-apply config) and the parent portal credit card rendered
-from `creditBalanceKobo`/`creditEntries`. Flag discipline in the UI:
-switch off + no entries = nav hidden and the page is a blocked notice
-with no forms; switch off + entries = ledger, refund-out and reversal
-stay reachable, grant/apply/manual/wrong-account hidden. Adjust forms
-render only on the server's `canAdjust`. Every mutation sends a
-per-form idempotency reference, so a retry replays instead of
-double-moving. Student portal still never shows credit.
+from `creditBalanceKobo`/`creditEntries`. Adjust forms render only on
+the server's `canAdjust`. Every mutation sends a per-form idempotency
+reference, so a retry replays instead of double-moving. Student portal
+still never shows credit.
+
+Wallet PR1 (draft): the section is renamed **Student wallet** and is
+always discoverable by owner/admin/bursar; off + no entries explains the
+toggle and links owner/admin to payment settings (bursar is told to ask
+an owner/admin), off + entries keeps ledger/refund/reversal reachable.
+Settings card (toggle with confirm, preference radios, auto-apply) sits
+in Settings → Finance → Payments. A dismissible one-time banner in the
+admin shell announces it to owner/admin/bursar (dismissal keyed by
+school + user in the browser, like the setup introduction), linking to
+What's new and the role's next step. Staff and parent What's new entries
+and a help-guide section describe only what PR1 does — no parent top-up
+claim.
 
 Still open:
 
@@ -332,8 +357,10 @@ Still open:
    endpoints/events. Until then the enterprise sample document carries
    the intended credit payload shapes as draft-only additions; nothing
    in it is live.
-2. Pilot enablement itself: switching a school on remains a maintainer
-   decision after preview; nothing in the UI PR enables the flag.
+2. Parent wallet top-up (any amount into the wallet, checkout purpose,
+   portal CTA per payment preference) — PR2. Until it lands, parents pay
+   invoices as today; only excess reaches the wallet.
+3. Backfill has not been run; pilot schools review the dry-run first.
 
 ## 7. Migration / rollback
 
@@ -427,6 +454,9 @@ flags rejected).
   close-down, auto-apply config, refund/cancel guards, controller +
   permission, parent payload. UI deferred (§6).
 - **UI (PR #669, merged):** bursary section + parent credit card, flag off.
+- **Wallet PR1 (draft):** self-serve toggle, payment preference, Finance
+  settings, announcement banner, What's new, help guide. Off by default.
+- **Wallet PR2:** parent top-up + portal CTA per preference.
 - **Phase C:** partner API/webhooks (foundation first — §6 item 1), pilot
   school. The unapplied-exception backfill tool (§7) lands ahead of
   Phase C so a pilot school's existing queue can be granted at

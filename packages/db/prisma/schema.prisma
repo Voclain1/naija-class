@@ -323,11 +323,17 @@ model School {
   //                          Always read through parseFeatureSwitches, never
   //                          trusted as typed.
   featureSwitches              Json            @default("{}") @map("feature_switches")
-  // Student credit auto-apply (docs/modules/student-credit.md): OFF (default)
-  // | ON_INVOICE_ISSUE | OLDEST_ARREARS_FIRST. Only acts while the platform
-  // switch `student-credit` is on for the school; CHECK in migration
-  // 20270323120000, vocabulary in @school-kit/types student-credit.dto.
+  // Student wallet auto-apply (docs/modules/student-credit.md): OFF (default)
+  // | ON_INVOICE_ISSUE | OLDEST_ARREARS_FIRST. Only acts while the wallet
+  // (`student-credit` in featureSwitches, owner/admin self-serve, off by
+  // default) is on for the school; CHECK in migration 20270323120000,
+  // vocabulary in @school-kit/types student-credit.dto.
   studentCreditAutoApply       String          @default("OFF") @map("student_credit_auto_apply")
+  // Student wallet payment preference: INVOICE_FIRST (default) |
+  // WALLET_FIRST | PARENT_CHOOSES. Owner/admin set it in Finance settings;
+  // it only orders parent payment choices and never moves money itself.
+  // CHECK in migration 20270326120000.
+  studentWalletPaymentPreference String        @default("INVOICE_FIRST") @map("student_wallet_payment_preference")
   // True while some voice session at this school has a provider hang-up still to do (assistant_voice_sessions.hangup_state).
   // The recovery sweep reads only schools where it is true, since the session table is under RLS. No student or staff data.
   voiceHangupPending           Boolean         @default(false) @map("voice_hangup_pending")
@@ -3216,7 +3222,7 @@ model Payment {
   // Student wallet top-up (docs/modules/student-credit.md): INVOICE payments
   // settle an invoice; WALLET payments carry no invoice — on verified
   // success the full amount is granted to the student-credit ledger.
-  // CHECK in migration 20270326120000 ties purpose to invoice presence.
+  // CHECK in migration 20270327120000 ties purpose to invoice presence.
   purpose           String        @default("INVOICE") // INVOICE | WALLET
   id                String        @id @default(uuid())
   schoolId          String        @map("school_id")

@@ -48,6 +48,21 @@ export interface WhatChangedRelease {
 /** Newest first. The page starts at 18 December 2026 — nothing earlier. */
 export const WHAT_CHANGED_RELEASES: WhatChangedRelease[] = [
   {
+    date: "2026-12-23",
+    dateLabel: "23 December 2026",
+    sections: [
+      { heading: "New", items: [
+        { title: "Student wallet", body: "An owner or admin can now turn on a wallet for each student in payment settings. When it is on, money paid above an invoice is held in that student's wallet for a later invoice, instead of sitting unapplied. It is off until your school chooses it." },
+      ]},
+      { heading: "Improved", items: [
+        { title: "Choose how parents are presented payment choices", body: "Payment settings now let an owner or admin choose invoice first, wallet first, or parent chooses, and decide whether wallet money is applied automatically when a new invoice is issued." },
+      ]},
+      { heading: "Fixed", items: [
+        { body: "The student wallet page is now easy to find in Finance even before it is turned on, with a clear link to the setting instead of a hidden page." },
+      ]},
+    ],
+  },
+  {
     date: "2026-12-21",
     dateLabel: "21 December 2026",
     sections: [

@@ -196,7 +196,9 @@ async function invoiceTotalFor(
  */
 async function openRulesFor(admin: AdminSession, scene: Scene): Promise<void> {
   await admin.page.goto("/finance/discounts", { waitUntil: "domcontentloaded" });
-  await admin.page.getByLabel("Student").selectOption(scene.studentId);
+  // Exact: the student-wallet announcement banner's aria-labels also
+  // contain "student", and getByLabel matches by substring.
+  await admin.page.getByLabel("Student", { exact: true }).selectOption(scene.studentId);
 }
 
 async function readRuleActive(api: APIRequestContext, ruleId: string): Promise<boolean> {

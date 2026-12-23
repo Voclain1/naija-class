@@ -34,6 +34,8 @@ const rowB = {
 interface CreditState {
   enabled: boolean;
   canAdjust: boolean;
+  canConfigureWallet?: boolean;
+  paymentPreference?: string;
   balanceKobo: number;
   entries: Record<string, unknown>[];
   unappliedKobo: number;
@@ -50,7 +52,7 @@ function entry(kind: string, amountKobo: number, extra: Record<string, unknown> 
   };
 }
 
-async function staff(page: Page, state: CreditState) {
+async function staff(page: Page, state: CreditState, role = "bursar") {
   const requests: { method: string; path: string; body: Record<string, unknown> }[] = [];
   const permissions = [
     "payment.read", "payment.record", "student-credit.adjust",
@@ -65,19 +67,32 @@ async function staff(page: Page, state: CreditState) {
     if (path === "/api/v1/auth/me") return route.fulfill({ json: {
       user: { id: studentB, firstName: "Fixture", lastName: "Bursar", email: "fixture@example.test", tourCompletedAt: now },
       school: { id: schoolId, name: "Fixture School", status: "ACTIVE", onboardingStep: 5 },
-      roles: [{ key: "bursar", name: "Bursar", permissions }], permissions,
+      roles: [{ key: role, name: role, permissions }], permissions,
     } });
     if (path === "/api/v1/schools/me") return route.fulfill({ json: {
       id: schoolId, name: "Fixture School", status: "ACTIVE",
+      paystackSubaccountCode: null, paystackPaymentsEnabled: false,
+      email: "fixture@example.test", phone: null,
     } });
+    if (path === "/api/v1/schools/me/paystack-setup-request") {
+      return route.fulfill({ json: null });
+    }
     if (path === "/api/v1/student-credit/config") {
       if (method === "PATCH") {
         requests.push({ method, path, body });
-        state.autoApply = String(body.autoApply);
+        if (body.autoApply !== undefined) state.autoApply = String(body.autoApply);
+        if (body.enabled !== undefined) state.enabled = Boolean(body.enabled);
+        if (body.paymentPreference !== undefined) {
+          state.paymentPreference = String(body.paymentPreference);
+        }
       }
       return route.fulfill({ json: {
-        enabled: state.enabled, autoApply: state.autoApply,
-        canAdjust: state.canAdjust, hasCreditEntries: state.entries.length > 0,
+        enabled: state.enabled, schoolEnabled: state.enabled, platformDisabled: false,
+        paymentPreference: state.paymentPreference ?? "INVOICE_FIRST",
+        autoApply: state.autoApply,
+        canAdjust: state.canAdjust,
+        canConfigureWallet: state.canConfigureWallet ?? false,
+        hasCreditEntries: state.entries.length > 0,
       } });
     }
     if (path === "/api/v1/finance/student-balances") {
@@ -160,7 +175,7 @@ async function staff(page: Page, state: CreditState) {
 
 async function openStudent(page: Page) {
   await page.goto(`${web}/staff/finance/student-credit`);
-  await expect(page.getByRole("heading", { name: "Student credit", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Student wallet", level: 1 })).toBeVisible();
   await page.getByLabel(/Student name or admission number/).fill("Ada");
   await page.getByRole("button", { name: /Ada Fixture/ }).click();
   await expect(page.getByRole("heading", { name: "Ada Fixture" })).toBeVisible();
@@ -175,9 +190,9 @@ for (const width of [360, 390, 1440]) {
     };
     const requests = await staff(page, state);
     await openStudent(page);
-    await expect(page.getByRole("link", { name: "Student credit" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Student wallet", exact: true })).toBeVisible();
     await expect(page.getByText("₦20,000.00").first()).toBeVisible();
-    await expect(page.getByText("Overpayment held as credit")).toBeVisible();
+    await expect(page.getByText("Overpayment held in wallet")).toBeVisible();
     await expect(page.getByText(/₦30,000\.00 unapplied/)).toBeVisible();
     await info.attach(`bursary-credit-${width}`, {
       body: await page.screenshot({ fullPage: true }), contentType: "image/png",
@@ -260,17 +275,54 @@ test("bursary adjust, refund-out, wrong-account and auto-apply config", async ({
   });
 });
 
-test("flag off with no entries: nav hidden and page blocked with no forms", async ({ page }) => {
+test("flag off with no entries: wallet discoverable, bursar told to ask owner/admin, no forms", async ({ page }) => {
   const state: CreditState = {
     enabled: false, canAdjust: true, balanceKobo: 0, entries: [],
     unappliedKobo: 0, autoApply: "OFF",
   };
   await staff(page, state);
   await page.goto(`${web}/staff/finance/student-credit`);
-  await expect(page.getByText(/switched off for this school, and no student holds credit/)).toBeVisible();
-  await expect(page.getByRole("link", { name: "Student credit" })).toHaveCount(0);
+  await expect(page.getByText(/Student wallets are switched off for this school/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Student wallet", exact: true })).toBeVisible();
+  await expect(page.getByText(/Ask an owner or admin to turn student wallets on/)).toBeVisible();
   await expect(page.getByRole("button", { name: /Apply credit|Add credit|Refund/ })).toHaveCount(0);
   await expect(page.getByLabel(/Student name or admission number/)).toHaveCount(0);
+});
+
+test("owner turns wallet on in payment settings; banner shows once and dismisses", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 950 });
+  const state: CreditState = {
+    enabled: false, canAdjust: true, canConfigureWallet: true, balanceKobo: 0,
+    entries: [], unappliedKobo: 0, autoApply: "OFF",
+  };
+  const requests = await staff(page, state, "owner");
+  await page.goto(`${web}/staff/settings/finance/payments`);
+  const banner = page.getByRole("region", { name: "New: student wallet" });
+  await expect(banner).toBeVisible();
+  await expect(banner.getByRole("link", { name: /Read what's new/ })).toBeVisible();
+  await banner.getByRole("button", { name: "Dismiss student wallet announcement" }).click();
+  await expect(banner).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("region", { name: "New: student wallet" })).toHaveCount(0);
+
+  const card = page.getByRole("region", { name: "Student wallet settings" });
+  await expect(card.getByRole("switch", { name: "Use student wallets" })).toHaveAttribute("aria-checked", "false");
+  await card.getByRole("switch", { name: "Use student wallets" }).click();
+  await card.getByLabel(/Parent chooses/).check();
+  await info.attach("student-wallet-settings-390", {
+    body: await page.screenshot({ fullPage: true }), contentType: "image/png",
+  });
+  const overflow = await page.evaluate(() =>
+    document.documentElement.scrollWidth > innerWidth + 1);
+  expect(overflow, "no horizontal overflow at 390px").toBe(false);
+  await card.getByRole("button", { name: "Save student wallet settings" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm and save" }).click();
+  await expect(page.getByText("Student wallet is on for your school.")).toBeVisible();
+  expect(requests.at(-1)).toMatchObject({
+    method: "PATCH", path: "/api/v1/student-credit/config",
+    body: { enabled: true, paymentPreference: "PARENT_CHOOSES", autoApply: "OFF" },
+  });
 });
 
 test("flag off with entries and adjust switched off: ledger visible, mutations hidden", async ({ page }) => {
@@ -282,7 +334,7 @@ test("flag off with entries and adjust switched off: ledger visible, mutations h
   await staff(page, state);
   await openStudent(page);
   await expect(page.getByText(/no new credit can be added or applied/)).toBeVisible();
-  await expect(page.getByText("Overpayment held as credit")).toBeVisible();
+  await expect(page.getByText("Overpayment held in wallet")).toBeVisible();
   await expect(page.getByText(/switched off for your role/)).toBeVisible();
   for (const name of [
     "Apply credit to an invoice", "Add credit manually", "Adjust balance",
@@ -329,7 +381,7 @@ test("parent sees the credit card from creditBalanceKobo; absent without it", as
   await expect(card.getByText("₦30,000.00")).toBeVisible();
   await expect(card.getByText("Applied to Second Term invoice")).toBeVisible();
   await expect(card.getByText("−₦10,000.00")).toBeVisible();
-  await expect(card.getByText("Overpayment held as credit")).toBeVisible();
+  await expect(card.getByText("Overpayment held in wallet")).toBeVisible();
   await info.attach("parent-credit-card-390", {
     body: await page.screenshot({ fullPage: true }), contentType: "image/png",
   });

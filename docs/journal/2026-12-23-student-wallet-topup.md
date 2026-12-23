@@ -6,7 +6,7 @@ from main `82b7d35`, draft PR only — no merge, no deploy, switch stays off.
 
 ## Decisions
 - `payments.purpose` INVOICE/WALLET + nullable `invoice_id` + CHECK
-  (migration `20270326120000_student_wallet_topup`, additive). Wallet money
+  (migration `20270327120000_student_wallet_topup`, additive). Wallet money
   is a real payment row so webhook/verify/refund/audit/ledger provenance
   (`sourcePaymentId`) all reuse the existing rails; it reaches an invoice
   only via ledger APPLY, and revenue trajectory excludes it (no invoice).

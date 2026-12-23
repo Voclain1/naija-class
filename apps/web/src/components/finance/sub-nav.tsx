@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BadgeCheck, ChevronDown, FileText, LayoutDashboard, PiggyBank, Receipt, Tags, Users } from "lucide-react";
@@ -12,8 +11,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
-import { studentCreditReachable } from "@/lib/finance/student-credit";
-import { getStudentCreditConfig } from "@/lib/finance/student-credit-api";
 import { cn } from "@/lib/utils";
 
 const destinations = [
@@ -41,24 +38,12 @@ const pill = "inline-flex min-h-10 items-center justify-center gap-1.5 whitespac
 
 export function FinanceSubNav() {
   const pathname = usePathname() ?? "";
-  const { permissions, roles, school, user } = useAuth();
+  const { permissions, roles } = useAuth();
   const financeRole = roles.some((role) => ["owner", "admin", "bursar"].includes(role.key));
-  // Student credit is hidden while the switch is off and the school holds
-  // no credit entries; existing credit keeps the section reachable so it
-  // can be read, reversed or refunded (docs/modules/student-credit.md §6).
-  const [creditReachable, setCreditReachable] = useState(false);
-  const canReadPayments = hasPermission(permissions, "payment.read");
-  useEffect(() => {
-    if (!canReadPayments) {
-      setCreditReachable(false);
-      return;
-    }
-    let cancelled = false;
-    void getStudentCreditConfig()
-      .then((config) => { if (!cancelled) setCreditReachable(studentCreditReachable(config)); })
-      .catch(() => { if (!cancelled) setCreditReachable(false); });
-    return () => { cancelled = true; };
-  }, [canReadPayments, school?.id, user?.id, pathname]);
+  // Student wallet is always discoverable by owner/admin/bursar, including
+  // while it is off, so the off state can explain the owner/admin toggle
+  // and existing balances are never stranded behind a hidden page.
+  const creditReachable = financeRole && hasPermission(permissions, "payment.read");
   const active = (href: string) => pathname === href || pathname.startsWith(href + "/");
   const visibleGroups = groups.map((group) => ({
     ...group,
@@ -80,7 +65,7 @@ export function FinanceSubNav() {
           <Link href="/finance/student-credit" aria-current={active("/finance/student-credit") ? "page" : undefined}
             className={cn(pill, "sk-section-tab focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active("/finance/student-credit") ? "border-primary/20 bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground")}>
-            <PiggyBank className="size-3.5 shrink-0" aria-hidden /> Student credit
+            <PiggyBank className="size-3.5 shrink-0" aria-hidden /> Student wallet
           </Link>
         )}
         {visibleGroups.length > 0 && <DropdownMenu>

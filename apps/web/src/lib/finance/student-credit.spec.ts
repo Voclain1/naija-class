@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  PAYMENT_PREFERENCE_LABELS,
   signedKoboLabel,
   studentCreditActions,
   studentCreditEntryLabel,
@@ -55,6 +56,16 @@ describe("studentCreditActions", () => {
       canAdjustWhileOn: false,
       canRefundOrReverse: false,
       canConfigure: false,
+    });
+  });
+});
+
+describe("payment preference labels", () => {
+  it("names all three choices in plain language", () => {
+    expect(PAYMENT_PREFERENCE_LABELS).toEqual({
+      INVOICE_FIRST: "Invoice first",
+      WALLET_FIRST: "Wallet first",
+      PARENT_CHOOSES: "Parent chooses",
     });
   });
 });

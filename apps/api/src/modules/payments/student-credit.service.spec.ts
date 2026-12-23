@@ -46,7 +46,7 @@ interface FakeInvoice {
 const heldLocks = new AsyncLocalStorage<{ releases: Set<() => void>; keys: Set<string> }>();
 
 class FakeDb {
-  schools = new Map<string, { featureSwitches: Record<string, boolean>; autoApply?: string }>();
+  schools = new Map<string, { featureSwitches: Record<string, unknown>; autoApply?: string; paymentPreference?: string }>();
   exceptions: FakeException[] = [];
   students: FakeStudent[] = [];
   payments: FakePayment[] = [];
@@ -83,7 +83,7 @@ class FakeDb {
     if (sql.includes("FROM schools")) {
       const school = this.schools.get(values[0] as string);
       return school
-        ? [{ feature_switches: school.featureSwitches, student_credit_auto_apply: school.autoApply ?? "OFF" }]
+        ? [{ feature_switches: school.featureSwitches, student_credit_auto_apply: school.autoApply ?? "OFF", student_wallet_payment_preference: school.paymentPreference ?? "INVOICE_FIRST" }]
         : [];
     }
     if (sql.includes("FROM students")) {
@@ -201,9 +201,15 @@ class FakeDb {
   };
 
   school = {
-    update: async ({ where, data }: { where: { id: string }; data: { studentCreditAutoApply: string } }) => {
+    update: async ({ where, data }: { where: { id: string }; data: {
+      featureSwitches?: Record<string, unknown>;
+      studentCreditAutoApply?: string;
+      studentWalletPaymentPreference?: string;
+    } }) => {
       const school = this.schools.get(where.id)!;
-      school.autoApply = data.studentCreditAutoApply;
+      if (data.featureSwitches) school.featureSwitches = data.featureSwitches;
+      if (data.studentCreditAutoApply) school.autoApply = data.studentCreditAutoApply;
+      if (data.studentWalletPaymentPreference) school.paymentPreference = data.studentWalletPaymentPreference;
       return school;
     },
   };
@@ -226,6 +232,8 @@ function makeService(db: FakeDb, featureOn = true): StudentCreditService {
   const features = {
     isOnFromStored: (key: "student-credit", raw: unknown) =>
       resolveFeature({ platformDisabled: false, schoolValue: parseFeatureSwitches(raw)[key] }),
+    isPlatformDisabled: () => false,
+    invalidate: () => undefined,
   };
   const paymentPlan = { recomputeInstallmentsPaid: async () => undefined };
   return new StudentCreditService(features as never, paymentPlan as never);
@@ -616,6 +624,39 @@ describe("StudentCreditService Phase B", () => {
     }))).rejects.toMatchObject({ code: "STUDENT_CREDIT_REFUND_BLOCKED" });
   });
 
+  it("wallet is off by default; owner config turns it on, sets preference, preserves other switches and audits", async () => {
+    const db = new FakeDb(); seed(db);
+    const svc = makeService(db, false);
+    db.schools.get(SCHOOL)!.featureSwitches = { "assistant-help": true, "future-key": "keep" };
+    expect(await db.tx((tx) => svc.config(tx, SCHOOL))).toEqual({
+      enabled: false, schoolEnabled: false, platformDisabled: false,
+      paymentPreference: "INVOICE_FIRST", autoApply: "OFF",
+    });
+    const saved = await db.tx((tx) => svc.setConfig(tx, {
+      schoolId: SCHOOL, actorUserId: "user-owner",
+      enabled: true, paymentPreference: "PARENT_CHOOSES", autoApply: "OLDEST_ARREARS_FIRST",
+    }));
+    expect(saved).toEqual({
+      enabled: true, schoolEnabled: true, platformDisabled: false,
+      paymentPreference: "PARENT_CHOOSES", autoApply: "OLDEST_ARREARS_FIRST",
+    });
+    expect(db.schools.get(SCHOOL)!.featureSwitches).toEqual({
+      "assistant-help": true, "future-key": "keep", "student-credit": true,
+    });
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "student-wallet.config",
+      metadata: {
+        enabled: true, previousEnabled: false,
+        paymentPreference: "PARENT_CHOOSES", previousPaymentPreference: "INVOICE_FIRST",
+      },
+    });
+    const off = await db.tx((tx) => svc.setConfig(tx, {
+      schoolId: SCHOOL, actorUserId: "user-admin", enabled: false,
+    }));
+    expect(off.enabled).toBe(false);
+    expect(off.paymentPreference).toBe("PARENT_CHOOSES");
+  });
+
   it("auto-apply OFF is a no-op; ON_INVOICE_ISSUE applies partially", async () => {
     const db = new FakeDb(); const { liveInvoice } = seed(db);
     const svc = makeService(db);
@@ -628,8 +669,10 @@ describe("StudentCreditService Phase B", () => {
     await db.tx((tx) => svc.setAutoApply(tx, {
       schoolId: SCHOOL, actorUserId: "user-owner", autoApply: "ON_INVOICE_ISSUE",
     }));
-    expect(await db.tx((tx) => svc.config(tx, SCHOOL)))
-      .toEqual({ enabled: true, autoApply: "ON_INVOICE_ISSUE" });
+    expect(await db.tx((tx) => svc.config(tx, SCHOOL))).toEqual({
+      enabled: true, schoolEnabled: true, platformDisabled: false,
+      paymentPreference: "INVOICE_FIRST", autoApply: "ON_INVOICE_ISSUE",
+    });
     liveInvoice.totalDue = 40_000;
     expect(await db.tx((tx) => svc.autoApplyOnInvoiceIssue(tx, issueArgs))).toBe(40_000);
     expect(liveInvoice).toMatchObject({ totalPaid: 40_000, status: "PAID" });
