@@ -24,6 +24,23 @@ from main `82b7d35`, draft PR only — no merge, no deploy, switch stays off.
 - Onboarding guide / What's new deliberately untouched: schools cannot
   self-enable until PR1, and PR1 owns the announcement copy.
 
+## CI repair (2026-12-24)
+- Draft PR #672 CI: api shards 2+3 and e2e shard 5 traced to this PR;
+  e2e shard 4 contains no wallet/credit/finance spec (no local repro;
+  treat as unrelated until its log says otherwise).
+- `PortalFinanceModule` importing `FeatureSwitchesModule` broke the two
+  isolated portal-finance controller specs (shards 2 and 3): the service
+  injects `ConfigService`, global only via `app.module.ts`. Both specs
+  now supply `ConfigModule.forRoot({ isGlobal: true })`, matching the
+  portal-payments spec precedent.
+- The portal card's aria-label rename ("Credit held for" → "Student
+  wallet for") broke `student-credit-ui.spec.ts` (e2e shard 5); updated
+  its two locators. The new wallet e2e itself passed 4/4 locally.
+- Local-only noise, not CI causes: render specs need Puppeteer Chrome
+  (CI installs it), presence rehearsal asserts PostgreSQL 18 (local 16),
+  login-lockout Retry-After ticks 5→4 under local load, payment-link
+  backoff passed isolated.
+
 ## Stuck on
 - Nothing in code. Merge order vs PR1 (toggle/preference) and PR3
   (landing) is the maintainer's call; this PR is safe flag-off either way

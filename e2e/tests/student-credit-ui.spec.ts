@@ -324,7 +324,7 @@ test("parent sees the credit card from creditBalanceKobo; absent without it", as
     return route.fulfill({ status: 404, json: { error: { message: "Unavailable in this fixture" } } });
   });
   await page.goto(`${portal}/students/${studentA}`);
-  const card = page.getByRole("region", { name: "Credit held for Ada" });
+  const card = page.getByRole("region", { name: "Student wallet for Ada" });
   await expect(card).toBeVisible();
   await expect(card.getByText("₦30,000.00")).toBeVisible();
   await expect(card.getByText("Applied to Second Term invoice")).toBeVisible();
@@ -339,5 +339,5 @@ test("parent sees the credit card from creditBalanceKobo; absent without it", as
   withCredit = false;
   await page.reload();
   await expect(page.getByRole("heading", { name: "Fees and invoices" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Credit held for Ada" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Student wallet for Ada" })).toHaveCount(0);
 });
