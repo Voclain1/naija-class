@@ -4,10 +4,12 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  type DirectDiscountInvoiceInput,
   type InvoiceAdjustmentDto,
 } from "@school-kit/types";
 import type { AuthContext } from "../../common/auth/auth-context";
-import { userHoldsPermission } from "../../common/auth/role-check";
+import { assertUserActiveAndHasOneOf, userHoldsPermission } from "../../common/auth/role-check";
+import { verifyPassword } from "../../common/auth/password";
 
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
@@ -43,7 +45,9 @@ export class InvoiceAdjustmentService {
       ...row,
       status: row.status as InvoiceAdjustmentDto["status"],
       canDecide: canApprove && notMaker && row.status === "PENDING_APPROVAL",
-      canReverse: canApprove && notMaker && row.status === "APPROVED",
+      canReverse: canApprove && row.status === "APPROVED",
+      appliedDirectly: row.checkerId !== null && row.checkerId === row.makerId,
+      isMaker: !notMaker,
     };
   }
 
@@ -139,6 +143,61 @@ export class InvoiceAdjustmentService {
     }
   }
 
+  private async assertReauthenticated(authCtx: AuthContext, currentPassword?: string) {
+    if (!currentPassword) {
+      throw new ForbiddenError("REAUTHENTICATION_REQUIRED", "Enter your password to confirm this discount");
+    }
+    const user = await withTenant(authCtx.schoolId, (db) =>
+      db.user.findUnique({ where: { id: authCtx.userId }, select: { passwordHash: true } }),
+    );
+    if (!user?.passwordHash || !(await verifyPassword(user.passwordHash, currentPassword))) {
+      throw new ForbiddenError("REAUTHENTICATION_REQUIRED", "Password confirmation failed");
+    }
+  }
+
+  /**
+   * Owner/admin direct discount on an existing invoice. No external
+   * (second-person) approval: password re-auth plus explicit confirmation
+   * replace the checker step. Recorded as an APPROVED adjustment with
+   * maker = checker, original invoice preserved, reversible as usual.
+   * Bursar proposals still go through maker-checker propose/approve.
+   */
+  async discount(authCtx: AuthContext, invoiceId: string, input: DirectDiscountInvoiceInput, ip?: string) {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    await this.assertReauthenticated(authCtx, input.currentPassword);
+    const canApprove = await this.canApprove(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const invoice = await this.lockInvoice(db, authCtx, invoiceId);
+      this.assertAdjustable(invoice);
+      const pending = await db.invoiceAdjustment.findFirst({
+        where: { schoolId: authCtx.schoolId, invoiceId, status: "PENDING_APPROVAL" },
+        select: { id: true },
+      });
+      if (pending) throw new ConflictError("ADJUSTMENT_PENDING_EXISTS", "Decide the pending adjustment before discounting this invoice");
+      const resultingTotalDueKobo = invoice.totalDue - input.amountKobo;
+      if (resultingTotalDueKobo < 0) throw new ConflictError("ADJUSTMENT_BELOW_ZERO", "Discount cannot exceed the amount due");
+      if (resultingTotalDueKobo < invoice.totalPaid) throw new ConflictError("ADJUSTMENT_BELOW_PAID", "Discount cannot reduce the amount due below what has already been paid; use a refund or credit instead");
+      const row = await db.invoiceAdjustment.create({
+        data: {
+          schoolId: authCtx.schoolId, invoiceId, status: "APPROVED",
+          deltaKobo: -input.amountKobo, reason: input.reason,
+          originalTotalDueKobo: invoice.totalDue, resultingTotalDueKobo,
+          makerId: authCtx.userId, checkerId: authCtx.userId,
+          decisionNote: "Owner/admin direct discount; password confirmed, no external approval",
+          decidedAt: new Date(),
+        },
+      });
+      await db.invoice.update({
+        where: { id: invoiceId },
+        data: { totalDue: resultingTotalDueKobo, status: recomputeInvoiceStatus({ totalDue: resultingTotalDueKobo, totalPaid: invoice.totalPaid, dueDate: invoice.dueDate }) },
+      });
+      await this.audit(db, authCtx, ip, "invoice.adjustment.direct_discount", invoiceId, {
+        adjustmentId: row.id, deltaKobo: row.deltaKobo, resultingTotalDueKobo,
+      });
+      return this.toDto(row, authCtx, canApprove);
+    });
+  }
+
   async approve(authCtx: AuthContext, invoiceId: string, adjustmentId: string,
     input: { note?: string }, ip?: string) {
     const canApprove = await this.canApprove(authCtx);
@@ -194,12 +253,21 @@ export class InvoiceAdjustmentService {
   }
 
   async reverse(authCtx: AuthContext, invoiceId: string, adjustmentId: string,
-    input: { reason: string }, ip?: string) {
+    input: { reason: string; currentPassword?: string }, ip?: string) {
     const canApprove = await this.canApprove(authCtx);
+    // Maker-checker still applies, except an owner/admin may reverse their
+    // own (direct) adjustment with password re-auth instead of a checker.
+    const existing = await withTenant(authCtx.schoolId, (db) =>
+      this.loadAdjustment(db, authCtx, invoiceId, adjustmentId));
+    const isMaker = existing.makerId === authCtx.userId;
+    if (isMaker) {
+      await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+      await this.assertReauthenticated(authCtx, input.currentPassword);
+    }
     return withTenant(authCtx.schoolId, async (db) => {
       const invoice = await this.lockInvoice(db, authCtx, invoiceId);
       const row = await this.loadAdjustment(db, authCtx, invoiceId, adjustmentId);
-      this.assertChecker(authCtx, row);
+      if (!isMaker) this.assertChecker(authCtx, row);
       if (row.status !== "APPROVED") throw new ConflictError("ADJUSTMENT_NOT_REVERSIBLE",
         "Only an approved adjustment can be reversed");
       this.assertAdjustable(invoice);
