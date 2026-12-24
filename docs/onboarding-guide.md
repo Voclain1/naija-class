@@ -616,6 +616,19 @@ The bursar can see the wallet, balances and history under **Fees & payments → 
 - If you turn the wallet off later, no new money is added. Money already held stays visible and can still be refunded or reversed — no family's money is removed.
 - Students never see wallet or fee figures in the student portal.
 
+## Checking a finance transaction
+
+Go to **Finance → Transactions** and click any row (or its **View** button).
+A panel slides in with the full detail for that wallet top-up, invoice
+payment, bank-transfer claim, refund or bank credit: amount, status,
+reference, receipt, and links to the student and invoice. Use the arrows
+(or your keyboard's left and right arrows) to step through the list, and
+the copy button to share a link that opens the same transaction.
+
+If a bank credit could not be matched automatically, the panel lets you
+search for the student and match it there — the amount is then granted to
+that student's wallet straight away.
+
 ## Sending a message to parents or staff
 
 You, an admin, the Principal, the Head Teacher, a Vice Principal or an Assistant Head Teacher can send an announcement in the app. Only you, an admin, the Principal or the Head Teacher can also email families or put one on the school website; a deputy can withdraw only an announcement they sent themselves, never someone else's. A Secretary can read announcements, but that duty alone cannot send one.

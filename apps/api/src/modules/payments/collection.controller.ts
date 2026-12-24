@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
 
 import { withTenant } from "@school-kit/db";
 import {
@@ -34,6 +34,15 @@ export class CollectionController {
   @FinanceOption("payments")
   transactions(@CurrentUser() auth: AuthContext) {
     return withTenant(auth.schoolId, (db) => this.collection.transactions(db, auth.schoolId));
+  }
+
+  @Get("transactions/:type/:id")
+  @Permissions("payment.read")
+  @FinanceOption("payments")
+  transactionDetail(@CurrentUser() auth: AuthContext, @Param("type") type: string, @Param("id") id: string) {
+    const types = ["WALLET_TOPUP", "PAYMENT", "BANK_CLAIM", "REFUND", "INBOUND_CREDIT"] as const;
+    if (!(types as readonly string[]).includes(type)) throw new BadRequestException("Unknown transaction type.");
+    return withTenant(auth.schoolId, (db) => this.collection.transactionDetail(db, { schoolId: auth.schoolId, type: type as typeof types[number], id }));
   }
 
   @Get("transactions/export.csv")

@@ -4,25 +4,38 @@
 // payments, wallet top-ups, bank-transfer claims, refunds and unmatched
 // inbound credits awaiting reconciliation. Owner/admin/bursar only
 // (server re-checks payment.read + finance visibility).
-import { useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import type { CollectionTransactionsDto } from "@school-kit/types";
 
+import { TransactionDetailSlideover } from "@/components/finance/transaction-detail-slideover";
 import { apiFetch, apiFetchResponse } from "@/lib/api-client";
+import { parseTxnParam, txnParam, type TransactionSelection } from "@/lib/finance/transaction-detail";
 
 const naira = (kobo: number) =>
   `${kobo < 0 ? "−" : ""}₦${(Math.abs(kobo) / 100).toLocaleString("en-NG", { minimumFractionDigits: 2 })}`;
 
-export default function CollectionTransactionsPage() {
+function CollectionTransactionsInner() {
   const [data, setData] = useState<CollectionTransactionsDto | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("ALL");
 
-  useEffect(() => {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const selection = parseTxnParam(searchParams.get("txn"));
+  const select = useCallback((next: TransactionSelection | null) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (next) params.set("txn", txnParam(next)); else params.delete("txn");
+    router.replace(params.toString() ? `${pathname}?${params}` : pathname, { scroll: false });
+  }, [pathname, router, searchParams]);
+  const load = useCallback(() => {
     apiFetch<CollectionTransactionsDto>("/collection/transactions")
       .then(setData)
       .catch(() => setError("Could not load transactions. Try again."));
   }, []);
+  useEffect(load, [load]);
 
   async function downloadCsv() {
     const res = await apiFetchResponse("/collection/transactions/export.csv");
@@ -84,24 +97,29 @@ export default function CollectionTransactionsPage() {
       <div className="overflow-x-auto rounded-lg border border-border">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-muted/50"><tr>
-            {["When", "Type", "Student", "Amount", "Status", "Reference / receipt"].map((h) =>
+            {["When", "Type", "Student", "Amount", "Status", "Reference / receipt", "Detail"].map((h) =>
               <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}
           </tr></thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={`${r.type}-${r.id}`} className="border-t border-border">
+              <tr key={`${r.type}:${r.id}`} onClick={() => select({ type: r.type, id: r.id })} className={`cursor-pointer border-t border-border hover:bg-muted/50 ${selection?.type === r.type && selection?.id === r.id ? "bg-muted" : ""}`}>
                 <td className="whitespace-nowrap px-3 py-2">{new Date(r.occurredAt).toLocaleDateString("en-NG")}</td>
                 <td className="px-3 py-2">{r.type.replace(/_/g, " ")}</td>
                 <td className="px-3 py-2">{r.studentName ?? "—"}{r.admissionNumber ? ` (${r.admissionNumber})` : ""}</td>
                 <td className="whitespace-nowrap px-3 py-2 font-semibold tabular-nums">{naira(r.amountKobo)}</td>
                 <td className="px-3 py-2">{r.status}</td>
-                <td className="break-all px-3 py-2 font-mono text-xs">{r.reference ?? r.receiptNumber ?? "—"}</td>
+                <td className="break-all px-3 py-2 font-mono text-xs">{r.reference ?? r.receiptNumber ?? "—"}</td><td className="px-3 py-2"><button type="button" className="text-sm font-medium underline-offset-4 hover:underline" aria-label={`View ${r.type.replace(/_/g, " ").toLowerCase()} detail`} onClick={(e) => { e.stopPropagation(); select({ type: r.type, id: r.id }); }}>View</button></td>
               </tr>
             ))}
-            {rows.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">No transactions yet.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">No transactions yet.</td></tr>}
           </tbody>
         </table>
       </div>
+      <TransactionDetailSlideover selection={selection} rows={rows.map((r) => ({ type: r.type, id: r.id }))} onClose={() => select(null)} onSelect={select} onResolved={load} />
     </div>
   );
+}
+
+export default function CollectionTransactionsPage() {
+  return <Suspense fallback={null}><CollectionTransactionsInner /></Suspense>;
 }

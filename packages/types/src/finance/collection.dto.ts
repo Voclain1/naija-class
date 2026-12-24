@@ -115,6 +115,7 @@ export interface CollectionTransactionDto {
   type: CollectionTransactionType;
   status: string;
   studentId: string | null;
+  invoiceId: string | null;
   studentName: string | null;
   admissionNumber: string | null;
   amountKobo: number;
@@ -137,4 +138,48 @@ export interface CollectionTransactionsDto {
     unmatchedKobo: number;
     duplicateCredits: number;
   };
+}
+
+/** One labelled fact in the transaction-detail slideover (server-formatted). */
+export interface CollectionTransactionDetailFieldDto {
+  label: string;
+  value: string;
+}
+
+/** A link from one transaction to a related one (e.g. refund -> payment). */
+export interface CollectionTransactionRelatedDto {
+  label: string;
+  type: CollectionTransactionType;
+  id: string;
+}
+
+/**
+ * Full detail for one collection transaction, for the Finance detail
+ * slideover. Every kind (wallet top-up, invoice payment, bank-transfer
+ * claim, refund, inbound credit) returns the same shape; kind-specific
+ * facts ride in `details` so the slideover never re-derives money or
+ * status from raw rows. `canResolve` is true only for an inbound credit
+ * that still needs a student (unmatched, or matched but not yet granted).
+ */
+export interface CollectionTransactionDetailDto {
+  id: string;
+  type: CollectionTransactionType;
+  occurredAt: string;
+  student: { id: string; name: string; admissionNumber: string | null } | null;
+  invoice: {
+    id: string;
+    status: string;
+    totalDueKobo: number;
+    totalPaidKobo: number;
+    balanceKobo: number;
+  } | null;
+  amountKobo: number;
+  status: string;
+  reference: string | null;
+  receiptNumber: string | null;
+  /** Payment that carries the receipt, when one exists. */
+  paymentId: string | null;
+  canResolve: boolean;
+  details: CollectionTransactionDetailFieldDto[];
+  related: CollectionTransactionRelatedDto[];
 }
