@@ -5,6 +5,8 @@ import {
   isSyncableEmail,
   isTestSchool,
   syncCandidates,
+  ResendApiError,
+  withRateLimitRetry,
   type ResendClient,
 } from "./resend-sync.service";
 
@@ -40,6 +42,8 @@ describe("syncCandidates", () => {
   it("creates new, updates existing without touching unsubscribed, adds segments", async () => {
     const calls: { kind: string; payload: unknown }[] = [];
     const client: ResendClient = {
+      listContactProperties: async () => [{ id: "p1", key: "source" }],
+      createContactProperty: async (key) => { calls.push({ kind: "property", payload: key }); },
       listSegments: async () => [{ id: "seg-reg", name: "Registered schools" }],
       createSegment: async (name) => ({ id: "seg-call", name }),
       listContacts: async () => [
@@ -56,6 +60,8 @@ describe("syncCandidates", () => {
     ]);
     const outcome = await syncCandidates(candidates, client);
     expect(outcome).toEqual({ created: 1, updated: 1, segmentAdds: 3, failed: 0 });
+    // missing school_name property is created before contacts sync
+    expect(calls.filter((c) => c.kind === "property").map((c) => c.payload)).toEqual(["school_name"]);
     const update = calls.find((c) => c.kind === "update")!.payload as Record<string, unknown>;
     expect(update).not.toHaveProperty("unsubscribed");
     expect(update.properties).toEqual({
@@ -65,5 +71,35 @@ describe("syncCandidates", () => {
     const create = calls.find((c) => c.kind === "create")!.payload as Record<string, unknown>;
     expect(create.unsubscribed).toBe(false);
     expect(create.segments).toEqual([{ id: "seg-reg" }]);
+  });
+});
+
+describe("sync setup failure + rate limit", () => {
+  it("segment setup failure propagates as ResendApiError (not silent)", async () => {
+    const client = {
+      listContactProperties: async () => [{ id: "p1", key: "source" }, { id: "p2", key: "school_name" }],
+      createContactProperty: async () => {},
+      listSegments: async () => { throw new ResendApiError("RESEND_HTTP_422", 422); },
+      createSegment: async (name: string) => ({ id: "x", name }),
+      listContacts: async () => [],
+      createContact: async () => {},
+      updateContact: async () => {},
+      addToSegment: async () => {},
+    } satisfies ResendClient;
+    const { candidates } = buildCandidates([
+      { email: "a@school.ng", firstName: "A", lastName: "A", schoolName: "A School", source: "registered_school" },
+    ]);
+    await expect(syncCandidates(candidates, client)).rejects.toMatchObject({ code: "RESEND_HTTP_422" });
+  });
+
+  it("retries 429 honouring retry-after then succeeds", async () => {
+    let calls = 0;
+    const result = await withRateLimitRetry(async () => {
+      calls += 1;
+      if (calls < 3) throw new ResendApiError("RESEND_RATE_LIMITED", 429, 1);
+      return "ok";
+    });
+    expect(result).toBe("ok");
+    expect(calls).toBe(3);
   });
 });

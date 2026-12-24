@@ -119,6 +119,8 @@ export interface ResendContact {
 }
 
 export interface ResendClient {
+  listContactProperties(): Promise<{ id: string; key: string }[]>;
+  createContactProperty(key: string): Promise<void>;
   listSegments(): Promise<{ id: string; name: string }[]>;
   createSegment(name: string): Promise<{ id: string; name: string }>;
   listContacts(): Promise<ResendContact[]>;
@@ -145,8 +147,32 @@ export class ResendApiError extends Error {
   constructor(
     readonly code: string,
     readonly status: number,
+    readonly retryAfterMs: number | null = null,
   ) {
     super(code);
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Retry 429s honouring retry-after (capped), else exponential backoff. */
+export async function withRateLimitRetry<T>(
+  fn: () => Promise<T>,
+  attempts = 4,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      const retryable =
+        err instanceof ResendApiError && err.status === 429 && attempt < attempts;
+      if (!retryable) throw err;
+      const wait = Math.min(
+        (err as ResendApiError).retryAfterMs ?? 500 * 2 ** (attempt - 1),
+        10_000,
+      );
+      await sleep(wait);
+    }
   }
 }
 
@@ -154,6 +180,10 @@ class HttpResendClient implements ResendClient {
   constructor(private readonly key: string) {}
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return withRateLimitRetry(() => this.callOnce<T>(method, path, body));
+  }
+
+  private async callOnce<T>(method: string, path: string, body?: unknown): Promise<T> {
     let res: Response;
     try {
       res = await fetch(`https://api.resend.com${path}`, {
@@ -180,11 +210,22 @@ class HttpResendClient implements ResendClient {
           : name === "rate_limit_exceeded" || res.status === 429
             ? "RESEND_RATE_LIMITED"
             : `RESEND_HTTP_${res.status}`;
-      throw new ResendApiError(code, res.status);
+      const retryAfter = Number(res.headers.get("retry-after"));
+      throw new ResendApiError(
+        code,
+        res.status,
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null,
+      );
     }
     return (data.data ?? data) as T;
   }
 
+  async listContactProperties() {
+    return this.call<{ id: string; key: string }[]>("GET", "/contact-properties");
+  }
+  async createContactProperty(key: string) {
+    await this.call("POST", "/contact-properties", { key, type: "string" });
+  }
   async listSegments() {
     return this.call<{ id: string; name: string }[]>("GET", "/segments");
   }
@@ -207,11 +248,15 @@ class HttpResendClient implements ResendClient {
         name?: string;
       };
       if (!res.ok) {
+        const retryAfter = Number(res.headers.get("retry-after"));
         throw new ResendApiError(
           data.name === "restricted_api_key" || res.status === 401
             ? "RESEND_RESTRICTED_KEY"
-            : `RESEND_HTTP_${res.status}`,
+            : res.status === 429
+              ? "RESEND_RATE_LIMITED"
+              : `RESEND_HTTP_${res.status}`,
           res.status,
+          Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null,
         );
       }
       const rows = data.data ?? [];
@@ -240,6 +285,13 @@ export async function syncCandidates(
   candidates: SyncCandidate[],
   client: ResendClient,
 ): Promise<{ created: number; updated: number; segmentAdds: number; failed: number }> {
+  // Contact properties must exist before create/update references them;
+  // Resend rejects unknown property keys. Ensure source + school_name.
+  const properties = await client.listContactProperties();
+  const propertyKeys = new Set(properties.map((p) => p.key));
+  for (const key of ["source", "school_name"]) {
+    if (!propertyKeys.has(key)) await client.createContactProperty(key);
+  }
   const segments = await client.listSegments();
   const segmentId = new Map(segments.map((s) => [s.name, s.id]));
   for (const name of Object.values(RESEND_SEGMENTS)) {
@@ -302,7 +354,7 @@ export async function syncCandidates(
       }
     }
   }
-  await Promise.all(Array.from({ length: 4 }, () => worker()));
+  await Promise.all(Array.from({ length: 2 }, () => worker()));
   return { created, updated, segmentAdds, failed };
 }
 
@@ -481,7 +533,23 @@ export class ResendSyncService {
     }
 
     if (!dryRun) {
-      const outcome = await syncCandidates(collected.candidates, client);
+      let outcome;
+      try {
+        outcome = await syncCandidates(collected.candidates, client);
+      } catch (err) {
+        // Setup failures (segments/properties) must surface as an actionable
+        // message + code, never a generic 500.
+        base.resendError =
+          err instanceof ResendApiError ? err.code : "RESEND_NO_ANSWER";
+        await this.audit(admin, ipAddress, base);
+        throw new InternalError(
+          base.resendError === "RESEND_RESTRICTED_KEY"
+            ? "The Resend API key on this server is send-only. Contacts sync needs a full-access Resend key in RESEND_API_KEY."
+            : base.resendError === "RESEND_RATE_LIMITED"
+              ? "Resend rate-limited the sync. Wait a minute and tap Sync again; already-synced contacts are not duplicated."
+              : `Resend refused the sync setup (${base.resendError}). No contacts were changed; check the Resend plan/segment limits and try again.`,
+        );
+      }
       Object.assign(base, outcome);
       this.logger.log(
         `Resend sync: ${base.contacts} contacts, ${base.created} created, ${base.updated} updated, ${base.failed} failed`,
