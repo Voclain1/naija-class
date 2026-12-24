@@ -124,17 +124,19 @@ test("finance workspace keeps student search and balances visible across themes"
   }
 });
 
-test.describe("finance transaction detail slideover", () => {
-  test("opens from the transactions table, deep-links, resolves a bank credit and captures the preview", async ({ page, api, loginAsAdmin }, testInfo) => {
-    await loginAsAdmin();
-    const structure = await setupFinanceStructure(api);
-    const scaffold = await setupFinanceScaffold(api, { ...structure, students: 2, items: "full" });
+test("finance transaction detail slideover", async ({ browser }, info) => {
+  const suffix = uniqueSuffix();
+  const { context, page, api } = await loginAsAdmin(browser);
+  try {
+    const structure = await setupAcademicStructure(api);
+    const classArmId = structure.arms[0]!.id;
+    const scaffold = await setupFinanceScaffold(api, { ...structure, classArmId, suffix });
     const student = scaffold.students[0]!;
-    const bankReference = `E2E-SLIDEOVER-${Date.now()}`;
-    await api.post("collection/inbound-credits", { data: {
-      bankReference, amountKobo: 250000, narration: "Transfer from parent", payerName: "Parent",
-      creditedAt: new Date().toISOString(),
-    } });
+    const bankReference = `SLIDEOVER-${Date.now()}`;
+    const recorded = await api.post("collection/inbound-credits", {
+      data: { bankReference, amountKobo: 250000, narration: "Transfer from parent", payerName: "Parent", creditedAt: new Date().toISOString() },
+    });
+    expect(recorded.ok()).toBe(true);
     await page.goto("/finance/transactions");
     await expect(page.getByRole("heading", { name: "Transactions" })).toBeVisible({ timeout: 15000 });
     await page.getByRole("button", { name: "View inbound credit detail" }).first().click();
@@ -144,7 +146,7 @@ test.describe("finance transaction detail slideover", () => {
     await expect(dialog.getByText(bankReference)).toBeVisible();
     await expect(dialog.getByLabel("Student")).toBeVisible();
     expect(page.url()).toContain("txn=INBOUND_CREDIT%3A");
-    await page.screenshot({ path: testInfo.outputPath("finance-transaction-detail-preview.png"), fullPage: true });
+    await page.screenshot({ path: info.outputPath("finance-transaction-detail-preview.png"), fullPage: true });
     await dialog.getByLabel("Student").fill(student.firstName);
     await dialog.getByRole("button", { name: new RegExp(student.firstName) }).first().click();
     await dialog.getByRole("button", { name: new RegExp(`Match to .*${student.firstName}`) }).click();
@@ -153,5 +155,7 @@ test.describe("finance transaction detail slideover", () => {
     await expect(dialog.getByText("Wallet top-up")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-  });
+  } finally {
+    await context.close();
+  }
 });
