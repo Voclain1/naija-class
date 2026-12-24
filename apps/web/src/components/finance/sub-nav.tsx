@@ -19,6 +19,7 @@ const destinations = [
   { href: "/finance/invoices", label: "Invoices", permission: "invoice.read", icon: FileText },
   { href: "/finance/debtors", label: "Debtors", permission: "finance.debtors.read", icon: Users },
   { href: "/finance/bank-transfers", label: "Payment verification", permission: "payment.read", icon: BadgeCheck },
+  { href: "/finance/transactions", label: "Transactions", permission: "payment.read", icon: Receipt },
 ] as const;
 
 const groups = [

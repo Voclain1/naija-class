@@ -1,6 +1,7 @@
 export * from "./bank-details.js";
 export * from "./bvn.dto.js";
 export * from "./collection-by-level.dto.js";
+export * from "./collection.dto.js";
 export * from "./dashboard.dto.js";
 export * from "./debtor.dto.js";
 export * from "./fee-risk.dto.js";
