@@ -58,6 +58,9 @@ export const FEATURE_KEYS = [
   // (ASSISTANT_VOICE_APPROVAL, pending) and the API refuses it in production
   // until that is recorded. Off by default and for every school.
   "assistant-voice",
+  // HR core: paid plans are entitled automatically; this switch is the
+  // pioneer grant for free-plan pioneer schools (operator-set).
+  "hr",
   // Direct Bank Transfer (docs/direct-bank-transfer-api.md): parents transfer to
   // the school's own account and submit a claim; finance staff confirm the real
   // credit before anything posts. No gateway, no model. This is the platform's
@@ -91,6 +94,7 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   "assistant-workspace": "SchoolKit Assistant",
   "assistant-model-routing": "SchoolKit Assistant: AI understanding",
   "assistant-voice": "SchoolKit Assistant: voice",
+  hr: "HR core (pioneer grant)",
   "direct-bank-transfer": "Direct bank transfer",
   "student-credit": "Student wallet",
 };

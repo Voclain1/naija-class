@@ -989,6 +989,10 @@ Refresh the page first. If it still does not work, write down which page you wer
 
 **Settings → Data protection.** This page shows when your school confirmed SchoolKit's data protection terms, and by whom. When the terms are updated, your dashboard shows **Data protection terms to confirm**, and the school owner ticks the box and presses **Confirm** on this page; other staff can read it but only the owner can confirm. The page also has the **Letter to parents** (see [Step 10](#step-10-add-parents)) and links to the Privacy Policy, Terms of Service, Data Processing Agreement and Refund Policy. The same links are at the foot of every sign-in page.
 
+## HR: employees, departments, and probation
+
+Schools on a paid plan (and pioneer schools with HR switched on) get an **HR** section in the staff menu. Add departments, add employees one by one or import them by pasting CSV, and open any employee to see their profile in a slideover. New employees start with an onboarding checklist and a document checklist (contract, ID, certificates, bank details) that you can tick off and verify. Probation runs for 90 days from the start date by default; confirm it when the employee passes, or extend it to a later date if they need more time.
+
 # Getting help
 
 We are happy to help — no question is too small.
