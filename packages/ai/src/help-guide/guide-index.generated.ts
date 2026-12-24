@@ -454,6 +454,16 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     "searchable": true
   },
   {
+    "anchor": "hr-employees-departments-and-probation",
+    "title": "HR: employees, departments, and probation",
+    "level": 2,
+    "parents": [
+      "Problems and questions"
+    ],
+    "text": "Schools on a paid plan (and pioneer schools with HR switched on) get an HR section in the staff menu. Add departments, add employees one by one or import them by pasting CSV, and open any employee to see their profile in a slideover. New employees start with an onboarding checklist and a document checklist (contract, ID, certificates, bank details) that you can tick off and verify. Probation runs for 90 days from the start date by default; confirm it when the employee passes, or extend it to a later date if they need more time.",
+    "searchable": true
+  },
+  {
     "anchor": "getting-help",
     "title": "Getting help",
     "level": 1,

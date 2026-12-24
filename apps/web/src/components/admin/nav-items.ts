@@ -123,6 +123,7 @@ export const NAV_ITEMS: NavItem[] = [
   // this shell (bursar, secretary…) clocks themselves in. Student
   // registers stay under "Attendance" below.
   { label: "Staff attendance", href: "/staff-attendance", icon: CalendarClock, group: "staff", keywords: ["clock in", "clock out", "staff present", "late", "absent staff"], enabled: true, requiredAnyPermission: ["staff-attendance.read", "staff-attendance.clock"] },
+  { label: "HR", href: "/hr", icon: Users, group: "staff", keywords: ["hr", "employees", "departments", "onboarding", "probation", "documents"], enabled: true, requiredPermission: "hr.read" },
   { label: "Students in classes", href: "/enrollments", icon: UserPlus, group: "students", module: "students", keywords: ["enrollments", "classes", "placement", "promote", "term"], enabled: true, requiredPermission: "enrollment.read" },
   {
     id: "attendance",

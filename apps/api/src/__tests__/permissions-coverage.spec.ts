@@ -888,6 +888,8 @@ describe("Phase 3 RBAC close-out: seeded role grants", () => {
     "staff-bvn.read",
     "staff-bvn.reveal",
     "payroll.transfer", // highest-trust money-movement mutation, owner+admin only
+    "hr.read", // HR employee records, owner+admin only (HR core Phase 1)
+    "hr.manage", // HR employee mutations, owner+admin only (HR core Phase 1)
   ]);
 
   it("every Phase 3 permission bursar lacks is on the named, reasoned exclusion list", () => {

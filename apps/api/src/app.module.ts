@@ -61,6 +61,7 @@ import { SubjectHidesModule } from "./modules/subject-hides/subject-hides.module
 import { TransportModule } from "./modules/transport/transport.module";
 import { LibraryModule } from "./modules/library/library.module";
 import { HostelModule } from "./modules/hostels/hostel.module";
+import { HrModule } from "./modules/hr/hr.module";
 import { AdmissionsModule } from "./modules/admissions/admissions.module";
 import { MessagesModule } from "./modules/messages/messages.module";
 import { AssignmentsModule } from "./modules/assignments/assignments.module";
@@ -190,6 +191,7 @@ const isProd = process.env.NODE_ENV === "production";
     TransportModule,
     LibraryModule,
     HostelModule,
+    HrModule,
     AdmissionsModule,
     MessagesModule,
     AssignmentsModule,

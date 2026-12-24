@@ -26,6 +26,7 @@ export * from './health/index.js';
 export * from './transport/index.js';
 export * from './library/index.js';
 export * from './hostels/index.js';
+export * from './hr/index.js';
 export * from './admissions/index.js';
 export * from './messages/index.js';
 export * from './homework/index.js';

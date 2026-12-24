@@ -304,6 +304,10 @@ export const PHASE_3_PERMISSIONS = [
   "staff-bvn.manage-others",
   "staff-bvn.read",
   "staff-bvn.reveal",
+  // HR core Phase 1 — employee records are sensitive; owner/admin only via
+  // the catalog spread (admin minus owner-only), never teacher/bursar.
+  "hr.read",
+  "hr.manage",
 
   // Slice 13 — expense tracking. No owner-only restriction (unlike
   // payment.refund/staff-bvn.reveal, this isn't a highest-trust surface).

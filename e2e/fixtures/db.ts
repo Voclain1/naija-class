@@ -95,3 +95,11 @@ const OLD_RULES_HASH = "$argon2id$v=19$m=65536,p=4,t=3$PiO6VWy9iPqkeDQNfOTryg$6G
 export async function setOldRulesPassword(schoolId: string, userId: string): Promise<void> {
   await withTenant(schoolId, (db) => db.user.update({ where: { id: userId }, data: { passwordHash: OLD_RULES_HASH } }));
 }
+
+// HR core is entitled on paid plans (or a pioneer feature-switch grant).
+// Fresh e2e schools are FREE, so HR specs seed a paid plan directly.
+export async function setSchoolPlan(schoolId: string, plan: string): Promise<void> {
+  await withTenant(schoolId, async (tx) => {
+    await tx.school.update({ where: { id: schoolId }, data: { plan: plan as never } });
+  });
+}
