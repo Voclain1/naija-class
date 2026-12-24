@@ -989,6 +989,8 @@ Refresh the page first. If it still does not work, write down which page you wer
 
 **Settings → Data protection.** This page shows when your school confirmed SchoolKit's data protection terms, and by whom. When the terms are updated, your dashboard shows **Data protection terms to confirm**, and the school owner ticks the box and presses **Confirm** on this page; other staff can read it but only the owner can confirm. The page also has the **Letter to parents** (see [Step 10](#step-10-add-parents)) and links to the Privacy Policy, Terms of Service, Data Processing Agreement and Refund Policy. The same links are at the foot of every sign-in page.
 
+Owners and admins can also discount an existing invoice directly: on the invoice page, enter the discount and reason, confirm the are-you-sure summary with your password, and it applies immediately with no second approver. The original invoice stays preserved and the discount can be reversed.
+
 # Getting help
 
 We are happy to help — no question is too small.

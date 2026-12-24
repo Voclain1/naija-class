@@ -62,3 +62,7 @@ An issued invoice can be adjusted without rewriting it: the frozen items and ori
 - Apply: approval moves `totalDue` by the delta once (conditional claim under a row lock) and recomputes status (`PAID` / `PARTIALLY_PAID` / `OVERDUE` / `ISSUED`). The invoice shows an **Adjusted** badge in the list and detail, with original due, approved delta and current due.
 - Reverse: an approved adjustment can be reversed with a reason by someone other than the maker; `totalDue` returns by the opposite delta and the record stays in history as `REVERSED`.
 - Every step writes an audit log entry (`invoice.adjustment.proposed|approved|rejected|reversed`).
+
+### Owner/admin direct discount
+
+An owner or admin can discount an existing invoice directly from the invoice page, with no external (second-person) approval: enter the discount amount and reason, review the are-you-sure summary, re-enter your password, and tick the confirmation. The discount is recorded immediately as an approved adjustment (maker = checker, shown with a Direct discount badge), the original invoice is preserved, and it cannot reduce the amount due below what has already been paid. Bursar proposals still require a different checker. The maker may reverse their own direct discount with password re-auth; anyone else reversing follows maker-checker as before.

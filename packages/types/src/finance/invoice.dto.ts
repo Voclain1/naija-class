@@ -330,8 +330,13 @@ export interface InvoiceAdjustmentDto {
   updatedAt: Date;
   /** Caller may approve/reject: has approve permission and is not the maker. */
   canDecide: boolean;
-  /** Caller may reverse: approved, has approve permission, not the maker. */
+  /** Caller may reverse: approved and has approve permission. The maker may
+   *  only reverse their own adjustment as owner/admin with password re-auth. */
   canReverse: boolean;
+  /** Applied immediately by an owner/admin direct discount (maker = checker). */
+  appliedDirectly: boolean;
+  /** Caller proposed/applied this adjustment. */
+  isMaker: boolean;
 }
 
 export const ProposeInvoiceAdjustmentSchema = z.object({
@@ -347,5 +352,21 @@ export type DecideInvoiceAdjustmentInput = z.infer<typeof DecideInvoiceAdjustmen
 
 export const ReverseInvoiceAdjustmentSchema = z.object({
   reason: z.string().trim().min(3).max(500),
+  // Required only when the maker reverses their own adjustment (owner/admin).
+  currentPassword: z.string().min(1).max(200).optional(),
 });
+
+/**
+ * Owner/admin direct discount on an existing invoice: no external (second
+ * person) approval. The caller re-enters their password and explicitly
+ * confirms; the adjustment is recorded APPROVED immediately with the
+ * original invoice preserved. Bursar proposals keep maker-checker.
+ */
+export const DirectDiscountInvoiceSchema = z.object({
+  amountKobo: z.number().int().positive(),
+  reason: z.string().trim().min(3).max(500),
+  currentPassword: z.string().min(1).max(200),
+  confirmed: z.literal(true),
+});
+export type DirectDiscountInvoiceInput = z.infer<typeof DirectDiscountInvoiceSchema>;
 export type ReverseInvoiceAdjustmentInput = z.infer<typeof ReverseInvoiceAdjustmentSchema>;

@@ -6,10 +6,11 @@ vi.mock("@school-kit/db", () => ({
   withTenant: async (_schoolId: string, fn: any) => fn(holder.db),
 }));
 vi.mock("../../common/auth/role-check", () => ({
-  userHoldsPermission: async () => true,
+  userHoldsPermission: async () => true, assertUserActiveAndHasOneOf: async (ctx: any) => { if (ctx.userId === "bursar-1") throw Object.assign(new Error("Insufficient role"), { code: "INSUFFICIENT_ROLE" }); },
 }));
 
 import { InvoiceAdjustmentService, recomputeInvoiceStatus } from "./invoice-adjustment.service.js";
+import { hashPassword } from "../../common/auth/password.js";
 
 const maker = { sessionId: "s1", userId: "maker-1", schoolId: "school-1" };
 const checker = { sessionId: "s2", userId: "checker-1", schoolId: "school-1" };
@@ -25,7 +26,7 @@ function makeDb(invoiceOverrides: Record<string, unknown> = {}) {
   const adjustments: any[] = [];
   const audits: any[] = [];
   let seq = 0;
-  const db: any = {
+  const db: any = { user: { findUnique: vi.fn(async () => ({ passwordHash: await hashPassword("Password123") })) },
     $queryRaw: vi.fn(async (_strings: any, invoiceId: string, schoolId: string) =>
       invoice.id === invoiceId && invoice.schoolId === schoolId ? [{ id: invoice.id }] : []),
     invoice: {
@@ -73,13 +74,13 @@ describe("InvoiceAdjustmentService", () => {
     expect(audits[0].action).toBe("invoice.adjustment.proposed");
   });
 
-  it("maker cannot approve, reject or reverse their own adjustment", async () => {
+  it("maker cannot approve or reject their own adjustment, and cannot reverse it without password re-auth", async () => {
     makeDb();
     const row = await svc.propose(maker, "inv-1", { deltaKobo: 5000, reason: "Late fee" });
     await expect(svc.approve(maker, "inv-1", row.id, {})).rejects.toMatchObject({ code: "ADJUSTMENT_MAKER_CHECKER" });
     await expect(svc.reject(maker, "inv-1", row.id, {})).rejects.toMatchObject({ code: "ADJUSTMENT_MAKER_CHECKER" });
     await svc.approve(checker, "inv-1", row.id, {});
-    await expect(svc.reverse(maker, "inv-1", row.id, { reason: "undo" })).rejects.toMatchObject({ code: "ADJUSTMENT_MAKER_CHECKER" });
+    await expect(svc.reverse(maker, "inv-1", row.id, { reason: "undo" })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
   });
 
   it("checker approval applies the delta once and recomputes status", async () => {
@@ -149,5 +150,33 @@ describe("InvoiceAdjustmentService", () => {
     expect(recomputeInvoiceStatus({ totalDue: 100, totalPaid: 50, dueDate: future })).toBe("PARTIALLY_PAID");
     expect(recomputeInvoiceStatus({ totalDue: 100, totalPaid: 50, dueDate: past })).toBe("OVERDUE");
     expect(recomputeInvoiceStatus({ totalDue: 100, totalPaid: 0, dueDate: future })).toBe("ISSUED");
+  });
+});
+
+describe("owner/admin direct discount", () => {
+  const svc = new InvoiceAdjustmentService();
+  const bursar = { sessionId: "s9", userId: "bursar-1", schoolId: "school-1" };
+  it("applies immediately with password, preserving the original", async () => {
+    const { invoice, audits } = makeDb();
+    const row = await svc.discount(maker, "inv-1", { amountKobo: 20000, reason: "Sibling discount", currentPassword: "Password123", confirmed: true });
+    expect(row).toMatchObject({ status: "APPROVED", deltaKobo: -20000, appliedDirectly: true, isMaker: true, canReverse: true });
+    expect(invoice.totalDue).toBe(80000);
+    expect(invoice.totalAmount).toBe(100000);
+    expect(audits[0].action).toBe("invoice.adjustment.direct_discount");
+  });
+  it("rejects wrong password and non-owner/admin roles", async () => {
+    makeDb();
+    await expect(svc.discount(maker, "inv-1", { amountKobo: 1000, reason: "No", currentPassword: "wrong", confirmed: true })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
+    await expect(svc.discount(bursar, "inv-1", { amountKobo: 1000, reason: "No", currentPassword: "Password123", confirmed: true })).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+  });
+  it("cannot discount below paid, and maker can self-reverse with password", async () => {
+    const { invoice } = makeDb({ totalPaid: 90000, status: "PARTIALLY_PAID" });
+    await expect(svc.discount(maker, "inv-1", { amountKobo: 20000, reason: "Too much", currentPassword: "Password123", confirmed: true })).rejects.toMatchObject({ code: "ADJUSTMENT_BELOW_PAID" });
+    const row = await svc.discount(maker, "inv-1", { amountKobo: 10000, reason: "Goodwill", currentPassword: "Password123", confirmed: true });
+    expect(invoice.totalDue).toBe(90000);
+    await expect(svc.reverse(maker, "inv-1", row.id, { reason: "Undo" })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
+    const reversed = await svc.reverse(maker, "inv-1", row.id, { reason: "Undo", currentPassword: "Password123" });
+    expect(reversed.status).toBe("REVERSED");
+    expect(invoice.totalDue).toBe(100000);
   });
 });

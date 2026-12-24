@@ -173,6 +173,10 @@ export function rejectInvoiceAdjustment(id: string, adjustmentId: string, note?:
   return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/${adjustmentId}/reject`, { method: "POST", body: { note } });
 }
 
-export function reverseInvoiceAdjustment(id: string, adjustmentId: string, reason: string): Promise<InvoiceAdjustmentDto> {
-  return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/${adjustmentId}/reverse`, { method: "POST", body: { reason } });
+export function reverseInvoiceAdjustment(id: string, adjustmentId: string, reason: string, currentPassword?: string): Promise<InvoiceAdjustmentDto> {
+  return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/${adjustmentId}/reverse`, { method: "POST", body: { reason, ...(currentPassword ? { currentPassword } : {}) } });
+}
+
+export function discountInvoice(id: string, input: { amountKobo: number; reason: string; currentPassword: string; confirmed: true }): Promise<InvoiceAdjustmentDto> {
+  return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/discount`, { method: "POST", body: input });
 }

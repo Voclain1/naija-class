@@ -32,10 +32,12 @@ import {
   type PaymentLinkStateDto,
   type RegenerateInvoiceResponseDto,
   regenerateInvoiceSchema,
+  DirectDiscountInvoiceSchema,
   ProposeInvoiceAdjustmentSchema,
   DecideInvoiceAdjustmentSchema,
   ReverseInvoiceAdjustmentSchema,
-  type ProposeInvoiceAdjustmentInput,
+  type DirectDiscountInvoiceInput,
+  ProposeInvoiceAdjustmentInput,
   type DecideInvoiceAdjustmentInput,
   type ReverseInvoiceAdjustmentInput,
   type RegenerateInvoiceInput,
@@ -330,6 +332,18 @@ export class InvoicesController {
     @Ip() ip: string,
   ) {
     return this.adjustments.propose(authCtx, id, input, ip);
+  }
+
+  @Post(":id/adjustments/discount")
+  @Permissions("invoice.adjust")
+  async discountInvoice(
+    @Param("id") id: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(DirectDiscountInvoiceSchema)) input: DirectDiscountInvoiceInput,
+    @Ip() ip: string,
+  ) {
+    // Owner/admin only, password-confirmed, no external approval (service-enforced).
+    return this.adjustments.discount(authCtx, id, input, ip);
   }
 
   @Post(":id/adjustments/:adjustmentId/approve")
