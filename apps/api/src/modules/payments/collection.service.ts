@@ -50,7 +50,7 @@ export class CollectionService {
   }
 
   private async lockBankReference(db: PrismaClient, schoolId: string, bankReference: string) {
-    await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:${bankReference}`}, 0))`;
+    await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:${bankReference}`}, 0))::text AS locked`;
   }
   private async lockInbound(db: PrismaClient, schoolId: string, creditId: string) {
     await db.$queryRaw`SELECT id FROM collection_inbound_credits WHERE id = ${creditId} AND "schoolId" = ${schoolId} FOR UPDATE`;
