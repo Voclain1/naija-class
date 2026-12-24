@@ -189,6 +189,18 @@ export function StudentCreditCard({
       {cta.preferenceNote && (
         <p className="text-sm text-muted-foreground">{cta.preferenceNote}</p>
       )}
+      {wallet?.enabled && wallet.collectionReference && (
+        <div className="rounded-md border border-emerald-300 bg-background/70 p-3 text-sm dark:border-emerald-800">
+          <p className="font-semibold">Or transfer directly to the school</p>
+          <p className="mt-1 break-words">{wallet.collectionDisplayName}</p>
+          {wallet.settlement ? (
+            <p className="mt-1 break-words">{wallet.settlement.bankName} · {wallet.settlement.accountName} · <span className="font-mono font-semibold">{wallet.settlement.accountNumber}</span></p>
+          ) : <p className="mt-1 text-muted-foreground">Ask the bursary for the school account number.</p>}
+          <p className="mt-2">Put this exact reference in your transfer narration:</p>
+          <p className="mt-1 break-all rounded bg-emerald-100 px-2 py-1 font-mono font-bold dark:bg-emerald-900">{wallet.collectionReference}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Any amount. It is added to {firstName}&apos;s wallet once the school confirms it on their statement.</p>
+        </div>
+      )}
       {cta.canTopUp && (
         <div className="flex flex-col gap-2">
           <label className="flex flex-col gap-1 text-sm font-medium">

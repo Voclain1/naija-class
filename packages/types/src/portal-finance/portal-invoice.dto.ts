@@ -103,6 +103,10 @@ export interface PortalStudentWalletDto {
   topUpAvailable: boolean;
   balanceKobo: number;
   paymentPreference: StudentWalletPaymentPreference;
+  /** Static collection identity (collection-alternative.md). */
+  collectionReference?: string;
+  collectionDisplayName?: string;
+  settlement?: { bankName: string; accountName: string; accountNumber: string } | null;
 }
 
 export interface PortalInvoiceListResponse {

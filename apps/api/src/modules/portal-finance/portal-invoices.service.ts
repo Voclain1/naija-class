@@ -2,7 +2,7 @@ import { Injectable, Optional } from "@nestjs/common";
 
 import { Prisma, withGuardian, withTenant, type PrismaClient } from "@school-kit/db";
 import {
-  InternalError,
+  buildCollectionReference, InternalError,
   INVOICE_STATUSES_HIDDEN_FROM_FAMILIES,
   type InvoiceLineItemDto,
   type InvoiceStatus,
@@ -189,7 +189,7 @@ export class PortalInvoicesService {
     // to action by this value.
     const school = await db.school.findUnique({
       where: { id: schoolId },
-      select: { featureSwitches: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true, studentWalletPaymentPreference: true },
+      select: { name: true, slug: true, bankName: true, bankAccountName: true, bankAccountNumber: true, bankDetailsEnabled: true, featureSwitches: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true, studentWalletPaymentPreference: true },
     });
     const walletEnabled = this.features?.isOnFromStored("student-credit", school?.featureSwitches) ?? false;
     const walletBalanceKobo = creditEntries.length
@@ -202,7 +202,16 @@ export class PortalInvoicesService {
       school?.studentWalletPaymentPreference === "PARENT_CHOOSES"
         ? school.studentWalletPaymentPreference
         : "INVOICE_FIRST";
+    const studentRow = await db.student.findFirst({ where: { id: studentId, schoolId },
+      select: { firstName: true, lastName: true, admissionNumber: true } });
     const wallet = {
+      ...(studentRow && school ? {
+        collectionReference: buildCollectionReference({ schoolSlug: school.slug, schoolName: school.name,
+          admissionNumber: studentRow.admissionNumber, firstName: studentRow.firstName, lastName: studentRow.lastName }),
+        collectionDisplayName: `${school.name} / ${studentRow.firstName} ${studentRow.lastName} (${studentRow.admissionNumber})`,
+        settlement: school.bankDetailsEnabled && school.bankName?.trim() && school.bankAccountName?.trim() && school.bankAccountNumber?.trim()
+          ? { bankName: school.bankName, accountName: school.bankAccountName, accountNumber: school.bankAccountNumber } : null,
+      } : {}),
       enabled: walletEnabled,
       topUpAvailable: walletEnabled && !!school?.paystackPaymentsEnabled && !!school?.paystackSubaccountCode,
       balanceKobo: walletBalanceKobo,

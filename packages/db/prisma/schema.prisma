@@ -432,6 +432,8 @@ model School {
   messagingGuardianConsents MessagingGuardianConsent[]
   reminderFrequency         MessagingReminderFrequency[]
   studentCreditEntries      StudentCreditEntry[]
+  collectionInboundCredits  CollectionInboundCredit[]
+  virtualAccountAssignments VirtualAccountAssignment[]
 
   @@map("schools")
 }
@@ -7162,4 +7164,55 @@ model ClassroomConfirmationEvent {
   @@index([schoolId, classArmId, schoolDay, ordinal], map: "classroom_confirmation_events_arm_day_idx")
   @@index([schoolId, studentId, schoolDay, ordinal], map: "classroom_confirmation_events_student_day_idx")
   @@map("classroom_confirmation_events")
+}
+
+// Collection alternative (docs/modules/collection-alternative.md): direct
+// transfers to the school's own settlement account, matched to the static
+// student-wallet reference in the narration. Unmatched/duplicate credits are
+// queued here for the bursar — never silently dropped or double-granted.
+model CollectionInboundCredit {
+  id            String    @id @default(uuid())
+  schoolId      String    @map("school_id")
+  studentId     String?   @map("student_id")
+  paymentId     String?   @unique @map("payment_id")
+  status        String    // MATCHED | UNMATCHED | DUPLICATE | REJECTED
+  amountKobo    Int       @map("amount_kobo")
+  narration     String
+  parsedReference String? @map("parsed_reference")
+  payerName     String    @map("payer_name")
+  bankReference String    @map("bank_reference")
+  creditedAt    DateTime  @map("credited_at")
+  resolvedBy    String?   @map("resolved_by")
+  resolvedAt    DateTime? @map("resolved_at")
+  resolutionNote String?  @map("resolution_note")
+  createdBy     String?   @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  @@unique([schoolId, bankReference])
+  @@index([schoolId, status, createdAt])
+  @@index([schoolId, studentId])
+  @@map("collection_inbound_credits")
+}
+
+// Plug-in rail for a future bank/provider-issued per-student virtual
+// account. DISABLED by default; no row is created and no account is promised
+// until an issuer confirms in writing (name format, minors/BVN structure,
+// test account, bank-app screenshots). The wallet ledger stays the truth.
+model VirtualAccountAssignment {
+  id            String    @id @default(uuid())
+  schoolId      String    @map("school_id")
+  studentId     String    @map("student_id")
+  provider      String
+  status        String    @default("DISABLED") // DISABLED | PENDING | ACTIVE | DEACTIVATED
+  accountNumber String?   @map("account_number")
+  displayName   String?   @map("display_name")
+  bankName      String?   @map("bank_name")
+  providerRef   String?   @map("provider_ref")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  @@unique([schoolId, studentId, provider])
+  @@index([schoolId, status])
+  @@map("virtual_account_assignments")
 }
