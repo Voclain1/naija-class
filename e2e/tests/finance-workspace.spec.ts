@@ -214,7 +214,7 @@ test("finance invoice adjustment maker-checker reversible", async ({ browser }, 
       await checker.page.getByRole("heading", { name: "Invoice adjustments" }).scrollIntoViewIfNeeded();
       await page.goto(`/finance/invoices/${invoice.id}`);
       await expect(page.getByRole("region", { name: "Invoice balance" })).toBeVisible();
-      await expect(page.getByText("Outstanding balance")).toBeVisible();
+      await expect(page.getByText("Outstanding balance", { exact: true })).toBeVisible();
       await expect(page.getByRole("complementary", { name: "Invoice summary and actions" })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("finance-invoice-detail-preview.png"), fullPage: true });
       await checker.page.screenshot({ path: testInfo.outputPath("finance-invoice-adjustment-preview.png"), fullPage: true });

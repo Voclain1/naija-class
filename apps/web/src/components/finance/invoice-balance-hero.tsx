@@ -41,7 +41,7 @@ export function InvoiceBalanceHero({ invoice }: { invoice: InvoiceDto }) {
       <dl className="relative mt-5 flex flex-wrap gap-2">
         {chips.map(([label, value]) => (
           <div key={label} className="rounded-full bg-white/12 px-3 py-1.5 text-sm ring-1 ring-white/20">
-            <dt className="inline text-emerald-100">{label}: </dt>
+            <dt className="inline text-emerald-100">{label}</dt>
             <dd className="inline font-semibold tabular-nums">{value}</dd>
           </div>
         ))}
