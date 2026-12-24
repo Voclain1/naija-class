@@ -3090,11 +3090,48 @@ model Invoice {
   // Zero is the current term slot, negatives are cancelled term history, positives are supplements.
   sequence       Int             @default(0)
   charges        StudentCharge[]
+  adjustments      InvoiceAdjustment[]
 
   @@unique([schoolId, studentId, termId, sequence])
   @@index([schoolId, status])
   @@index([schoolId, termId, classArmId])
   @@map("invoices")
+}
+
+enum InvoiceAdjustmentStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  REVERSED
+}
+
+// Maker-checker adjustment to an issued invoice. The invoice's frozen items,
+// totalAmount and totalDiscount are never rewritten; an approved adjustment
+// only moves totalDue by deltaKobo, and originalTotalDueKobo preserves the
+// pre-adjustment due so the original bill stays auditable and reversible.
+model InvoiceAdjustment {
+  id                    String                  @id @default(uuid())
+  schoolId              String                  @map("school_id")
+  invoiceId             String                  @map("invoice_id")
+  invoice               Invoice                 @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  status                InvoiceAdjustmentStatus @default(PENDING_APPROVAL)
+  deltaKobo             Int                     @map("delta_kobo")
+  reason                String
+  originalTotalDueKobo  Int                     @map("original_total_due_kobo")
+  resultingTotalDueKobo Int                     @map("resulting_total_due_kobo")
+  makerId               String                  @map("maker_id")
+  checkerId             String?                 @map("checker_id")
+  decisionNote          String?                 @map("decision_note")
+  decidedAt             DateTime?               @map("decided_at")
+  reversedById          String?                 @map("reversed_by_id")
+  reversalReason        String?                 @map("reversal_reason")
+  reversedAt            DateTime?               @map("reversed_at")
+  createdAt             DateTime                @default(now()) @map("created_at")
+  updatedAt             DateTime                @updatedAt @map("updated_at")
+
+  @@index([schoolId, invoiceId, createdAt])
+  @@index([schoolId, status])
+  @@map("invoice_adjustments")
 }
 
 // ---------- Phase 9 / CP5.1 — Student charges (F2) ----------

@@ -981,6 +981,7 @@ export default function InvoicesPage() {
                       </TableCell>
                       <TableCell>
                         <Badge variant={STATUS_VARIANTS[inv.status]}>{inv.archivedAt ? "Archived" : invoiceStatusLabel[inv.status]}</Badge>
+                      {inv.hasApprovedAdjustment ? <Badge variant="secondary">Adjusted</Badge> : null}
                         {Boolean(pendingTransfers?.[inv.id]) && <Link className="mt-1 block text-xs font-semibold text-primary underline"
                           href={`/finance/bank-transfers?invoiceId=${inv.id}`}>{pendingTransfers?.[inv.id]} awaiting verification</Link>}
                       </TableCell>

@@ -8,6 +8,7 @@ import {
 } from "../fixtures/finance.js";
 import { loginAsAdmin } from "../fixtures/session.js";
 import { uniqueSuffix } from "../fixtures/unique.js";
+import { inviteAndAcceptTeacher } from "../fixtures/teacher.js";
 
 const widths = [320, 360, 390, 430, 768, 1024, 1280, 1440];
 
@@ -155,6 +156,74 @@ test("finance transaction detail slideover", async ({ browser }, info) => {
     await expect(dialog.getByText("Wallet top-up")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+  } finally {
+    await context.close();
+  }
+});
+
+test("finance invoice adjustment maker-checker reversible", async ({ browser }, testInfo) => {
+  const suffix = uniqueSuffix();
+  const { context, page, api, schoolId, ownerUserId } = await loginAsAdmin(browser);
+  try {
+    const structure = await setupAcademicStructure(api);
+    const classArmId = structure.arms[0]!.id;
+    await setupFinanceScaffold(api, { ...structure, classArmId, suffix });
+    await expect(await api.post("invoices/arm/generate", {
+      data: { termId: structure.termId, classArmId },
+    })).toBeOK();
+    const listed = await apiListInvoices(api, { termId: structure.termId, classArmId });
+    const invoice: any = listed.data.find((row: any) => row.totalDue > 10000);
+    if (!invoice) throw new Error("an issued invoice to adjust");
+    const originalDue: number = invoice.totalDue;
+
+    await page.goto(`/finance/invoices/${invoice.id}`);
+    await expect(page.getByRole("heading", { name: "Invoice adjustments" })).toBeVisible();
+    await page.getByLabel("Adjustment amount").fill("100");
+    await page.getByLabel("Adjustment reason").fill("Sibling discount for preview");
+    await page.getByRole("button", { name: "Propose adjustment" }).click();
+    await expect(page.getByText("Adjustment proposed. Another person must approve")).toBeVisible();
+    await expect(page.getByText("Pending approval", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve adjustment" })).toHaveCount(0);
+
+    const adjustments = await (await api.get(`invoices/${invoice.id}/adjustments`)).json();
+    expect(adjustments).toHaveLength(1);
+    const selfApprove = await api.post(`invoices/${invoice.id}/adjustments/${adjustments[0].id}/approve`, { data: {} });
+    expect(selfApprove.status()).toBe(403);
+    const unchanged = await (await api.get(`invoices/${invoice.id}`)).json();
+    expect(unchanged.totalDue).toBe(originalDue);
+    expect(unchanged.originalTotalDue).toBe(originalDue);
+    expect(unchanged.hasPendingAdjustment).toBe(true);
+
+    const checker = await inviteAndAcceptTeacher(browser, {
+      schoolId,
+      invitedByUserId: ownerUserId,
+      firstName: "Checker",
+      lastName: "Bursar",
+      roleKey: "bursar",
+    });
+    try {
+      await checker.page.goto(`/finance/invoices/${invoice.id}`);
+      await expect(checker.page.getByRole("button", { name: "Approve adjustment" })).toBeVisible();
+      await checker.page.getByRole("button", { name: "Approve adjustment" }).click();
+      await expect(checker.page.getByText("Adjustment approved and applied")).toBeVisible();
+      await expect(checker.page.getByText("Adjusted", { exact: true }).first()).toBeVisible();
+      const adjusted = await (await api.get(`invoices/${invoice.id}`)).json();
+      expect(adjusted.totalDue).toBe(originalDue - 10000);
+      expect(adjusted.originalTotalDue).toBe(originalDue);
+      expect(adjusted.hasApprovedAdjustment).toBe(true);
+      await checker.page.getByRole("heading", { name: "Invoice adjustments" }).scrollIntoViewIfNeeded();
+      await checker.page.screenshot({ path: testInfo.outputPath("finance-invoice-adjustment-preview.png"), fullPage: true });
+
+      await checker.page.getByLabel("Reversal reason").fill("Discount entered in error");
+      await checker.page.getByRole("button", { name: "Reverse adjustment" }).click();
+      await expect(checker.page.getByText("Adjustment reversed. The original amount due is restored.")).toBeVisible();
+      await expect(checker.page.getByText("Reversed", { exact: true })).toBeVisible();
+      const restored = await (await api.get(`invoices/${invoice.id}`)).json();
+      expect(restored.totalDue).toBe(originalDue);
+      expect(restored.hasApprovedAdjustment).toBe(false);
+    } finally {
+      await checker.context.close();
+    }
   } finally {
     await context.close();
   }

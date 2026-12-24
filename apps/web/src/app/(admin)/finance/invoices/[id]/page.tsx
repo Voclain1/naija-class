@@ -39,6 +39,7 @@ import { formatKobo } from "@/lib/finance/format";
 import { canCancelInvoice, hasPermission } from "@/lib/finance/invoice-cancel";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
 import { archiveLegacyPaymentRequest, createPublicPaymentLink, downloadInvoicePdf, getInvoice, getLegacyPaymentRequest, previewRegenerateCancelledInvoice, regenerateCancelledInvoice, revokePublicPaymentLink } from "@/lib/finance/invoices-api";
+import { InvoiceAdjustmentsPanel } from "@/components/finance/invoice-adjustments-panel";
 import { createdSchoolKitPayUrl, legacyPaymentRequestStatusLabel } from "@/lib/finance/shareable-payment-link";
 import {
   createPaymentPlan,
@@ -637,6 +638,8 @@ export default function InvoiceDetailPage() {
           <Badge variant={STATUS_VARIANTS[invoice.status]} className="px-3 py-1 text-sm">
             {invoice.archivedAt ? "Archived" : invoiceStatusLabel[invoice.status]}
           </Badge>
+          {invoice.hasApprovedAdjustment ? <Badge variant="secondary" className="px-3 py-1 text-sm">Adjusted</Badge> : null}
+          {invoice.hasPendingAdjustment ? <Badge variant="outline" className="px-3 py-1 text-sm">Adjustment pending</Badge> : null}
         </div>
       </div>
 
@@ -687,6 +690,7 @@ export default function InvoiceDetailPage() {
         </Button>}
       </nav>
 
+      <InvoiceAdjustmentsPanel invoice={invoice} permissions={permissions} onChanged={async () => { setInvoice(await getInvoice(invoice.id)); }} />
       {pdfError && <p role="alert" className="text-sm text-destructive print:hidden">{pdfError}</p>}
 
       {relatedDataError && (

@@ -52,3 +52,13 @@ cancelled bill's due date instead of silently losing it. The list shows
 "17 Dec 2026"; the CSV keeps the ISO date. Students CSV/roster class
 labels no longer repeat the level ("Primary 1A", not
 "Primary 1 Primary 1A").
+
+## Invoice adjustments (maker-checker, reversible)
+
+An issued invoice can be adjusted without rewriting it: the frozen items and original totals are preserved, and each adjustment is a separate `invoice_adjustments` record with a signed delta, reason, and snapshots of the amount due before and after.
+
+- Propose: `invoice.adjust` permission, `POST /invoices/:id/adjustments`. Only `ISSUED`, `PARTIALLY_PAID`, `OVERDUE` or `PAID` invoices; one pending adjustment per invoice; the resulting due cannot go below zero or below the amount already paid (use a refund or credit for that).
+- Decide: `invoice.adjust.approve` permission, approve/reject endpoints. Maker-checker is enforced on the server: the person who proposed an adjustment can never approve, reject or reverse it, even if they hold both permissions.
+- Apply: approval moves `totalDue` by the delta once (conditional claim under a row lock) and recomputes status (`PAID` / `PARTIALLY_PAID` / `OVERDUE` / `ISSUED`). The invoice shows an **Adjusted** badge in the list and detail, with original due, approved delta and current due.
+- Reverse: an approved adjustment can be reversed with a reason by someone other than the maker; `totalDue` returns by the opposite delta and the record stays in history as `REVERSED`.
+- Every step writes an audit log entry (`invoice.adjustment.proposed|approved|rejected|reversed`).
