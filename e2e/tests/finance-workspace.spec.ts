@@ -136,7 +136,7 @@ test("finance transaction detail slideover", async ({ browser }, info) => {
     const recorded = await api.post("collection/inbound-credits", {
       data: { bankReference, amountKobo: 250000, narration: "Transfer from parent", payerName: "Parent", creditedAt: new Date().toISOString() },
     });
-    expect(recorded.ok()).toBe(true);
+    expect(recorded.ok(), await recorded.text()).toBe(true);
     await page.goto("/finance/transactions");
     await expect(page.getByRole("heading", { name: "Transactions" })).toBeVisible({ timeout: 15000 });
     await page.getByRole("button", { name: "View inbound credit detail" }).first().click();

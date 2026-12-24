@@ -39,7 +39,7 @@ describe("collection grant transaction", () => {
     const credits = [{ ...base, id: "credit-1", studentId: "stu-1", status: "MATCHED", paymentId: null }] as Credit[];
     const { db, payments } = makeDb(credits);
     const { service, grantWalletTopUp } = makeService();
-    const result = await service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-1" });
+    const result = await service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-1", reason: "" });
     expect(result.paymentId).toBe("pay-1");
     expect(payments).toHaveLength(1);
     expect(grantWalletTopUp).toHaveBeenCalledTimes(1);
@@ -48,8 +48,8 @@ describe("collection grant transaction", () => {
     const credits = [{ ...base, id: "credit-1", studentId: "stu-1", status: "MATCHED", paymentId: "pay-9" }] as Credit[];
     const { db, payments } = makeDb(credits);
     const { service, grantWalletTopUp } = makeService();
-    await service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-1" });
-    await expect(service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-2" })).rejects.toMatchObject({ code: "INBOUND_ALREADY_MATCHED" });
+    await service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-1", reason: "" });
+    await expect(service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-2", reason: "" })).rejects.toMatchObject({ code: "INBOUND_ALREADY_MATCHED" });
     expect(payments).toHaveLength(0);
     expect(grantWalletTopUp).not.toHaveBeenCalled();
   });
@@ -57,13 +57,13 @@ describe("collection grant transaction", () => {
     const credits = [{ ...base, id: "credit-1", studentId: null, status: "UNMATCHED", paymentId: null }] as Credit[];
     const { db } = makeDb(credits);
     const { service } = makeService();
-    await expect(service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-other" })).rejects.toMatchObject({ code: "STUDENT_NOT_IN_SCHOOL" });
+    await expect(service.resolveInbound(db, { schoolId: "school-1", actorUserId: "user-1", creditId: "credit-1", studentId: "stu-other", reason: "" })).rejects.toMatchObject({ code: "STUDENT_NOT_IN_SCHOOL" });
   });
   it("duplicate bank reference completes an ungranted match and rejects amount changes", async () => {
     const credits = [{ ...base, id: "credit-1", studentId: "stu-1", status: "MATCHED", paymentId: null }] as Credit[];
     const { db, payments } = makeDb(credits);
     const { service, grantWalletTopUp } = makeService();
-    const input = { bankReference: "REF-1", amountKobo: 500000, creditedAt: base.creditedAt };
+    const input = { bankReference: "REF-1", amountKobo: 500000, creditedAt: base.creditedAt.toISOString(), narration: "", payerName: "", studentId: undefined };
     const result = await service.recordInbound(db, { schoolId: "school-1", actorUserId: "user-1", input });
     expect(result.duplicate).toBe(true);
     expect(result.credit.paymentId).toBe("pay-1");
