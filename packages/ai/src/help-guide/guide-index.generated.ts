@@ -270,6 +270,16 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     "searchable": true
   },
   {
+    "anchor": "checking-a-finance-transaction",
+    "title": "Checking a finance transaction",
+    "level": 2,
+    "parents": [
+      "Part 2 — Everyday jobs"
+    ],
+    "text": "Go to Finance → Transactions and click any row (or its View button).\nA panel slides in with the full detail for that wallet top-up, invoice\npayment, bank-transfer claim, refund or bank credit: amount, status,\nreference, receipt, and links to the student and invoice. Use the arrows\n(or your keyboard's left and right arrows) to step through the list, and\nthe copy button to share a link that opens the same transaction.\nIf a bank credit could not be matched automatically, the panel lets you\nsearch for the student and match it there — the amount is then granted to\nthat student's wallet straight away.",
+    "searchable": true
+  },
+  {
     "anchor": "sending-a-message-to-parents-or-staff",
     "title": "Sending a message to parents or staff",
     "level": 2,

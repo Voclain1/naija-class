@@ -41,3 +41,23 @@ same inbound-credit matching, so wallet/receipts/alerts need no rebuild.
 Matched/unmatched state is visible on Transactions; audit log records
 `collection.inbound-matched`. Parent receipt follows the existing payment
 receipt flow. (Push/email alerting on match is a follow-up, not claimed.)
+
+## Transaction detail slideover
+
+Finance → Transactions rows open a detail slideover for every kind
+(wallet top-up, invoice payment, bank-transfer claim, refund, bank
+credit), deep-linked as `/finance/transactions?txn=TYPE:id` with
+prev/next through the visible rows. API: `GET /collection/transactions/:type/:id`
+(`payment.read` + finance visibility) returns one DTO shape; kind-specific
+facts ride in `details`, and `related` links e.g. a refund to its payment
+or a granted bank credit to its wallet top-up. Receipt actions, student
+and invoice links are in the panel. An unmatched (or matched but not yet
+granted) bank credit can be resolved to a student in the panel
+(`payment.record`); the grant is then atomic and idempotent: the bank
+reference is advisory-locked on record, the credit row is locked on
+resolve/grant, the student must belong to the school, a granted credit
+cannot move to another student, and the credit is claimed
+(`paymentId` null → payment) before the wallet grant so a concurrent
+resolve rolls back instead of double-granting. Re-recording a duplicate
+reference with a different amount/student is a conflict; re-recording an
+ungranted match completes the grant.
