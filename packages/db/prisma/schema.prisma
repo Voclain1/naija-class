@@ -7253,3 +7253,142 @@ model VirtualAccountAssignment {
   @@index([schoolId, status])
   @@map("virtual_account_assignments")
 }
+// ---------------------------------------------------------------------------
+// HR core (Phase 1): departments, employee profiles, documents, onboarding.
+// Entitlement (paid plan or pioneer feature-switch grant) is enforced in the
+// API layer; these tables only hold tenant-scoped HR records.
+// ---------------------------------------------------------------------------
+
+enum HrEmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  NYSC
+  INTERN
+}
+
+enum HrEmployeeStatus {
+  ONBOARDING
+  PROBATION
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  EXITED
+}
+
+enum HrDocumentType {
+  CONTRACT
+  ID
+  CERTIFICATE
+  TAX
+  PENSION
+  BANK
+  OTHER
+}
+
+enum HrDocumentStatus {
+  PENDING
+  RECEIVED
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+enum HrOnboardingTaskStatus {
+  PENDING
+  IN_PROGRESS
+  DONE
+  SKIPPED
+}
+
+model HrDepartment {
+  id          String   @id @default(uuid())
+  schoolId    String   @map("school_id")
+  name        String
+  code        String?
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  employees HrEmployee[]
+
+  @@unique([schoolId, name])
+  @@index([schoolId, isActive])
+  @@map("hr_departments")
+}
+
+model HrEmployee {
+  id                    String           @id @default(uuid())
+  schoolId              String           @map("school_id")
+  userId                String?          @map("user_id")
+  employeeNumber        String?          @map("employee_number")
+  firstName             String           @map("first_name")
+  lastName              String           @map("last_name")
+  email                 String?
+  phone                 String?
+  jobTitle              String           @map("job_title")
+  departmentId          String?          @map("department_id")
+  managerId             String?          @map("manager_id")
+  employmentType        HrEmploymentType @default(FULL_TIME) @map("employment_type")
+  status                HrEmployeeStatus @default(ONBOARDING)
+  startDate             DateTime         @map("start_date") @db.Date
+  probationEndDate      DateTime?        @map("probation_end_date") @db.Date
+  probationConfirmedAt  DateTime?        @map("probation_confirmed_at")
+  exitDate              DateTime?        @map("exit_date") @db.Date
+  emergencyContactName  String?          @map("emergency_contact_name")
+  emergencyContactPhone String?          @map("emergency_contact_phone")
+  address               String?
+  createdAt             DateTime         @default(now()) @map("created_at")
+  updatedAt             DateTime         @updatedAt @map("updated_at")
+
+  department      HrDepartment?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  documents       HrEmployeeDocument[]
+  onboardingTasks HrOnboardingTask[]
+
+  @@unique([schoolId, email])
+  @@unique([schoolId, employeeNumber])
+  @@index([schoolId, status])
+  @@index([schoolId, departmentId])
+  @@map("hr_employees")
+}
+
+model HrEmployeeDocument {
+  id         String           @id @default(uuid())
+  schoolId   String           @map("school_id")
+  employeeId String           @map("employee_id")
+  type       HrDocumentType   @default(OTHER)
+  title      String
+  reference  String?
+  status     HrDocumentStatus @default(PENDING)
+  expiresAt  DateTime?        @map("expires_at") @db.Date
+  verifiedAt DateTime?        @map("verified_at")
+  notes      String?
+  createdAt  DateTime         @default(now()) @map("created_at")
+  updatedAt  DateTime         @updatedAt @map("updated_at")
+
+  employee HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, employeeId])
+  @@index([schoolId, status])
+  @@map("hr_employee_documents")
+}
+
+model HrOnboardingTask {
+  id          String                 @id @default(uuid())
+  schoolId    String                 @map("school_id")
+  employeeId  String                 @map("employee_id")
+  title       String
+  description String?
+  status      HrOnboardingTaskStatus @default(PENDING)
+  dueDate     DateTime?              @map("due_date") @db.Date
+  completedAt DateTime?              @map("completed_at")
+  sortOrder   Int                    @default(0) @map("sort_order")
+  createdAt   DateTime               @default(now()) @map("created_at")
+  updatedAt   DateTime               @updatedAt @map("updated_at")
+
+  employee HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, employeeId, sortOrder])
+  @@map("hr_onboarding_tasks")
+}

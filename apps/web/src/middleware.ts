@@ -98,6 +98,7 @@ export const config = {
     "/staff/:path*",
     // Staff attendance (2026-12-19), added in the same PR as the page.
     "/staff-attendance/:path*",
+    "/hr/:path*",
     "/guardians/:path*",
     "/enrollments/:path*",
     "/report-cards/:path*",

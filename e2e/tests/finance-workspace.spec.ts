@@ -226,6 +226,28 @@ test("finance invoice adjustment maker-checker reversible", async ({ browser }, 
       const restored = await (await api.get(`invoices/${invoice.id}`)).json();
       expect(restored.totalDue).toBe(originalDue);
       expect(restored.hasApprovedAdjustment).toBe(false);
+      // Owner/admin direct discount: no external approval, password + are-you-sure.
+      await page.goto(`/finance/invoices/${invoice.id}`);
+      await page.getByLabel("Discount amount").fill("50");
+      await page.getByLabel("Discount reason").fill("Owner goodwill discount");
+      await page.getByRole("button", { name: "Review discount" }).click();
+      await expect(page.getByText(/Are you sure/)).toBeVisible();
+      await page.getByLabel("Confirm your password").fill("Password1!");
+      await page.getByLabel("I understand this applies immediately").check();
+      await page.getByRole("heading", { name: "Invoice adjustments" }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath("finance-invoice-discount-preview.png"), fullPage: true });
+      await page.getByRole("button", { name: "Apply discount now" }).click();
+      await expect(page.getByText("Discount applied. The amount due has been reduced.")).toBeVisible();
+      await expect(page.getByText("Direct discount", { exact: true })).toBeVisible();
+      const discounted = await (await api.get(`invoices/${invoice.id}`)).json();
+      expect(discounted.totalDue).toBe(originalDue - 5000);
+      expect(discounted.originalTotalDue).toBe(originalDue);
+      await page.getByLabel("Reversal reason").fill("Discount entered in error");
+      await page.getByLabel("Your password to reverse").fill("Password1!");
+      await page.getByRole("button", { name: "Reverse adjustment" }).click();
+      await expect(page.getByText("Adjustment reversed. The original amount due is restored.")).toBeVisible();
+      const restoredAgain = await (await api.get(`invoices/${invoice.id}`)).json();
+      expect(restoredAgain.totalDue).toBe(originalDue);
     } finally {
       await checker.context.close();
     }

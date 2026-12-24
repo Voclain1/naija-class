@@ -64,3 +64,6 @@ An issued invoice can be adjusted without rewriting it: the frozen items and ori
 - Every step writes an audit log entry (`invoice.adjustment.proposed|approved|rejected|reversed`).
 
 Invoice detail now opens with an emerald balance hero (outstanding balance, paid progress, total/paid/adjustments/due-date chips) and a sticky right rail holding invoice actions and adjustments on desktop; on mobile the rail stacks below the main column.
+### Owner/admin direct discount
+
+An owner or admin can discount an existing invoice directly from the invoice page, with no external (second-person) approval: enter the discount amount and reason, review the are-you-sure summary, re-enter your password, and tick the confirmation. The discount is recorded immediately as an approved adjustment (maker = checker, shown with a Direct discount badge), the original invoice is preserved, and it cannot reduce the amount due below what has already been paid. Bursar proposals still require a different checker. The maker may reverse their own direct discount with password re-auth; anyone else reversing follows maker-checker as before.

@@ -8,6 +8,8 @@ import { InlineAlert } from "@/components/shared/inline-alert";
 import { formatKobo } from "@/lib/finance/format";
 import { financeErrorMessage } from "@/lib/finance/error-copy";
 import { hasPermission } from "@/lib/finance/invoice-cancel";
+import { DirectDiscountForm } from "@/components/finance/direct-discount-form";
+import { useAuth } from "@/lib/auth/use-auth";
 import {
   approveInvoiceAdjustment,
   listInvoiceAdjustments,
@@ -43,6 +45,9 @@ export function InvoiceAdjustmentsPanel({ invoice, permissions, onChanged }: {
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [reverseReason, setReverseReason] = useState("");
+  const [reversePassword, setReversePassword] = useState("");
+  const { roles } = useAuth();
+  const isOwnerAdmin = roles.some((r) => r.key === "owner" || r.key === "admin");
 
   const load = useCallback(async () => {
     try {
@@ -113,6 +118,7 @@ export function InvoiceAdjustmentsPanel({ invoice, permissions, onChanged }: {
           </div>
         </form>
       ) : null}
+      {canPropose && isOwnerAdmin ? <DirectDiscountForm invoiceId={invoice.id} currentDueKobo={invoice.totalDue} onChanged={() => void act(async () => undefined, "Discount applied. The amount due has been reduced.")} /> : null}
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No adjustments yet. Propose one above; a second person must approve it before the amount due changes.</p>
       ) : (
@@ -120,7 +126,7 @@ export function InvoiceAdjustmentsPanel({ invoice, permissions, onChanged }: {
           {rows.map((row) => (
             <li key={row.id} className="rounded-md border p-3 text-sm">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={row.status === "APPROVED" ? "secondary" : "outline"}>{STATUS_LABEL[row.status] ?? row.status}</Badge>
+                <Badge variant={row.status === "APPROVED" ? "secondary" : "outline"}>{STATUS_LABEL[row.status] ?? row.status}</Badge>{row.appliedDirectly ? <Badge variant="secondary">Direct discount</Badge> : null}
                 <span className="font-medium">{row.deltaKobo >= 0 ? "+" : "-"}{formatKobo(Math.abs(row.deltaKobo))}</span>
                 <span>{row.reason}</span>
               </div>
@@ -139,9 +145,10 @@ export function InvoiceAdjustmentsPanel({ invoice, permissions, onChanged }: {
               {row.canReverse ? (
                 <div className="mt-2 flex flex-wrap items-end gap-2">
                   <label className="text-sm">Reversal reason
+                  {row.isMaker ? <input aria-label="Your password to reverse" type="password" autoComplete="current-password" className="rounded-md border bg-background px-2 py-1 text-sm" value={reversePassword} onChange={(e) => setReversePassword(e.target.value)} placeholder="Your password" /> : null}
                     <input aria-label="Reversal reason" className="mt-1 block rounded-md border bg-background px-2 py-2" value={reverseReason} onChange={(e) => setReverseReason(e.target.value)} placeholder="Why is this being reversed?" />
                   </label>
-                  <Button size="sm" variant="outline" disabled={busy || reverseReason.trim().length < 3} onClick={() => void act(async () => { await reverseInvoiceAdjustment(invoice.id, row.id, reverseReason.trim()); setReverseReason(""); }, "Adjustment reversed. The original amount due is restored.")}>Reverse adjustment</Button>
+                  <Button size="sm" variant="outline" disabled={busy || reverseReason.trim().length < 3} onClick={() => void act(async () => { await reverseInvoiceAdjustment(invoice.id, row.id, reverseReason.trim(), row.isMaker ? reversePassword : undefined); setReverseReason(""); }, "Adjustment reversed. The original amount due is restored.")}>Reverse adjustment</Button>
                 </div>
               ) : null}
             </li>

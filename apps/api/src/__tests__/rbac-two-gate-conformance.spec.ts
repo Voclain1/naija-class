@@ -156,6 +156,15 @@ const I2_DESIGN_EXCEPTIONS = [
     ],
   },
   {
+    name: "owner/admin direct invoice discount has no external approval",
+    reason:
+      "invoice.adjust lets a bursar propose adjustments for maker-checker approval, but discounting an existing invoice immediately is owner/admin only with password re-auth and explicit confirmation. Reversal only applies the owner/admin gate when the maker reverses their own adjustment; other reversals keep maker-checker.",
+    disagreements: [
+      "InvoicesController.discountInvoice -> InvoiceAdjustmentService.discount: bursar holds invoice.adjust but is rejected by [owner, admin]",
+      "InvoicesController.reverseAdjustment -> InvoiceAdjustmentService.reverse: bursar holds invoice.adjust.approve but is rejected by [owner, admin]",
+    ],
+  },
+  {
     name: "the form-teacher comment is the form teacher's step",
     reason:
       "Oversight appointments hold report-card.comment for the separate principal-note path. Editing the form teacher's comment is the arm's form teacher's attestation (the service also checks ClassArm.classTeacherId), so the gate stays owner/admin/teacher; an oversight appointee who is also the form teacher passes through their teacher role (2026-12-18). Form review itself was widened to the HOD/Level Coordinator, whose duty is reviewing results completeness.",
