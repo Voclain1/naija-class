@@ -127,7 +127,7 @@ function ResolveInbound({ creditId, amountLabel, onResolved }: { creditId: strin
     if (!picked) return;
     setBusy(true); setError("");
     try {
-      await apiFetch(`/collection/inbound-credits/${creditId}/resolve`, { method: "POST", body: { studentId: picked.studentId, reason: reason.trim() || undefined } });
+      await apiFetch(`/collection/inbound-credits/${creditId}/resolve`, { method: "POST", body: { studentId: picked.studentId, reason: reason.trim() || "Matched from transaction detail" } });
       setDone(true); await onResolved();
     } catch (e) { setError(financeErrorMessage(e)); } finally { setBusy(false); }
   };
