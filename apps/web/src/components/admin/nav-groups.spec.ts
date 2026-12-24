@@ -45,7 +45,7 @@ describe("admin menu families", () => {
     // Staff is a section now that Staff ID cards sit beside it.
     expect(blocks).toContainEqual({ kind: "item", item: expect.objectContaining({ href: "/finance/dashboard" }) });
     const staff = blocks.find((b) => b.kind === "group" && b.label === "Staff");
-    expect(staff && staff.kind === "group" ? staff.items.map((i) => i.href) : []).toEqual(["/staff", "/staff-attendance", "/hr", "/id-cards/staff"]);
+    expect(staff && staff.kind === "group" ? staff.items.map((i) => i.href) : []).toEqual(["/staff", "/staff-attendance", "/id-cards/staff", "/hr"]);
   });
 
   it("keeps every page reachable: each one is in exactly one block", () => {
