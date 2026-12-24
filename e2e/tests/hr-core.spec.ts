@@ -48,7 +48,7 @@ test("hr core entitlement departments onboarding probation import", async ({ bro
 
     await dialog.getByRole("button", { name: "Confirm probation" }).click();
     await expect(dialog.getByText("Probation confirmed. Employee is now active.")).toBeVisible();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
     await page.getByLabel("Employee CSV").fill([
