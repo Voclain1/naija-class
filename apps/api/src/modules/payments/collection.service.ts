@@ -53,7 +53,7 @@ export class CollectionService {
     await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${schoolId}:${bankReference}`}, 0))::text AS locked`;
   }
   private async lockInbound(db: PrismaClient, schoolId: string, creditId: string) {
-    await db.$queryRaw`SELECT id FROM collection_inbound_credits WHERE id = ${creditId} AND "schoolId" = ${schoolId} FOR UPDATE`;
+    await db.$queryRaw`SELECT id FROM collection_inbound_credits WHERE id = ${creditId} AND school_id = ${schoolId} FOR UPDATE`;
   }
   private async assertStudentInSchool(db: PrismaClient, schoolId: string, studentId: string) {
     const student = await db.student.findFirst({ where: { id: studentId, schoolId }, select: { id: true } });
