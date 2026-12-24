@@ -456,6 +456,8 @@ To see all invoices, press the **Invoice list** tab. Click any invoice to open i
 
 Parents can download the same PDF from the parents' page and from the SchoolKit app (the app opens the phone's share sheet, so they can save it or send it on): each invoice has a **Download PDF** link, and a child with more than one invoice also has **Download all invoices (zip)**. Parents never see draft invoices.
 
+**Adjusting an invoice:** open the invoice and use **Invoice adjustments** to propose an increase or decrease with a reason. The original invoice is preserved and nothing changes until a second person with approval permission approves it — the person who proposed it cannot approve their own adjustment. Approved invoices show an **Adjusted** badge with the original and current amounts due. An approved adjustment can be reversed with a reason, which restores the original amount due and keeps the full history.
+
 **Invoice assistant (limited pilot, normally hidden):** if SchoolKit has enabled
 it for your school, the **Prepare a billing run** button can prepare several
 classes together. Choose the term explicitly. Ask, for example, “Prepare invoices

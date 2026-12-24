@@ -32,6 +32,12 @@ import {
   type PaymentLinkStateDto,
   type RegenerateInvoiceResponseDto,
   regenerateInvoiceSchema,
+  ProposeInvoiceAdjustmentSchema,
+  DecideInvoiceAdjustmentSchema,
+  ReverseInvoiceAdjustmentSchema,
+  type ProposeInvoiceAdjustmentInput,
+  type DecideInvoiceAdjustmentInput,
+  type ReverseInvoiceAdjustmentInput,
   type RegenerateInvoiceInput,
   type RegenerateInvoicePreviewDto,
   type StuckPaymentLinkDto,
@@ -45,6 +51,7 @@ import { FinanceOption } from "../../common/auth/finance-visibility.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { InvoiceGenerationService } from "./invoice-generation.service.js";
+import { InvoiceAdjustmentService } from "./invoice-adjustment.service.js";
 import { sendInvoiceFile } from "./invoice-file-response.js";
 import { InvoicePdfService, MAX_BULK_INVOICES } from "./invoice-pdf.service.js";
 import { PaymentLinksService } from "./payment-links.service.js";
@@ -80,6 +87,7 @@ export class InvoicesController {
     private readonly service: InvoiceGenerationService,
     private readonly paymentLinks: PaymentLinksService,
     private readonly pdfs: InvoicePdfService,
+    private readonly adjustments: InvoiceAdjustmentService,
   ) {}
 
   // ─── Static sub-paths first (before /:id) ─────────────────────────────────
@@ -305,5 +313,58 @@ export class InvoicesController {
     @Ip() ip: string,
   ): Promise<InvoiceDto> {
     return this.service.cancel(authCtx, id, { ipAddress: ip });
+  }
+
+  @Get(":id/adjustments")
+  @Permissions("invoice.read")
+  async listAdjustments(@Param("id") id: string, @CurrentUser() authCtx: AuthContext) {
+    return this.adjustments.list(authCtx, id);
+  }
+
+  @Post(":id/adjustments")
+  @Permissions("invoice.adjust")
+  async proposeAdjustment(
+    @Param("id") id: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(ProposeInvoiceAdjustmentSchema)) input: ProposeInvoiceAdjustmentInput,
+    @Ip() ip: string,
+  ) {
+    return this.adjustments.propose(authCtx, id, input, ip);
+  }
+
+  @Post(":id/adjustments/:adjustmentId/approve")
+  @Permissions("invoice.adjust.approve")
+  async approveAdjustment(
+    @Param("id") id: string,
+    @Param("adjustmentId") adjustmentId: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(DecideInvoiceAdjustmentSchema)) input: DecideInvoiceAdjustmentInput,
+    @Ip() ip: string,
+  ) {
+    return this.adjustments.approve(authCtx, id, adjustmentId, input ?? {}, ip);
+  }
+
+  @Post(":id/adjustments/:adjustmentId/reject")
+  @Permissions("invoice.adjust.approve")
+  async rejectAdjustment(
+    @Param("id") id: string,
+    @Param("adjustmentId") adjustmentId: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(DecideInvoiceAdjustmentSchema)) input: DecideInvoiceAdjustmentInput,
+    @Ip() ip: string,
+  ) {
+    return this.adjustments.reject(authCtx, id, adjustmentId, input ?? {}, ip);
+  }
+
+  @Post(":id/adjustments/:adjustmentId/reverse")
+  @Permissions("invoice.adjust.approve")
+  async reverseAdjustment(
+    @Param("id") id: string,
+    @Param("adjustmentId") adjustmentId: string,
+    @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(ReverseInvoiceAdjustmentSchema)) input: ReverseInvoiceAdjustmentInput,
+    @Ip() ip: string,
+  ) {
+    return this.adjustments.reverse(authCtx, id, adjustmentId, input, ip);
   }
 }

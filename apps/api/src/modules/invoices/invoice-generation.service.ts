@@ -797,7 +797,7 @@ export class InvoiceGenerationService {
 
   async findById(authCtx: AuthContext, id: string): Promise<InvoiceDto> {
     return withTenant(authCtx.schoolId, async (db) => {
-      const row = await db.invoice.findFirst({ where: { id, schoolId: authCtx.schoolId } });
+      const row = await db.invoice.findFirst({ where: { id, schoolId: authCtx.schoolId }, include: { adjustments: { select: { status: true, deltaKobo: true } } } });
       if (!row) throw new NotFoundError("Invoice not found.");
       const issuerName = row.issuedBy
         ? await this.resolveIssuerName(db, authCtx.schoolId, row.issuedBy)
@@ -884,6 +884,7 @@ export class InvoiceGenerationService {
       const [rows, total] = await Promise.all([
         db.invoice.findMany({
           where,
+          include: { adjustments: { select: { status: true, deltaKobo: true } } },
           orderBy: { createdAt: "desc" },
           skip: (query.page - 1) * query.limit,
           take: query.limit,
@@ -1389,6 +1390,7 @@ function toDto(
     issuedBy: string | null;
     createdAt: Date;
     updatedAt: Date;
+    adjustments?: { status: string; deltaKobo: number }[];
   },
   items: InvoiceLineItemDto[],
   issuedByName: string | null,
@@ -1417,6 +1419,10 @@ function toDto(
     totalDiscount: row.totalDiscount,
     totalDue: row.totalDue,
     totalPaid: row.totalPaid,
+    originalTotalDue: row.totalDue - (row.adjustments ?? []).filter((a) => a.status === "APPROVED").reduce((sum, a) => sum + a.deltaKobo, 0),
+    approvedAdjustmentDelta: (row.adjustments ?? []).filter((a) => a.status === "APPROVED").reduce((sum, a) => sum + a.deltaKobo, 0),
+    hasApprovedAdjustment: (row.adjustments ?? []).some((a) => a.status === "APPROVED"),
+    hasPendingAdjustment: (row.adjustments ?? []).some((a) => a.status === "PENDING_APPROVAL"),
     dueDate: row.dueDate ? row.dueDate.toISOString().slice(0, 10) : null,
     issuedAt: row.issuedAt,
     issuedBy: row.issuedBy,

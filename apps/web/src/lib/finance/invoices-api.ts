@@ -2,6 +2,7 @@ import type {
   CreatePublicPaymentLinkInput,
   GenerateInvoicesInput,
   GenerateInvoicesResponseDto,
+  InvoiceAdjustmentDto,
   InvoiceDto,
   InvoiceStatus,
   PaymentLinkStateDto,
@@ -154,4 +155,24 @@ export function regenerateCancelledInvoice(id: string, input: RegenerateInvoiceI
     method: "POST",
     body: input,
   });
+}
+
+export function listInvoiceAdjustments(id: string): Promise<InvoiceAdjustmentDto[]> {
+  return apiFetch<InvoiceAdjustmentDto[]>(`/invoices/${id}/adjustments`, { method: "GET" });
+}
+
+export function proposeInvoiceAdjustment(id: string, input: { deltaKobo: number; reason: string }): Promise<InvoiceAdjustmentDto> {
+  return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments`, { method: "POST", body: input });
+}
+
+export function approveInvoiceAdjustment(id: string, adjustmentId: string, note?: string): Promise<InvoiceAdjustmentDto> {
+  return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/${adjustmentId}/approve`, { method: "POST", body: { note } });
+}
+
+export function rejectInvoiceAdjustment(id: string, adjustmentId: string, note?: string): Promise<InvoiceAdjustmentDto> {
+  return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/${adjustmentId}/reject`, { method: "POST", body: { note } });
+}
+
+export function reverseInvoiceAdjustment(id: string, adjustmentId: string, reason: string): Promise<InvoiceAdjustmentDto> {
+  return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/${adjustmentId}/reverse`, { method: "POST", body: { reason } });
 }

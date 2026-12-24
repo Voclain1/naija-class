@@ -277,6 +277,8 @@ export const PHASE_3_PERMISSIONS = [
   "invoice.read",
   "invoice.issue",
   "invoice.cancel",
+  "invoice.adjust",
+  "invoice.adjust.approve",
 
   // Slice 7 — manual payment recording + receipts
   "payment.read",
@@ -713,6 +715,8 @@ export const PHASE_3_BURSAR_PERMISSIONS = [
   "invoice.read",
   "invoice.issue",
   "invoice.cancel",
+  "invoice.adjust",
+  "invoice.adjust.approve",
 
   "payment.read",
   "payment.record",

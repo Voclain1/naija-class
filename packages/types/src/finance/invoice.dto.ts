@@ -131,6 +131,11 @@ export interface InvoiceDto {
   totalDiscount: number; // kobo
   totalDue: number;      // kobo
   totalPaid: number;     // kobo — updated by slice 7 payment service
+  /** Due before any approved adjustment; equals totalDue when unadjusted. */
+  originalTotalDue: number; // kobo
+  approvedAdjustmentDelta: number; // signed kobo, APPROVED only
+  hasApprovedAdjustment: boolean;
+  hasPendingAdjustment: boolean;
   dueDate: string | null; // ISO date string (DATE col, no time)
   issuedAt: Date | null;
   issuedBy: string | null;
@@ -295,3 +300,52 @@ export interface RegenerateInvoicePreviewDto {
   blockers: string[];
   warnings: string[];
 }
+
+// ---------------------------------------------------------------------------
+// Invoice adjustments (maker-checker, reversible, original preserved)
+// ---------------------------------------------------------------------------
+
+export type InvoiceAdjustmentStatus =
+  | "PENDING_APPROVAL"
+  | "APPROVED"
+  | "REJECTED"
+  | "REVERSED";
+
+export interface InvoiceAdjustmentDto {
+  id: string;
+  invoiceId: string;
+  status: InvoiceAdjustmentStatus;
+  deltaKobo: number;
+  reason: string;
+  originalTotalDueKobo: number;
+  resultingTotalDueKobo: number;
+  makerId: string;
+  checkerId: string | null;
+  decisionNote: string | null;
+  decidedAt: Date | null;
+  reversedById: string | null;
+  reversalReason: string | null;
+  reversedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  /** Caller may approve/reject: has approve permission and is not the maker. */
+  canDecide: boolean;
+  /** Caller may reverse: approved, has approve permission, not the maker. */
+  canReverse: boolean;
+}
+
+export const ProposeInvoiceAdjustmentSchema = z.object({
+  deltaKobo: z.number().int().refine((v) => v !== 0, "Adjustment amount must not be zero"),
+  reason: z.string().trim().min(3).max(500),
+});
+export type ProposeInvoiceAdjustmentInput = z.infer<typeof ProposeInvoiceAdjustmentSchema>;
+
+export const DecideInvoiceAdjustmentSchema = z.object({
+  note: z.string().trim().max(500).optional(),
+});
+export type DecideInvoiceAdjustmentInput = z.infer<typeof DecideInvoiceAdjustmentSchema>;
+
+export const ReverseInvoiceAdjustmentSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+});
+export type ReverseInvoiceAdjustmentInput = z.infer<typeof ReverseInvoiceAdjustmentSchema>;
