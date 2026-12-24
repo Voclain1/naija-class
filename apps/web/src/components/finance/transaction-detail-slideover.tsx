@@ -38,6 +38,7 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
   const [detail, setDetail] = useState<CollectionTransactionDetailDto | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [notice, setNotice] = useState("");
   const closeRef = useRef<HTMLButtonElement>(null);
   const prev = selection ? adjacentSelection(rows, selection, -1) : null;
   const next = selection ? adjacentSelection(rows, selection, 1) : null;
@@ -47,7 +48,7 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
     try { setDetail(await apiFetch<CollectionTransactionDetailDto>(`/collection/transactions/${selection.type}/${selection.id}`)); }
     catch (e) { setDetail(null); setError(financeErrorMessage(e)); }
   }, [selection]);
-  useEffect(() => { setDetail(null); void load(); }, [load]);
+  useEffect(() => { setDetail(null); setNotice(""); void load(); }, [load]);
   useEffect(() => { if (selection) closeRef.current?.focus(); }, [selection]);
   useEffect(() => {
     if (!selection) return;
@@ -96,7 +97,8 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
               </dl>
               {detail.paymentId && detail.student && <ReceiptActions paymentId={detail.paymentId} receiptNumber={detail.receiptNumber} studentName={detail.student.name} amountLabel={formatKobo(detail.amountKobo)} />}
               {detail.related.length > 0 && <div><h3 className="text-sm font-medium">Related</h3><div className="mt-2 flex flex-wrap gap-2">{detail.related.map((r) => <Button key={`${r.type}:${r.id}`} type="button" variant="outline" size="sm" onClick={() => onSelect({ type: r.type, id: r.id })}>{r.label}</Button>)}</div></div>}
-              {detail.canResolve && <ResolveInbound creditId={detail.id} amountLabel={formatKobo(detail.amountKobo)} onResolved={async () => { await load(); onResolved(); }} />}
+              {notice ? <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p> : null}
+            {detail.canResolve && <ResolveInbound creditId={detail.id} amountLabel={formatKobo(detail.amountKobo)} onResolved={async () => { setNotice("Matched and granted to the student wallet."); await load(); onResolved(); }} />}
             </div>
           )}
         </div>
@@ -129,7 +131,7 @@ function ResolveInbound({ creditId, amountLabel, onResolved }: { creditId: strin
       setDone(true); await onResolved();
     } catch (e) { setError(financeErrorMessage(e)); } finally { setBusy(false); }
   };
-  if (done) return <p className="rounded-md border p-3 text-sm">Matched and granted to the student wallet.</p>;
+  if (done) return <p className="rounded-md border p-3 text-sm">Done.</p>;
   return (
     <section aria-label="Resolve bank credit" className="rounded-lg border p-4">
       <h3 className="text-sm font-medium">Match this {amountLabel} credit</h3>
