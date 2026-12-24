@@ -182,7 +182,7 @@ test("finance invoice adjustment maker-checker reversible", async ({ browser }, 
     await page.getByLabel("Adjustment reason").fill("Sibling discount for preview");
     await page.getByRole("button", { name: "Propose adjustment" }).click();
     await expect(page.getByText("Adjustment proposed. Another person must approve")).toBeVisible();
-    await expect(page.getByText("Pending approval")).toBeVisible();
+    await expect(page.getByText("Pending approval", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve adjustment" })).toHaveCount(0);
 
     const adjustments = await (await api.get(`invoices/${invoice.id}/adjustments`)).json();
