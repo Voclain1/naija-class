@@ -62,3 +62,5 @@ An issued invoice can be adjusted without rewriting it: the frozen items and ori
 - Apply: approval moves `totalDue` by the delta once (conditional claim under a row lock) and recomputes status (`PAID` / `PARTIALLY_PAID` / `OVERDUE` / `ISSUED`). The invoice shows an **Adjusted** badge in the list and detail, with original due, approved delta and current due.
 - Reverse: an approved adjustment can be reversed with a reason by someone other than the maker; `totalDue` returns by the opposite delta and the record stays in history as `REVERSED`.
 - Every step writes an audit log entry (`invoice.adjustment.proposed|approved|rejected|reversed`).
+
+Invoice detail now opens with an emerald balance hero (outstanding balance, paid progress, total/paid/adjustments/due-date chips) and a sticky right rail holding invoice actions and adjustments on desktop; on mobile the rail stacks below the main column.

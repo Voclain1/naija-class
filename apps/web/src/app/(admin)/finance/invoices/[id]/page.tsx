@@ -10,7 +10,6 @@ import { Archive, Copy, Link2, MessageCircle, Receipt, RefreshCw } from "lucide-
 
 import {
   invoiceStatusLabel,
-  invoicePayableBalance,
   paymentStatusLabel,
   type CreatePaymentPlanInput,
   type InvoiceDto,
@@ -40,6 +39,7 @@ import { canCancelInvoice, hasPermission } from "@/lib/finance/invoice-cancel";
 import { financeErrorMessage, logFinanceError } from "@/lib/finance/error-copy";
 import { archiveLegacyPaymentRequest, createPublicPaymentLink, downloadInvoicePdf, getInvoice, getLegacyPaymentRequest, previewRegenerateCancelledInvoice, regenerateCancelledInvoice, revokePublicPaymentLink } from "@/lib/finance/invoices-api";
 import { InvoiceAdjustmentsPanel } from "@/components/finance/invoice-adjustments-panel";
+import { InvoiceBalanceHero } from "@/components/finance/invoice-balance-hero";
 import { createdSchoolKitPayUrl, legacyPaymentRequestStatusLabel } from "@/lib/finance/shareable-payment-link";
 import {
   createPaymentPlan,
@@ -616,7 +616,7 @@ export default function InvoiceDetailPage() {
   const hasSuccessPayment = payments.some((p) => p.status === "SUCCESS");
 
   return (
-    <div className="finance-invoice-page mx-auto max-w-6xl min-w-0 space-y-5 px-0 py-2 sm:space-y-6 sm:px-2">
+    <div className="finance-invoice-page mx-auto max-w-7xl min-w-0 space-y-5 px-0 py-2 sm:space-y-6 sm:px-2">
       {/* Header */}
       <div className="finance-page-heading space-y-3">
         <Link href="/finance/invoices" className="inline-flex min-h-10 items-center text-sm font-medium text-primary hover:underline print:hidden">
@@ -643,54 +643,11 @@ export default function InvoiceDetailPage() {
         </div>
       </div>
 
-      <dl className="finance-summary-grid grid grid-cols-2 gap-2 text-sm min-[480px]:grid-cols-3 sm:gap-3">
-        <div>
-          <dt className="text-muted-foreground">{invoice.status === "CANCELLED" ? "Original total due" : "Total due"}</dt>
-          <dd className="font-mono text-lg font-semibold tabular-nums">{formatKobo(invoice.totalDue)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Paid</dt>
-          <dd className="font-mono text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-            {formatKobo(invoice.totalPaid)}
-          </dd>
-        </div>
-        {invoice.status !== "CANCELLED" && invoice.totalPaid > invoice.totalDue ? (
-          <div className="finance-balance-card col-span-2 min-[480px]:col-span-1">
-            <dt className="text-muted-foreground">Overpaid</dt>
-            <dd className="font-mono text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
-              {formatKobo(invoice.totalPaid - invoice.totalDue)}
-            </dd>
-          </div>
-        ) : (
-          <div className="finance-balance-card col-span-2 min-[480px]:col-span-1">
-            <dt className="text-muted-foreground">{PAYABLE.has(invoice.status) || invoice.status === "PAID" ? "Outstanding balance" : "Payable balance"}</dt>
-            <dd className="font-mono text-lg font-semibold tabular-nums">
-              <strong data-finance-balance={invoice.status === "OVERDUE" ? "overdue" : invoice.status === "PAID" ? "paid" : PAYABLE.has(invoice.status) && invoice.totalDue > invoice.totalPaid ? "outstanding" : undefined}>{formatKobo(invoicePayableBalance(invoice))}</strong>
-            </dd>
-          </div>
-        )}
-      </dl>
+      <InvoiceBalanceHero invoice={invoice} />
 
-      <nav aria-label="Invoice actions" className="invoice-actions flex flex-wrap gap-2 print:hidden">
-        {hasPermission(permissions, "invoice.read") && <Button variant="outline" size="sm" disabled={pdfBusy}
-          onClick={() => {
-            setPdfBusy(true);
-            setPdfError(null);
-            downloadInvoicePdf(invoice.id)
-              .catch((e) => { logFinanceError("downloadInvoicePdf", e); setPdfError(financeErrorMessage(e)); })
-              .finally(() => setPdfBusy(false));
-          }}>
-          {pdfBusy ? "Preparing…" : "Download PDF"}
-        </Button>}
-        {hasPermission(permissions, "payment.read") && <Button variant="outline" size="sm" asChild>
-          <Link href="#payment-history">Payment history</Link>
-        </Button>}
-        {hasPermission(permissions, "payment.record") && PAYABLE.has(invoice.status) && <Button size="sm" asChild>
-          <Link href="#record-payment">Record this payment</Link>
-        </Button>}
-      </nav>
 
-      <InvoiceAdjustmentsPanel invoice={invoice} permissions={permissions} onChanged={async () => { setInvoice(await getInvoice(invoice.id)); }} />
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 space-y-6">
       {pdfError && <p role="alert" className="text-sm text-destructive print:hidden">{pdfError}</p>}
 
       {relatedDataError && (
@@ -1416,6 +1373,29 @@ export default function InvoiceDetailPage() {
       )}
 
       </section>
+        </div>
+        <aside aria-label="Invoice summary and actions" className="space-y-6 lg:sticky lg:top-6">
+      <nav aria-label="Invoice actions" className="invoice-actions flex flex-wrap gap-2 print:hidden">
+        {hasPermission(permissions, "invoice.read") && <Button variant="outline" size="sm" disabled={pdfBusy}
+          onClick={() => {
+            setPdfBusy(true);
+            setPdfError(null);
+            downloadInvoicePdf(invoice.id)
+              .catch((e) => { logFinanceError("downloadInvoicePdf", e); setPdfError(financeErrorMessage(e)); })
+              .finally(() => setPdfBusy(false));
+          }}>
+          {pdfBusy ? "Preparing…" : "Download PDF"}
+        </Button>}
+        {hasPermission(permissions, "payment.read") && <Button variant="outline" size="sm" asChild>
+          <Link href="#payment-history">Payment history</Link>
+        </Button>}
+        {hasPermission(permissions, "payment.record") && PAYABLE.has(invoice.status) && <Button size="sm" asChild>
+          <Link href="#record-payment">Record this payment</Link>
+        </Button>}
+      </nav>
+      <InvoiceAdjustmentsPanel invoice={invoice} permissions={permissions} onChanged={async () => { setInvoice(await getInvoice(invoice.id)); }} />
+        </aside>
+      </div>
 
       {/* Refund confirmation dialog */}
       <Dialog open={refundPaymentId !== null} onOpenChange={(next) => { if (!next) setRefundPaymentId(null); }}>

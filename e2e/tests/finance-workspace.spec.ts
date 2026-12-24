@@ -212,6 +212,11 @@ test("finance invoice adjustment maker-checker reversible", async ({ browser }, 
       expect(adjusted.originalTotalDue).toBe(originalDue);
       expect(adjusted.hasApprovedAdjustment).toBe(true);
       await checker.page.getByRole("heading", { name: "Invoice adjustments" }).scrollIntoViewIfNeeded();
+      await page.goto(`/finance/invoices/${invoice.id}`);
+      await expect(page.getByRole("region", { name: "Invoice balance" })).toBeVisible();
+      await expect(page.getByText("Outstanding balance")).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Invoice summary and actions" })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("finance-invoice-detail-preview.png"), fullPage: true });
       await checker.page.screenshot({ path: testInfo.outputPath("finance-invoice-adjustment-preview.png"), fullPage: true });
 
       await checker.page.getByLabel("Reversal reason").fill("Discount entered in error");
