@@ -174,3 +174,39 @@ export interface HrImportResultDto {
   errors: { row: number; message: string }[];
   employeeIds: string[];
 }
+
+// HR Phase 2: leave, cover, attendance exceptions, self-service.
+export type HrLeaveRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+export interface HrLeaveTypeDto { id: string; name: string; code: string; daysPerYear: number; paid: boolean; carryOverCapDays: number; isActive: boolean; }
+export const CreateHrLeaveTypeSchema = z.object({
+  name: z.string().trim().min(2).max(80), code: z.string().trim().min(2).max(20),
+  daysPerYear: z.number().int().min(0).max(365), paid: z.boolean().optional(),
+  carryOverCapDays: z.number().int().min(0).max(365).optional(),
+});
+export type CreateHrLeaveTypeInput = z.infer<typeof CreateHrLeaveTypeSchema>;
+export interface HrLeaveBalanceDto { leaveTypeId: string; name: string; code: string; paid: boolean; entitledDays: number; usedDays: number; pendingDays: number; remainingDays: number; }
+export interface HrLeaveRequestDto {
+  id: string; employeeId: string; employeeName: string; departmentName: string | null;
+  leaveTypeId: string; leaveTypeName: string; paid: boolean;
+  startDate: Date; endDate: Date; days: number; status: HrLeaveRequestStatus;
+  reason: string | null; decisionNote: string | null; decidedBy: string | null; decidedAt: Date | null;
+  overlapCount: number; createdAt: Date; updatedAt: Date;
+}
+export const CreateHrLeaveRequestSchema = z.object({
+  leaveTypeId: z.string().uuid(), startDate: isoDate, endDate: isoDate,
+  reason: z.string().trim().max(500).optional(),
+  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/).optional(),
+});
+export type CreateHrLeaveRequestInput = z.infer<typeof CreateHrLeaveRequestSchema>;
+export const DecideHrLeaveSchema = z.object({ note: z.string().trim().max(500).optional() });
+export type DecideHrLeaveInput = z.infer<typeof DecideHrLeaveSchema>;
+export interface HrMyLeaveDto { employeeId: string; employeeName: string; balances: HrLeaveBalanceDto[]; requests: HrLeaveRequestDto[]; types: HrLeaveTypeDto[]; }
+export interface HrCoverLessonDto { entryId: string; date: string; classArmName: string; subjectName: string; slotLabel: string; startMinute: number; endMinute: number; coverEmployeeId: string | null; coverEmployeeName: string | null; }
+export const AssignHrCoverSchema = z.object({
+  date: isoDate, timetableEntryId: z.string().uuid(), absentEmployeeId: z.string().uuid(),
+  coverEmployeeId: z.string().uuid(), leaveRequestId: z.string().uuid().optional(),
+  note: z.string().trim().max(300).optional(),
+});
+export type AssignHrCoverInput = z.infer<typeof AssignHrCoverSchema>;
+export interface HrAttendanceExceptionDto { kind: "ABSENT" | "LATE" | "NOT_CLOCKED_OUT" | "ON_LEAVE"; userId: string; employeeName: string; date: string; detail: string; }
+export interface HrAwayTodayDto { employeeId: string; employeeName: string; leaveTypeName: string; startDate: Date; endDate: Date; }

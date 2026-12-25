@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { EmployeeSlideover, hrStatusLabel } from "@/components/hr/employee-slideover";
+import { HrLeavePanel } from "@/components/hr/leave-panel";
 import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { useAuth } from "@/lib/auth/use-auth";
 import {
@@ -128,7 +129,7 @@ function HrPageInner() {
 
   const probationCount = employees.filter((e) => e.status === "PROBATION" || e.status === "ONBOARDING").length;
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold">HR</h1>
         <Badge variant="outline">{entitlement.source === "pioneer" ? "Pioneer grant" : `${entitlement.plan} plan`}</Badge>
@@ -228,6 +229,8 @@ function HrPageInner() {
           </table>
         </div>
       </section>
+
+      <HrLeavePanel employees={employees} canApprove={permissions.includes("hr.leave.approve") || permissions.includes("*")} />
 
       {selectedId ? (
         <EmployeeSlideover key={selectedId} employeeId={selectedId} departments={departments} canManage={canManage}

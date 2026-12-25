@@ -10,6 +10,10 @@ import {
   UpdateHrDocumentSchema,
   UpdateHrEmployeeSchema,
   UpdateHrOnboardingTaskSchema,
+  AssignHrCoverSchema,
+  CreateHrLeaveRequestSchema,
+  CreateHrLeaveTypeSchema,
+  DecideHrLeaveSchema,
   type CreateHrDepartmentInput,
   type CreateHrDocumentInput,
   type CreateHrEmployeeInput,
@@ -20,6 +24,10 @@ import {
   type UpdateHrDocumentInput,
   type UpdateHrEmployeeInput,
   type UpdateHrOnboardingTaskInput,
+  type AssignHrCoverInput,
+  type CreateHrLeaveRequestInput,
+  type CreateHrLeaveTypeInput,
+  type DecideHrLeaveInput,
 } from "@school-kit/types";
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { AuthGuard } from "../../common/auth/auth.guard.js";
@@ -153,5 +161,77 @@ export class HrController {
     @Body(new ZodValidationPipe(UpdateHrOnboardingTaskSchema)) input: UpdateHrOnboardingTaskInput,
     @Ip() ip: string) {
     return this.service.updateOnboardingTask(authCtx, id, taskId, input, ip);
+  }
+  // Phase 2 leave / cover / exceptions. Approvers (incl. deputies) hold
+  // hr.leave.approve and see no pay data; self-service is own-record only.
+  @Get("leave/types")
+  @Permissions("hr.leave.request")
+  listLeaveTypes(@CurrentUser() authCtx: AuthContext) { return this.service.listLeaveTypes(authCtx); }
+
+  @Post("leave/types")
+  @Permissions("hr.manage")
+  createLeaveType(@CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(CreateHrLeaveTypeSchema)) input: CreateHrLeaveTypeInput, @Ip() ip: string) {
+    return this.service.createLeaveType(authCtx, input, ip);
+  }
+
+  @Get("me/leave")
+  @Permissions("hr.leave.request")
+  myLeave(@CurrentUser() authCtx: AuthContext) { return this.service.myLeave(authCtx); }
+
+  @Post("me/leave")
+  @Permissions("hr.leave.request")
+  requestLeave(@CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(CreateHrLeaveRequestSchema)) input: CreateHrLeaveRequestInput, @Ip() ip: string) {
+    return this.service.requestLeave(authCtx, input, ip);
+  }
+
+  @Post("me/leave/:id/cancel")
+  @Permissions("hr.leave.request")
+  cancelMyLeave(@Param("id") id: string, @CurrentUser() authCtx: AuthContext, @Ip() ip: string) {
+    return this.service.cancelMyLeave(authCtx, id, ip);
+  }
+
+  @Get("leave/requests")
+  @Permissions("hr.leave.approve")
+  listLeaveRequests(@CurrentUser() authCtx: AuthContext, @Query("status") status?: string) {
+    return this.service.listLeaveRequests(authCtx, status);
+  }
+
+  @Post("leave/requests/:id/approve")
+  @Permissions("hr.leave.approve")
+  approveLeave(@Param("id") id: string, @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(DecideHrLeaveSchema)) input: DecideHrLeaveInput, @Ip() ip: string) {
+    return this.service.decideLeave(authCtx, id, true, input.note, ip);
+  }
+
+  @Post("leave/requests/:id/reject")
+  @Permissions("hr.leave.approve")
+  rejectLeave(@Param("id") id: string, @CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(DecideHrLeaveSchema)) input: DecideHrLeaveInput, @Ip() ip: string) {
+    return this.service.decideLeave(authCtx, id, false, input.note, ip);
+  }
+
+  @Get("leave/away-today")
+  @Permissions("hr.leave.approve")
+  awayToday(@CurrentUser() authCtx: AuthContext) { return this.service.awayToday(authCtx); }
+
+  @Get("attendance/exceptions")
+  @Permissions("hr.leave.approve")
+  attendanceExceptions(@CurrentUser() authCtx: AuthContext, @Query("date") date?: string) {
+    return this.service.attendanceExceptions(authCtx, date);
+  }
+
+  @Get("cover/lessons")
+  @Permissions("hr.leave.approve")
+  coverLessons(@CurrentUser() authCtx: AuthContext, @Query("employeeId") employeeId: string, @Query("date") date: string) {
+    return this.service.coverLessons(authCtx, employeeId, date);
+  }
+
+  @Post("cover")
+  @Permissions("hr.leave.approve")
+  assignCover(@CurrentUser() authCtx: AuthContext,
+    @Body(new ZodValidationPipe(AssignHrCoverSchema)) input: AssignHrCoverInput, @Ip() ip: string) {
+    return this.service.assignCover(authCtx, input, ip);
   }
 }

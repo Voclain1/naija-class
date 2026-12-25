@@ -50,6 +50,8 @@ import {
   STUDENT_CREDIT_PERMISSIONS,
   STAFF_ATTENDANCE_PERMISSIONS,
   STAFF_ATTENDANCE_CLOCK_PERMISSIONS,
+  HR_LEAVE_PERMISSIONS,
+  HR_LEAVE_REQUEST_PERMISSIONS,
   PRESENCE_PERMISSIONS,
   OWNER_ONLY_PERMISSIONS,
   PHASE_0_PERMISSIONS,
@@ -230,6 +232,7 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // Staff attendance (2026-12-19): clock own, read whole-school, correct.
   // Kept IN SYNC with prisma/migrations/20270317120000_staff_attendance.
   ...STAFF_ATTENDANCE_PERMISSIONS,
+  ...HR_LEAVE_PERMISSIONS,
   // Smart Attendance presence (2026-12-19): admin holds all of
   // presence.read/review/export so permission-driven UI (web nav) matches
   // the API's owner/admin branch. Principal/Head get read+review and
@@ -352,7 +355,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       // with prisma/migrations/20261103120000_hostels.
       ...HOSTEL_HOUSE_PERMISSIONS,
       // Staff attendance: clock own record. IN SYNC with 20270317120000.
-      ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS,
+      ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS,
     ],
   },
   // Phase 9 / CP3 — the Health officer (docs/modules/phase-9.md §10 CP3-D1).
@@ -364,7 +367,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     name: "Health officer",
     description:
       "School health officer — reads and keeps students' health records and the sickbay log. No academic, finance, staff or settings access.",
-    permissions: [...HEALTH_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...HEALTH_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   // Phase 9 / CP6.1 — the Librarian (docs/modules/phase-9.md §14 CP6-D8). The
   // catalogue and lending only; not library.settings (owner/admin). No
@@ -378,7 +381,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     description:
       "School librarian — keeps the catalogue and lends books to students and staff. No academic, finance, health, staff or settings access.",
     // CP6.3 adds the digital resources (20261102120000_library_resources).
-    permissions: [...LIBRARY_PERMISSIONS, ...LIBRARY_RESOURCE_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...LIBRARY_PERMISSIONS, ...LIBRARY_RESOURCE_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   // The Storekeeper (2026-10-19, docs/modules/id-cards-and-store.md §4,
   // owner's answer 5): runs the store and the asset register day to day. Not
@@ -390,7 +393,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     name: "Storekeeper",
     description:
       "Runs the school store and the asset register: items, receiving, issuing, stock takes and assets. No academic, finance, health, staff or settings access.",
-    permissions: ["store.read", "store.manage", "asset.read", "asset.manage", ...TABLE_EXPORT_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: ["store.read", "store.manage", "asset.read", "asset.manage", ...TABLE_EXPORT_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   // Phase 9 / CP6b.1 — the optional House master (docs/modules/phase-9.md
   // §15.8): boarding staff who are not teachers. hostel.house only, scoped by
@@ -401,7 +404,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     name: "House master",
     description:
       "Boarding house master — sees the boarders of the hostels they are assigned to, keeps the visitor log and decides leave-out requests. No academic, finance, health, staff or settings access.",
-    permissions: [...HOSTEL_HOUSE_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...HOSTEL_HOUSE_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   // Phase 9 / CP7 — the optional Admissions officer (docs/modules/phase-9.md
   // §16.8 answer 1). Nobody holds it by default; an admin grants it to staff
@@ -412,7 +415,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     name: "Admissions officer",
     description:
       "Handles admission applications: reads them and moves them through review, offer and admission. Given by an admin to staff alongside their own role.",
-    permissions: [...ADMISSION_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...ADMISSION_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   // Phase 9 / CP8.1 — the appointed messaging roles (docs/modules/phase-9.md
   // §17.8). Nobody holds them by default; an admin appoints them in Settings
@@ -461,35 +464,35 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
     name: "HOD / Level Coordinator",
     description:
       "Extra duty alongside a main role (usually Teacher): reviews and flags scores and results completeness for their subject/level. Read/review only — cannot change the grading scheme; no fees, payroll, staff-access changes or settings. Department scoping is not modelled yet — see HOD_COORDINATOR_PERMISSIONS.",
-    permissions: [...HOD_COORDINATOR_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...HOD_COORDINATOR_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   {
     key: "exam_officer",
     name: "Exam Officer",
     description:
       "Extra duty alongside a main role: exams, CBT sittings, exam papers, question approval, results collation/completeness and changing the grading scheme. No fees, payroll, result PINs, staff-access changes or settings.",
-    permissions: [...EXAM_OFFICER_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...EXAM_OFFICER_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   {
     key: "guidance_counsellor",
     name: "Guidance Counsellor",
     description:
       "Extra duty alongside a main role: behaviour and welfare cases (passing a case on only to the Principal, Head Teacher, a deputy or the student's class teacher, with a recorded reason), parent messages about welfare. No health records, fees, payroll, staff-access changes or settings.",
-    permissions: [...GUIDANCE_COUNSELLOR_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...GUIDANCE_COUNSELLOR_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   {
     key: "secretary",
     name: "Secretary / Admin Officer",
     description:
       "Front-office records: students/guardians/enrolment read, admissions read, parent inbox, calendar and announcements read. No fees, payroll, staff-access changes or school settings.",
-    permissions: [...SECRETARY_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...SECRETARY_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   {
     key: "inbox_officer",
     name: "Inbox officer",
     description:
       "Answers messages parents send to the school office, and may start a conversation with a parent. Appointed by an admin, alongside the person's own role.",
-    permissions: [...MESSAGE_PERMISSIONS, ...MESSAGE_START_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS],
+    permissions: [...MESSAGE_PERMISSIONS, ...MESSAGE_START_PERMISSIONS, ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS],
   },
   // Phase 3 / Slice 15 — `bursar` role wire-up + RBAC close-out. Finance-only
   // system role: fee catalog, discounts, invoices, payments (not refunds),
@@ -541,7 +544,7 @@ export const SYSTEM_ROLE_SEEDS: SystemRoleSeed[] = [
       // Phase 9 / CP8.1 — messages a parent addresses to the bursar. Kept IN
       // SYNC with 20261108120000_messaging.
       ...MESSAGE_PERMISSIONS,
-      ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS,
+      ...STAFF_ATTENDANCE_CLOCK_PERMISSIONS, ...HR_LEAVE_REQUEST_PERMISSIONS,
     ],
   },
 ];
