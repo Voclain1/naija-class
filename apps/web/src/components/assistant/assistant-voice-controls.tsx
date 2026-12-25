@@ -164,6 +164,7 @@ export function AssistantVoiceControls({ onTranscript, onDropToText }: { onTrans
       mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       const started = await assistantVoiceApi.start();
       if (generation !== connectingGeneration.current) {
+        mic.getTracks().forEach((track) => track.stop());
         void assistantVoiceApi.end(started.session.sessionId).catch(() => undefined);
         return;
       }
