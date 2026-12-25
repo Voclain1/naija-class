@@ -63,7 +63,7 @@ export function StudentsRosterTable({ students, selectedId, onSelect }: Props) {
                   ? "cursor-pointer bg-muted/60"
                   : "cursor-pointer"
               }
-              aria-selected={selectedId === s.id}
+              aria-current={selectedId === s.id ? "true" : undefined}
             >
               <TableCell>
                 <div className="flex items-center gap-3">

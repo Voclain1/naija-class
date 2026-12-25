@@ -114,7 +114,7 @@ function AdmissionsListInner({ basePath }: { basePath: string }) {
             <li key={a.id}>
               <Link
                 href={`${basePath}?application=${a.id}`}
-                aria-selected={slideover.selectedId === a.id}
+                aria-current={slideover.selectedId === a.id ? "true" : undefined}
                 onClick={(event) => {
                   if (
                     !event.metaKey &&

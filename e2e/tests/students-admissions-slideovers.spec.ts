@@ -58,17 +58,30 @@ test("students: row opens the slideover, Next steps the roster, Back and Esc clo
     }
 
     await page.goto("/students");
-    await page.getByRole("link", { name: new RegExp(`Slideover${suffix}, Adaeze`) }).click();
+    // Roster order is by id, so either student may be first: open the
+    // first row and step to the other.
+    const firstLink = page
+      .getByRole("link", { name: new RegExp(`Slideover${suffix}, (Adaeze|Bola)`) })
+      .first();
+    const firstName = (await firstLink.textContent())!.includes("Adaeze")
+      ? "Adaeze"
+      : "Bola";
+    const otherName = firstName === "Adaeze" ? "Bola" : "Adaeze";
+    await firstLink.click();
     const dialog = page.getByRole("dialog", { name: "Student detail" });
     await expect(dialog).toBeVisible();
     await expect(page).toHaveURL(/[?&]student=/);
-    await expect(dialog.getByRole("heading", { name: /Adaeze/ })).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { name: new RegExp(firstName) }),
+    ).toBeVisible();
     await expect(dialog.getByText("Parent or guardian")).toBeVisible();
     await expect(dialog.getByText("1 of 2")).toBeVisible();
 
     // Next steps within the roster; the URL replaces, so one Back closes.
     await dialog.getByRole("button", { name: "Next student" }).click();
-    await expect(dialog.getByRole("heading", { name: /Bola/ })).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { name: new RegExp(otherName) }),
+    ).toBeVisible();
     await expect(dialog.getByText("2 of 2")).toBeVisible();
     await page.goBack();
     await expect(dialog).toBeHidden();
@@ -76,17 +89,21 @@ test("students: row opens the slideover, Next steps the roster, Back and Esc clo
 
     // Deep link reopens; Esc closes; the roster is still there behind it.
     const href = await page
-      .getByRole("link", { name: new RegExp(`Slideover${suffix}, Bola`) })
+      .getByRole("link", { name: new RegExp(`Slideover${suffix}, ${otherName}`) })
       .getAttribute("href");
     expect(href).toContain("?student=");
     await page.goto(href!);
-    await expect(dialog.getByRole("heading", { name: /Bola/ })).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { name: new RegExp(otherName) }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
 
     // 390px: the sheet is full-width and nothing scrolls sideways.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("link", { name: new RegExp(`Slideover${suffix}, Adaeze`) }).click();
+    await page
+      .getByRole("link", { name: new RegExp(`Slideover${suffix}, ${firstName}`) })
+      .click();
     await expect(dialog).toBeVisible();
     const box = await dialog.locator("aside").boundingBox();
     expect(box).not.toBeNull();
