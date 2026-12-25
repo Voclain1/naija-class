@@ -37,7 +37,7 @@ const STUDENT_COOKIE_NAME = "sk_student_session";
 // The signed-in surfaces. Since 2026-10-22 middleware runs on every page (a
 // school's own address is routed below), so this list, not the matcher, now
 // decides which paths need a session.
-const PROTECTED = [/^\/$/, /^\/students(\/|$)/, /^\/calendar$/, /^\/messages(\/|$)/, /^\/settings$/, /^\/store$/];
+const PROTECTED = [/^\/$/, /^\/students(\/|$)/, /^\/calendar$/, /^\/messages(\/|$)/, /^\/settings$/, /^\/store$/, /^\/announcements(\/|$)/];
 
 export function middleware(req: NextRequest): NextResponse {
   const code = schoolCodeFromHost(req.headers.get("host"));
@@ -175,7 +175,8 @@ function requireSession(
 }
 
 // PROTECTED (above) is the gate: only the authenticated surfaces. /calendar
-// joined on 2026-09-13 (Phase 8 / CP1) — it is authenticated like the others,
+// joined on 2026-09-13 (Phase 8 / CP1) and /announcements in the QA
+// hardening pass — both are authenticated like the others,
 // and needs the same no-store headers on a shared device. Until 2026-10-22
 // this list was the matcher itself.
 //

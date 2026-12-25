@@ -16,7 +16,8 @@ import type {
 type State =
   | { kind: "loading" }
   | { kind: "error"; message: string }
-  | { kind: "loaded"; me: StudentMeResponse; attendance: StudentAttendanceResponse };
+  // attendance null = that read failed; it is NOT "none marked".
+  | { kind: "loaded"; me: StudentMeResponse; attendance: StudentAttendanceResponse | null };
 
 export default function StudentHomePage() {
   const router = useRouter();
@@ -38,7 +39,7 @@ export default function StudentHomePage() {
         const me = (await meRes.json()) as StudentMeResponse;
         const attendance = attendanceRes.ok
           ? ((await attendanceRes.json()) as StudentAttendanceResponse)
-          : { data: [] };
+          : null;
         if (!cancelled) setState({ kind: "loaded", me, attendance });
       } catch {
         if (!cancelled)
@@ -100,7 +101,11 @@ export default function StudentHomePage() {
 
       <section aria-label="Your attendance" className="rounded-[2rem] border border-emerald-950/5 bg-card p-5 shadow-lg shadow-emerald-950/5 sm:p-6">
         <h2 className="text-lg font-bold tracking-tight">Your attendance</h2>
-        {state.attendance.data.length === 0 ? (
+        {state.attendance === null ? (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            We couldn&apos;t load your attendance just now. Please try again shortly.
+          </p>
+        ) : state.attendance.data.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">
             No attendance has been marked for you yet this session.
           </p>

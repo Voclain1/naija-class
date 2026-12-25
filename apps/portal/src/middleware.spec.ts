@@ -103,6 +103,11 @@ describe("the portal's own address", () => {
   it("still asks for a session on the signed-in pages, and leaves public pages alone", () => {
     const home = middleware(at("https://portal.schoolkit.ng/"));
     expect(home.headers.get("location")).toBe("https://portal.schoolkit.ng/login");
+    // Announcements are a signed-in surface too, on both addresses.
+    const notices = middleware(at("https://portal.schoolkit.ng/announcements"));
+    expect(notices.headers.get("location")).toContain("/login");
+    const schoolNotices = middleware(at("https://virgo.schoolkit.ng/parents/announcements"));
+    expect(schoolNotices.headers.get("location")).toContain("/parents/login");
     expect(middleware(at("https://portal.schoolkit.ng/login")).headers.get("location")).toBeNull();
     expect(rewrittenTo(middleware(at("https://portal.schoolkit.ng/school/virgo")))).toBeNull();
   });

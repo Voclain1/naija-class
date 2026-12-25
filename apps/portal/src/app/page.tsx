@@ -89,7 +89,11 @@ export default function DashboardPage() {
   // homework due, latest notice. Each degrades silently on its own — a
   // failed summary read must never hide the children list, and shows
   // nothing rather than a made-up zero.
-  const [family, setFamily] = useState<{ balanceKobo: number; due: string | null } | null>(null);
+  // null = still loading; "unavailable" = an invoice read failed, so no
+  // balance figure may be shown (a partial sum, or ₦0, would be a lie).
+  const [family, setFamily] = useState<
+    { balanceKobo: number; due: string | null } | "unavailable" | null
+  >(null);
   const [childBalance, setChildBalance] = useState<Map<string, number>>(new Map());
   const [homework, setHomework] = useState<{ due: number; overdue: number } | null>(null);
   const [latestNotice, setLatestNotice] = useState<string | null>(null);
@@ -188,10 +192,13 @@ export default function DashboardPage() {
               fetch(`/api/portal/students/${id}/invoices`).catch(() => null),
               fetch(`/api/portal/students/${id}/homework`).catch(() => null),
             ]);
-            const invoices: HomeInvoice[] =
+            // null on failure, like homeworkItems below: a failed invoice
+            // read is NOT an empty list. Treating it as [] rendered
+            // "₦0 / Nothing outstanding" for a family that may owe fees.
+            const invoices: HomeInvoice[] | null =
               invoicesRes?.ok
                 ? ((await invoicesRes.json()) as PortalInvoiceListResponse).data
-                : [];
+                : null;
             const homeworkItems =
               homeworkRes?.ok
                 ? ((await homeworkRes.json()) as HomeworkFeedResponse).data
@@ -200,13 +207,25 @@ export default function DashboardPage() {
           }),
         );
         if (cancelled) return;
-        const allInvoices = perChild.flatMap((child) => child.invoices);
-        setFamily({
-          balanceKobo: familyBalanceKobo(allInvoices),
-          due: nextDueDate(allInvoices),
-        });
+        // Family total only when EVERY child's invoices loaded; a child
+        // whose read failed gets no balance chip either.
+        if (perChild.every((child) => child.invoices !== null)) {
+          const allInvoices = perChild.flatMap((child) => child.invoices ?? []);
+          setFamily({
+            balanceKobo: familyBalanceKobo(allInvoices),
+            due: nextDueDate(allInvoices),
+          });
+        } else {
+          setFamily("unavailable");
+        }
         setChildBalance(
-          new Map(perChild.map((child) => [child.student.id, familyBalanceKobo(child.invoices)])),
+          new Map(
+            perChild.flatMap((child) =>
+              child.invoices !== null
+                ? [[child.student.id, familyBalanceKobo(child.invoices)] as const]
+                : [],
+            ),
+          ),
         );
         const feeds = perChild.flatMap((child) => child.homeworkItems ?? []);
         if (perChild.some((child) => child.homeworkItems !== null)) {
@@ -274,14 +293,25 @@ export default function DashboardPage() {
               <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-50/90">
                 <Icon name="wallet" className="h-4 w-4" /> Family balance
               </p>
-              <p className="mt-2 break-words text-3xl font-bold tracking-tight sm:text-4xl">{formatNaira(family.balanceKobo)}</p>
-              <p className="mt-1.5 text-sm text-emerald-50/85">
-                {family.balanceKobo === 0
-                  ? "Nothing outstanding. Thank you."
-                  : (dueDateLabel(family.due, lagosTodayIso()) ?? "Across all your children.")}
-              </p>
+              {family === "unavailable" ? (
+                <>
+                  <p className="mt-2 break-words text-3xl font-bold tracking-tight sm:text-4xl">Balance unavailable</p>
+                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                    We couldn&apos;t load your fees just now. Open a child below to check, or try again shortly.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="mt-2 break-words text-3xl font-bold tracking-tight sm:text-4xl">{formatNaira(family.balanceKobo)}</p>
+                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                    {family.balanceKobo === 0
+                      ? "Nothing outstanding. Thank you."
+                      : (dueDateLabel(family.due, lagosTodayIso()) ?? "Across all your children.")}
+                  </p>
+                </>
+              )}
             </div>
-            {firstChild && family.balanceKobo > 0 ? (
+            {firstChild && family !== "unavailable" && family.balanceKobo > 0 ? (
               <Link href={`/students/${firstChild.id}`} className="shrink-0 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-emerald-900 shadow-sm transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
                 View fees
               </Link>

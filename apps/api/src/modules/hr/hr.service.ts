@@ -204,7 +204,30 @@ export class HrService {
     return null;
   }
 
+  // managerId / userId arrive as bare ids with no foreign key behind them
+  // (hr_employees.manager_id / user_id are plain TEXT), so tenant scope is
+  // enforced here: a manager must be an employee of THIS school and never
+  // the employee themself; a linked user must belong to THIS school.
+  // Anything else is "not found" — another school's ids are never confirmed.
+  private async assertEmployeeLinks(db: TenantDb, authCtx: AuthContext,
+    links: { managerId?: string | null; userId?: string | null }, selfId?: string) {
+    if (links.managerId) {
+      if (selfId && links.managerId === selfId) {
+        throw new ConflictError("HR_MANAGER_SELF", "An employee cannot be their own manager");
+      }
+      const manager = await db.hrEmployee.findFirst({
+        where: { id: links.managerId, schoolId: authCtx.schoolId }, select: { id: true } });
+      if (!manager) throw new NotFoundError("Manager not found");
+    }
+    if (links.userId) {
+      const user = await db.user.findFirst({
+        where: { id: links.userId, schoolId: authCtx.schoolId }, select: { id: true } });
+      if (!user) throw new NotFoundError("User not found");
+    }
+  }
+
   private async createEmployeeRow(db: TenantDb, authCtx: AuthContext, input: CreateHrEmployeeInput) {
+    await this.assertEmployeeLinks(db, authCtx, input);
     if (input.email) {
       const dup = await db.hrEmployee.findFirst({
         where: { schoolId: authCtx.schoolId, email: input.email }, select: { id: true } });
@@ -258,6 +281,7 @@ export class HrService {
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.hrEmployee.findFirst({ where: { id, schoolId: authCtx.schoolId } });
       if (!row) throw new NotFoundError("Employee not found");
+      await this.assertEmployeeLinks(db, authCtx, input, id);
       const departmentId = input.departmentId !== undefined || input.departmentName
         ? await this.resolveDepartmentId(db, authCtx, input) : undefined;
       const { departmentName: _ignored, startDate, probationEndDate, exitDate, ...rest } = input;
@@ -316,6 +340,10 @@ export class HrService {
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await db.hrEmployee.findFirst({ where: { id, schoolId: authCtx.schoolId } });
       if (!row) throw new NotFoundError("Employee not found");
+      if (row.status !== "PROBATION" && row.status !== "ONBOARDING") {
+        throw new ConflictError("HR_PROBATION_NOT_EXTENDABLE",
+          `Probation cannot be extended for an employee who is ${row.status.toLowerCase()}`);
+      }
       const next = new Date(`${probationEndDate}T00:00:00.000Z`);
       if (row.probationEndDate && next.getTime() <= row.probationEndDate.getTime()) {
         throw new ConflictError("HR_PROBATION_EXTENSION_INVALID",

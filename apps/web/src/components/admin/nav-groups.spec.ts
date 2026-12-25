@@ -48,6 +48,30 @@ describe("admin menu families", () => {
     expect(staff && staff.kind === "group" ? staff.items.map((i) => i.href) : []).toEqual(["/staff", "/staff-attendance", "/id-cards/staff", "/hr"]);
   });
 
+  it("orders a teacher menu: Dashboard first, My classes before Examinations, Profile last", () => {
+    // Mirrors the teacher shell's BASE_ITEMS + Profile (teacher/sidebar.tsx).
+    const item = (label: string, href: string, group?: NavItem["group"]): NavItem =>
+      ({ ...NAV_ITEMS[0]!, label, href, group });
+    const teacher: NavItem[] = [
+      item("Dashboard", "/teacher/dashboard"),
+      item("Classes", "/teacher/classes", "my-classes"),
+      item("Attendance", "/teacher/attendance", "my-classes"),
+      item("Homework", "/teacher/homework", "my-classes"),
+      item("Lesson notes", "/teacher/lesson-plans", "lessons"),
+      item("Scheme of work", "/teacher/curriculum", "lessons"),
+      item("Gradebook", "/teacher/gradebook", "results"),
+      item("Report cards", "/teacher/report-cards", "results"),
+      item("Exam papers", "/teacher/exam-papers", "results"),
+      item("Calendar", "/teacher/calendar", "school"),
+      item("School news", "/teacher/news", "school"),
+      item("Profile", "/teacher/profile"),
+    ];
+    const blocks = buildNavBlocks(teacher);
+    expect(blocks.map((b) => (b.kind === "item" ? b.item.label : b.label))).toEqual([
+      "Dashboard", "My classes", "Lesson notes", "Examinations & results", "School", "Profile",
+    ]);
+  });
+
   it("keeps every page reachable: each one is in exactly one block", () => {
     const blocks = buildNavBlocks(NAV_ITEMS);
     const hrefs = blocks.flatMap((b) => (b.kind === "item" ? [b.item.href] : b.items.map((i) => i.href)));
