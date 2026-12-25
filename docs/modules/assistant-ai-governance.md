@@ -108,13 +108,13 @@ FICTIONAL school with invented records
 
 It writes through `withTenant` under RLS and is audited.
 
-### Virgo Fidelis fictional pilot: steps
+### Fictional pilot: steps (Demo test; Virgo warning)
 
-Virgo Fidelis Montessori School is the **existing pilot tenant** requested by the operator. It must remain LIVE with AI understanding off until its existing records have been reviewed and confirmed entirely fictional. Do not create a second school, overwrite records, or run the fictional seed on this existing tenant.
+Use the fictional **Demo test** tenant after a records inventory (see `docs/runbooks/assistant-fictional-pilot.md`). Do **not** classify, seed or enable model/voice on `virgo-fidelis-school`: repo records identify it as the real populated Virgo Fidelis Montessori School, distinct from the near-empty `virgo` duplicate. Identify tenants by slug + school ID, never name alone, and preserve `virgo-fidelis-school` untouched.
 
-1. **Platform admin:** open the existing Virgo Fidelis Montessori School in Super Admin. Review its student, guardian, staff and contact data outside the Assistant; confirm all records are invented, and document the evidence. If any real personal data is present or uncertain, **do not classify it fictional**.
+1. **Platform admin:** open Demo test in Super Admin (verify slug + school ID). Review its student, guardian, staff and contact data outside the Assistant; confirm all records are invented, and document the evidence. If any real personal data is present or uncertain, **do not classify it fictional**.
 2. **Platform admin:** enter the exact school name, evidence reference and confirmation in the SchoolKit Assistant panel, then classify FICTIONAL. The API records the attestation in the audit log and disables model routing and voice switches. This does not seed or modify existing records.
-3. **Do not run the seed command** on Virgo Fidelis. Existing records are retained.
+3. **Do not run the seed command** on a tenant that already holds records. Existing records are retained.
 
 4. Switch on, through the existing console or `PATCH …/features`:
    - `assistant-workspace` and the task switches you want to test;
@@ -138,8 +138,7 @@ Virgo Fidelis Montessori School is the **existing pilot tenant** requested by th
    (`POST /platform-admin/ai-release/FICTIONAL/revoke`) and follow the release
    stop conditions in `docs/reviews/virgo-assistant-pilot-signoff-register.md`.
 
-The release routes have no console UI yet. While signed in to the super-admin
-console, call them from the browser's developer console. The session cookie
+Use the Assistant Release Console in Super Admin where available; the routes below are the API equivalent. The session cookie
 goes with the request:
 
 ```js

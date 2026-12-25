@@ -7,23 +7,24 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth/use-auth";
 import { voiceReadinessCopy } from "@/lib/assistant/voice-readiness";
 import { assistantVoiceApi } from "@/lib/assistant/voice-api";
+import { applyCaptionDelta, captionForFinal, classifyMicError, micErrorCopy, PendingTranscriptQueue, SeenTranscriptItems, type VoiceCaption } from "@/lib/assistant/voice-session";
 
 /**
  * Realtime voice transport UI. No microphone access before a user click.
  * No browser speech-recognition fallback, persistence or analytics.
  * Transcripts are passed to the parent Assistant for its shared conversation.
  */
-export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: string, sessionId: string, signal: AbortSignal) => Promise<{ turnId: string; token: string; text: string } | null> }) {
+export function AssistantVoiceControls({ onTranscript, onDropToText }: { onTranscript: (text: string, sessionId: string, signal: AbortSignal) => Promise<{ turnId: string; token: string; text: string } | null>; onDropToText?: (draft: string) => void }) {
   const { roles } = useAuth();
   const canManage = roles.some((role) => role.key === "owner");
   const [blockers, setBlockers] = useState<VoiceBlocker[]>([]);
   const [unsupported, setUnsupported] = useState(false);
   const [available, setAvailable] = useState<boolean | null>(null);
-  const [phase, setPhase] = useState<"idle" | "connecting" | "listening" | "user-speaking" | "thinking" | "speaking" | "error">("idle");
+  const [phase, setPhase] = useState<"idle" | "notice" | "connecting" | "listening" | "user-speaking" | "thinking" | "speaking" | "reconnecting" | "error">("idle");
   const [muted, setMuted] = useState(false);
   const [connected, setConnected] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
-  const [caption, setCaption] = useState("");
+  const [caption, setCaption] = useState<VoiceCaption | null>(null);
   const [error, setError] = useState("");
   const session = useRef<VoiceSessionStartDto | null>(null);
   const peer = useRef<RTCPeerConnection | null>(null);
@@ -36,6 +37,11 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   const processing = useRef(false);
   const interrupted = useRef(false);
   const connectingGeneration = useRef(0);
+  const pendingTranscript = useRef(new PendingTranscriptQueue());
+  const seenItems = useRef(new SeenTranscriptItems());
+  const captionRef = useRef<VoiceCaption | null>(null);
+  const disconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatFailures = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -75,7 +81,8 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     setMuted(false);
     setConnected(false);
     setRemaining(null);
-    setCaption("");
+    setCaption(null); captionRef.current = null; pendingTranscript.current.clear();
+    if (disconnectTimer.current) clearTimeout(disconnectTimer.current);
     setPhase("idle");
     if (id) void assistantVoiceApi.end(id).catch(() => undefined);
   }, []);
@@ -95,9 +102,13 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     if (session.current) void assistantVoiceApi.end(session.current.session.sessionId).catch(() => undefined);
   }, []);
 
-  const processTranscript = useCallback(async (text: string) => {
+  const processTranscript = useCallback(async (text: string): Promise<void> => {
     const id = session.current?.session.sessionId;
-    if (!id || processing.current) return;
+    if (!id) return;
+    if (pendingTranscript.current.offer(text, processing.current) === "queued") {
+      setError("Heard you — one moment while I finish the current reply.");
+      return;
+    }
     const generation = connectingGeneration.current;
     const current = () => generation === connectingGeneration.current && session.current?.session.sessionId === id;
     processing.current = true;
@@ -134,6 +145,8 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
         turnAbort.current = null;
         processing.current = false;
         if (!playback.current) setPhase("listening");
+        const queued = pendingTranscript.current.take();
+        if (queued && session.current) void processTranscript(queued);
       }
     }
   }, [onTranscript]);
@@ -144,7 +157,11 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
     const generation = ++connectingGeneration.current;
     setError("");
     setPhase("connecting");
+    let mic: MediaStream | null = null;
     try {
+      // Acquire the mic inside the Continue gesture (iOS) and before creating
+      // a server session, so a denial creates no session.
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       const started = await assistantVoiceApi.start();
       if (generation !== connectingGeneration.current) {
         void assistantVoiceApi.end(started.session.sessionId).catch(() => undefined);
@@ -153,7 +170,6 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       session.current = started;
       setConnected(true);
       setRemaining(started.session.usage.secondsRemaining);
-      const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       if (generation !== connectingGeneration.current) {
         mic.getTracks().forEach((t) => t.stop());
         return;
@@ -172,24 +188,29 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
           if (event.type === "speech.started") {
             if (playback.current || processing.current) {
               interrupted.current = true;
+              turnAbort.current?.abort();
               speechAbort.current?.abort();
               playback.current?.pause();
               if (playback.current?.src.startsWith("blob:")) URL.revokeObjectURL(playback.current.src);
               playback.current = null;
               void assistantVoiceApi.interrupt(started.session.sessionId, { at: processing.current ? "thinking" : "speaking" }).catch(() => undefined);
             }
+            setCaption(null); captionRef.current = null;
             setPhase("user-speaking");
           }
           if (event.type === "speech.stopped") setPhase("listening");
-          if (event.type === "transcript.delta") setCaption((v) => v + event.text);
+          if (event.type === "transcript.delta") { const next = applyCaptionDelta(captionRef.current, event.itemId, event.text); captionRef.current = next; setCaption(next); }
           if (event.type === "transcript.final") {
-            setCaption("");
-            if (event.text.trim() && session.current) void processTranscript(event.text.trim());
+            const next = captionForFinal(captionRef.current, event.itemId); captionRef.current = next; setCaption(next);
+            if (seenItems.current.accept(event.itemId) && event.text.trim() && session.current) void processTranscript(event.text.trim());
           }
-          if (event.type === "transcript.failed") setCaption("I didn't catch that. Please try again.");
+          if (event.type === "transcript.failed" && captionRef.current?.itemId === event.itemId) {
+            const next = { itemId: event.itemId, text: "I didn't catch that. Please try again." }; captionRef.current = next; setCaption(next);
+          }
           if (event.type === "provider.error") {
-            setError("Voice connection interrupted. Continue using text chat.");
-            stop();
+            const draft = captionRef.current?.text ?? "";
+            stop(); setError("Voice connection interrupted. Your words were moved to the text box.");
+            if (draft) onDropToText?.(draft);
           }
         } catch {
           // Ignore unknown provider events, never render untrusted wire data.
@@ -197,9 +218,22 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       };
       pc.onconnectionstatechange = () => {
         if (generation !== connectingGeneration.current) return;
+        if (pc.connectionState === "disconnected") {
+          setPhase("reconnecting");
+          if (disconnectTimer.current) clearTimeout(disconnectTimer.current);
+          disconnectTimer.current = setTimeout(() => {
+            const draft = captionRef.current?.text ?? "";
+            stop(); setError("Voice disconnected. Your words were moved to the text box — try voice again or continue typing.");
+            if (draft) onDropToText?.(draft);
+          }, 5000);
+        }
+        if (pc.connectionState === "connected" && disconnectTimer.current) {
+          clearTimeout(disconnectTimer.current); disconnectTimer.current = null; setPhase("listening");
+        }
         if (pc.connectionState === "failed" || pc.connectionState === "closed") {
-          setError("Voice disconnected. You can continue typing.");
-          stop();
+          const draft = captionRef.current?.text ?? "";
+          stop(); setError("Voice disconnected. Your words were moved to the text box — try voice again or continue typing.");
+          if (draft) onDropToText?.(draft);
         }
       };
       const offer = await pc.createOffer();
@@ -224,26 +258,30 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
       if (generation !== connectingGeneration.current) return;
       heartbeat.current = setInterval(() => {
         if (session.current) void assistantVoiceApi.heartbeat(session.current.session.sessionId)
-          .then((updated) => {
+          .then((updated) => { heartbeatFailures.current = 0;
             if (generation !== connectingGeneration.current) return;
             if (updated.status !== "ACTIVE") { setError("Voice session ended. Continue in text chat."); stop(); return; }
             setRemaining(updated.usage.secondsRemaining);
           }).catch(() => {
             if (generation !== connectingGeneration.current) return;
-            stop();
-            setError("Voice session lost. Continue in text chat.");
+            heartbeatFailures.current += 1;
+            if (heartbeatFailures.current < 3) { setPhase("reconnecting"); return; }
+            const draft = captionRef.current?.text ?? "";
+            stop(); setError("Voice session lost. Your words were moved to the text box.");
+            if (draft) onDropToText?.(draft);
           });
       }, Math.max(5, started.limits.heartbeatSeconds) * 1000);
       setPhase("listening");
-    } catch {
+    } catch (error) {
+      mic?.getTracks().forEach((t) => t.stop());
       if (generation === connectingGeneration.current) {
         stop();
-        setError("Voice is unavailable. You can continue with text chat.");
+        setError(error instanceof DOMException ? micErrorCopy(classifyMicError(error)) : "Voice is unavailable. Try again, or continue with text chat.");
       }
     } finally {
       if (generation === connectingGeneration.current) connecting.current = false;
     }
-  }, [processTranscript, stop]);
+  }, [onDropToText, processTranscript, stop]);
 
   if (!available) return <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
     {available === null ? "Checking voice availability…" : voiceReadinessCopy(blockers, canManage, unsupported)}
@@ -251,26 +289,34 @@ export function AssistantVoiceControls({ onTranscript }: { onTranscript: (text: 
   return (
     <section aria-label="Voice assistant" className="border-t border-border px-4 py-2">
       <div className="flex items-center gap-2">
-        {!connected ? (
-          <Button type="button" variant="outline" size="sm" onClick={() => void start()} disabled={phase === "connecting"}>
+        {!connected && phase === "notice" ? (
+          <div className="w-full space-y-2 text-xs text-muted-foreground" role="note" aria-label="Voice privacy notice">
+            <p><strong className="text-foreground">Before you speak:</strong> your live audio is sent to our speech provider to transcribe it. Do not say student names, phone numbers, health details or money details. For this pilot, use fictional data only. Voice can never approve anything — approvals stay as taps on cards.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" className="h-11" onClick={() => void start()}>I understand — continue</Button>
+              <Button type="button" variant="outline" size="sm" className="h-11" onClick={() => { setPhase("idle"); onDropToText?.(""); }}>Continue typing</Button>
+            </div>
+          </div>
+        ) : !connected ? (
+          <Button type="button" variant="outline" size="sm" className="h-11" onClick={() => { setError(""); setPhase("notice"); }} disabled={phase === "connecting"}>
             {phase === "connecting" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mic className="mr-2 h-4 w-4" />}
-            {phase === "connecting" ? "Connecting…" : "Start voice"}
+            {phase === "connecting" ? "Connecting…" : error ? "Try voice again" : "Start voice"}
           </Button>
         ) : (
           <>
-            <span role="status" className="mr-auto text-xs text-muted-foreground">{muted ? "Muted" : phase === "speaking" ? "Assistant speaking…" : phase === "thinking" ? "Thinking…" : phase === "connecting" ? "Connecting…" : "Voice connected"}</span>
-            <Button type="button" variant="outline" size="sm" aria-label={muted ? "Unmute microphone" : "Mute microphone"} disabled={phase === "connecting"} onClick={() => {
+            <span role="status" className="mr-auto text-xs text-muted-foreground">{muted ? "Muted" : phase === "speaking" ? "Assistant speaking…" : phase === "thinking" ? "Thinking…" : phase === "reconnecting" ? "Reconnecting…" : phase === "connecting" ? "Connecting…" : "Voice connected"}</span>
+            <Button type="button" variant="outline" size="sm" className="h-11 w-11" aria-label={muted ? "Unmute microphone" : "Mute microphone"} disabled={phase === "connecting"} onClick={() => {
               if (!track.current) return;
               track.current.enabled = muted;
               setMuted(!muted);
             }}>{muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}</Button>
-            <Button type="button" variant="outline" size="sm" onClick={stop} aria-label="End voice session"><PhoneOff className="h-4 w-4" /></Button>
+            <Button type="button" variant="outline" size="sm" className="h-11 w-11" onClick={stop} aria-label="End voice session"><PhoneOff className="h-4 w-4" /></Button>
           </>
         )}
         {!connected && phase === "connecting" && <Button type="button" variant="ghost" size="sm" onClick={stop}>Cancel connection</Button>}
       </div>
       {connected && remaining !== null && remaining < 120 && <p role="status" className="mt-2 text-xs text-muted-foreground">About {Math.max(1, Math.ceil(remaining / 60))} minute(s) remaining</p>}
-      {caption && <p role="status" className="mt-2 text-xs text-muted-foreground">{caption}</p>}
+      {caption && <p className="mt-2 max-h-24 overflow-y-auto break-words text-xs text-muted-foreground">{caption.text}</p>}
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
     </section>
   );

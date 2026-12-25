@@ -43,7 +43,7 @@ export class VoiceAdminService {
     if (!read.school) throw new NotFoundError("School not found.");
 
     const switchOn = parseFeatureSwitches(read.school.featureSwitches)["assistant-voice"];
-    const approval = voiceApproval();
+    const approval = voiceApproval(assistant.aiUnderstanding.dataClassification === "FICTIONAL" ? "FICTIONAL" : "LIVE");
     const blockers = voiceBlockers({
       switchOn: switchOn && !this.features.isPlatformDisabled("assistant-voice"),
       workspaceWorking: assistant.workspace.working,

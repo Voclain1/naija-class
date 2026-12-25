@@ -55,7 +55,7 @@ export const FEATURE_KEYS = [
   // docs/modules/assistant-voice.md). A second interface to the SAME
   // model-backed turn above: it needs "assistant-model-routing" working too.
   // Audio goes to a speech provider, so it carries its own approval
-  // (ASSISTANT_VOICE_APPROVAL, pending) and the API refuses it in production
+  // (ASSISTANT_VOICE_APPROVAL, pending) and the API refuses it in production for LIVE schools while pending; FICTIONAL pilot only
   // until that is recorded. Off by default and for every school.
   "assistant-voice",
   // HR core: paid plans are entitled automatically; this switch is the
