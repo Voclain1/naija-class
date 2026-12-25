@@ -1,22 +1,34 @@
 # SchoolKit Assistant fictional pilot runbook
 
-Purpose: test deterministic, model and voice fully on fictional data while LIVE
-blockers (counsel/NDPR, provider retention, terms/notices, live evals, AO-1)
-are handled separately. This runbook never authorises a real school.
+Purpose: test deterministic, model and voice fully on the designated AI
+testing tenant while LIVE blockers (counsel/NDPR, provider retention,
+terms/notices, live evals, AO-1) are handled separately and on time. Blockers
+are real but not primary for testing; this runbook does not authorise a
+general real-school launch.
 
-## Tenant choice — Demo test, not Virgo Fidelis
+## Tenant choice — Virgo Fidelis Montessori School
 
-Use the fictional **Demo test** tenant after a records inventory. Do **not**
-classify, seed or enable model/voice on `virgo-fidelis-school`: repo records
-identify it as the real populated Virgo Fidelis Montessori School, distinct
-from the near-empty `virgo` duplicate. Identify every tenant by slug + school
-ID, never name alone. Preserve `virgo-fidelis-school` untouched.
+**Virgo Fidelis Montessori School is the AI testing tenant** (Voclain
+decision, 26 Dec 2026), overriding the earlier Demo-only direction. Identify
+it by slug `virgo-fidelis-school` **and** school ID, never name alone, and do
+not confuse it with the near-empty `virgo` duplicate. Demo test may be used
+for rehearsal, but it is not a substitute for Virgo acceptance testing.
 
-Fictional-only criteria, verified outside the Assistant: students, guardians,
-staff/test accounts, contacts, files, attendance, invoices/payments, results,
-histories and backups are invented; guardian contacts are controlled sinks
-(`@example.test`, non-routable numbers); reminders/payments/SMS/WhatsApp/email
-cannot reach real families. Any real or uncertain record stops classification.
+Before enablement, inventory Virgo records outside the Assistant: students,
+guardians, staff/test accounts, contacts, files, attendance,
+invoices/payments, results, histories and backups; confirm outbound
+reminders/payments/SMS/WhatsApp/email cannot reach real families during
+tests. Classification must be truthful: classify FICTIONAL only if the
+inventory proves records are invented/test data. If real or uncertain
+personal data is present, do not misclassify it — record the blocker, keep
+data minimisation below, and use only the testing path Voclain/counsel
+approve for that classification.
+
+Data minimisation is non-negotiable either way: the model receives
+labels/counts/percentages only — never names, contacts, money amounts, IDs,
+health, behaviour or payroll data. Health/behaviour/payroll/contacts stay
+excluded; finance tools stay grant-gated; no autonomous sensitive writes;
+typed/spoken approval approves nothing.
 
 ## Voice governance rule
 
@@ -36,23 +48,24 @@ to LIVE revokes a running voice session on the next guarded request.
    personal data, incident reporting route. Keep artefact + recipients.
 4. Verify Anthropic/OpenAI orgs behind production keys: no training,
    retention, ZDR state, spend limits/alerts. Never paste keys.
-5. Classify Demo test FICTIONAL with exact name + evidence reference. Do not
-   seed a tenant that already holds records.
+5. Classify Virgo Fidelis truthfully with exact name + evidence reference
+   (FICTIONAL only if inventory proves invented/test records). Do not seed a
+   tenant that already holds records.
 6. Set pilot caps (proposed): 500,000 tokens/month, 1,800 voice seconds/month.
    Built caps also apply: session ≤600s, idle 120s, concurrency 3/school,
    1/person, ≤6 reconnect credentials, 12,000 speech chars/session.
 7. Switch deterministic workspace + only workflows under test; verify Working.
 8. Record 3 FICTIONAL attestations (records-only, staff-briefed,
    provider-retention) with truthful evidence references; authorise FICTIONAL.
-9. Owner accepts AI terms; switch model-routing on for Demo test only; verify
+9. Owner accepts AI terms; switch model-routing on for Virgo Fidelis only; verify
    every other school off.
 10. Run acceptance matrix. Voice only after credentialed test + Nigerian
-    English/Pidgin bake-off evidence; switch voice on for Demo test only.
+    English/Pidgin bake-off evidence; switch voice on for Virgo Fidelis only.
 11. Daily: budget/ledger, blockers/errors, incident log. Real data entered =
     revoke FICTIONAL release immediately and stop.
 
-Kill switches: school switch off → school AI off → revoke FICTIONAL release →
-`FEATURES_DISABLED` → `AI_ENABLED=false`. Rehearse on Demo test.
+Kill switches: school switch off → school AI off → revoke release →
+`FEATURES_DISABLED` → `AI_ENABLED=false`. Rehearse before Virgo enablement.
 
 ## Credentialed voice test (no secrets in chat/PR)
 
@@ -84,8 +97,8 @@ prompt logging, missing kill switch.
 
 | Blocker | Owner | Due | Evidence |
 |---|---|---|---|
-| Virgo doc conflict + stale runbook claims | Voclain + engineering | 2 Jan 2027 | This PR + decision |
-| Demo records inventory/classification state | Voclain | Week 1 | Dated inventory |
+| Virgo testing-tenant decision recorded | Voclain + engineering | 26 Dec 2026 | This PR |
+| Virgo records inventory/classification state | Voclain | Week 1 | Dated inventory by slug + school ID |
 | Tester briefing | Voclain | Week 1 | Artefact + recipients |
 | Provider orgs/spend limits/real voice rates | Voclain | Week 1 | Console-check note |
 | FICTIONAL attestations/authorisation | Voclain | Week 1 | Release console |

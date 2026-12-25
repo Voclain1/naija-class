@@ -108,11 +108,23 @@ FICTIONAL school with invented records
 
 It writes through `withTenant` under RLS and is audited.
 
-### Fictional pilot: steps (Demo test; Virgo warning)
+### AI testing pilot: steps (Virgo Fidelis)
 
-Use the fictional **Demo test** tenant after a records inventory (see `docs/runbooks/assistant-fictional-pilot.md`). Do **not** classify, seed or enable model/voice on `virgo-fidelis-school`: repo records identify it as the real populated Virgo Fidelis Montessori School, distinct from the near-empty `virgo` duplicate. Identify tenants by slug + school ID, never name alone, and preserve `virgo-fidelis-school` untouched.
+**Virgo Fidelis Montessori School is the AI testing tenant** (Voclain
+decision, 26 Dec 2026; see `docs/runbooks/assistant-fictional-pilot.md`).
+Identify it by slug `virgo-fidelis-school` **and** school ID, never name
+alone, and do not confuse it with the near-empty `virgo` duplicate. Demo test
+may be used for rehearsal only.
 
-1. **Platform admin:** open Demo test in Super Admin (verify slug + school ID). Review its student, guardian, staff and contact data outside the Assistant; confirm all records are invented, and document the evidence. If any real personal data is present or uncertain, **do not classify it fictional**.
+1. **Platform admin:** open Virgo Fidelis in Super Admin (verify slug +
+   school ID). Inventory its student, guardian, staff, contact, file,
+   attendance, invoice/payment and result data outside the Assistant and
+   document the evidence. Classify FICTIONAL only if records are proven
+   invented/test data; if real or uncertain personal data is present, **do
+   not misclassify it** — record the blocker and follow the approved testing
+   path for its true classification. Model data stays minimised to
+   labels/counts/percentages only, with health/behaviour/payroll/contacts
+   excluded.
 2. **Platform admin:** enter the exact school name, evidence reference and confirmation in the SchoolKit Assistant panel, then classify FICTIONAL. The API records the attestation in the audit log and disables model routing and voice switches. This does not seed or modify existing records.
 3. **Do not run the seed command** on a tenant that already holds records. Existing records are retained.
 
