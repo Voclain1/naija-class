@@ -553,12 +553,13 @@ export class HrService {
     const days = hrLeaveWorkingDays(start, end);
     if (days === 0) throw new ConflictError("HR_LEAVE_NO_WORKING_DAYS", "Those dates contain no working days (Mon-Fri)");
     return withTenant(authCtx.schoolId, async (db) => {
-      if (input.idempotencyKey) {
-        const prior = await db.hrLeaveRequest.findFirst({ where: { schoolId: authCtx.schoolId, idempotencyKey: input.idempotencyKey }, include: this.leaveInclude() });
-        if (prior) return this.leaveDto(prior); // idempotent replay: original wins
-      }
       const employee = await db.hrEmployee.findFirst({ where: { schoolId: authCtx.schoolId, userId: authCtx.userId } });
       if (!employee) throw new NotFoundError("No HR employee profile is linked to your account yet. Ask the school admin to link it.");
+      if (input.idempotencyKey) {
+        // Own-record scope: a replay key can never surface another employee's request.
+        const prior = await db.hrLeaveRequest.findFirst({ where: { schoolId: authCtx.schoolId, employeeId: employee.id, idempotencyKey: input.idempotencyKey }, include: this.leaveInclude() });
+        if (prior) return this.leaveDto(prior); // idempotent replay: original wins
+      }
       if (employee.status === "EXITED" || employee.status === "SUSPENDED") throw new ConflictError("HR_LEAVE_NOT_ELIGIBLE", "Leave cannot be requested for this employee status");
       const type = await db.hrLeaveType.findFirst({ where: { id: input.leaveTypeId, schoolId: authCtx.schoolId, isActive: true } });
       if (!type) throw new NotFoundError("Leave type not found");
