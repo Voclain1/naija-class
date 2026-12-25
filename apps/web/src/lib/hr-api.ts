@@ -13,6 +13,15 @@ import type {
   UpdateHrDocumentInput,
   UpdateHrEmployeeInput,
   UpdateHrOnboardingTaskInput,
+  type AssignHrCoverInput,
+  type CreateHrLeaveRequestInput,
+  type CreateHrLeaveTypeInput,
+  type HrAttendanceExceptionDto,
+  type HrAwayTodayDto,
+  type HrCoverLessonDto,
+  type HrLeaveRequestDto,
+  type HrLeaveTypeDto,
+  type HrMyLeaveDto,
 } from "@school-kit/types";
 import { apiFetch } from "./api-client";
 
@@ -81,7 +90,6 @@ export function updateHrOnboardingTask(employeeId: string, taskId: string, input
   return apiFetch<HrOnboardingTaskDto>(`/hr/employees/${employeeId}/onboarding-tasks/${taskId}`, { method: "PATCH", body: input });
 }
 
-import type { AssignHrCoverInput, CreateHrLeaveRequestInput, CreateHrLeaveTypeInput, HrAttendanceExceptionDto, HrAwayTodayDto, HrCoverLessonDto, HrLeaveRequestDto, HrLeaveTypeDto, HrMyLeaveDto } from "@school-kit/types";
 export const listHrLeaveTypes = () => apiFetch<HrLeaveTypeDto[]>("/hr/leave/types", { method: "GET" });
 export const createHrLeaveType = (input: CreateHrLeaveTypeInput) => apiFetch<HrLeaveTypeDto>("/hr/leave/types", { method: "POST", body: input });
 export const getMyHrLeave = () => apiFetch<HrMyLeaveDto>("/hr/me/leave", { method: "GET" });

@@ -509,6 +509,7 @@ export class HrService {
   private leaveInclude() {
     return { employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } }, leaveType: { select: { name: true, paid: true } } };
   }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private leaveDto(r: any, overlapCount = 0): HrLeaveRequestDto {
     return { id: r.id, employeeId: r.employeeId, employeeName: `${r.employee.firstName} ${r.employee.lastName}`,
       departmentName: r.employee.department?.name ?? null, leaveTypeId: r.leaveTypeId,
@@ -554,10 +555,7 @@ export class HrService {
     return withTenant(authCtx.schoolId, async (db) => {
       if (input.idempotencyKey) {
         const prior = await db.hrLeaveRequest.findFirst({ where: { schoolId: authCtx.schoolId, idempotencyKey: input.idempotencyKey }, include: this.leaveInclude() });
-        if (prior) {
-          if (prior.employeeId && prior.reason !== (input.reason ?? null)) { /* same key, return original */ }
-          return this.leaveDto(prior);
-        }
+        if (prior) return this.leaveDto(prior); // idempotent replay: original wins
       }
       const employee = await db.hrEmployee.findFirst({ where: { schoolId: authCtx.schoolId, userId: authCtx.userId } });
       if (!employee) throw new NotFoundError("No HR employee profile is linked to your account yet. Ask the school admin to link it.");
