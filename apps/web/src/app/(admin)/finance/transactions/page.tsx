@@ -5,11 +5,11 @@
 // inbound credits awaiting reconciliation. Owner/admin/bursar only
 // (server re-checks payment.read + finance visibility).
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import type { CollectionTransactionsDto } from "@school-kit/types";
 
 import { TransactionDetailSlideover } from "@/components/finance/transaction-detail-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { apiFetch, apiFetchResponse } from "@/lib/api-client";
 import { parseTxnParam, txnParam, type TransactionSelection } from "@/lib/finance/transaction-detail";
 
@@ -21,15 +21,18 @@ function CollectionTransactionsInner() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("ALL");
 
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const selection = parseTxnParam(searchParams.get("txn"));
-  const select = useCallback((next: TransactionSelection | null) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (next) params.set("txn", txnParam(next)); else params.delete("txn");
-    router.replace(params.toString() ? `${pathname}?${params}` : pathname, { scroll: false });
-  }, [pathname, router, searchParams]);
+  // ?txn=TYPE:id deep link. Opening pushes so Back closes the panel;
+  // Prev/Next and related jumps replace so one Back still closes.
+  const slideover = useSlideoverParam("txn");
+  const selection = parseTxnParam(slideover.selectedId);
+  const select = useCallback(
+    (next: TransactionSelection) => slideover.open(txnParam(next)),
+    [slideover],
+  );
+  const step = useCallback(
+    (next: TransactionSelection) => slideover.step(txnParam(next)),
+    [slideover],
+  );
   const load = useCallback(() => {
     apiFetch<CollectionTransactionsDto>("/collection/transactions")
       .then(setData)
@@ -115,7 +118,7 @@ function CollectionTransactionsInner() {
           </tbody>
         </table>
       </div>
-      <TransactionDetailSlideover selection={selection} rows={rows.map((r) => ({ type: r.type, id: r.id }))} onClose={() => select(null)} onSelect={select} onResolved={load} />
+      <TransactionDetailSlideover selection={selection} rows={rows.map((r) => ({ type: r.type, id: r.id }))} onClose={slideover.close} onSelect={step} onResolved={load} />
     </div>
   );
 }

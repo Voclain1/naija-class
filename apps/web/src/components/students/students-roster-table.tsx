@@ -13,6 +13,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 interface Props {
   students: StudentDto[];
+  /** The student open in the slideover, highlighted in the list. */
+  selectedId?: string | null;
+  /**
+   * Open the student slideover over the list. Without it (other surfaces
+   * reusing this table) the row still goes to the full profile.
+   */
+  onSelect?: (id: string) => void;
 }
 
 // Slice 9: the Class column is now wired. The roster API populates
@@ -30,7 +37,7 @@ interface Props {
 // The link text is the student's name, which also fixes what the old button's
 // comment worked around — a screen reader listing links used to hear "View"
 // fifty times with nothing to tell the children apart.
-export function StudentsRosterTable({ students }: Props) {
+export function StudentsRosterTable({ students, selectedId, onSelect }: Props) {
   const router = useRouter();
   const photos = usePhotoUrls("student", students.filter((s) => s.hasPhoto).map((s) => s.id));
   return (
@@ -48,8 +55,15 @@ export function StudentsRosterTable({ students }: Props) {
           {students.map((s) => (
             <TableRow
               key={s.id}
-              onClick={() => router.push(`/students/${s.id}`)}
-              className="cursor-pointer"
+              onClick={() =>
+                onSelect ? onSelect(s.id) : router.push(`/students/${s.id}`)
+              }
+              className={
+                selectedId === s.id
+                  ? "cursor-pointer bg-muted/60"
+                  : "cursor-pointer"
+              }
+              aria-selected={selectedId === s.id}
             >
               <TableCell>
                 <div className="flex items-center gap-3">
@@ -60,11 +74,27 @@ export function StudentsRosterTable({ students }: Props) {
                     size="sm"
                   />
                   <Link
-                    href={`/students/${s.id}`}
+                    href={onSelect ? `/students?student=${s.id}` : `/students/${s.id}`}
                     className="font-medium hover:underline"
-                    // The row's onClick would fire too and push the same route
-                    // twice; let the anchor do its own job.
-                    onClick={(event) => event.stopPropagation()}
+                    // The row's onClick would fire too; let the anchor do
+                    // its own job. With a slideover, the anchor is the deep
+                    // link to the panel (?student=<id>) and a plain click
+                    // opens it in place; modified clicks (new tab etc.)
+                    // keep the browser's behaviour.
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (
+                        onSelect &&
+                        !event.metaKey &&
+                        !event.ctrlKey &&
+                        !event.shiftKey &&
+                        !event.altKey &&
+                        event.button === 0
+                      ) {
+                        event.preventDefault();
+                        onSelect(s.id);
+                      }
+                    }}
                   >
                     {s.lastName}, {s.firstName}
                     {s.middleName ? ` ${s.middleName.charAt(0)}.` : ""}

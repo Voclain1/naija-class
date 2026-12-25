@@ -14,6 +14,7 @@ import type {
   StudentDetailDto,
   StudentDto,
   StudentListResponse,
+  StudentSlideoverSummaryDto,
   UpdateStudentInput,
   WithdrawStudentInput,
 } from "@school-kit/types";
@@ -42,6 +43,16 @@ export function listStudents(
 
 export function getStudent(id: string): Promise<StudentDetailDto> {
   return apiFetch<StudentDetailDto>(`/students/${id}`, { method: "GET" });
+}
+
+/** The slideover's gated sections; null sections are not for this caller. */
+export function getStudentSlideoverSummary(
+  id: string,
+): Promise<StudentSlideoverSummaryDto> {
+  return apiFetch<StudentSlideoverSummaryDto>(
+    `/students/${id}/slideover-summary`,
+    { method: "GET" },
+  );
 }
 
 export function createStudent(input: CreateStudentInput): Promise<StudentDto> {

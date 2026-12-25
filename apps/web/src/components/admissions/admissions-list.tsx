@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import {
   ADMISSION_STATUS_LABEL,
@@ -12,6 +12,8 @@ import {
   type AdmissionStatus,
 } from "@school-kit/types";
 
+import { AdmissionSlideover } from "@/components/admissions/admission-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { ListExportMenu } from "@/components/shared/list-export-menu";
 import { Button } from "@/components/ui/button";
@@ -38,12 +40,25 @@ const COLUMNS: CsvColumn<AdmissionListItemDto>[] = [
 ];
 
 export function AdmissionsList({ basePath }: { basePath: string }) {
+  // useSearchParams (the ?application= slideover deep link) needs a
+  // Suspense boundary on both the admin and teacher admissions pages.
+  return (
+    <Suspense fallback={null}>
+      <AdmissionsListInner basePath={basePath} />
+    </Suspense>
+  );
+}
+
+function AdmissionsListInner({ basePath }: { basePath: string }) {
   const [status, setStatus] = useState<AdmissionStatus>("SUBMITTED");
   const [data, setData] = useState<AdmissionListDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Row click opens the application slideover over this queue
+  // (?application=<id>): the status tab and scroll stay put, Back closes
+  // the panel, Prev/Next steps within this tab's applications.
+  const slideover = useSlideoverParam("application");
 
-  useEffect(() => {
-    setData(null);
+  const load = useCallback(() => {
     listAdmissions(status)
       .then(setData)
       .catch((e: unknown) =>
@@ -54,6 +69,11 @@ export function AdmissionsList({ basePath }: { basePath: string }) {
         ),
       );
   }, [status]);
+
+  useEffect(() => {
+    setData(null);
+    load();
+  }, [load]);
 
   return (
     <div className="space-y-4">
@@ -93,8 +113,21 @@ export function AdmissionsList({ basePath }: { basePath: string }) {
           {data.items.map((a) => (
             <li key={a.id}>
               <Link
-                href={`${basePath}/${a.id}`}
-                className="flex flex-wrap items-start justify-between gap-2 p-3 text-sm hover:bg-muted/40"
+                href={`${basePath}?application=${a.id}`}
+                aria-selected={slideover.selectedId === a.id}
+                onClick={(event) => {
+                  if (
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.shiftKey &&
+                    !event.altKey &&
+                    event.button === 0
+                  ) {
+                    event.preventDefault();
+                    slideover.open(a.id);
+                  }
+                }}
+                className={`flex flex-wrap items-start justify-between gap-2 p-3 text-sm hover:bg-muted/40 ${slideover.selectedId === a.id ? "bg-muted/60" : ""}`}
               >
                 <div className="min-w-0">
                   <p className="break-words font-medium">{a.childName}</p>
@@ -120,6 +153,17 @@ export function AdmissionsList({ basePath }: { basePath: string }) {
           ))}
         </ul>
       )}
+      {slideover.selectedId ? (
+        <AdmissionSlideover
+          key={slideover.selectedId}
+          applicationId={slideover.selectedId}
+          ids={(data?.items ?? []).map((item) => item.id)}
+          basePath={basePath}
+          onClose={slideover.close}
+          onStep={slideover.step}
+          onChanged={load}
+        />
+      ) : null}
     </div>
   );
 }

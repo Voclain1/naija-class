@@ -11,13 +11,10 @@ import {
 } from "@school-kit/types";
 
 import { AdmissionActions } from "@/components/admissions/admission-actions";
+import { AdmissionDocumentsChecklist } from "@/components/admissions/admission-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  admissionDocumentUrl,
-  getAdmission,
-} from "@/lib/admissions/admissions-api";
+import { getAdmission } from "@/lib/admissions/admissions-api";
 import { ApiError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth/use-auth";
 
@@ -50,10 +47,7 @@ export function AdmissionDetail({
 }) {
   const [a, setA] = useState<AdmissionDetailDto | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { school, roles } = useAuth();
-  const canOpenDocuments = roles.some((r) =>
-    ["owner", "admin", "admission_officer"].includes(r.key),
-  );
+  const { school } = useAuth();
 
   useEffect(() => {
     getAdmission(id)
@@ -69,17 +63,6 @@ export function AdmissionDetail({
     setA(await getAdmission(id));
   }
 
-  async function open(documentId: string) {
-    setError(null);
-    try {
-      const { url } = await admissionDocumentUrl(id, documentId);
-      window.open(url, "_blank", "noopener");
-    } catch (e) {
-      setError(
-        e instanceof ApiError ? e.message : "Could not open the document.",
-      );
-    }
-  }
 
   if (error && !a) return <InlineAlert>{error}</InlineAlert>;
   if (!a) return <p className="text-sm text-muted-foreground">Loading…</p>;
@@ -221,48 +204,7 @@ export function AdmissionDetail({
           </section>
         )}
 
-        <section
-          aria-labelledby="adm-docs"
-          className="space-y-2 rounded-md border bg-card p-4 text-sm"
-        >
-          <h2 id="adm-docs" className="font-medium">
-            Documents
-          </h2>
-          {a.documentFiles.length === 0 ? (
-            <p className="text-muted-foreground">No documents were sent.</p>
-          ) : (
-            <ul className="space-y-2">
-              {a.documentFiles.map((d) => (
-                <li
-                  key={d.id}
-                  className="flex flex-wrap items-center justify-between gap-2"
-                >
-                  <span>
-                    {d.label}{" "}
-                    <span className="text-muted-foreground">
-                      ({d.ext.toUpperCase()},{" "}
-                      {Math.max(1, Math.round(d.sizeBytes / 1024))} KB)
-                    </span>
-                  </span>
-                  {canOpenDocuments ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void open(d.id)}
-                      aria-label={`Open ${d.label}`}
-                    >
-                      Open
-                    </Button>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">
-                      Only an admin or the Admissions officer can open this
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <AdmissionDocumentsChecklist a={a} />
         <p className="text-xs text-muted-foreground">
           The family agreed to the school using these details on{" "}
           {formatSickbayDay(a.consentAt)}. An application that is not successful

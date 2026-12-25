@@ -103,3 +103,45 @@ export interface StudentListResponse {
     cursor?: string;
   };
 }
+
+/**
+ * GET /students/:id/slideover-summary — the Students slideover's gated
+ * sections, decided server-side in one lazy one-record read. A section is
+ * null when the caller's roles/grants do not open it; the client renders
+ * nothing for null, never a locked placeholder. Money is integer kobo,
+ * computed by the API from invoice/credit rows — the frontend only formats.
+ */
+export interface StudentSlideoverSummaryDto {
+  studentId: string;
+  /**
+   * Current-term classroom register snapshot. Null for roles the
+   * attendance summary read does not include (secretary, guidance
+   * counsellor, exam officer) and when there is no current term.
+   * attendanceRate is Int hundredths, (present + late) / daysMarked,
+   * matching the attendance summary's policy; null when nothing is marked.
+   */
+  attendance: {
+    termName: string;
+    daysMarked: number;
+    presentCount: number;
+    absentCount: number;
+    lateCount: number;
+    excusedCount: number;
+    attendanceRate: number | null;
+  } | null;
+  /**
+   * Fee position. Null unless the caller is a default finance viewer
+   * (owner/admin/bursar) or holds a finance-visibility grant covering the
+   * figure: outstanding needs the invoices option, wallet the
+   * student_credit option, so each figure is independently nullable.
+   */
+  finance: {
+    outstandingKobo: number | null;
+    walletKobo: number | null;
+  } | null;
+  /**
+   * True only for owner/admin/health officer. Carries no health content:
+   * the record itself opens on the full profile, where the read is audited.
+   */
+  canOpenHealth: boolean;
+}

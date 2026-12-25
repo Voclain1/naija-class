@@ -488,4 +488,49 @@ describe("Admissions (integration)", () => {
     expect(after.assessmentResult).toBe("72/100, recommended");
   });
 
+  it("documents checklist: % complete and missing list for every reviewer; opening stays owner/admin/officer", async () => {
+    await saveForm(A, {
+      ...DEFAULT_ADMISSION_FORM,
+      documents: {
+        photo: "REQUIRED",
+        birthCertificate: "REQUIRED",
+        lastReport: "OPTIONAL",
+        custom: [{ label: "Baptismal certificate", mode: "REQUIRED" }],
+      },
+    });
+    // The public form enforces required documents at submit, so send all
+    // three and then remove two rows: the checklist must report them
+    // missing exactly as it would for an application taken another way.
+    const submitted = await pub.submit(A.slug, application(A), { PHOTO: PNG, BIRTH_CERTIFICATE: PNG, CUSTOM_1: PNG }, reqCtx);
+    const row = await withTenant(A.schoolId, async (db) => {
+      const found = await db.admissionApplication.findFirstOrThrow({ where: { reference: submitted.reference }, select: { id: true } });
+      await db.admissionDocument.deleteMany({ where: { applicationId: found.id, slot: { in: ["BIRTH_CERTIFICATE", "CUSTOM_1"] } } });
+      return found;
+    });
+
+    // A deputy reviews with the checklist and % — and still cannot open.
+    const vice = await userWithRoles(A.schoolId, ["vice_principal"]);
+    const detail = await staff.get(ctx(A.schoolId, vice), row.id);
+    expect(detail.documentsCompletePercent).toBe(33);
+    expect(detail.documentsChecklist).toEqual([
+      expect.objectContaining({ slot: "PHOTO", required: true, received: true }),
+      expect.objectContaining({ slot: "BIRTH_CERTIFICATE", required: true, received: false, documentId: null }),
+      expect.objectContaining({ slot: "LAST_REPORT", required: false, received: false }),
+      expect.objectContaining({ slot: "CUSTOM_1", label: "Baptismal certificate", required: true, received: false }),
+    ]);
+    const photo = detail.documentFiles[0]!;
+    await expect(staff.documentUrl(ctx(A.schoolId, vice), row.id, photo.id, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    expect((await staff.documentUrl(ctx(A.schoolId, A.adminId), row.id, photo.id, reqCtx)).url).toBeTruthy();
+
+    // No required documents: % is null, never a fake 0 or 100.
+    await saveForm(A, DEFAULT_ADMISSION_FORM);
+    const optional = await pub.submit(A.slug, application(A), {}, reqCtx);
+    const optionalRow = await withTenant(A.schoolId, (db) =>
+      db.admissionApplication.findFirstOrThrow({ where: { reference: optional.reference }, select: { id: true } }),
+    );
+    const optionalDetail = await staff.get(ctx(A.schoolId, A.adminId), optionalRow.id);
+    expect(optionalDetail.documentsCompletePercent).toBeNull();
+    expect(optionalDetail.documentsChecklist.every((item) => !item.required)).toBe(true);
+  });
+
 });
