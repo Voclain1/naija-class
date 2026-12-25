@@ -125,8 +125,10 @@ describe("the gate", () => {
     for (const r of VOICE_END_REASONS) expect(VOICE_END_REASON_TEXT[r].length).toBeGreaterThan(10);
   });
   it("reports legacy approval without blocking production activation", () => {
-    expect(voiceApproval({ NODE_ENV: "production" })).toEqual({ approval: "pending", enforced: false, blocking: false });
-    expect(voiceApproval({ NODE_ENV: "test" })).toEqual({ approval: "pending", enforced: false, blocking: false });
+    expect(voiceApproval("LIVE", { NODE_ENV: "production" })).toEqual({ approval: "pending", enforced: true, blocking: true });
+    expect(voiceApproval("FICTIONAL", { NODE_ENV: "production" })).toEqual({ approval: "pending", enforced: true, blocking: false });
+    expect(voiceApproval("LIVE", { NODE_ENV: "test" })).toEqual({ approval: "pending", enforced: false, blocking: false });
+    expect(voiceApproval(undefined, { AI_RELEASE_ENFORCEMENT: "on" }).blocking).toBe(true);
   });
 });
 

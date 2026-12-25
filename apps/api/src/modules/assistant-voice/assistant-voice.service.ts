@@ -33,6 +33,7 @@ import { FeatureSwitchesService } from "../../common/features/feature-switches.s
 import { AssistantWorkspaceService } from "../assistant-workspace/assistant-workspace.service.js";
 import { AssistantOrchestratorService } from "../assistant-workspace/orchestrator/assistant-orchestrator.service.js";
 import { VOICE_CONFIG, type VoiceConfig } from "./voice.config.js";
+import { readSchoolAiGovernance } from "../../common/ai-release/ai-governance.js";
 import { BUDGET_BLOCKERS, REVOKING_BLOCKERS, voiceApproval, voiceBlockers } from "./voice-gate.js";
 import { VoiceLedger, type VoiceSessionRow } from "./voice-ledger.js";
 import { VOICE_PROVIDER, VOICE_VOCABULARY_PROMPT, VoiceProviderError, type VoiceProviderPort, type VoiceSpeechStream } from "./voice-provider.port.js";
@@ -122,7 +123,7 @@ export class AssistantVoiceService {
       switchOn,
       workspaceWorking: caps.enabled,
       modelRoutingWorking: caps.enabled && caps.modelRouting.available,
-      approvalBlocking: voiceApproval().blocking,
+      approvalBlocking: voiceApproval((await readSchoolAiGovernance(auth.schoolId)).classification).blocking,
       providerConfigured: this.provider !== null,
       voiceSecondsRemaining: usage.remainingSeconds,
       minSessionSeconds: this.config.minSessionSeconds,

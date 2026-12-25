@@ -375,7 +375,7 @@ re-assert session settings.
 
 ## 9. Activation gates (all required)
 
-1. **Super Admin school switch** controls voice access (off by default). The legacy `ASSISTANT_VOICE_APPROVAL` field is informational and no longer a runtime veto.
+1. **Super Admin school switch** controls voice access (off by default). While `ASSISTANT_VOICE_APPROVAL` is pending, enforced production voice is refused for LIVE schools and allowed only for a FICTIONAL pilot school passing every other gate.
 2. **Everything the orchestrator needs**, including its own pending approval.
 3. The school's **`assistant-voice`** switch (platform admin only; off by
    default and for new schools) and no `FEATURES_DISABLED` kill.

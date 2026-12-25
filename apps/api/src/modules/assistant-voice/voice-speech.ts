@@ -97,7 +97,7 @@ export function actionsNeedCardApproval(turn: AssistantTurnDto): boolean {
 const CONSENT = new Set([
   "yes", "yeah", "yep", "yup", "yes please", "ok", "okay", "ok then", "sure", "alright", "all right", "correct", "that's right",
   "go ahead", "go on", "proceed", "continue", "do it", "do that", "do so", "carry on", "fine", "confirmed", "approved", "i approve",
-  "i confirm", "i agree", "agreed", "send", "submit", "finalise", "finalize", "execute", "issue", "apply", "save",
+  "i confirm", "i agree", "agreed", "yes na", "na so", "approve am", "send am", "do am", "make you send am", "send", "submit", "finalise", "finalize", "execute", "issue", "apply", "save",
 ]);
 const APPROVE_VERB = /^(please\s+)?(approve|confirm|authori[sz]e|finali[sz]e|execute)\b/;
 const PRONOUN_ACTION = /^(please\s+)?(yes,?\s+)?(go ahead and\s+)?(send|issue|approve|confirm|submit|apply|save|do|run)\s+(it|them|that|those|this|these|everything|all of them|the lot)(\s+now)?(\s+please)?$/;
@@ -116,5 +116,5 @@ export function isSpokenApproval(transcript: string): boolean {
   if (words.length <= 6 && words.every((w) => /^(yes|yeah|yep|ok|okay|sure|please|go|ahead|do|it|that|now|then|alright|proceed|right|fine)$/.test(w)) && /\b(yes|yeah|yep|ok|okay|sure|ahead|proceed|do)\b/.test(t)) {
     return true;
   }
-  return APPROVE_VERB.test(t) || PRONOUN_ACTION.test(t);
+  return APPROVE_VERB.test(t) || PRONOUN_ACTION.test(t) || /^(yes na|approve am|send am|do am|make you (send|approve|do) am)$/.test(t);
 }

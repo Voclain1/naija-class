@@ -81,6 +81,7 @@ function Panel({ caps, onMinimise }: { caps: AssistantCapabilitiesDto; onMinimis
   const { state, store } = useAssistant();
   const titleId = useId();
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const [seedDraft, setSeedDraft] = useState("");
   const logRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -157,7 +158,7 @@ function Panel({ caps, onMinimise }: { caps: AssistantCapabilitiesDto; onMinimis
       </div>
 
       <Suggestions caps={caps} expanded={showShortcuts} onToggle={() => setShowShortcuts((value) => !value)} />
-      <AssistantVoiceControls onTranscript={async (text, sessionId, signal) => {
+      <AssistantVoiceControls onDropToText={(draft) => { setSeedDraft(draft); composerRef.current?.focus(); }} onTranscript={async (text, sessionId, signal) => {
         if (!caps.modelRouting.available) return null;
         let spoken: { turnId: string; token: string; text: string } | null = null;
         await store.sendModel(text, caps, {
@@ -173,7 +174,7 @@ function Panel({ caps, onMinimise }: { caps: AssistantCapabilitiesDto; onMinimis
         }, undefined, signal);
         return spoken;
       }} />
-      <Composer caps={caps} inputRef={composerRef} />
+      <Composer caps={caps} inputRef={composerRef} seedDraft={seedDraft} onSeedConsumed={() => setSeedDraft("")} />
     </div>
   );
 }
@@ -334,10 +335,13 @@ function Suggestions({ caps, expanded, onToggle }: { caps: AssistantCapabilities
   );
 }
 
-function Composer({ caps, inputRef }: { caps: AssistantCapabilitiesDto; inputRef: React.RefObject<HTMLTextAreaElement | null> }) {
+function Composer({ caps, inputRef, seedDraft, onSeedConsumed }: { caps: AssistantCapabilitiesDto; inputRef: React.RefObject<HTMLTextAreaElement | null>; seedDraft?: string; onSeedConsumed?: () => void }) {
   const { store, state } = useAssistant();
   // The draft lives in this component’s memory only (never storage).
   const [text, setText] = useState("");
+  useEffect(() => {
+    if (seedDraft) { setText((current) => current || seedDraft); onSeedConsumed?.(); }
+  }, [seedDraft, onSeedConsumed]);
   const [tooLong, setTooLong] = useState(false);
   const id = useId();
   const thinking = state.messages.some((m) => m.role === "assistant" && m.kind === "pending");

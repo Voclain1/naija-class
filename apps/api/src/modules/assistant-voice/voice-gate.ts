@@ -2,16 +2,19 @@ import { ASSISTANT_VOICE_APPROVAL } from "@school-kit/ai";
 import type { VoiceBlocker } from "@school-kit/types";
 
 /**
- * Legacy approval metadata for operator visibility. Super Admin's per-school
- * feature switch is the activation control; this metadata does not block
- * production sessions. Provider, workspace, routing, tenancy and budget
- * checks continue to fail closed independently.
+ * Voice approval is scope-aware. While approval is pending, enforced
+ * (production) voice is allowed only for a FICTIONAL-classified pilot school
+ * that also passes release, terms, switch, provider and budget gates. A LIVE
+ * school is refused until the voice approval row is approved. Unknown or
+ * missing classification fails closed as LIVE.
  */
-export function voiceApproval(env: NodeJS.ProcessEnv = process.env): { approval: "pending" | "approved"; enforced: boolean; blocking: boolean } {
+export function voiceApproval(
+  classification: "FICTIONAL" | "LIVE" = "LIVE",
+  env: NodeJS.ProcessEnv = process.env,
+): { approval: "pending" | "approved"; enforced: boolean; blocking: boolean } {
   const approval: "pending" | "approved" = ASSISTANT_VOICE_APPROVAL;
-  void env; // Retained for backwards-compatible callers; approval is informational.
-  const enforced = false;
-  return { approval, enforced, blocking: enforced && approval !== "approved" };
+  const enforced = env.NODE_ENV === "production" || env.AI_RELEASE_ENFORCEMENT === "on";
+  return { approval, enforced, blocking: enforced && approval !== "approved" && classification !== "FICTIONAL" };
 }
 
 export interface VoiceGateInput {

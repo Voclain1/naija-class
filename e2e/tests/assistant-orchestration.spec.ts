@@ -284,7 +284,7 @@ test("insight cards use staff reports and keep restricted figures hidden", async
   }
 });
 
-test("ending voice during session creation cleans up the late session without asking for the microphone", async ({ browser }) => {
+test("voice asks only after the privacy notice, and ending during session creation cleans up the late session and microphone", async ({ browser }) => {
   const { admin, page } = await setup(browser);
   const ended: string[] = [];
   let release!: () => void;
@@ -297,7 +297,8 @@ test("ending voice during session creation cleans up the late session without as
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         value: () => {
           document.documentElement.dataset.microphoneRequests = "1";
-          return Promise.reject(new Error("Unexpected microphone request"));
+          const track = { enabled: true, stop: () => { document.documentElement.dataset.microphoneStopped = "1"; } };
+          return Promise.resolve({ getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream);
         },
       });
     });
@@ -315,11 +316,16 @@ test("ending voice during session creation cleans up the late session without as
     await page.goto("/finance/invoices");
     const panel = await open(page);
     await panel.getByRole("button", { name: "Start voice" }).click();
+    // Privacy notice first: no microphone request before the person continues.
+    await expect(panel.getByRole("note", { name: "Voice privacy notice" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-microphone-requests", "0");
+    await panel.getByRole("button", { name: "I understand — continue" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-microphone-requests", "1");
     await panel.getByRole("button", { name: "Cancel connection" }).click();
     release();
     await expect.poll(() => ended.length).toBe(1);
     expect(ended[0]).toContain("/late-session/end");
-    await expect(page.locator("html")).toHaveAttribute("data-microphone-requests", "0");
+    await expect(page.locator("html")).toHaveAttribute("data-microphone-stopped", "1");
     await expect(panel.getByRole("button", { name: "Start voice" })).toBeEnabled();
   } finally {
     release();
