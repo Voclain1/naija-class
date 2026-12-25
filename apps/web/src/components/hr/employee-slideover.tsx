@@ -49,16 +49,35 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
   const [docType, setDocType] = useState("OTHER");
   const [taskTitle, setTaskTitle] = useState("");
   const closeRef = useRef<HTMLButtonElement>(null);
+  // Stale-response guard: stepping Prev/Next changes employeeId while a
+  // fetch is in flight. Only the latest request may write state, and the
+  // previous employee is cleared on change so no action can ever target
+  // them under the new selection. (The page also keys this component by
+  // employeeId; this keeps the component safe on its own.)
+  const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
-      setEmployee(await getHrEmployee(employeeId));
+      const detail = await getHrEmployee(employeeId);
+      if (loadSeq.current !== seq || detail.id !== employeeId) return;
+      setEmployee(detail);
     } catch (e) {
+      if (loadSeq.current !== seq) return;
       setError(errorMessage(e));
     }
   }, [employeeId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    loadSeq.current += 1;
+    setEmployee(null);
+    setError(null);
+    setNotice(null);
+    setExtendDate("");
+    setDocTitle("");
+    setTaskTitle("");
+    void load();
+  }, [load]);
   useEffect(() => { closeRef.current?.focus(); }, [employeeId]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -87,18 +106,20 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
     }
   }
 
+  const current = employee && employee.id === employeeId ? employee : null;
+
   return (
     <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Employee detail">
       <button type="button" aria-label="Close employee detail" className="flex-1 bg-black/40" onClick={onClose} />
       <div className="flex w-full max-w-xl flex-col overflow-y-auto bg-background shadow-xl">
         <div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background p-4">
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-lg font-semibold">{employee?.fullName ?? "Employee"}</h2>
+            <h2 className="truncate text-lg font-semibold">{current?.fullName ?? "Employee"}</h2>
             <p className="truncate text-sm text-muted-foreground">
-              {employee ? `${employee.jobTitle}${employee.departmentName ? ` - ${employee.departmentName}` : ""}` : "Loading"}
+              {current ? `${current.jobTitle}${current.departmentName ? ` - ${current.departmentName}` : ""}` : "Loading"}
             </p>
           </div>
-          {employee ? <Badge variant="secondary">{hrStatusLabel(employee.status)}</Badge> : null}
+          {current ? <Badge variant="secondary">{hrStatusLabel(current.status)}</Badge> : null}
           <Button size="sm" variant="outline" onClick={onPrev} disabled={!onPrev} aria-label="Previous employee">Prev</Button>
           <Button size="sm" variant="outline" onClick={onNext} disabled={!onNext} aria-label="Next employee">Next</Button>
           <Button ref={closeRef} size="sm" variant="outline" onClick={onClose}>Close</Button>
@@ -106,50 +127,50 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
         <div className="space-y-6 p-4">
           {error ? <InlineAlert tone="destructive">{error}</InlineAlert> : null}
           {notice ? <p role="status" className="text-sm font-medium text-emerald-700">{notice}</p> : null}
-          {!employee ? <p className="text-sm text-muted-foreground">Loading employee</p> : (
+          {!current ? <p className="text-sm text-muted-foreground">Loading employee</p> : (
             <>
               <section aria-label="Employee profile" className="space-y-2">
                 <h3 className="font-semibold">Profile</h3>
                 <dl className="grid grid-cols-2 gap-2 text-sm">
-                  <div><dt className="text-muted-foreground">Employee number</dt><dd>{employee.employeeNumber ?? "-"}</dd></div>
-                  <div><dt className="text-muted-foreground">Employment type</dt><dd>{hrStatusLabel(employee.employmentType)}</dd></div>
-                  <div><dt className="text-muted-foreground">Email</dt><dd>{employee.email ?? "-"}</dd></div>
-                  <div><dt className="text-muted-foreground">Phone</dt><dd>{employee.phone ?? "-"}</dd></div>
-                  <div><dt className="text-muted-foreground">Start date</dt><dd>{dateLabel(employee.startDate)}</dd></div>
-                  <div><dt className="text-muted-foreground">Probation ends</dt><dd>{dateLabel(employee.probationEndDate)}</dd></div>
-                  <div><dt className="text-muted-foreground">Emergency contact</dt><dd>{employee.emergencyContactName ?? "-"}</dd></div>
-                  <div><dt className="text-muted-foreground">Address</dt><dd>{employee.address ?? "-"}</dd></div>
+                  <div><dt className="text-muted-foreground">Employee number</dt><dd>{current.employeeNumber ?? "-"}</dd></div>
+                  <div><dt className="text-muted-foreground">Employment type</dt><dd>{hrStatusLabel(current.employmentType)}</dd></div>
+                  <div><dt className="text-muted-foreground">Email</dt><dd>{current.email ?? "-"}</dd></div>
+                  <div><dt className="text-muted-foreground">Phone</dt><dd>{current.phone ?? "-"}</dd></div>
+                  <div><dt className="text-muted-foreground">Start date</dt><dd>{dateLabel(current.startDate)}</dd></div>
+                  <div><dt className="text-muted-foreground">Probation ends</dt><dd>{dateLabel(current.probationEndDate)}</dd></div>
+                  <div><dt className="text-muted-foreground">Emergency contact</dt><dd>{current.emergencyContactName ?? "-"}</dd></div>
+                  <div><dt className="text-muted-foreground">Address</dt><dd>{current.address ?? "-"}</dd></div>
                 </dl>
               </section>
 
               <section aria-label="Probation" className="space-y-2">
                 <h3 className="font-semibold">Probation</h3>
                 <p className="text-sm text-muted-foreground">
-                  {employee.probationConfirmedAt
-                    ? `Confirmed ${dateLabel(employee.probationConfirmedAt)}`
-                    : `Probation ends ${dateLabel(employee.probationEndDate)}`}
+                  {current.probationConfirmedAt
+                    ? `Confirmed ${dateLabel(current.probationConfirmedAt)}`
+                    : `Probation ends ${dateLabel(current.probationEndDate)}`}
                 </p>
-                {canManage && !employee.probationConfirmedAt ? (
+                {canManage && !current.probationConfirmedAt && (current.status === "ONBOARDING" || current.status === "PROBATION") ? (
                   <div className="flex flex-wrap items-end gap-2">
-                    <Button size="sm" disabled={busy} onClick={() => void act(() => confirmHrProbation(employee.id), "Probation confirmed. Employee is now active.")}>Confirm probation</Button>
+                    <Button size="sm" disabled={busy} onClick={() => void act(() => confirmHrProbation(current.id), "Probation confirmed. Employee is now active.")}>Confirm probation</Button>
                     <label className="text-sm">Extend to
                       <input aria-label="Extend probation to" type="date" className="mt-1 block rounded-md border bg-background px-2 py-2" value={extendDate} onChange={(e) => setExtendDate(e.target.value)} />
                     </label>
-                    <Button size="sm" variant="outline" disabled={busy || !extendDate} onClick={() => void act(() => extendHrProbation(employee.id, extendDate), "Probation extended.")}>Extend probation</Button>
+                    <Button size="sm" variant="outline" disabled={busy || !extendDate} onClick={() => void act(() => extendHrProbation(current.id, extendDate), "Probation extended.")}>Extend probation</Button>
                   </div>
                 ) : null}
                 {canManage ? (
                   <div className="flex flex-wrap items-end gap-2 pt-1">
                     <label className="text-sm">Department
-                      <select aria-label="Employee department" className="mt-1 block rounded-md border bg-background px-2 py-2" value={employee.departmentId ?? ""} disabled={busy}
-                        onChange={(e) => void act(() => updateHrEmployee(employee.id, { departmentId: e.target.value || null }), "Department updated.")}>
+                      <select aria-label="Employee department" className="mt-1 block rounded-md border bg-background px-2 py-2" value={current.departmentId ?? ""} disabled={busy}
+                        onChange={(e) => void act(() => updateHrEmployee(current.id, { departmentId: e.target.value || null }), "Department updated.")}>
                         <option value="">No department</option>
                         {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                       </select>
                     </label>
                     <label className="text-sm">Status
-                      <select aria-label="Employee status" className="mt-1 block rounded-md border bg-background px-2 py-2" value={employee.status} disabled={busy}
-                        onChange={(e) => void act(() => updateHrEmployee(employee.id, { status: e.target.value as never }), "Status updated.")}>
+                      <select aria-label="Employee status" className="mt-1 block rounded-md border bg-background px-2 py-2" value={current.status} disabled={busy}
+                        onChange={(e) => void act(() => updateHrEmployee(current.id, { status: e.target.value as never }), "Status updated.")}>
                         {["ONBOARDING", "PROBATION", "ACTIVE", "ON_LEAVE", "SUSPENDED", "EXITED"].map((s) => <option key={s} value={s}>{hrStatusLabel(s)}</option>)}
                       </select>
                     </label>
@@ -158,20 +179,20 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
               </section>
 
               <section aria-label="Onboarding checklist" className="space-y-2">
-                <h3 className="font-semibold">Onboarding ({employee.onboardingDone}/{employee.onboardingTotal})</h3>
+                <h3 className="font-semibold">Onboarding ({current.onboardingDone}/{current.onboardingTotal})</h3>
                 <ul className="space-y-2">
-                  {employee.onboardingTasks.map((task) => (
+                  {current.onboardingTasks.map((task) => (
                     <li key={task.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
                       <span className="flex-1">{task.title}<span className="block text-muted-foreground">Due {dateLabel(task.dueDate)}</span></span>
                       <Badge variant="outline">{hrStatusLabel(task.status)}</Badge>
                       {canManage && task.status !== "DONE" ? (
-                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => updateHrOnboardingTask(employee.id, task.id, { status: "DONE" }), "Onboarding task completed.")}>Mark done</Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => updateHrOnboardingTask(current.id, task.id, { status: "DONE" }), "Onboarding task completed.")}>Mark done</Button>
                       ) : null}
                     </li>
                   ))}
                 </ul>
                 {canManage ? (
-                  <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void act(async () => { await addHrOnboardingTask(employee.id, { title: taskTitle.trim() }); setTaskTitle(""); }, "Onboarding task added."); }}>
+                  <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void act(async () => { await addHrOnboardingTask(current.id, { title: taskTitle.trim() }); setTaskTitle(""); }, "Onboarding task added."); }}>
                     <input aria-label="New onboarding task" required className="flex-1 rounded-md border bg-background px-2 py-2 text-sm" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="Add onboarding task" />
                     <Button size="sm" type="submit" disabled={busy || !taskTitle.trim()}>Add task</Button>
                   </form>
@@ -179,26 +200,26 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
               </section>
 
               <section aria-label="Employee documents" className="space-y-2">
-                <h3 className="font-semibold">Documents ({employee.documentsVerified}/{employee.documentsTotal} verified)</h3>
+                <h3 className="font-semibold">Documents ({current.documentsVerified}/{current.documentsTotal} verified)</h3>
                 <ul className="space-y-2">
-                  {employee.documents.map((doc) => (
+                  {current.documents.map((doc) => (
                     <li key={doc.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
                       <span className="flex-1">{doc.title}<span className="block text-muted-foreground">{hrStatusLabel(doc.type)}{doc.reference ? ` - ${doc.reference}` : ""}{doc.expiresAt ? ` - expires ${dateLabel(doc.expiresAt)}` : ""}</span></span>
                       <Badge variant="outline">{hrStatusLabel(doc.status)}</Badge>
                       {canManage ? (
                         <>
                           <select aria-label={`Document status for ${doc.title}`} className="rounded-md border bg-background px-1 py-1" value={doc.status} disabled={busy}
-                            onChange={(e) => void act(() => updateHrDocument(employee.id, doc.id, { status: e.target.value as never }), "Document updated.")}>
+                            onChange={(e) => void act(() => updateHrDocument(current.id, doc.id, { status: e.target.value as never }), "Document updated.")}>
                             {["PENDING", "RECEIVED", "VERIFIED", "REJECTED", "EXPIRED"].map((s) => <option key={s} value={s}>{hrStatusLabel(s)}</option>)}
                           </select>
-                          <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => deleteHrDocument(employee.id, doc.id), "Document removed.")}>Remove</Button>
+                          <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => deleteHrDocument(current.id, doc.id), "Document removed.")}>Remove</Button>
                         </>
                       ) : null}
                     </li>
                   ))}
                 </ul>
                 {canManage ? (
-                  <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void act(async () => { await addHrDocument(employee.id, { title: docTitle.trim(), type: docType as never }); setDocTitle(""); }, "Document added."); }}>
+                  <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void act(async () => { await addHrDocument(current.id, { title: docTitle.trim(), type: docType as never }); setDocTitle(""); }, "Document added."); }}>
                     <input aria-label="New document title" required className="flex-1 rounded-md border bg-background px-2 py-2 text-sm" value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="Add document" />
                     <select aria-label="New document type" className="rounded-md border bg-background px-2 py-2 text-sm" value={docType} onChange={(e) => setDocType(e.target.value)}>
                       {["CONTRACT", "ID", "CERTIFICATE", "TAX", "PENSION", "BANK", "OTHER"].map((s) => <option key={s} value={s}>{hrStatusLabel(s)}</option>)}

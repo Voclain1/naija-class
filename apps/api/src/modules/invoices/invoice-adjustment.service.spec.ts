@@ -74,13 +74,32 @@ describe("InvoiceAdjustmentService", () => {
     expect(audits[0].action).toBe("invoice.adjustment.proposed");
   });
 
-  it("maker cannot approve or reject their own adjustment, and cannot reverse it without password re-auth", async () => {
+  it("maker cannot approve, reject or reverse their own proposed adjustment", async () => {
     makeDb();
     const row = await svc.propose(maker, "inv-1", { deltaKobo: 5000, reason: "Late fee" });
     await expect(svc.approve(maker, "inv-1", row.id, {})).rejects.toMatchObject({ code: "ADJUSTMENT_MAKER_CHECKER" });
     await expect(svc.reject(maker, "inv-1", row.id, {})).rejects.toMatchObject({ code: "ADJUSTMENT_MAKER_CHECKER" });
+    const approved = await svc.approve(checker, "inv-1", row.id, {});
+    expect(approved.canReverse).toBe(true);
+    // Not applied directly (checker != maker): no self-reverse, even with
+    // the maker's password, and the DTO must not offer the maker the form.
+    await expect(svc.reverse(maker, "inv-1", row.id, { reason: "undo", currentPassword: "Password123" }))
+      .rejects.toMatchObject({ code: "ADJUSTMENT_MAKER_CHECKER" });
+    const [asMaker] = await svc.list(maker, "inv-1");
+    expect(asMaker).toMatchObject({ isMaker: true, appliedDirectly: false, canReverse: false });
+    const [asChecker] = await svc.list(checker, "inv-1");
+    expect(asChecker).toMatchObject({ isMaker: false, canReverse: true });
+  });
+
+  it("a bursar maker sees no reverse form for their approved proposal", async () => {
+    makeDb();
+    const bursar = { sessionId: "s9", userId: "bursar-1", schoolId: "school-1" };
+    const row = await svc.propose(bursar, "inv-1", { deltaKobo: -5000, reason: "Waiver" });
     await svc.approve(checker, "inv-1", row.id, {});
-    await expect(svc.reverse(maker, "inv-1", row.id, { reason: "undo" })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
+    const [asBursar] = await svc.list(bursar, "inv-1");
+    expect(asBursar).toMatchObject({ isMaker: true, appliedDirectly: false, canReverse: false });
+    await expect(svc.reverse(bursar, "inv-1", row.id, { reason: "undo", currentPassword: "Password123" }))
+      .rejects.toMatchObject({ code: "ADJUSTMENT_MAKER_CHECKER" });
   });
 
   it("checker approval applies the delta once and recomputes status", async () => {

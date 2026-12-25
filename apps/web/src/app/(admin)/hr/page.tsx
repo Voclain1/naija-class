@@ -51,6 +51,7 @@ function HrPageInner() {
   const selectedId = searchParams.get("employee");
   const canManage = permissions.includes("hr.manage") || permissions.includes("*");
   const [entitlement, setEntitlement] = useState<HrEntitlementDto | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [departments, setDepartments] = useState<HrDepartmentDto[]>([]);
   const [employees, setEmployees] = useState<HrEmployeeDto[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -66,12 +67,16 @@ function HrPageInner() {
     try {
       const ent = await getHrEntitlement();
       setEntitlement(ent);
+      setLoadError(null);
       if (!ent.entitled) return;
       const [depts, emps] = await Promise.all([listHrDepartments(), listHrEmployees()]);
       setDepartments(depts);
       setEmployees(emps);
     } catch (e) {
-      setError(errorMessage(e));
+      // A failed entitlement/list load must not strand the page on
+      // "Loading HR..." forever (entitlement stays null): surface it with
+      // a retry below. Action failures still go through `error`.
+      setLoadError(errorMessage(e));
     }
   }, []);
 
@@ -95,7 +100,20 @@ function HrPageInner() {
     finally { setBusy(false); }
   }
 
-  if (!entitlement) return <div className="p-6">Loading HR...</div>;
+  if (!entitlement) {
+    if (loadError) {
+      return (
+        <div className="space-y-4 p-6">
+          <h1 className="text-2xl font-semibold">HR</h1>
+          <InlineAlert tone="destructive" title="HR could not be loaded">
+            {loadError} You may not have access to HR, or the connection dropped.
+          </InlineAlert>
+          <Button size="sm" variant="outline" onClick={() => { setLoadError(null); void load(); }}>Try again</Button>
+        </div>
+      );
+    }
+    return <div className="p-6">Loading HR...</div>;
+  }
   if (!entitlement.entitled) {
     return (
       <div className="space-y-4 p-6">
@@ -116,6 +134,12 @@ function HrPageInner() {
         <span className="text-sm text-muted-foreground">{employees.length} employees - {departments.length} departments - {probationCount} onboarding or on probation</span>
       </div>
       {error ? <InlineAlert tone="destructive" title="HR action failed">{error}</InlineAlert> : null}
+      {loadError ? (
+        <div className="space-y-2">
+          <InlineAlert tone="destructive" title="HR could not be refreshed">{loadError}</InlineAlert>
+          <Button size="sm" variant="outline" onClick={() => { setLoadError(null); void load(); }}>Try again</Button>
+        </div>
+      ) : null}
       {notice ? <p role="status" className="text-sm text-muted-foreground">{notice}</p> : null}
 
       <section aria-label="Departments" className="space-y-2">
@@ -205,7 +229,7 @@ function HrPageInner() {
       </section>
 
       {selectedId ? (
-        <EmployeeSlideover employeeId={selectedId} departments={departments} canManage={canManage}
+        <EmployeeSlideover key={selectedId} employeeId={selectedId} departments={departments} canManage={canManage}
           onClose={() => openEmployee(null)} onPrev={() => step(-1)} onNext={() => step(1)} onChanged={() => void load()} />
       ) : null}
     </div>

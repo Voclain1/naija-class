@@ -16,6 +16,10 @@ function makeDb(plan = "STARTER") {
   const documents: any[] = [];
   const tasks: any[] = [];
   const audits: any[] = [];
+  const users: any[] = [
+    { id: "user-1", schoolId: "school-1" },
+    { id: "user-2", schoolId: "school-2" },
+  ];
   let seq = 0;
   const withRelations = (e: any) => ({
     ...e,
@@ -27,6 +31,7 @@ function makeDb(plan = "STARTER") {
     v === undefined || row[k] === v);
   const db: any = {
     school: { findFirst: vi.fn(async () => ({ plan })) },
+    user: { findFirst: vi.fn(async ({ where }: any) => users.find((u) => match(u, where)) ?? null) },
     hrDepartment: {
       findMany: vi.fn(async () => departments.map((d) => ({
         ...d, _count: { employees: employees.filter((e) => e.departmentId === d.id).length } }))),
@@ -79,7 +84,7 @@ function makeDb(plan = "STARTER") {
     auditLog: { create: vi.fn(async ({ data }: any) => { audits.push(data); return data; }) },
   };
   holder.db = db;
-  return { db, departments, employees, documents, tasks, audits };
+  return { db, departments, employees, documents, tasks, audits, users };
 }
 
 function service(pioneer = false) {
@@ -157,6 +162,53 @@ describe("HrService employees", () => {
     expect(confirmed.probationConfirmedAt).toBeTruthy();
     await expect(svc.confirmProbation(admin, emp.id))
       .rejects.toMatchObject({ code: "HR_PROBATION_NOT_CONFIRMABLE" });
+    // ACTIVE (just confirmed): extending must not drag them back to PROBATION.
+    await expect(svc.extendProbation(admin, emp.id, "2027-06-05"))
+      .rejects.toMatchObject({ code: "HR_PROBATION_NOT_EXTENDABLE" });
+  });
+
+  it("extendProbation rejects EXITED and SUSPENDED employees", async () => {
+    makeDb();
+    const svc = service();
+    for (const status of ["EXITED", "SUSPENDED"] as const) {
+      const emp = await svc.createEmployee(admin, {
+        firstName: "Test", lastName: status, jobTitle: "Teacher",
+        startDate: "2027-01-05", status, probationEndDate: "2027-04-05" });
+      await expect(svc.extendProbation(admin, emp.id, "2027-05-05"))
+        .rejects.toMatchObject({ code: "HR_PROBATION_NOT_EXTENDABLE" });
+      const after = await svc.getEmployee(admin, emp.id);
+      expect(after.status).toBe(status);
+    }
+  });
+
+  it("managerId and userId must belong to this school, and nobody manages themself", async () => {
+    makeDb();
+    const svc = service();
+    const manager = await svc.createEmployee(admin, {
+      firstName: "Musa", lastName: "Manager", jobTitle: "Head Teacher",
+      startDate: "2027-01-05", userId: "user-1" });
+    expect(manager.userId).toBe("user-1");
+    const report = await svc.createEmployee(admin, {
+      firstName: "Ruth", lastName: "Report", jobTitle: "Teacher",
+      startDate: "2027-01-05", managerId: manager.id });
+    expect(report.managerId).toBe(manager.id);
+    // Unknown manager, and a user from another school: both not found.
+    await expect(svc.createEmployee(admin, {
+      firstName: "X", lastName: "Y", jobTitle: "Teacher",
+      startDate: "2027-01-05", managerId: "emp-elsewhere" }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(svc.createEmployee(admin, {
+      firstName: "X", lastName: "Y", jobTitle: "Teacher",
+      startDate: "2027-01-05", userId: "user-2" }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Update path: self-management and cross-school links are rejected too,
+    // and clearing a link (null) stays allowed.
+    await expect(svc.updateEmployee(admin, report.id, { managerId: report.id }))
+      .rejects.toMatchObject({ code: "HR_MANAGER_SELF" });
+    await expect(svc.updateEmployee(admin, report.id, { userId: "user-2" }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    const cleared = await svc.updateEmployee(admin, report.id, { managerId: null });
+    expect(cleared.managerId).toBeNull();
   });
 
   it("documents verify and onboarding tasks complete", async () => {

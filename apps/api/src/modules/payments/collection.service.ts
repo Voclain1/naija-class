@@ -250,7 +250,14 @@ export class CollectionService {
   }
 
   toCsv(data: CollectionTransactionsDto): string {
-    const esc = (v: string | number | null) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    // Spreadsheet formula injection: a text cell starting with = + - @ (or
+    // a tab/CR smuggling one past a naive check) is executed as a formula
+    // when the export is opened. Prefix such cells with an apostrophe so
+    // they render as text. Numbers (amount_kobo) are left untouched.
+    const esc = (v: string | number | null) => {
+      const text = typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v ?? "");
+      return `"${text.replace(/"/g, '""')}"`;
+    };
     return ["type,status,student,admission,amount_kobo,reference,receipt,occurred_at",
       ...data.rows.map((r) => [r.type, r.status, r.studentName, r.admissionNumber, r.amountKobo, r.reference, r.receiptNumber, r.occurredAt].map(esc).join(","))].join("\n");
   }

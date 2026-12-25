@@ -40,13 +40,25 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState("");
   const closeRef = useRef<HTMLButtonElement>(null);
+  // Stale-response guard: prev/next (or a related link) can change the
+  // selection while a detail fetch is in flight. Only the latest request
+  // may write state, so a slow earlier response never paints the wrong
+  // transaction — or its resolve form — under the new selection.
+  const loadSeq = useRef(0);
   const prev = selection ? adjacentSelection(rows, selection, -1) : null;
   const next = selection ? adjacentSelection(rows, selection, 1) : null;
   const load = useCallback(async () => {
     if (!selection) return;
+    const seq = ++loadSeq.current;
     setError("");
-    try { setDetail(await apiFetch<CollectionTransactionDetailDto>(`/collection/transactions/${selection.type}/${selection.id}`)); }
-    catch (e) { setDetail(null); setError(financeErrorMessage(e)); }
+    try {
+      const fetched = await apiFetch<CollectionTransactionDetailDto>(`/collection/transactions/${selection.type}/${selection.id}`);
+      if (loadSeq.current !== seq) return;
+      setDetail(fetched);
+    } catch (e) {
+      if (loadSeq.current !== seq) return;
+      setDetail(null); setError(financeErrorMessage(e));
+    }
   }, [selection]);
   useEffect(() => { setDetail(null); setNotice(""); void load(); }, [load]);
   useEffect(() => { if (selection) closeRef.current?.focus(); }, [selection]);
@@ -63,6 +75,7 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
     return () => window.removeEventListener("keydown", onKey);
   }, [selection, prev, next, onClose, onSelect]);
   if (!selection) return null;
+  const current = detail && detail.id === selection.id && detail.type === selection.type ? detail : null;
   const copyLink = async () => {
     try { await navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setError("Could not copy the link."); }
   };
@@ -73,8 +86,8 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
         <header className="flex items-start justify-between gap-3 border-b p-5">
           <div>
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{TYPE_LABEL[selection.type] ?? pretty(selection.type)}</p>
-            <h2 className="mt-1 text-xl font-semibold">{detail ? formatKobo(detail.amountKobo) : "Loading…"}</h2>
-            {detail && <p className="mt-1 text-sm text-muted-foreground">{pretty(detail.status)} · {when(detail.occurredAt)}</p>}
+            <h2 className="mt-1 text-xl font-semibold">{current ? formatKobo(current.amountKobo) : "Loading…"}</h2>
+            {current && <p className="mt-1 text-sm text-muted-foreground">{pretty(current.status)} · {when(current.occurredAt)}</p>}
           </div>
           <div className="flex items-center gap-1">
             <Button type="button" variant="ghost" size="icon" aria-label="Previous transaction" disabled={!prev} onClick={() => prev && onSelect(prev)}><ChevronLeft className="h-4 w-4" /></Button>
@@ -85,20 +98,20 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
         </header>
         <div className="flex-1 overflow-y-auto p-5">
           {error && <InlineAlert tone="destructive">{error}</InlineAlert>}
-          {!detail && !error && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading transaction…</p>}
-          {detail && (
+          {!current && !error && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading transaction…</p>}
+          {current && (
             <div className="space-y-6">
               <dl className="space-y-3 text-sm">
-                {detail.student && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Student</dt><dd className="text-right"><Link className="font-medium underline-offset-4 hover:underline" href={`/students/${detail.student.id}`}>{detail.student.name}</Link>{detail.student.admissionNumber && <span className="block text-muted-foreground">{detail.student.admissionNumber}</span>}</dd></div>}
-                {detail.invoice && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Invoice</dt><dd className="text-right"><Link className="font-medium underline-offset-4 hover:underline" href={`/finance/invoices/${detail.invoice.id}`}>{pretty(detail.invoice.status)} · balance {formatKobo(detail.invoice.balanceKobo)}</Link><span className="block text-muted-foreground">{formatKobo(detail.invoice.totalPaidKobo)} of {formatKobo(detail.invoice.totalDueKobo)} paid</span></dd></div>}
-                {detail.reference && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Reference</dt><dd className="break-all text-right font-mono text-xs">{detail.reference}</dd></div>}
-                {detail.receiptNumber && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Receipt</dt><dd className="font-mono text-xs">{detail.receiptNumber}</dd></div>}
-                {detail.details.map((f) => <div key={f.label} className="flex justify-between gap-4"><dt className="text-muted-foreground">{f.label}</dt><dd className="max-w-[60%] text-right">{/at$/.test(f.label) ? when(f.value) : f.value}</dd></div>)}
+                {current.student && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Student</dt><dd className="text-right"><Link className="font-medium underline-offset-4 hover:underline" href={`/students/${current.student.id}`}>{current.student.name}</Link>{current.student.admissionNumber && <span className="block text-muted-foreground">{current.student.admissionNumber}</span>}</dd></div>}
+                {current.invoice && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Invoice</dt><dd className="text-right"><Link className="font-medium underline-offset-4 hover:underline" href={`/finance/invoices/${current.invoice.id}`}>{pretty(current.invoice.status)} · balance {formatKobo(current.invoice.balanceKobo)}</Link><span className="block text-muted-foreground">{formatKobo(current.invoice.totalPaidKobo)} of {formatKobo(current.invoice.totalDueKobo)} paid</span></dd></div>}
+                {current.reference && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Reference</dt><dd className="break-all text-right font-mono text-xs">{current.reference}</dd></div>}
+                {current.receiptNumber && <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Receipt</dt><dd className="font-mono text-xs">{current.receiptNumber}</dd></div>}
+                {current.details.map((f) => <div key={f.label} className="flex justify-between gap-4"><dt className="text-muted-foreground">{f.label}</dt><dd className="max-w-[60%] text-right">{/at$/.test(f.label) ? when(f.value) : f.value}</dd></div>)}
               </dl>
-              {detail.paymentId && detail.student && <ReceiptActions paymentId={detail.paymentId} receiptNumber={detail.receiptNumber} studentName={detail.student.name} amountLabel={formatKobo(detail.amountKobo)} />}
-              {detail.related.length > 0 && <div><h3 className="text-sm font-medium">Related</h3><div className="mt-2 flex flex-wrap gap-2">{detail.related.map((r) => <Button key={`${r.type}:${r.id}`} type="button" variant="outline" size="sm" onClick={() => onSelect({ type: r.type, id: r.id })}>{r.label}</Button>)}</div></div>}
+              {current.paymentId && current.student && <ReceiptActions paymentId={current.paymentId} receiptNumber={current.receiptNumber} studentName={current.student.name} amountLabel={formatKobo(current.amountKobo)} />}
+              {current.related.length > 0 && <div><h3 className="text-sm font-medium">Related</h3><div className="mt-2 flex flex-wrap gap-2">{current.related.map((r) => <Button key={`${r.type}:${r.id}`} type="button" variant="outline" size="sm" onClick={() => onSelect({ type: r.type, id: r.id })}>{r.label}</Button>)}</div></div>}
               {notice ? <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p> : null}
-            {detail.canResolve && <ResolveInbound creditId={detail.id} amountLabel={formatKobo(detail.amountKobo)} onResolved={async () => { setNotice("Matched and granted to the student wallet."); await load(); onResolved(); }} />}
+            {current.canResolve && <ResolveInbound key={current.id} creditId={current.id} amountLabel={formatKobo(current.amountKobo)} onResolved={async () => { setNotice("Matched and granted to the student wallet."); await load(); onResolved(); }} />}
             </div>
           )}
         </div>

@@ -51,12 +51,19 @@ export type NavBlock =
 // close. Permission filtering happens before this, so ordering can never
 // reveal a page a role cannot open.
 const GROUP_ORDER: NavGroupKey[] = [
-  "students", "academics", "results", "communication", "staff",
-  "welfare", "facilities", "reports", "setup",
-  "my-classes", "lessons", "school",
+  "students", "academics",
+  // Teacher families sit with the daily work, before Examinations &
+  // results: a teacher's own classes come before exam machinery. Admin
+  // items never use these keys, so the admin order is unchanged.
+  "my-classes", "lessons",
+  "results", "communication", "staff",
+  "welfare", "facilities", "reports", "setup", "school",
 ];
 const ITEM_PRIORITY: Record<string, number> = {
   "/dashboard": 0, "/finance/dashboard": 1,
+  // Teacher shell: Dashboard leads, Profile closes. Without these both
+  // fell to the 500 default and sorted after every family.
+  "/teacher/dashboard": 0, "/teacher/profile": 902,
   "/students": 10, "/guardians": 11, "/admissions": 12, "/enrollments": 13, "/id-cards/students": 14,
   "/teacher/attendance": 20, "/smart-attendance": 21, "/gate": 22, "/timetable": 23,
   "/homework": 24, "/teacher/lesson-plans": 25, "/teacher/curriculum": 26, "/teacher/question-bank": 27,

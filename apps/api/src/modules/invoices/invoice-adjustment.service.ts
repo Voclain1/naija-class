@@ -41,12 +41,17 @@ type AdjRow = {
 export class InvoiceAdjustmentService {
   private toDto(row: AdjRow, authCtx: AuthContext, canApprove: boolean): InvoiceAdjustmentDto {
     const notMaker = row.makerId !== authCtx.userId;
+    const appliedDirectly = row.checkerId !== null && row.checkerId === row.makerId;
     return {
       ...row,
       status: row.status as InvoiceAdjustmentDto["status"],
       canDecide: canApprove && notMaker && row.status === "PENDING_APPROVAL",
-      canReverse: canApprove && row.status === "APPROVED",
-      appliedDirectly: row.checkerId !== null && row.checkerId === row.makerId,
+      // The maker may reverse only their own DIRECT (owner/admin,
+      // maker = checker) adjustment. A maker whose proposal someone else
+      // approved — a bursar, typically — must not be offered the reverse
+      // form: reverse() would refuse them, so canReverse must not promise it.
+      canReverse: canApprove && row.status === "APPROVED" && (notMaker || appliedDirectly),
+      appliedDirectly,
       isMaker: !notMaker,
     };
   }
@@ -261,13 +266,24 @@ export class InvoiceAdjustmentService {
       this.loadAdjustment(db, authCtx, invoiceId, adjustmentId));
     const isMaker = existing.makerId === authCtx.userId;
     if (isMaker) {
+      // Self-reverse is only for a direct owner/admin adjustment
+      // (maker = checker). A proposed adjustment that another person
+      // approved stays maker-checker on the way back too.
+      if (!(existing.checkerId !== null && existing.checkerId === existing.makerId)) {
+        throw new ForbiddenError("ADJUSTMENT_MAKER_CHECKER",
+          "The person who proposed this adjustment cannot reverse it; another person must decide");
+      }
       await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
       await this.assertReauthenticated(authCtx, input.currentPassword);
     }
     return withTenant(authCtx.schoolId, async (db) => {
       const invoice = await this.lockInvoice(db, authCtx, invoiceId);
       const row = await this.loadAdjustment(db, authCtx, invoiceId, adjustmentId);
-      if (!isMaker) this.assertChecker(authCtx, row);
+      if (row.makerId === authCtx.userId
+        && !(row.checkerId !== null && row.checkerId === row.makerId)) {
+        throw new ForbiddenError("ADJUSTMENT_MAKER_CHECKER",
+          "The person who proposed this adjustment cannot reverse it; another person must decide");
+      }
       if (row.status !== "APPROVED") throw new ConflictError("ADJUSTMENT_NOT_REVERSIBLE",
         "Only an approved adjustment can be reversed");
       this.assertAdjustable(invoice);

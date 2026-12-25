@@ -62,7 +62,7 @@ function StudentLoginForm() {
           <p className="text-sm font-medium text-emerald-50/85">SchoolKit for students</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight">Welcome back</h1>
           <p className="mt-1.5 text-sm text-emerald-50/85">
-            Sign in for your timetable, homework, results and attendance.
+            Sign in to see your profile and attendance.
           </p>
         </div>
         <form onSubmit={submit} className="flex flex-col gap-4 p-6">
