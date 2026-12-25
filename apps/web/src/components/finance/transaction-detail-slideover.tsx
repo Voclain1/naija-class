@@ -7,10 +7,11 @@
 // student here (the server re-checks payment.record and grants the wallet).
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Copy, Loader2, X } from "lucide-react";
+import { Check, Copy, Loader2 } from "lucide-react";
 import { formatKobo, type CollectionTransactionDetailDto, type StudentFinanceRowDto, type StudentFinanceSearchResultDto } from "@school-kit/types";
 
 import { ReceiptActions } from "@/components/finance/receipt-actions";
+import { DetailSlideover } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api-client";
@@ -39,7 +40,6 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState("");
-  const closeRef = useRef<HTMLButtonElement>(null);
   // Stale-response guard: prev/next (or a related link) can change the
   // selection while a detail fetch is in flight. Only the latest request
   // may write state, so a slow earlier response never paints the wrong
@@ -61,42 +61,28 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
     }
   }, [selection]);
   useEffect(() => { setDetail(null); setNotice(""); void load(); }, [load]);
-  useEffect(() => { if (selection) closeRef.current?.focus(); }, [selection]);
-  useEffect(() => {
-    if (!selection) return;
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (event.key === "Escape") onClose();
-      if (event.key === "ArrowLeft" && prev) onSelect(prev);
-      if (event.key === "ArrowRight" && next) onSelect(next);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selection, prev, next, onClose, onSelect]);
   if (!selection) return null;
   const current = detail && detail.id === selection.id && detail.type === selection.type ? detail : null;
   const copyLink = async () => {
     try { await navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setError("Could not copy the link."); }
   };
+  const positionIndex = rows.findIndex((r) => r.type === selection.type && r.id === selection.id);
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Transaction detail">
-      <button type="button" aria-label="Close transaction detail" className="absolute inset-0 bg-black/40" onClick={onClose} />
-      <aside className="absolute inset-y-0 right-0 flex w-full max-w-md flex-col bg-background shadow-2xl animate-in slide-in-from-right duration-200">
-        <header className="flex items-start justify-between gap-3 border-b p-5">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{TYPE_LABEL[selection.type] ?? pretty(selection.type)}</p>
-            <h2 className="mt-1 text-xl font-semibold">{current ? formatKobo(current.amountKobo) : "Loading…"}</h2>
-            {current && <p className="mt-1 text-sm text-muted-foreground">{pretty(current.status)} · {when(current.occurredAt)}</p>}
-          </div>
-          <div className="flex items-center gap-1">
-            <Button type="button" variant="ghost" size="icon" aria-label="Previous transaction" disabled={!prev} onClick={() => prev && onSelect(prev)}><ChevronLeft className="h-4 w-4" /></Button>
-            <Button type="button" variant="ghost" size="icon" aria-label="Next transaction" disabled={!next} onClick={() => next && onSelect(next)}><ChevronRight className="h-4 w-4" /></Button>
-            <Button type="button" variant="ghost" size="icon" aria-label="Copy link to this transaction" onClick={copyLink}>{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</Button>
-            <Button ref={closeRef} type="button" variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X className="h-4 w-4" /></Button>
-          </div>
-        </header>
-        <div className="flex-1 overflow-y-auto p-5">
+    <DetailSlideover
+      label="Transaction detail"
+      eyebrow={TYPE_LABEL[selection.type] ?? pretty(selection.type)}
+      title={current ? formatKobo(current.amountKobo) : "Loading…"}
+      subtitle={current ? `${pretty(current.status)} · ${when(current.occurredAt)}` : undefined}
+      position={positionIndex >= 0 ? `${positionIndex + 1} of ${rows.length}` : null}
+      onPrev={prev ? () => onSelect(prev) : null}
+      onNext={next ? () => onSelect(next) : null}
+      prevLabel="Previous transaction"
+      nextLabel="Next transaction"
+      onClose={onClose}
+      headerActions={
+        <Button type="button" variant="ghost" size="icon" aria-label="Copy link to this transaction" onClick={copyLink}>{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</Button>
+      }
+    >
           {error && <InlineAlert tone="destructive">{error}</InlineAlert>}
           {!current && !error && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading transaction…</p>}
           {current && (
@@ -114,9 +100,7 @@ export function TransactionDetailSlideover({ selection, rows, onClose, onSelect,
             {current.canResolve && <ResolveInbound key={current.id} creditId={current.id} amountLabel={formatKobo(current.amountKobo)} onResolved={async () => { setNotice("Matched and granted to the student wallet."); await load(); onResolved(); }} />}
             </div>
           )}
-        </div>
-      </aside>
-    </div>
+    </DetailSlideover>
   );
 }
 

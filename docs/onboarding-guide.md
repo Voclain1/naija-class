@@ -254,9 +254,11 @@ action. Admission numbers, enrolments and status changes keep their own screens.
 
 A child on your student list is **not yet in a class**. Registers, invoices and report cards only include children who are in a class for the current term. If you chose a class when adding students, this is already done.
 
+Clicking a student's name on the **Students** page opens their details in a panel over the list — class, parent or guardian, attendance this term and, for staff who handle fees, what is outstanding — without losing your place in the roster. Use the arrows at the top of the panel to move through the students on screen, or press **Open full profile** for everything else. The panel has its own link, so you can share it with a colleague who has the same access.
+
 **To place children who are not in a class yet:**
 
-1. Open the student (click their name on the **Students** page).
+1. Open the student (click their name on the **Students** page, then **Open full profile**).
 2. Press the **Enrollments** tab.
 3. Under **Enroll in current term**, choose their **Class arm** and confirm.
 
@@ -654,7 +656,7 @@ Go to **Event Calendar** in the menu and press **Add event** to add a PTA meetin
 
 ## Reviewing admission applications
 
-In **Admissions**, open an application to review it, book an assessment and offer a place. Applicant documents (for example a birth certificate) are sensitive: only you, an admin and an Admissions officer handling applications can open them. The Principal, Head Teacher and deputies (Vice Principal and Assistant Head Teacher) can review applications — start the review, book or change the assessment and record the result — but that duty alone cannot open applicant documents, offer or refuse a place, or admit a child. The Secretary can read the applications list only. After the assessment, press **Record the result** and type the score or outcome, for example "72/100, recommended". It stays in the school's own records and nothing is emailed. Under an offer letter, press **Print or save as PDF** to print it with the school's name. Press **Export** above the list to download the applications on screen as CSV, Excel or PDF; each Excel or PDF download is recorded in the school's activity log.
+In **Admissions**, click an application to open it in a panel over the list — the child, the parent or guardian, the documents checklist with how much of what you require has arrived, and the decision actions — then use the arrows at the top to work through the applications on screen without losing your place. **Open full page** in the panel shows the same application on its own page. Review it, book an assessment and offer a place from either. Applicant documents (for example a birth certificate) are sensitive: only you, an admin and an Admissions officer handling applications can open them. The Principal, Head Teacher and deputies (Vice Principal and Assistant Head Teacher) can review applications — start the review, book or change the assessment and record the result — but that duty alone cannot open applicant documents, offer or refuse a place, or admit a child. The Secretary can read the applications list only. After the assessment, press **Record the result** and type the score or outcome, for example "72/100, recommended". It stays in the school's own records and nothing is emailed. Under an offer letter, press **Print or save as PDF** to print it with the school's name. Press **Export** above the list to download the applications on screen as CSV, Excel or PDF; each Excel or PDF download is recorded in the school's activity log.
 
 # Part 3 — Exams, results and report cards
 

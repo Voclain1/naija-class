@@ -4,7 +4,7 @@ import { CoreWorkspaceHeading } from "@/components/core-workspaces/heading";
 
 import { Images, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   ClassArmDto,
@@ -19,6 +19,8 @@ import { PrintButton } from "@/components/shared/print-button";
 import { AddStudentChooser } from "@/components/students/add-student-chooser";
 import { StudentsListControls } from "@/components/students/students-list-controls";
 import { StudentsRosterTable } from "@/components/students/students-roster-table";
+import { StudentSlideover } from "@/components/students/student-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { Button } from "@/components/ui/button";
 import { Appear, EmptyState, PageSkeleton } from "@/components/layout/page-primitives";
 import { useAuth } from "@/lib/auth/use-auth";
@@ -73,6 +75,20 @@ const STUDENT_EXPORT_COLUMNS: CsvColumn<StudentDto>[] = [
 // the current term. `academicYearId` remains accepted-but-unused at the
 // API layer; no UI surface yet.
 export default function StudentsRosterPage() {
+  // useSearchParams (the ?student= slideover deep link) needs a Suspense
+  // boundary; the roster itself is unchanged behind it.
+  return (
+    <Suspense fallback={null}>
+      <StudentsRosterInner />
+    </Suspense>
+  );
+}
+
+function StudentsRosterInner() {
+  // Row click opens the student slideover over this list (?student=<id>):
+  // filters, search and scroll stay exactly where they were, Back closes
+  // the panel, and the full profile is one tap inside it.
+  const slideover = useSlideoverParam("student");
   const { permissions } = useAuth();
   const [students, setStudents] = useState<StudentDto[]>([]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
@@ -270,7 +286,7 @@ export default function StudentsRosterPage() {
               See Appear's own comment on why a staggered list is the thing D5
               rules out. */}
           <Appear>
-            <StudentsRosterTable students={students} />
+            <StudentsRosterTable students={students} selectedId={slideover.selectedId} onSelect={slideover.open} />
           </Appear>
           {cursor && (
             <div className="flex justify-center print:hidden">
@@ -291,6 +307,15 @@ export default function StudentsRosterPage() {
           </p>
         </>
       )}
+      {slideover.selectedId ? (
+        <StudentSlideover
+          key={slideover.selectedId}
+          studentId={slideover.selectedId}
+          ids={students.map((s) => s.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
     </div>
   );
 }

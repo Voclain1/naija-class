@@ -1,12 +1,12 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
 import type { HrDepartmentDto, HrEmployeeDto, HrEntitlementDto } from "@school-kit/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { EmployeeSlideover, hrStatusLabel } from "@/components/hr/employee-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { useAuth } from "@/lib/auth/use-auth";
 import {
   createHrDepartment,
@@ -46,9 +46,10 @@ function parseCsv(text: string) {
 
 function HrPageInner() {
   const { permissions } = useAuth();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const selectedId = searchParams.get("employee");
+  // ?employee=<id> deep link. Opening pushes so Back closes the panel;
+  // Prev/Next replace so one Back still closes.
+  const slideover = useSlideoverParam("employee");
+  const selectedId = slideover.selectedId;
   const canManage = permissions.includes("hr.manage") || permissions.includes("*");
   const [entitlement, setEntitlement] = useState<HrEntitlementDto | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -87,10 +88,10 @@ function HrPageInner() {
     (!search || `${e.fullName} ${e.jobTitle} ${e.email ?? ""} ${e.departmentName ?? ""}`.toLowerCase().includes(search.toLowerCase()))
   ), [employees, search, statusFilter]);
   const selectedIndex = visible.findIndex((e) => e.id === selectedId);
-  const openEmployee = (id: string | null) => router.replace(id ? `/hr?employee=${id}` : "/hr", { scroll: false });
+  const openEmployee = (id: string) => slideover.open(id);
   const step = (delta: number) => {
     const next = visible[selectedIndex + delta];
-    if (next) openEmployee(next.id);
+    if (next) slideover.step(next.id);
   };
 
   async function run(action: () => Promise<string>) {
@@ -230,7 +231,11 @@ function HrPageInner() {
 
       {selectedId ? (
         <EmployeeSlideover key={selectedId} employeeId={selectedId} departments={departments} canManage={canManage}
-          onClose={() => openEmployee(null)} onPrev={() => step(-1)} onNext={() => step(1)} onChanged={() => void load()} />
+          onClose={slideover.close}
+          onPrev={selectedIndex > 0 ? () => step(-1) : undefined}
+          onNext={selectedIndex >= 0 && selectedIndex < visible.length - 1 ? () => step(1) : undefined}
+          position={selectedIndex >= 0 ? `${selectedIndex + 1} of ${visible.length}` : null}
+          onChanged={() => void load()} />
       ) : null}
     </div>
   );
