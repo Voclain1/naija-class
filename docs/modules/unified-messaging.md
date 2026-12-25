@@ -122,3 +122,32 @@ All operator endpoints below require a platform administration session. School-f
 | POST /finance/reminder-campaigns/:campaignId/reapprove | `ReapproveReminderCampaignInput` uses the quote hash to authorize continuation of the same journal. Previously attempted sends keep their outcomes. Regular Resume reports `CAMPAIGN_REAPPROVAL_REQUIRED`. |
 | Existing payment link GET/create | Existing `state` remains stable. `lifecycle` supplies local validity, expiry, paid and invalidation information. The API never promises that a Paystack-hosted URL is inaccessible. |
 | Existing finance revenue trajectory | `totalCollected` remains allocated invoice revenue. Additive `grossCashCollected` and `unappliedCashCollected` retain the gross and outstanding reconciliation figures. |
+
+## Africa's Talking SMS provider (prepared, not dispatch-wired)
+
+`apps/api/src/common/africastalking/` adds an Africa's Talking SMS provider
+behind `AFRICASTALKING_SMS_ENABLED` (default `off`): production app username
+`schoolkit`, API key from the server env only, sender ID `SchoolKit`
+(configurable, max 11 alphanumeric characters), one transactional SMS per
+call with the same ACCEPTED / REJECTED / UNKNOWN outcome classification as
+Termii. UNKNOWN outcomes are never auto-retried; Africa's Talking offers no
+idempotency key SchoolKit has verified.
+
+The Nigeria transactional sender ID application **ATPR-0007494** was
+submitted for review on 2026-12-25 (Lagos) for MTN, Airtel, Glo and T2.
+Until the telcos approve and whitelist it, and until the paid gateway's
+Termii-shaped pricing key (`TERMII_SMS`), provider account binding
+(`termiiAccountId`) and delivery-report inbox (`messaging_termii_*`) are
+generalized with a verified Africa's Talking rate, **Termii remains the
+only dispatch provider** and this service has no caller. Paid sending stays
+off by default under the existing `MESSAGING_PAID_ENABLED`, school profile,
+wallet and emergency-stop gates; schools still pay for their messaging.
+
+Delivery reports from Africa's Talking are unsigned form posts
+(`id`, `status`, `phoneNumber`, `networkCode`, `failureReason`,
+`retryCount`). `africastalking-reports.ts` parses them into
+SENT / DELIVERED / FAILED keyed by provider reference (dropping the phone
+number) and verifies a long secret callback token in constant time. No
+report endpoint is exposed yet: reports must land in an idempotent inbox
+and reconcile against wallet reservations before they may change delivery
+or billing state, so `AFRICASTALKING_REPORTS_ENABLED` stays `off`.
