@@ -838,10 +838,10 @@ export class PlatformAdminService {
     }
     // Same rule for voice (docs/modules/assistant-voice.md): audio reaches a
     // speech provider, which needs its own recorded approval.
-    if (input.key === "assistant-voice" && input.enabled && voiceApproval().blocking) {
+    if (input.key === "assistant-voice" && input.enabled && UUID_SHAPE.test(schoolId) && voiceApproval((await readSchoolAiGovernance(schoolId)).classification).blocking) {
       throw new ConflictError(
         "ASSISTANT_VOICE_NOT_APPROVED",
-        "Voice cannot be switched on yet: the owner's approval of voice processing is not recorded in code.",
+        "Voice cannot be switched on for a live-data school yet: voice approval is pending. Fictional pilot schools may test through the fictional release gates.",
       );
     }
     const after = await basePrisma.$transaction(async (tx) => {
