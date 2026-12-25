@@ -7,6 +7,7 @@ import { EmailModule } from "./common/email/email.module.js";
 import { EmbeddingsModule } from "./common/embeddings/embeddings.module.js";
 import { PaystackModule } from "./common/paystack/paystack.module.js";
 import { scheduledJobsModules } from "./common/schedule/scheduled-jobs.js";
+import { AfricaTalkingModule } from "./common/africastalking/africastalking.module.js";
 import { TermiiModule } from "./common/termii/termii.module.js";
 import { RedisAuthModule } from "./common/auth/redis-auth.module";
 import { RedisThrottlerStorage } from "./common/auth/redis-throttler-storage";
@@ -148,6 +149,9 @@ const isProd = process.env.NODE_ENV === "production";
     PaystackModule,
     EmailModule,
     TermiiModule,
+    // Africa's Talking SMS provider, default-off and not dispatch-wired
+    // yet (sender ID under telco review; see unified-messaging.md).
+    AfricaTalkingModule,
     // Phase 7 / CP1. Registered now, before any feature consumes it, so the
     // fail-soft warning for a missing VOYAGE_API_KEY fires at boot rather than
     // at a teacher's first upload — the same reason AiModule's equivalent does.
