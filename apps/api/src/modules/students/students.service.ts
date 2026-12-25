@@ -23,6 +23,7 @@ import {
   type StudentDetailDto,
   type StudentDto,
   type StudentListResponse,
+  type StudentSlideoverSummaryDto,
   type UpdateStudentInput,
   type WithdrawStudentInput,
 } from "@school-kit/types";
@@ -31,6 +32,7 @@ import type { AuthContext } from "../../common/auth/auth-context";
 import { removeTransportAfterWithdrawal } from "../transport/transport.service";
 import { removeHostelBedsAfterWithdrawal } from "../hostels/hostel.service";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
+import { financeVisibilityFor } from "../../common/auth/finance-visibility";
 import { assertRoomForStudents } from "../../common/plans/plan-limits";
 import {
   admissionYear,
@@ -293,6 +295,128 @@ export class StudentsService {
         })),
       };
       return minimised ? minimiseStudentDtoForExamOfficer(detail) : detail;
+    });
+  }
+
+  // ----------------------------------------------------------------------
+  // slideoverSummary — the Students slideover's gated sections in one lazy
+  // one-record read. Every section is decided here, server-side; a null
+  // section means "not for this caller" and the client draws nothing.
+  //
+  // - Attendance: the roles the attendance summary read already includes
+  //   (owner/admin/leadership; a teacher's scope is their own arms on the
+  //   teacher surface, never this whole-school roster). Secretary,
+  //   guidance counsellor and exam officer get null, as today.
+  // - Finance: a default finance viewer (owner/admin/bursar) or a
+  //   finance-visibility grant. Outstanding follows the invoices option
+  //   (the student-balances gate), wallet the student_credit option.
+  //   Balances are totalDue − totalPaid over billed invoices, the same
+  //   canonical figures the finance search shows; wallet is the credit
+  //   ledger sum. Nothing is computed in the frontend.
+  // - Health: a boolean for owner/admin/health officer only, with no
+  //   health content — the record opens on the full profile, audited.
+  // ----------------------------------------------------------------------
+  async slideoverSummary(
+    authCtx: AuthContext,
+    id: string,
+  ): Promise<StudentSlideoverSummaryDto> {
+    await assertUserActiveAndHasOneOf(authCtx, STUDENT_READ_ROLES);
+
+    return withTenant(authCtx.schoolId, async (db) => {
+      const student = await db.student.findFirst({
+        where: { id, schoolId: authCtx.schoolId },
+        select: { id: true },
+      });
+      if (!student) throw new NotFoundError("Student not found.");
+
+      const roleKeys = await resolveRoleKeysInTx(db, authCtx.userId);
+      const minimised = isExamOfficerOnlyStudentRead(roleKeys);
+      const canOpenHealth = roleKeys.some((key) =>
+        ["owner", "admin", "health_officer"].includes(key),
+      );
+
+      const ATTENDANCE_ROLES = [
+        "owner", "admin", "principal", "head_teacher", "vice_principal",
+        "assistant_head_teacher",
+      ];
+      let attendance: StudentSlideoverSummaryDto["attendance"] = null;
+      if (!minimised && roleKeys.some((key) => ATTENDANCE_ROLES.includes(key))) {
+        const term = await db.term.findFirst({
+          where: { schoolId: authCtx.schoolId, isCurrent: true },
+          select: { id: true, name: true },
+        });
+        if (term) {
+          const grouped = await db.attendanceRecord.groupBy({
+            by: ["status"],
+            where: { schoolId: authCtx.schoolId, studentId: id, termId: term.id },
+            _count: { _all: true },
+          });
+          const count = (status: string) =>
+            grouped.find((g) => g.status === status)?._count._all ?? 0;
+          const presentCount = count("PRESENT");
+          const absentCount = count("ABSENT");
+          const lateCount = count("LATE");
+          const excusedCount = count("EXCUSED");
+          const daysMarked = presentCount + absentCount + lateCount + excusedCount;
+          attendance = {
+            termName: term.name,
+            daysMarked,
+            presentCount,
+            absentCount,
+            lateCount,
+            excusedCount,
+            // (PRESENT + LATE) / daysMarked in Int hundredths, EXCUSED in
+            // the denominator — the attendance summary's policy (Q7 i).
+            attendanceRate:
+              daysMarked === 0
+                ? null
+                : Math.round(((presentCount + lateCount) * 10_000) / daysMarked),
+          };
+        }
+      }
+
+      let finance: StudentSlideoverSummaryDto["finance"] = null;
+      if (!minimised) {
+        const visibility = await financeVisibilityFor(db, {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          roleKeys,
+        });
+        const canOutstanding =
+          visibility.isDefaultFinanceViewer ||
+          visibility.explicitOptions.includes("invoices");
+        const canWallet =
+          visibility.isDefaultFinanceViewer ||
+          visibility.explicitOptions.includes("student_credit");
+        if (canOutstanding || canWallet) {
+          let outstandingKobo: number | null = null;
+          let walletKobo: number | null = null;
+          if (canOutstanding) {
+            const invoices = await db.invoice.findMany({
+              where: {
+                schoolId: authCtx.schoolId,
+                studentId: id,
+                status: { notIn: ["DRAFT", "CANCELLED", "REFUNDED"] },
+              },
+              select: { totalDue: true, totalPaid: true },
+            });
+            outstandingKobo = invoices.reduce(
+              (sum, invoice) => sum + Math.max(0, invoice.totalDue - invoice.totalPaid),
+              0,
+            );
+          }
+          if (canWallet) {
+            const credit = await db.studentCreditEntry.aggregate({
+              where: { schoolId: authCtx.schoolId, studentId: id },
+              _sum: { amountKobo: true },
+            });
+            walletKobo = credit._sum.amountKobo ?? 0;
+          }
+          finance = { outstandingKobo, walletKobo };
+        }
+      }
+
+      return { studentId: id, attendance, finance, canOpenHealth };
     });
   }
 

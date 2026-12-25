@@ -66,10 +66,13 @@ test("a family applies online with a photo, and the application waits on the Adm
     await page.goto("/admissions");
     await expect(page.getByRole("button", { name: /^New \(1\)/ })).toBeVisible();
     await page.getByText("Chiamaka Obi").click();
-    await expect(page.getByRole("heading", { name: "Chiamaka Obi" })).toBeVisible();
-    await expect(page.getByText(reference, { exact: false })).toBeVisible();
-    await expect(page.getByText("Boarding or day?")).toBeVisible();
-    await expect(page.getByText("Day", { exact: true })).toBeVisible();
+    // The application opens in the detail slideover over the queue, so
+    // scope to the dialog (the reference also shows in the list behind).
+    const dialog = page.getByRole("dialog", { name: "Application detail" });
+    await expect(dialog.getByRole("heading", { name: "Chiamaka Obi" })).toBeVisible();
+    await expect(dialog.getByText(reference, { exact: false })).toBeVisible();
+    await expect(dialog.getByText("Boarding or day?")).toBeVisible();
+    await expect(dialog.getByText("Day", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Open Passport photograph" })).toBeVisible();
 
   } finally {

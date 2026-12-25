@@ -335,10 +335,89 @@ export interface AdmissionDetailDto extends AdmissionListItemDto {
   details: { label: string; value: string }[];
   secondGuardian: { name: string; relationship: string; phone: string; email: string | null } | null;
   documentFiles: AdmissionDocumentDto[];
+  /**
+   * The school's document requirements against what the family sent, so a
+   * reviewer can answer "what is missing before this child can start?"
+   * without opening a document. Labels and presence only — opening a file
+   * stays owner/admin/Admissions-officer through the signed-link route.
+   * Computed server-side from the school's form, because the settings
+   * read itself is owner/admin only and deputies must still see the %.
+   */
+  documentsChecklist: AdmissionDocumentChecklistItemDto[];
+  /** Required documents received, 0–100; null when the school requires none. */
+  documentsCompletePercent: number | null;
   consentAt: string | Date;
   statusChangedAt: string | Date;
   /** CP7.2. */
   decision: AdmissionDecisionDto;
+}
+
+export interface AdmissionDocumentChecklistItemDto {
+  slot: AdmissionDocumentSlot;
+  label: string;
+  required: boolean;
+  /** The family sent a file for this slot. */
+  received: boolean;
+  /** The sent file's id, for the signed-link route; null when missing. */
+  documentId: string | null;
+}
+
+/**
+ * The checklist for one application: every document the school's form asks
+ * for (required or optional, never OFF), in form order, plus any file the
+ * family sent for a slot the form no longer asks about — a received file
+ * must never vanish from the record because settings changed after it was
+ * sent. Pure, so the API and any client preview agree.
+ */
+export function buildAdmissionDocumentsChecklist(
+  form: AdmissionFormConfig,
+  files: readonly AdmissionDocumentDto[],
+): { items: AdmissionDocumentChecklistItemDto[]; completePercent: number | null } {
+  const bySlot = new Map(files.map((f) => [f.slot, f]));
+  const items: AdmissionDocumentChecklistItemDto[] = [];
+  for (const key of ADMISSION_STANDARD_DOCUMENTS) {
+    const mode = form.documents[key];
+    if (mode === "OFF") continue;
+    const slot = ADMISSION_STANDARD_SLOT[key];
+    const file = bySlot.get(slot);
+    items.push({
+      slot,
+      label: file?.label ?? ADMISSION_DOCUMENT_LABEL[key],
+      required: mode === "REQUIRED",
+      received: Boolean(file),
+      documentId: file?.id ?? null,
+    });
+  }
+  form.documents.custom.forEach((custom, index) => {
+    const slot = `CUSTOM_${index + 1}` as AdmissionDocumentSlot;
+    const file = bySlot.get(slot);
+    items.push({
+      slot,
+      label: file?.label ?? custom.label,
+      required: custom.mode === "REQUIRED",
+      received: Boolean(file),
+      documentId: file?.id ?? null,
+    });
+  });
+  for (const file of files) {
+    if (!items.some((item) => item.slot === file.slot)) {
+      items.push({
+        slot: file.slot,
+        label: file.label,
+        required: false,
+        received: true,
+        documentId: file.id,
+      });
+    }
+  }
+  const required = items.filter((item) => item.required);
+  const completePercent =
+    required.length === 0
+      ? null
+      : Math.round(
+          (required.filter((item) => item.received).length / required.length) * 100,
+        );
+  return { items, completePercent };
 }
 
 // ─── CP7.2: review, assessment, offer and admitting ────────────────────────

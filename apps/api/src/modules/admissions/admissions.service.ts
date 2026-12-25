@@ -4,6 +4,7 @@ import { withTenant, type PrismaClient } from "@school-kit/db";
 import {
   ADMISSION_ASSESSMENT_LABEL,
   admissionStatusValues,
+  buildAdmissionDocumentsChecklist,
   formatSickbayTime,
   sickbayDayOf,
   NotFoundError,
@@ -115,6 +116,13 @@ export class AdmissionsService {
       });
       if (!row) throw new NotFoundError("Application not found.");
       const decision = await this.decision(db, authCtx.schoolId, row);
+      // Documents checklist (% complete): labels and presence for every
+      // reviewer, deputies included. The form config is read here because
+      // the settings endpoint is owner/admin only; opening a file stays
+      // owner/admin/Admissions-officer in documentUrl below.
+      const settings = await loadAdmissionSettings(db, authCtx.schoolId);
+      const documentFiles = row.documents.map((d) => ({ ...d, slot: d.slot as AdmissionDocumentSlot }));
+      const checklist = buildAdmissionDocumentsChecklist(settings.form, documentFiles);
       const answers = (row.answers ?? {}) as {
         fields?: { label: string; value: string }[];
         questions?: { label: string; answer: string }[];
@@ -131,7 +139,9 @@ export class AdmissionsService {
           ...(answers.questions ?? []).map((q) => ({ label: q.label, value: q.answer })),
         ],
         secondGuardian: sg ? { name: `${sg.firstName} ${sg.lastName}`.trim(), relationship: sg.relationship, phone: sg.phone, email: sg.email ?? null } : null,
-        documentFiles: row.documents.map((d) => ({ ...d, slot: d.slot as AdmissionDocumentSlot })),
+        documentFiles,
+        documentsChecklist: checklist.items,
+        documentsCompletePercent: checklist.completePercent,
         consentAt: row.consentAt,
         statusChangedAt: row.statusChangedAt,
         decision,

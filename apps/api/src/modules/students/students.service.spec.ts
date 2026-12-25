@@ -1220,6 +1220,85 @@ describe("StudentsService", () => {
     });
   });
   // #630 — guardian + health captured at admission.
+
+  describe("slideoverSummary", () => {
+    it("gates attendance, finance and health sections by role and grant", async () => {
+      const { authCtx, schoolId, userId } = await createActiveSchool("slideover");
+      const created = await service.create(authCtx, requiredFields("slide1"), reqCtx);
+      await withTenant(schoolId, async (db) => {
+        const year = await db.academicYear.create({
+          data: { schoolId, label: "2026/27-slideover", startDate: new Date("2026-09-01"), endDate: new Date("2027-07-31") },
+        });
+        const term = await db.term.create({
+          data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: new Date("2026-09-01"), endDate: new Date("2026-12-15"), isCurrent: true },
+        });
+        const level = await db.classLevel.findFirstOrThrow({ where: { schoolId }, orderBy: { orderIndex: "asc" } });
+        const arm = await db.classArm.create({
+          data: { schoolId, classLevelId: level.id, name: `${level.name} A`, code: `${level.code}-slideover` },
+        });
+        for (const [day, status] of [[1, "PRESENT"], [2, "PRESENT"], [3, "LATE"], [4, "ABSENT"]] as const) {
+          await db.attendanceRecord.create({
+            data: { schoolId, studentId: created.id, classArmId: arm.id, termId: term.id, date: new Date(Date.UTC(2026, 8, day)), status, markedBy: userId },
+          });
+        }
+        await db.invoice.create({
+          data: { schoolId, studentId: created.id, termId: term.id, academicYearId: year.id, status: "PARTIALLY_PAID", items: [], totalAmount: 100_000, totalDiscount: 0, totalDue: 100_000, totalPaid: 40_000, issuedAt: new Date(), issuedBy: userId },
+        });
+        await db.studentCreditEntry.create({
+          data: { schoolId, studentId: created.id, kind: "GRANT", amountKobo: 5_000, reference: `slideover-${runId}`, createdBy: userId },
+        });
+      });
+
+      let userSeq = 0;
+      const userWithRole = async (key: string) =>
+        withTenant(schoolId, async (db) => {
+          userSeq += 1;
+          const user = await db.user.create({
+            data: { schoolId, firstName: key, lastName: "Slideover", email: `${key}-slideover-${runId}-${userSeq}@example.test`, phone: randomPhone() },
+            select: { id: true },
+          });
+          const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
+          await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+          return { sessionId: "sess-placeholder", userId: user.id, schoolId };
+        });
+
+      // Owner: every section, figures from the rows above.
+      const owner = await service.slideoverSummary(authCtx, created.id);
+      expect(owner.attendance).toMatchObject({ termName: "First Term", daysMarked: 4, presentCount: 2, lateCount: 1, absentCount: 1, attendanceRate: 7500 });
+      expect(owner.finance).toEqual({ outstandingKobo: 60_000, walletKobo: 5_000 });
+      expect(owner.canOpenHealth).toBe(true);
+
+      // Deputy: attendance yes; no finance without a grant; no health.
+      const deputy = await service.slideoverSummary(await userWithRole("vice_principal"), created.id);
+      expect(deputy.attendance?.daysMarked).toBe(4);
+      expect(deputy.finance).toBeNull();
+      expect(deputy.canOpenHealth).toBe(false);
+
+      // Deputy with an invoices-only grant: outstanding opens, wallet stays shut.
+      await withTenant(schoolId, (db) =>
+        db.financeVisibilityGrant.create({
+          data: { schoolId, subjectType: "ROLE", roleKey: "vice_principal", level: "CUSTOM", options: ["invoices"], updatedBy: userId },
+        }),
+      );
+      const granted = await service.slideoverSummary(await userWithRole("vice_principal"), created.id);
+      expect(granted.finance).toEqual({ outstandingKobo: 60_000, walletKobo: null });
+
+      // Secretary: roster read only — no attendance, finance or health.
+      const secretary = await service.slideoverSummary(await userWithRole("secretary"), created.id);
+      expect(secretary).toMatchObject({ attendance: null, finance: null, canOpenHealth: false });
+
+      // Exam officer (minimised roster): every section closed.
+      const exam = await service.slideoverSummary(await userWithRole("exam_officer"), created.id);
+      expect(exam).toMatchObject({ attendance: null, finance: null, canOpenHealth: false });
+
+      // A teacher has no whole-school student read at all.
+      await expect(service.slideoverSummary(await userWithRole("teacher"), created.id)).rejects.toBeInstanceOf(ForbiddenError);
+      // Another school's student is not found, never leaked.
+      const other = await createActiveSchool("slideover-other");
+      await expect(service.slideoverSummary(other.authCtx, created.id)).rejects.toBeInstanceOf(NotFoundError);
+    });
+  });
+
   describe("admission guardian and health (#630)", () => {
     it("single create links the guardian and stores health off the student row", async () => {
       const { authCtx, schoolId } = await createActiveSchool("adm-health");

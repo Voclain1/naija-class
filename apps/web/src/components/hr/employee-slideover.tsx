@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { HrDepartmentDto, HrEmployeeDetailDto } from "@school-kit/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DetailSlideover } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import {
   addHrDocument,
@@ -31,13 +32,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
 }
 
-export function EmployeeSlideover({ employeeId, departments, canManage, onClose, onPrev, onNext, onChanged }: {
+export function EmployeeSlideover({ employeeId, departments, canManage, onClose, onPrev, onNext, position, onChanged }: {
   employeeId: string;
   departments: HrDepartmentDto[];
   canManage: boolean;
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
+  position?: string | null;
   onChanged: () => void | Promise<void>;
 }) {
   const [employee, setEmployee] = useState<HrEmployeeDetailDto | null>(null);
@@ -48,7 +50,6 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
   const [docTitle, setDocTitle] = useState("");
   const [docType, setDocType] = useState("OTHER");
   const [taskTitle, setTaskTitle] = useState("");
-  const closeRef = useRef<HTMLButtonElement>(null);
   // Stale-response guard: stepping Prev/Next changes employeeId while a
   // fetch is in flight. Only the latest request may write state, and the
   // previous employee is cleared on change so no action can ever target
@@ -78,18 +79,6 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
     setTaskTitle("");
     void load();
   }, [load]);
-  useEffect(() => { closeRef.current?.focus(); }, [employeeId]);
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
-      const inField = target && ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName);
-      if (event.key === "Escape") onClose();
-      if (!inField && event.key === "ArrowLeft" && onPrev) onPrev();
-      if (!inField && event.key === "ArrowRight" && onNext) onNext();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, onPrev, onNext]);
 
   async function act(fn: () => Promise<unknown>, success: string) {
     setBusy(true);
@@ -109,22 +98,21 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
   const current = employee && employee.id === employeeId ? employee : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Employee detail">
-      <button type="button" aria-label="Close employee detail" className="flex-1 bg-black/40" onClick={onClose} />
-      <div className="flex w-full max-w-xl flex-col overflow-y-auto bg-background shadow-xl">
-        <div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background p-4">
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-lg font-semibold">{current?.fullName ?? "Employee"}</h2>
-            <p className="truncate text-sm text-muted-foreground">
-              {current ? `${current.jobTitle}${current.departmentName ? ` - ${current.departmentName}` : ""}` : "Loading"}
-            </p>
-          </div>
-          {current ? <Badge variant="secondary">{hrStatusLabel(current.status)}</Badge> : null}
-          <Button size="sm" variant="outline" onClick={onPrev} disabled={!onPrev} aria-label="Previous employee">Prev</Button>
-          <Button size="sm" variant="outline" onClick={onNext} disabled={!onNext} aria-label="Next employee">Next</Button>
-          <Button ref={closeRef} size="sm" variant="outline" onClick={onClose}>Close</Button>
-        </div>
-        <div className="space-y-6 p-4">
+    <DetailSlideover
+      wide
+      label="Employee detail"
+      eyebrow="Employee"
+      title={current?.fullName ?? "Employee"}
+      subtitle={current ? `${current.jobTitle}${current.departmentName ? ` - ${current.departmentName}` : ""}` : "Loading"}
+      status={current ? <Badge variant="secondary">{hrStatusLabel(current.status)}</Badge> : null}
+      position={position}
+      onPrev={onPrev ?? null}
+      onNext={onNext ?? null}
+      prevLabel="Previous employee"
+      nextLabel="Next employee"
+      onClose={onClose}
+    >
+        <div className="space-y-6">
           {error ? <InlineAlert tone="destructive">{error}</InlineAlert> : null}
           {notice ? <p role="status" className="text-sm font-medium text-emerald-700">{notice}</p> : null}
           {!current ? <p className="text-sm text-muted-foreground">Loading employee</p> : (
@@ -231,7 +219,6 @@ export function EmployeeSlideover({ employeeId, departments, canManage, onClose,
             </>
           )}
         </div>
-      </div>
-    </div>
+    </DetailSlideover>
   );
 }

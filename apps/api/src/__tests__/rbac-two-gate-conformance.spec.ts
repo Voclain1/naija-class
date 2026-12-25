@@ -67,10 +67,11 @@ const I2_DESIGN_EXCEPTIONS = [
   {
     name: "teacher roster reads use the assigned-arm PII-minimised endpoint",
     reason:
-      "GET /students is the school-wide admin roster, and GET /students/:id includes guardian phone and email. Teachers instead use GET /teacher-scope/me/arms/:armId/students, which verifies the assigned arm and deliberately omits guardian contacts and other unnecessary PII.",
+      "GET /students is the school-wide admin roster, GET /students/:id includes guardian phone and email, and GET /students/:id/slideover-summary is the admin roster panel's gated attendance/finance/health-link sections for any student id, with no assigned-arm check. Teachers instead use GET /teacher-scope/me/arms/:armId/students, which verifies the assigned arm and deliberately omits guardian contacts and other unnecessary PII.",
     disagreements: [
       "StudentsController.list -> StudentsService.list: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, exam_officer, guidance_counsellor, secretary]",
       "StudentsController.findById -> StudentsService.findById: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, exam_officer, guidance_counsellor, secretary]",
+      "StudentsController.slideoverSummary -> StudentsService.slideoverSummary: teacher holds student.read but is rejected by [owner, admin, principal, head_teacher, vice_principal, assistant_head_teacher, exam_officer, guidance_counsellor, secretary]",
     ],
   },
   {

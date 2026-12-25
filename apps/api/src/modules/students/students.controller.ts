@@ -26,6 +26,7 @@ import {
   type ListStudentsQuery,
   type ReactivateStudentInput,
   type StudentDetailDto,
+  type StudentSlideoverSummaryDto,
   type StudentDto,
   type StudentListResponse,
   type UpdateStudentInput,
@@ -69,6 +70,19 @@ export class StudentsController {
     @Param("id") id: string,
   ): Promise<StudentDetailDto> {
     return this.service.findById(authCtx, id);
+  }
+
+  // The Students slideover's gated sections (attendance snapshot, fee
+  // position, health link) in one lazy one-record read. Same student.read
+  // gate as the detail; each section is further gated in the service and
+  // returns null for callers it does not open for.
+  @Get(":id/slideover-summary")
+  @Permissions("student.read")
+  async slideoverSummary(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("id") id: string,
+  ): Promise<StudentSlideoverSummaryDto> {
+    return this.service.slideoverSummary(authCtx, id);
   }
 
   @Post()
