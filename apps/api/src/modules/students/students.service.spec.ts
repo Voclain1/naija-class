@@ -1249,10 +1249,12 @@ describe("StudentsService", () => {
         });
       });
 
+      let userSeq = 0;
       const userWithRole = async (key: string) =>
         withTenant(schoolId, async (db) => {
+          userSeq += 1;
           const user = await db.user.create({
-            data: { schoolId, firstName: key, lastName: "Slideover", email: `${key}-slideover-${runId}@example.test`, phone: randomPhone() },
+            data: { schoolId, firstName: key, lastName: "Slideover", email: `${key}-slideover-${runId}-${userSeq}@example.test`, phone: randomPhone() },
             select: { id: true },
           });
           const role = await db.role.findFirstOrThrow({ where: { key }, select: { id: true } });
