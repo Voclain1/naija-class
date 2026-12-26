@@ -57,7 +57,10 @@ export interface PayrollComputeResult {
 export interface HrPayrollLineCreate {
   schoolId: string; employeeId: string; employeeName: string;
   departmentName: string | null; basicKobo: number;
-  earnings: HrPayrollLineAmount[]; deductions: HrPayrollLineAmount[];
+  // Inline object type (not the HrPayrollLineAmount interface) so the value
+  // is assignable to Prisma's Json input for the earnings/deductions columns.
+  earnings: { name: string; amountKobo: number }[];
+  deductions: { name: string; amountKobo: number }[];
   grossKobo: number; totalDeductionsKobo: number; netKobo: number;
   payeKobo: number; pensionEmployeeKobo: number; pensionEmployerKobo: number;
   nhfKobo: number; loanRepaymentKobo: number; loanId: string | null;
