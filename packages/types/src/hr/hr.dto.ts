@@ -210,3 +210,129 @@ export const AssignHrCoverSchema = z.object({
 export type AssignHrCoverInput = z.infer<typeof AssignHrCoverSchema>;
 export interface HrAttendanceExceptionDto { kind: "ABSENT" | "LATE" | "NOT_CLOCKED_OUT" | "ON_LEAVE"; userId: string; employeeName: string; date: string; detail: string; }
 export interface HrAwayTodayDto { employeeId: string; employeeName: string; leaveTypeName: string; startDate: Date; endDate: Date; }
+
+// HR Phase 3: connected payroll. All money is integer kobo. Statutory
+// figures are school-configurable starting defaults, never a claim of law:
+// the school confirms rates/bands with its accountant/state IRS.
+export type HrPayrollRunStatus = "DRAFT" | "PENDING_APPROVAL" | "APPROVED" | "PAID";
+export type HrSalaryComponentKind = "EARNING" | "DEDUCTION";
+export type HrSalaryComponentCalc = "FIXED_KOBO" | "PERCENT_BASIC" | "PERCENT_GROSS";
+export interface HrSalaryComponentDto { id: string; name: string; kind: HrSalaryComponentKind; calc: HrSalaryComponentCalc; amountKobo: number | null; rateBps: number | null; taxable: boolean; pensionable: boolean; sortOrder: number; }
+export interface HrSalaryStructureDto { id: string; name: string; isActive: boolean; components: HrSalaryComponentDto[]; }
+const componentSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  kind: z.enum(["EARNING", "DEDUCTION"]),
+  calc: z.enum(["FIXED_KOBO", "PERCENT_BASIC", "PERCENT_GROSS"]),
+  amountKobo: z.number().int().min(0).max(100_000_000_00).optional(),
+  rateBps: z.number().int().min(0).max(10000).optional(),
+  taxable: z.boolean().optional(), pensionable: z.boolean().optional(),
+});
+export const CreateHrSalaryStructureSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  components: z.array(componentSchema).max(30).default([]),
+});
+export type CreateHrSalaryStructureInput = z.infer<typeof CreateHrSalaryStructureSchema>;
+
+export interface HrEmployeePayProfileDto {
+  employeeId: string; employeeName: string; departmentName: string | null;
+  structureId: string | null; structureName: string | null;
+  basicKobo: number; bankName: string | null; bankCode: string | null;
+  accountNumberMasked: string | null; accountName: string | null;
+  taxIdMasked: string | null; pensionRsaMasked: string | null; pfaName: string | null;
+  effectiveFrom: string | null;
+}
+export const UpsertHrPayProfileSchema = z.object({
+  structureId: z.string().uuid().nullable().optional(),
+  basicKobo: z.number().int().min(0).max(100_000_000_00),
+  bankName: z.string().trim().max(80).optional(),
+  bankCode: z.string().trim().max(10).optional(),
+  accountNumber: z.string().trim().regex(/^\d{10}$/, "Account number must be 10 digits").optional(),
+  accountName: z.string().trim().max(120).optional(),
+  taxId: z.string().trim().max(40).optional(),
+  pensionRsa: z.string().trim().max(40).optional(),
+  pfaName: z.string().trim().max(80).optional(),
+  effectiveFrom: isoDate.optional(),
+});
+export type UpsertHrPayProfileInput = z.infer<typeof UpsertHrPayProfileSchema>;
+
+export interface HrPayeBand { upToAnnualKobo: number | null; rateBps: number; }
+export interface HrPayrollConfigDto {
+  payeEnabled: boolean; payeBands: HrPayeBand[];
+  pensionEmployeeBps: number; pensionEmployerBps: number; nhfBps: number;
+  absenceDeductionEnabled: boolean; lateDeductionKoboPerDay: number;
+  workingDaysPerMonth: number; defaultsNote: string;
+}
+export const UpdateHrPayrollConfigSchema = z.object({
+  payeEnabled: z.boolean().optional(),
+  payeBands: z.array(z.object({
+    upToAnnualKobo: z.number().int().positive().nullable(),
+    rateBps: z.number().int().min(0).max(10000),
+  })).min(1).max(12).optional(),
+  pensionEmployeeBps: z.number().int().min(0).max(10000).optional(),
+  pensionEmployerBps: z.number().int().min(0).max(10000).optional(),
+  nhfBps: z.number().int().min(0).max(10000).optional(),
+  absenceDeductionEnabled: z.boolean().optional(),
+  lateDeductionKoboPerDay: z.number().int().min(0).max(10_000_000).optional(),
+  workingDaysPerMonth: z.number().int().min(1).max(31).optional(),
+});
+export type UpdateHrPayrollConfigInput = z.infer<typeof UpdateHrPayrollConfigSchema>;
+
+export interface HrLoanDto { id: string; employeeId: string; employeeName: string; principalKobo: number; monthlyRepaymentKobo: number; balanceKobo: number; status: "ACTIVE" | "SETTLED"; startPeriod: string; note: string | null; }
+export const CreateHrLoanSchema = z.object({
+  employeeId: z.string().uuid(),
+  principalKobo: z.number().int().positive().max(100_000_000_00),
+  monthlyRepaymentKobo: z.number().int().positive().max(100_000_000_00),
+  startPeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  note: z.string().trim().max(300).optional(),
+});
+export type CreateHrLoanInput = z.infer<typeof CreateHrLoanSchema>;
+
+export interface HrPayrollLineAmount { name: string; amountKobo: number; }
+export interface HrPayrollRunLineDto {
+  id: string; employeeId: string; employeeName: string; departmentName: string | null;
+  basicKobo: number; earnings: HrPayrollLineAmount[]; deductions: HrPayrollLineAmount[];
+  grossKobo: number; totalDeductionsKobo: number; netKobo: number;
+  payeKobo: number; pensionEmployeeKobo: number; pensionEmployerKobo: number; nhfKobo: number;
+  loanRepaymentKobo: number; unpaidLeaveDays: number; absentDays: number; lateDays: number;
+  payableDays: number; workingDays: number; bonusKobo: number; otherDeductionKobo: number;
+  adjustmentNote: string | null; accountNumberMasked: string | null; bankName: string | null;
+  varianceFlag: string | null;
+}
+export interface HrPayrollRunDto {
+  id: string; period: string; status: HrPayrollRunStatus; supplementary: boolean;
+  makerId: string; checkerId: string | null; approvedAt: Date | null; paidAt: Date | null;
+  paymentNote: string | null; decisionNote: string | null;
+  totalGrossKobo: number; totalDeductionsKobo: number; totalNetKobo: number;
+  totalPayeKobo: number; totalPensionEmployeeKobo: number; totalPensionEmployerKobo: number;
+  lines: HrPayrollRunLineDto[]; createdAt: Date; updatedAt: Date;
+}
+export const CreateHrPayrollRunSchema = z.object({
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  supplementary: z.boolean().optional(),
+  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/).optional(),
+});
+export type CreateHrPayrollRunInput = z.infer<typeof CreateHrPayrollRunSchema>;
+export const AdjustHrPayrollLineSchema = z.object({
+  bonusKobo: z.number().int().min(0).max(100_000_000_00).optional(),
+  otherDeductionKobo: z.number().int().min(0).max(100_000_000_00).optional(),
+  note: z.string().trim().min(3).max(300),
+});
+export type AdjustHrPayrollLineInput = z.infer<typeof AdjustHrPayrollLineSchema>;
+export const ApproveHrPayrollRunSchema = z.object({
+  confirmed: z.literal(true),
+  currentPassword: z.string().min(1).max(200).optional(),
+  note: z.string().trim().max(300).optional(),
+});
+export type ApproveHrPayrollRunInput = z.infer<typeof ApproveHrPayrollRunSchema>;
+export const DecideHrPayrollRunSchema = z.object({ note: z.string().trim().min(3).max(300) });
+export type DecideHrPayrollRunInput = z.infer<typeof DecideHrPayrollRunSchema>;
+export const MarkHrPayrollPaidSchema = z.object({
+  paymentNote: z.string().trim().min(3).max(300),
+});
+export type MarkHrPayrollPaidInput = z.infer<typeof MarkHrPayrollPaidSchema>;
+export interface HrPayrollExportDto { filename: string; contentType: string; csv: string; }
+export interface HrMyPayslipDto {
+  runId: string; period: string; status: HrPayrollRunStatus; employeeName: string;
+  basicKobo: number; earnings: HrPayrollLineAmount[]; deductions: HrPayrollLineAmount[];
+  grossKobo: number; totalDeductionsKobo: number; netKobo: number; approvedAt: Date | null;
+}
