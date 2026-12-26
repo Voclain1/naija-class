@@ -3,8 +3,6 @@ import type { SignupOwnerUserDto } from "./signup-owner.dto.js";
 import type { SupportAccessMeDto } from "../platform-admin/platform-support-access.dto.js";
 import type { StaffMembershipChoiceDto } from "./login.dto.js";
 
-export type { StaffMembershipChoiceDto };
-
 // One role grant as exposed by GET /auth/me. `permissions` may be the
 // wildcard `["*"]` for the owner role, or a string[] of permission keys
 // (see packages/types/src/permissions.ts).

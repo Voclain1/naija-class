@@ -69,7 +69,10 @@ export function normaliseInput(input: PrepareStudentIntakeInput): StoredInput {
       const row: StoredRow = {};
       for (const [k, v] of Object.entries(s)) {
         if (v === undefined) continue;
-        if (k === "dateOfBirth") row[k] = dateOnly(v as Date);
+        // Derived from whether a date was supplied; never stored, so the
+        // stored row cannot disagree with itself (parent completion).
+        if (k === "dateOfBirthUnknown") continue;
+        if (k === "dateOfBirth") row[k] = v === null ? null : dateOnly(v as Date);
         else if (k === "admittedAt") row[k] = (v as Date).toISOString();
         else row[k] = v as string | null;
       }

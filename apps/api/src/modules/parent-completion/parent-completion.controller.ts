@@ -57,7 +57,7 @@ export class ParentCompletionController {
   }
 
   @Get("students/:studentId/claim-links")
-  @Permissions("student.read")
+  @Permissions("guardian.invite")
   async listClaimLinks(
     @CurrentUser() authCtx: AuthContext,
     @Param("studentId") studentId: string,
@@ -77,7 +77,7 @@ export class ParentCompletionController {
   }
 
   @Get("requests")
-  @Permissions("student.read")
+  @Permissions("guardian.update")
   async listRequests(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(listCompletionRequestsQuerySchema))
@@ -111,7 +111,7 @@ export class ParentCompletionController {
   }
 
   @Get("completeness")
-  @Permissions("student.read")
+  @Permissions("guardian.update")
   async completeness(
     @CurrentUser() authCtx: AuthContext,
     @Query(new ZodValidationPipe(parentCompletenessQuerySchema)) query: ParentCompletenessQuery,
