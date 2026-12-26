@@ -1,6 +1,7 @@
 import type { SchoolMeDto } from "../onboarding/school.dto.js";
 import type { SignupOwnerUserDto } from "./signup-owner.dto.js";
 import type { SupportAccessMeDto } from "../platform-admin/platform-support-access.dto.js";
+import type { StaffMembershipChoiceDto } from "./login.dto.js";
 
 // One role grant as exposed by GET /auth/me. `permissions` may be the
 // wildcard `["*"]` for the owner role, or a string[] of permission keys
@@ -26,4 +27,8 @@ export interface MeResponse {
   permissions: string[];
   // Present only inside a platform support session (setup-only).
   supportAccess?: SupportAccessMeDto | null;
+  /** Explicit active context for the staff banner/switcher. */
+  context?: { kind: "STAFF"; schoolId: string; schoolName: string };
+  /** Every staff membership for this email; switch by signing in with schoolCode. */
+  memberships?: Array<StaffMembershipChoiceDto & { isCurrent: boolean }>;
 }

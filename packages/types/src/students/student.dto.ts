@@ -30,7 +30,10 @@ export interface StudentDto {
   firstName: string;
   middleName: string | null;
   lastName: string;
-  dateOfBirth: string | Date;
+  /** Null when unknown (imported name+class+gender only); see dateOfBirthUnknown. */
+  dateOfBirth: string | Date | null;
+  /** True exactly when dateOfBirth is null because nobody has supplied it yet. */
+  dateOfBirthUnknown: boolean;
   gender: GenderDto;
   photoUrl: string | null;
   // An uploaded passport photo (2026-10-19). Shown through

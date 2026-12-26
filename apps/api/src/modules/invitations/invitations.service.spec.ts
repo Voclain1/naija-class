@@ -11,6 +11,7 @@ import {
 import { AuthService } from "../auth/auth.service";
 import { UsersService } from "../users/users.service";
 import { InvitationsService } from "./invitations.service";
+import * as password from "../../common/auth/password";
 
 // Integration spec — real Postgres. Covers the bug classes that matter:
 //   - SECURITY DEFINER lookup wiring (resolveOrThrow)
@@ -603,6 +604,167 @@ describe("InvitationsService (Slice 7)", () => {
         db.user.findMany({ where: { email: `corrupt-duty-${runId}@example.test` } }),
       );
       expect(users).toHaveLength(0);
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Existing account attach (2026-12-27 urgent fix) + membership contexts
+  // -----------------------------------------------------------------------
+
+  describe("existing account attach", () => {
+    const existingPassword = "ExistingPass1!";
+
+    async function createExistingPlatformAdmin(suffix: string) {
+      const home = await createActiveSchool(`home-${suffix}`);
+      const email = `existing-${suffix}-${runId}@example.test`;
+      const hash = await password.hashPassword(existingPassword);
+      const user = await withTenant(home.schoolId, (db) =>
+        db.user.create({
+          data: {
+            schoolId: home.schoolId,
+            email,
+            firstName: "Real",
+            lastName: "Person",
+            passwordHash: hash,
+            isPlatformAdmin: true,
+            emailVerified: true,
+          },
+          select: { id: true },
+        }),
+      );
+      return { home, email, userId: user.id };
+    }
+
+    it("platform admin accepting a teacher invite elsewhere: wrong password is a clear error and does not consume the invite; correct password attaches a separate membership", async () => {
+      const { home, email, userId: homeUserId } = await createExistingPlatformAdmin("attach");
+      const invited = await createActiveSchool("attach-invited");
+      const created = await usersService.invite(
+        invited.authCtx,
+        { email, roleKey: "teacher" },
+        ctx,
+      );
+
+      const dto = await invitationsService.getByToken(created.token);
+      expect(dto.existingAccount).toBe(true);
+      expect(dto.context).toBe("STAFF");
+
+      await expect(
+        invitationsService.accept(
+          created.token,
+          { firstName: "Real", lastName: "Corrected", password: "DifferentPass1!", ndprConsent: true },
+          ctx,
+        ),
+      ).rejects.toMatchObject({ code: "EXISTING_ACCOUNT_PASSWORD_MISMATCH" });
+
+      const invAfterWrong = await withTenant(invited.schoolId, (db) =>
+        db.invitation.findUnique({ where: { id: created.invitation.id }, select: { acceptedAt: true } }),
+      );
+      expect(invAfterWrong?.acceptedAt).toBeNull();
+
+      const res = await invitationsService.accept(
+        created.token,
+        { firstName: "Real", lastName: "Corrected", password: existingPassword, ndprConsent: true },
+        ctx,
+      );
+      expect(res.attachedExistingAccount).toBe(true);
+      expect(res.context).toBe("STAFF");
+      expect(res.school.id).toBe(invited.schoolId);
+      expect(res.user.id).not.toBe(homeUserId);
+      expect(res.user.lastName).toBe("Corrected");
+
+      // Separate membership: teacher role only at the invited school,
+      // platform-admin flag NOT copied, home membership untouched.
+      const membership = await withTenant(invited.schoolId, (db) =>
+        db.user.findUnique({
+          where: { id: res.user.id },
+          select: { isPlatformAdmin: true, roles: { select: { role: { select: { key: true } } } } },
+        }),
+      );
+      expect(membership?.isPlatformAdmin).toBe(false);
+      expect(membership?.roles.map((r) => r.role.key)).toEqual(["teacher"]);
+      const homeUser = await withTenant(home.schoolId, (db) =>
+        db.user.findUnique({
+          where: { id: homeUserId },
+          select: { isPlatformAdmin: true, lastName: true, roles: { select: { role: { select: { key: true } } } } },
+        }),
+      );
+      expect(homeUser?.isPlatformAdmin).toBe(true);
+      expect(homeUser?.lastName).toBe("Person");
+      expect(homeUser?.roles.map((r) => r.role.key)).not.toContain("teacher");
+
+      const audit = await withTenant(invited.schoolId, (db) =>
+        db.auditLog.findFirst({ where: { action: "invitation.accept", userId: res.user.id } }),
+      );
+      const meta = audit!.metadata as Record<string, unknown>;
+      expect(meta.context).toBe("STAFF");
+      expect(meta.attachedExistingAccount).toBe(true);
+
+      // Login with the shared password and no school code must ask for an
+      // explicit school choice; with the invited school's code it enters
+      // exactly that membership.
+      const choice = await authService.login({ email, password: existingPassword }, ctx);
+      expect(choice).toMatchObject({ requiresSchoolSelection: true });
+      if ("requiresSchoolSelection" in choice && choice.requiresSchoolSelection) {
+        expect(choice.memberships.map((m) => m.schoolId).sort()).toEqual(
+          [home.schoolId, invited.schoolId].sort(),
+        );
+        const invitedChoice = choice.memberships.find((m) => m.schoolId === invited.schoolId)!;
+        const entered = await authService.login(
+          { email, password: existingPassword, schoolCode: invitedChoice.schoolCode },
+          ctx,
+        );
+        expect(entered).toMatchObject({ requiresTwoFactor: false });
+        if ("user" in entered) {
+          expect(entered.user.id).toBe(res.user.id);
+          expect(entered.school.id).toBe(invited.schoolId);
+        }
+      }
+    });
+
+    it("existing membership at the SAME school: role attaches to it, no duplicate user", async () => {
+      const school = await createActiveSchool("same-school");
+      const email = `same-${runId}@example.test`;
+      const hash = await password.hashPassword(existingPassword);
+      const user = await withTenant(school.schoolId, (db) =>
+        db.user.create({
+          data: {
+            schoolId: school.schoolId, email, firstName: "Same", lastName: "Old",
+            passwordHash: hash, emailVerified: true,
+          },
+          select: { id: true },
+        }),
+      );
+      // Invite issued directly (the invite API refuses same-school emails;
+      // accept must still behave if one exists, e.g. issued before the
+      // account was created).
+      const rawToken = `same-school-token-${runId}-0123456789abcdef`;
+      const cryptoMod = await import("node:crypto");
+      const tokenHash = cryptoMod.createHash("sha256").update(rawToken).digest("hex");
+      await withTenant(school.schoolId, (db) =>
+        db.invitation.create({
+          data: {
+            schoolId: school.schoolId, email, roleKey: "teacher",
+            tokenHash, invitedBy: school.ownerId,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          },
+        }),
+      );
+      const res = await invitationsService.accept(
+        rawToken,
+        { firstName: "Same", lastName: "Corrected", password: existingPassword, ndprConsent: true },
+        ctx,
+      );
+      expect(res.user.id).toBe(user.id);
+      expect(res.attachedExistingAccount).toBe(true);
+      expect(res.user.lastName).toBe("Corrected");
+      const count = await withTenant(school.schoolId, (db) =>
+        db.user.count({ where: { email } }),
+      );
+      expect(count).toBe(1);
+      const grants = await withTenant(school.schoolId, (db) =>
+        db.userRole.findMany({ where: { userId: user.id }, select: { role: { select: { key: true } } } }),
+      );
+      expect(grants.map((g) => g.role.key)).toEqual(["teacher"]);
     });
   });
 

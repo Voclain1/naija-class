@@ -42,7 +42,7 @@ const STUDENT_EXPORT_COLUMNS: CsvColumn<StudentDto>[] = [
   { header: "First Name", accessor: (s) => s.firstName },
   { header: "Middle Name", accessor: (s) => s.middleName },
   { header: "Gender", accessor: (s) => s.gender },
-  { header: "Date of Birth", accessor: (s) => String(s.dateOfBirth).slice(0, 10) },
+  { header: "Date of Birth", accessor: (s) => (s.dateOfBirth ? String(s.dateOfBirth).slice(0, 10) : "") },
   {
     header: "Class",
     accessor: (s) =>

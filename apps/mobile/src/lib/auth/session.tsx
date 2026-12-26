@@ -265,6 +265,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const response = await staffMobileLogin({ ...input, ...device });
     if (response.requiresTwoFactor) return { challengeToken: response.challengeToken };
     if (response.passwordUpdateRequired) return { resetToken: response.resetToken };
+    if (response.requiresSchoolSelection) return { memberships: response.memberships };
     await adoptStaffSession(response.token);
     return null;
   }, [adoptStaffSession]);
@@ -276,6 +277,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // The password rules are checked before the code is asked for, so the
     // challenge never asks for a new password.
     if (response.passwordUpdateRequired) throw new Error("Unexpected password update after 2FA");
+    if (response.requiresSchoolSelection) throw new Error("Unexpected school selection after 2FA");
     await adoptStaffSession(response.token);
   }, [adoptStaffSession]);
 
