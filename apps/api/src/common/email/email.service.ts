@@ -52,6 +52,7 @@ export class EmailService {
     subject: string;
     html: string;
     purpose?: string;
+    replyTo?: string;
     // The school this email speaks for, shown as "<school> via SchoolKit" in
     // the inbox (docs/modules/school-identity.md). Omit for SchoolKit's own
     // mail to a school (owner invitations, setup nudges).
@@ -78,6 +79,7 @@ export class EmailService {
         to: params.to,
         subject: params.subject,
         html: params.html,
+        ...(params.replyTo ? { replyTo: params.replyTo } : {}),
       });
       if (error) failure = error.message;
     } catch (err) {
@@ -110,13 +112,14 @@ export class EmailService {
     subject: string;
     html: string;
     schoolName?: string;
+    replyTo?: string;
     idempotencyKey?: string;
     purpose: string;
   }): Promise<{ status: "ACCEPTED"; providerRef: string | null } | { status: "REJECTED" | "UNKNOWN"; reason: string }> {
     if (!this.client) return { status: "REJECTED", reason: "EMAIL_NOT_CONFIGURED" };
     try {
       const { data, error } = await this.client.emails.send(
-        { from: emailFrom(params.schoolName), to: params.to, subject: params.subject, html: params.html },
+        { from: emailFrom(params.schoolName), to: params.to, subject: params.subject, html: params.html, ...(params.replyTo ? { replyTo: params.replyTo } : {}) },
         params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined,
       );
       if (error) {

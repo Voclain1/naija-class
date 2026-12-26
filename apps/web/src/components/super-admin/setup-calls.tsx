@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { formatCallSlot, type PlatformOnboardingCallDto } from "@school-kit/types";
+import { formatCallSlot, type OnboardingCallConfirmationResultDto, type PlatformOnboardingCallDto } from "@school-kit/types";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,6 +48,28 @@ export function SetupCallsCard() {
     }
   }
 
+  const [sendingId, setSendingId] = useState<string | null>(null);
+
+  async function sendConfirmation(row: PlatformOnboardingCallDto) {
+    setSendingId(row.id);
+    try {
+      const result = await proxyFetch<OnboardingCallConfirmationResultDto>(
+        `/api/platform-admin/onboarding-calls/${row.schoolId}/${row.id}/confirmation-email`,
+        { method: "POST" },
+      );
+      if (result.status === "SENT") toast.success(`Confirmation sent to ${row.schoolName}.`);
+      else if (result.status === "ALREADY_SENT") toast.info("Confirmation was already sent; nothing sent again.");
+      else if (result.status === "NO_EMAIL") toast.error("No account email for this booking.");
+      else if (result.status === "UNKNOWN") toast.error("Send outcome uncertain; do not resend until checked.");
+      else toast.error("Confirmation could not be sent; it can be retried.");
+      load();
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not send the confirmation.");
+    } finally {
+      setSendingId(null);
+    }
+  }
+
   const open = rows?.filter((r) => r.doneAt === null) ?? [];
   const shown = showDone ? (rows ?? []) : open;
 
@@ -85,6 +107,15 @@ export function SetupCallsCard() {
                   <span className="break-all text-muted-foreground">{r.contactEmail}</span>
                 )}
                 {r.note && <span className="text-muted-foreground">“{r.note}”</span>}
+                <span className="text-muted-foreground">
+                  {r.confirmationEmailStatus === "SENT"
+                    ? "Confirmation email sent"
+                    : r.confirmationEmailStatus === "UNKNOWN"
+                      ? "Confirmation email outcome uncertain"
+                      : r.confirmationEmailStatus === "FAILED"
+                        ? "Confirmation email failed"
+                        : "No confirmation email yet"}
+                </span>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button asChild variant="outline" size="sm">
@@ -93,6 +124,11 @@ export function SetupCallsCard() {
                 {r.contactEmail && (
                   <Button asChild variant="outline" size="sm">
                     <a href={mailLink(r.contactEmail)}>Email</a>
+                  </Button>
+                )}
+                {r.confirmationEmailStatus !== "SENT" && r.confirmationEmailStatus !== "UNKNOWN" && r.contactEmail && (
+                  <Button size="sm" variant="outline" disabled={sendingId === r.id} onClick={() => sendConfirmation(r)}>
+                    {sendingId === r.id ? "Sending…" : "Send confirmation"}
                   </Button>
                 )}
                 <Button size="sm" variant={r.doneAt ? "ghost" : "default"} onClick={() => mark(r, r.doneAt === null)}>

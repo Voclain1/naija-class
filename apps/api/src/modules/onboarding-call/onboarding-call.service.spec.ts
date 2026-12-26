@@ -7,7 +7,7 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import type { EmailService } from "../../common/email/email.service.js";
 import { sendWhatsappAlert } from "../../common/whatsapp/whatsapp-cloud.js";
 import { OnboardingCallPlatformService } from "./onboarding-call-platform.service.js";
-import { OnboardingCallService, buildBookingEmailHtml } from "./onboarding-call.service.js";
+import { OnboardingCallService, buildBookingEmailHtml, buildConfirmationEmailHtml } from "./onboarding-call.service.js";
 
 // Setup calls (docs/modules/onboarding-call.md), on a real database: the page
 // shows once to the owner of a set-up school, booking or skipping closes it,
@@ -15,9 +15,16 @@ import { OnboardingCallService, buildBookingEmailHtml } from "./onboarding-call.
 // bookings stay its own, and the platform admin sees them all.
 
 const sent: { to: string; subject: string; html: string }[] = [];
-const email = { send: vi.fn(async (p: { to: string; subject: string; html: string }) => void sent.push(p)) } as unknown as EmailService;
+const confirmations: { to: string; subject: string; html: string; idempotencyKey?: string }[] = [];
+const email = {
+  send: vi.fn(async (p: { to: string; subject: string; html: string }) => void sent.push(p)),
+  sendWithOutcome: vi.fn(async (p: { to: string; subject: string; html: string; idempotencyKey?: string }) => {
+    confirmations.push(p);
+    return { status: "ACCEPTED" as const, providerRef: `resend-${confirmations.length}` };
+  }),
+} as unknown as EmailService;
 const service = new OnboardingCallService(email);
-const platform = new OnboardingCallPlatformService();
+const platform = new OnboardingCallPlatformService(service);
 const runId = Math.random().toString(36).slice(2, 8);
 
 async function makeSchool(tag: string) {
@@ -99,10 +106,31 @@ describe("OnboardingCallService", () => {
     expect(sent[0]!.html).toContain("0803 555 0142");
     // The booker's account email, for when their phone is not on WhatsApp.
     expect(sent[0]!.html).toContain(`call-a-owner-${runId}@t.test`);
+
+    // The school itself gets a confirmation, exactly once.
+    expect(confirmations).toHaveLength(1);
+    expect(confirmations[0]!.to).toBe(`call-a-owner-${runId}@t.test`);
+    expect(confirmations[0]!.subject).toContain("setup call is booked");
+    expect(confirmations[0]!.html).toContain("WhatsApp voice call");
+    expect(confirmations[0]!.idempotencyKey).toBe(`onboarding-call-confirmation:${booking.id}`);
+    const row = await withTenant(a.schoolId, (db) =>
+      db.onboardingCallBooking.findUnique({ where: { id: booking.id }, select: { confirmationEmailStatus: true, confirmationEmailSentAt: true } }),
+    );
+    expect(row?.confirmationEmailStatus).toBe("SENT");
+    expect(row?.confirmationEmailSentAt).not.toBeNull();
+
+    // A platform-admin resend (the backfill route) sends nothing twice.
+    const again = await platform.sendConfirmation(a.owner.userId, a.schoolId, booking.id);
+    expect(again.status).toBe("ALREADY_SENT");
+    expect(confirmations).toHaveLength(1);
+    await basePrisma.auditLog.deleteMany({ where: { action: "onboarding_call.confirmation_email", entityId: booking.id } });
   });
 
   it("a booking still stands when the email fails", async () => {
-    const failing = new OnboardingCallService({ send: vi.fn(async () => { throw new Error("Resend down"); }) } as unknown as EmailService);
+    const failing = new OnboardingCallService({
+      send: vi.fn(async () => { throw new Error("Resend down"); }),
+      sendWithOutcome: vi.fn(async () => ({ status: "REJECTED" as const, reason: "PROVIDER_DOWN" })),
+    } as unknown as EmailService);
     await expect(
       failing.book(b.owner, { date: day, startMinute: 9 * 60, contactName: "Chika Okafor", contactPhone: "08035550199" }, null),
     ).resolves.toMatchObject({ startMinute: 540 });
@@ -159,6 +187,25 @@ describe("booking email", () => {
     });
     expect(html).toContain(">Email<");
     expect(html).toContain("ada&lt;x&gt;@school.ng");
+  });
+});
+
+describe("confirmation email", () => {
+  it("carries the slot, preparation, pricing, reschedule route, logo and one Nexagen footer, escaped", () => {
+    const html = buildConfirmationEmailHtml({
+      schoolName: "A <b>School</b>",
+      booking: { id: "x", date: "2026-12-28", startMinute: 540, contactName: "Ada <script>", contactPhone: "0803 555 0142", note: null, createdAt: "" },
+      logoUrl: "https://app.schoolkit.ng/brand/schoolkit-lockup-dark.png",
+    });
+    expect(html).toContain("schoolkit-lockup-dark.png");
+    expect(html).toContain("Mon 28 Dec 2026 at 9:00 am, Lagos time");
+    expect(html).toContain("WhatsApp voice call");
+    expect(html).toContain("one full term free");
+    expect(html).toContain("45,000");
+    expect(html).toContain("hello@schoolkit.ng");
+    expect(html.match(/Nexagen Platforms LTD/g)).toHaveLength(1);
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;b&gt;School&lt;/b&gt;");
   });
 });
 
