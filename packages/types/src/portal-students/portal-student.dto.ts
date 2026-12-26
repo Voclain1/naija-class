@@ -27,7 +27,8 @@ export interface PortalStudentDto {
   firstName: string;
   middleName: string | null;
   lastName: string;
-  dateOfBirth: string | Date;
+  dateOfBirth: string | Date | null;
+  dateOfBirthUnknown: boolean;
   gender: GenderDto;
   photoUrl: string | null;
   status: StudentStatusDto;

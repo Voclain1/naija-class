@@ -119,13 +119,24 @@ export const studentImportRowSchema = z
     // automatically; for a school that types its numbers, the validate
     // engine makes a blank a row error.
     admissionNumber: z.string().trim().min(1).max(40).optional(),
+    // Alternative to firstName+lastName for a class list with one name
+    // column (parent completion, 2026-12-27): parseStudentImportRow splits
+    // it (first token = first name, last token = last name, anything between
+    // = middle name; a single token is used for both so the row still
+    // imports and an admin can correct it). Explicit first/last columns win.
+    fullName: z.string().trim().min(1).max(120).optional(),
     firstName: z.string().trim().min(1, "first name required").max(60),
     middleName: z.string().trim().min(1).max(60).optional(),
     lastName: z.string().trim().min(1, "last name required").max(60),
-    dateOfBirth: z.date({
-      required_error: "date of birth required",
-      invalid_type_error: "date of birth could not be parsed using the chosen format",
-    }),
+    // Optional (parent completion): a name+class+gender list imports with
+    // no date of birth; the student is stored dateOfBirth=null +
+    // dateOfBirthUnknown=true until a parent/admin supplies it.
+    dateOfBirth: z
+      .date({
+        invalid_type_error: "date of birth could not be parsed using the chosen format",
+      })
+      .optional(),
+    dateOfBirthUnknown: z.boolean().optional(),
     gender: z.enum(["MALE", "FEMALE", "OTHER"], {
       required_error: "gender required",
       invalid_type_error:
@@ -195,7 +206,15 @@ export function parseStudentImportRow(
     if (trimmed === "") {
       // Required field handling happens in the schema itself (z.string().min(1)).
       // The treatBlankAs setting only affects how OPTIONAL blanks are handled.
-      if (options.treatBlankAs === "error") {
+      // A blank date of birth is a supported state now (unknown, completed
+      // later by a parent), and a blank fullName beside filled first/last
+      // columns is nothing at all — neither is a treatBlankAs error.
+      if (
+        options.treatBlankAs === "error" &&
+        targetField !== "dateOfBirth" &&
+        targetField !== "dateOfBirthUnknown" &&
+        targetField !== "fullName"
+      ) {
         preErrors.push({
           field: targetField,
           message: `blank value not permitted (treatBlankAs=error)`,
@@ -216,6 +235,17 @@ export function parseStudentImportRow(
         continue;
       }
       collected.dateOfBirth = parsed;
+    } else if (targetField === "dateOfBirthUnknown") {
+      const key = trimmed.toLowerCase();
+      if (["yes", "true", "1", "unknown"].includes(key)) collected.dateOfBirthUnknown = true;
+      else if (["no", "false", "0", "known"].includes(key)) collected.dateOfBirthUnknown = false;
+      else {
+        preErrors.push({
+          field: "dateOfBirthUnknown",
+          message: `'${trimmed}' is not a recognised yes/no value`,
+        });
+        continue;
+      }
     } else if (targetField === "gender") {
       const parsed = parseGender(trimmed);
       if (!parsed) {
@@ -230,6 +260,28 @@ export function parseStudentImportRow(
       collected[targetField] = trimmed;
     }
   }
+
+  // One name column -> first/middle/last (see fullName on the schema).
+  if (typeof collected.fullName === "string") {
+    const tokens = collected.fullName.split(/\s+/).filter(Boolean);
+    if (collected.firstName === undefined && tokens.length > 0) {
+      collected.firstName = tokens[0];
+    }
+    if (collected.lastName === undefined && tokens.length > 0) {
+      collected.lastName = tokens.length === 1 ? tokens[0] : tokens[tokens.length - 1];
+    }
+    if (collected.middleName === undefined && tokens.length > 2) {
+      collected.middleName = tokens.slice(1, -1).join(" ");
+    }
+  }
+  if (collected.dateOfBirth !== undefined && collected.dateOfBirthUnknown === true) {
+    preErrors.push({
+      field: "dateOfBirthUnknown",
+      message: "date of birth is filled in but also marked unknown; keep only one.",
+    });
+  }
+  // The flag is derived, never trusted over the date itself.
+  collected.dateOfBirthUnknown = collected.dateOfBirth === undefined;
 
   const parseResult = studentImportRowSchema.safeParse(collected);
   if (!parseResult.success) {
@@ -252,10 +304,12 @@ export function parseStudentImportRow(
 // keys (TypeScript flag below catches drift at build time).
 export const STUDENT_IMPORT_TARGET_FIELDS = [
   "admissionNumber",
+  "fullName",
   "firstName",
   "middleName",
   "lastName",
   "dateOfBirth",
+  "dateOfBirthUnknown",
   "gender",
   "phone",
   "email",
@@ -282,10 +336,12 @@ export const STUDENT_IMPORT_CLASS_ARM_HEADER_ALIASES = [
 // The admission number is not here since 2026-10-12: a school on automatic
 // numbering may leave it unmapped. The mapping page adds it back for a school
 // that types its numbers, and the validate engine is the check either way.
+// dateOfBirth left this list with parent completion: name + class + gender
+// is a valid import. fullName satisfies firstName+lastName at mapping time
+// (apply-mapping.dto.ts special-cases it).
 export const STUDENT_IMPORT_REQUIRED_FIELDS = [
   "firstName",
   "lastName",
-  "dateOfBirth",
   "gender",
 ] as const satisfies readonly StudentImportTargetField[];
 export type StudentImportRequiredField = (typeof STUDENT_IMPORT_REQUIRED_FIELDS)[number];

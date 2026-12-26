@@ -27,7 +27,7 @@ export interface StudentSnapshot {
   firstName: string;
   middleName: string | null;
   lastName: string;
-  dateOfBirth: string;
+  dateOfBirth: string | null;
   gender: string;
   email: string | null;
   admissionNumber: string;
@@ -44,12 +44,12 @@ export interface CorrectionPreview {
 }
 
 export function snapshotOf(s: {
-  id: string; firstName: string; middleName: string | null; lastName: string; dateOfBirth: Date; gender: string;
+  id: string; firstName: string; middleName: string | null; lastName: string; dateOfBirth: Date | null; gender: string;
   email: string | null; admissionNumber: string; status: string;
 }): StudentSnapshot {
   return {
     id: s.id, firstName: s.firstName, middleName: s.middleName, lastName: s.lastName,
-    dateOfBirth: s.dateOfBirth.toISOString().slice(0, 10), gender: s.gender,
+    dateOfBirth: s.dateOfBirth ? s.dateOfBirth.toISOString().slice(0, 10) : null, gender: s.gender,
     email: s.email ? s.email.trim().toLowerCase() : null, admissionNumber: s.admissionNumber, status: s.status,
   };
 }
@@ -58,10 +58,10 @@ export function snapshotOf(s: {
 export async function loadSnapshots(db: PrismaClient, schoolId: string, ids: string[], lock: boolean): Promise<Map<string, StudentSnapshot>> {
   const sorted = [...ids].sort();
   const rows = lock
-    ? await db.$queryRaw<{ id: string; first_name: string; middle_name: string | null; last_name: string; date_of_birth: Date; gender: string; email: string | null; admission_number: string; status: string }[]>`
+    ? await db.$queryRaw<{ id: string; first_name: string; middle_name: string | null; last_name: string; date_of_birth: Date | null; gender: string; email: string | null; admission_number: string; status: string }[]>`
         SELECT id, first_name, middle_name, last_name, date_of_birth, gender::text AS gender, email, admission_number, status::text AS status
           FROM students WHERE school_id = ${schoolId} AND id = ANY(${sorted}::text[]) ORDER BY id FOR UPDATE`
-    : await db.$queryRaw<{ id: string; first_name: string; middle_name: string | null; last_name: string; date_of_birth: Date; gender: string; email: string | null; admission_number: string; status: string }[]>`
+    : await db.$queryRaw<{ id: string; first_name: string; middle_name: string | null; last_name: string; date_of_birth: Date | null; gender: string; email: string | null; admission_number: string; status: string }[]>`
         SELECT id, first_name, middle_name, last_name, date_of_birth, gender::text AS gender, email, admission_number, status::text AS status
           FROM students WHERE school_id = ${schoolId} AND id = ANY(${sorted}::text[])`;
   return new Map(
@@ -123,7 +123,12 @@ export async function computeCorrectionPreview(
       fields.push({ field, before, after, change });
       if (change === "SAME") continue;
       changed.push(field);
-      data[field] = field === "dateOfBirth" ? new Date(`${after}T00:00:00.000Z`) : after;
+      data[field] =
+        field === "dateOfBirth" && after !== null ? new Date(`${after}T00:00:00.000Z`) : after;
+      // The unknown flag is derived from the date, everywhere it is written.
+      if (field === "dateOfBirth") {
+        (data as Record<string, unknown>).dateOfBirthUnknown = after === null;
+      }
       fieldChanges += 1;
       if (change === "CLEAR") clears += 1;
     }
