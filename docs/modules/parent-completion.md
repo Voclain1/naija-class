@@ -170,3 +170,62 @@ import with auto admission; claim → pending → approve (guardian created and
 linked, DOB set, link consumed, audit PII-free); completeness before/after;
 portal propose → reject → resubmit → approve; class field refused by
 schema; cross-tenant invisibility and forged-token 404.
+
+## Identity contexts: teacher + parent, one person (2026-12-27)
+
+A person may be staff at a school and a parent at the same (or another)
+school. The identities never merge and never bleed:
+
+- **Staff context** is a `User` membership row for ONE school, with its
+  own roles and session. The same email may hold one membership per
+  school (`users` email/phone uniqueness is per-school since migration
+  `20270407130000_user_membership_per_school`).
+- **Parent context** is a separate `Guardian` row + guardian session.
+  Portal access reaches only children linked via `StudentGuardian`
+  (`withGuardian`), regardless of any staff role the person holds.
+- Staff endpoints stay role-bound: a teacher who is also a parent cannot
+  read/approve the completion queue or completeness (owner/admin only),
+  and being a parent grants no staff permission.
+- Approving a claim creates/links a `Guardian` only; accepting a staff
+  invitation creates/attaches a `User` membership only. Neither creates
+  or modifies the other identity.
+
+### Explicit switcher + banner contract (frontend)
+
+- `GET /auth/me` returns `context: { kind: "STAFF", schoolId, schoolName }`
+  and `memberships: [{ schoolId, schoolName, schoolCode, isCurrent }]`.
+  Render a staff banner naming the active school; switching is a
+  deliberate sign-in with the other membership's `schoolCode`.
+- Login (`POST /auth/login`, also staff-mobile) with an email whose
+  password matches several memberships returns **no session**:
+  `{ requiresTwoFactor: false, requiresSchoolSelection: true, memberships }`.
+  The client shows the school picker and resubmits with `schoolCode`.
+  A `schoolCode` sign-in only ever considers that school's membership.
+- Parent surfaces carry `context: "PARENT"` (`PublicClaimDto`,
+  `ParentCompletionRequestDto`): render a parent banner naming the
+  school/child. Staff invitation surfaces carry `context: "STAFF"`.
+- Audit metadata records `context` (`STAFF`/`PARENT`) on invitation
+  accept, login, password-reset request, and every parent-completion
+  action, so the trail shows which hat the person was wearing.
+
+### Invitation accept with an existing account
+
+`GET /invitations/:token` returns `existingAccount: boolean`. When true,
+the accept form must ask for the person's **existing** SchoolKit
+password (label it so) and say a separate membership for this school
+will be attached. Accept verifies that password before claiming the
+invitation:
+
+- Wrong password → `401 EXISTING_ACCOUNT_PASSWORD_MISMATCH`, clear
+  message, invitation **not** consumed.
+- Correct, membership already at this school → invited role(s) attach to
+  it (name corrected to the confirmed values), no duplicate user.
+- Correct, account at another school → a new membership row for this
+  school carrying the same password hash; platform-admin flag is never
+  copied; response `attachedExistingAccount: true`, session is for the
+  invited school only. Next password login asks which school.
+- Unverified same-school collision / race → `409 EMAIL_TAKEN`, never a
+  unique-violation 500.
+
+Forgot-password without a school code sends one reset link per active
+membership, each naming its school; resetting one never touches another.

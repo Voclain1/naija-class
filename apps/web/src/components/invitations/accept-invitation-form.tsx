@@ -134,9 +134,13 @@ export function AcceptInvitationForm({ token, invitation }: Props) {
           );
         } else if (error.code === "INVITATION_EXPIRED") {
           setFormError("This invitation expired before you could accept it.");
+        } else if (error.code === "EXISTING_ACCOUNT_PASSWORD_MISMATCH") {
+          setFormError(
+            "That is not your existing SchoolKit password. Enter the password you already use — this invitation has not been used.",
+          );
         } else if (error.code === "EMAIL_TAKEN") {
           setFormError(
-            "An account already exists for this email. Try signing in instead.",
+            "An account already exists for this email at this school. Try signing in instead.",
           );
         } else if (error.code === "VALIDATION_ERROR") {
           setFormError("Please check the form and try again.");
@@ -157,6 +161,9 @@ export function AcceptInvitationForm({ token, invitation }: Props) {
         <CardTitle>{describeInvitationHeading(invitation.schoolName, invitation.roleKey)}</CardTitle>
         <CardDescription>
           Invited by {invitation.invitedByName}. {describeExpiry(invitation.expiresAt)}.
+          {invitation.existingAccount
+            ? ` You already have a SchoolKit account. Enter your existing password and a separate staff account for ${invitation.schoolName} will be attached to it — your other school stays separate.`
+            : ""}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -200,11 +207,11 @@ export function AcceptInvitationForm({ token, invitation }: Props) {
           </div>
 
           <div className="flex flex-col gap-1">
-            <Label htmlFor="password">Password</Label>
+            <Label htmlFor="password">{invitation.existingAccount ? "Your existing SchoolKit password" : "Password"}</Label>
             <Input
               id="password"
               type="password"
-              autoComplete="new-password"
+              autoComplete={invitation.existingAccount ? "current-password" : "new-password"}
               {...form.register("password")}
               aria-invalid={Boolean(form.formState.errors.password)}
             />
@@ -214,13 +221,14 @@ export function AcceptInvitationForm({ token, invitation }: Props) {
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              At least 8 characters, with an uppercase letter, a lowercase
-              letter, a digit, and a symbol (e.g. !).
+              {invitation.existingAccount
+                ? "The password you already sign in with. It will not be changed."
+                : "At least 8 characters, with an uppercase letter, a lowercase letter, a digit, and a symbol (e.g. !)."}
             </p>
           </div>
 
           <div className="flex flex-col gap-1">
-            <Label htmlFor="confirmPassword">Confirm password</Label>
+            <Label htmlFor="confirmPassword">{invitation.existingAccount ? "Confirm existing password" : "Confirm password"}</Label>
             <Input
               id="confirmPassword"
               type="password"

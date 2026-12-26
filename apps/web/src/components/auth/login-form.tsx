@@ -9,7 +9,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { loginSchema, type LoginInput } from "@school-kit/types";
+import { loginSchema, type LoginInput, type StaffMembershipChoiceDto } from "@school-kit/types";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -36,7 +36,8 @@ import { schoolCodeHere } from "@/lib/school-host";
 // Two-step login: credentials → (if 2FA enabled) TOTP code.
 type FormStep =
   | { kind: "credentials" }
-  | { kind: "totp"; challengeToken: string };
+  | { kind: "totp"; challengeToken: string }
+  | { kind: "school-choice"; memberships: StaffMembershipChoiceDto[] };
 
 const totpStepSchema = z.object({
   code: z
@@ -91,6 +92,11 @@ export function LoginForm() {
       if (result.requiresTwoFactor) {
         setStep({ kind: "totp", challengeToken: result.challengeToken });
         setSubmitting(false);
+      } else if ("requiresSchoolSelection" in result && result.requiresSchoolSelection) {
+        // One person, several school memberships: explicit choice, no
+        // session minted yet. Choosing resubmits with that schoolCode.
+        setStep({ kind: "school-choice", memberships: result.memberships });
+        setSubmitting(false);
       } else if (result.passwordUpdateRequired) {
         router.replace(`/reset-password/${encodeURIComponent(result.resetToken)}?why=old-rules`);
         // Stay in the loading state until navigation completes (#631):
@@ -141,6 +147,66 @@ export function LoginForm() {
       }
     }
   });
+
+  async function chooseSchool(membership: StaffMembershipChoiceDto) {
+    setSubmitting(true);
+    try {
+      const values = credForm.getValues();
+      const result = await login({ ...values, schoolCode: membership.schoolCode });
+      if (result.requiresTwoFactor) {
+        setStep({ kind: "totp", challengeToken: result.challengeToken });
+        setSubmitting(false);
+      } else if ("requiresSchoolSelection" in result && result.requiresSchoolSelection) {
+        setStep({ kind: "school-choice", memberships: result.memberships });
+        setSubmitting(false);
+      } else if (result.passwordUpdateRequired) {
+        router.replace(`/reset-password/${encodeURIComponent(result.resetToken)}?why=old-rules`);
+        return;
+      } else {
+        router.replace(destinationFor(result.roles));
+        return;
+      }
+    } catch (error) {
+      setSubmitting(false);
+      toast.error(error instanceof ApiError ? error.message : "Could not sign in. Try again.");
+    }
+  }
+
+  if (step.kind === "school-choice") {
+    return (
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle>Choose your school</CardTitle>
+          <CardDescription>
+            You have a staff account at more than one school. Pick the one
+            you are signing in to — each school is separate.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-col gap-2">
+            {step.memberships.map((membership) => (
+              <Button
+                key={membership.schoolId}
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                onClick={() => chooseSchool(membership)}
+              >
+                {membership.schoolName}
+              </Button>
+            ))}
+            <button
+              type="button"
+              className="mt-1 text-center text-sm text-muted-foreground underline"
+              onClick={() => setStep({ kind: "credentials" })}
+            >
+              Back to sign in
+            </button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (step.kind === "totp") {
     return (

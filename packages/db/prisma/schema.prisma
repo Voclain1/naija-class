@@ -491,10 +491,15 @@ model Branch {
 // ---------- Identity ----------
 
 model User {
-  id                String    @id @default(uuid())
-  schoolId          String    @map("school_id")
-  email             String?   @unique
-  phone             String?   @unique
+  id       String  @id @default(uuid())
+  schoolId String  @map("school_id")
+  // Per-school uniqueness (2026-12-27): one person may hold a separate
+  // membership (this row) at more than one school — e.g. platform admin at
+  // home, teacher at a school that invited them. Each membership has its
+  // own roles/session/context; nothing merges across schools. Login with
+  // several matching memberships requires an explicit school choice.
+  email    String?
+  phone    String?
   firstName         String    @map("first_name")
   lastName          String    @map("last_name")
   passwordHash      String?   @map("password_hash")
@@ -589,6 +594,8 @@ model User {
 
   hostelHouseMasters HostelHouseMaster[] // Phase 9 / CP6b.1 — hostels this member of staff is house master of.
 
+  @@unique([schoolId, email])
+  @@unique([schoolId, phone])
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@index([schoolId])
   @@index([schoolId, archivedAt])

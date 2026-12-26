@@ -55,6 +55,7 @@ export default function LoginScreen() {
   const [twoFactorCode, setTwoFactorCode] = useState("");
   // Sign-in found a password set under the older rules: choose a new one first.
   const [resetToken, setResetToken] = useState<string | null>(null);
+  const [memberships, setMemberships] = useState<Array<{ schoolId: string; schoolName: string; schoolCode: string }> | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // The school code remembered from the last student sign-in or activation on
   // this device, and whether the user has asked to change it. Kept separate
@@ -152,6 +153,7 @@ export default function LoginScreen() {
         const next = await signInStaff({ email: email.trim().toLowerCase(), password });
         if (next && "challengeToken" in next) setChallengeToken(next.challengeToken);
         else if (next && "resetToken" in next) setResetToken(next.resetToken);
+        else if (next && "memberships" in next) setMemberships(next.memberships);
       } else {
         await signIn({ email: email.trim().toLowerCase(), password });
       }
@@ -379,6 +381,33 @@ export default function LoginScreen() {
           {notice ? <Notice tone="info">{notice}</Notice> : null}
           {error ? <Notice tone="danger">{error}</Notice> : null}
           {sessionEndMessage ? <Notice tone="danger">{sessionEndMessage}</Notice> : null}
+
+          {memberships ? (
+            <View style={styles.form}>
+              <Body muted>You have a staff account at more than one school. Choose the one you are signing in to — each school is separate.</Body>
+              {memberships.map((membership) => (
+                <Button
+                  key={membership.schoolId}
+                  title={membership.schoolName}
+                  loading={submitting}
+                  disabled={submitting}
+                  onPress={() => {
+                    setSubmitting(true);
+                    setError(null);
+                    signInStaff({ email: email.trim().toLowerCase(), password, schoolCode: membership.schoolCode })
+                      .then((next) => {
+                        if (next && "challengeToken" in next) setChallengeToken(next.challengeToken);
+                        else if (next && "resetToken" in next) setResetToken(next.resetToken);
+                        else if (next && "memberships" in next) setMemberships(next.memberships);
+                        else setMemberships(null);
+                      })
+                      .catch(() => setError("Could not sign in. Try again."))
+                      .finally(() => setSubmitting(false));
+                  }}
+                />
+              ))}
+            </View>
+          ) : null}
 
           <Button
             title="Sign in"

@@ -139,6 +139,8 @@ export interface StudentClaimLinkStatusDto {
  * harvest (no admission number, no class roster, no other guardian details).
  */
 export interface PublicClaimDto {
+  /** Banner contract: this surface is the parent context, never staff. */
+  context: "PARENT";
   schoolName: string;
   studentFirstName: string;
   studentLastName: string;
@@ -149,6 +151,8 @@ export interface PublicClaimDto {
 }
 
 export interface ParentCompletionRequestDto {
+  /** Submitted from the parent context; approval is a separate staff act. */
+  context: "PARENT";
   id: string;
   studentId: string;
   studentFirstName: string;

@@ -8,6 +8,7 @@ import type {
   LoginInput,
   MeResponse,
   SchoolMeDto,
+  StaffMembershipChoiceDto,
   SignupOwnerInput,
   SignupOwnerUserDto,
   SupportAccessMeDto,
@@ -61,6 +62,7 @@ export interface AuthContextValue extends AuthState {
     input: LoginInput,
   ) => Promise<{ requiresTwoFactor: true; challengeToken: string }
     | { requiresTwoFactor: false; passwordUpdateRequired: true; resetToken: string }
+    | { requiresTwoFactor: false; requiresSchoolSelection: true; memberships: StaffMembershipChoiceDto[] }
     | { requiresTwoFactor: false; passwordUpdateRequired?: false; roles: AuthMeRoleDto[] }>;
   // Always succeeds or throws (the 2FA challenge endpoint never itself asks
   // for a further challenge) — returns the resolved roles for the same
@@ -213,6 +215,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ): Promise<
       { requiresTwoFactor: true; challengeToken: string }
     | { requiresTwoFactor: false; passwordUpdateRequired: true; resetToken: string }
+    | { requiresTwoFactor: false; requiresSchoolSelection: true; memberships: StaffMembershipChoiceDto[] }
     | { requiresTwoFactor: false; passwordUpdateRequired?: false; roles: AuthMeRoleDto[] }
     > => {
       const response = await loginRequest(input);
@@ -227,6 +230,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // A password set under the older rules: no session, no cookie. The
         // caller sends the person to choose a new one with this token.
         return { requiresTwoFactor: false, passwordUpdateRequired: true, resetToken: response.resetToken };
+      }
+      if (response.requiresSchoolSelection) {
+        // Several school memberships match: no session until the person
+        // explicitly picks a school (login form resubmits with schoolCode).
+        return { requiresTwoFactor: false, requiresSchoolSelection: true, memberships: response.memberships };
       }
 
       // Full session: the proxy set the sk_session cookie, which the /auth/me

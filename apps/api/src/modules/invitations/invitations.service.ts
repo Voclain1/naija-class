@@ -7,6 +7,7 @@ import {
   GoneError,
   InternalError,
   NotFoundError,
+  UnauthorizedError,
   STAFF_SALARY_SET_AUDIT_ACTION,
   validateInviteAppointmentRoleKeys,
   type AcceptInvitationInput,
@@ -24,6 +25,14 @@ const ACCEPT_AUDIT_ACTION = "invitation.accept";
 interface RequestContext {
   ipAddress: string | null;
   userAgent: string | null;
+}
+
+interface ExistingAccountRow {
+  user_id: string;
+  school_id: string;
+  password_hash: string;
+  is_active: boolean;
+  access_version: number;
 }
 
 interface ResolveInvitationRow {
@@ -82,6 +91,12 @@ export class InvitationsService {
       }),
     );
 
+    // Does this email already hold a SchoolKit account (at any school)?
+    // The accept page must then ask for the EXISTING password and say a
+    // separate membership for this school will be attached — asking for a
+    // new password is what produced the unexpected-error dead end.
+    const existing = row.email ? await this.lookupExistingAccounts(row.email) : [];
+
     return {
       schoolName: school.name,
       schoolSlug: school.slug,
@@ -92,6 +107,8 @@ export class InvitationsService {
       lastName: row.last_name,
       invitedByName,
       expiresAt: row.expires_at,
+      existingAccount: existing.length > 0,
+      context: "STAFF",
     };
   }
 
@@ -117,9 +134,47 @@ export class InvitationsService {
   ): Promise<AcceptInvitationResponse> {
     const row = await this.resolveOrThrow(rawToken);
 
-    const passwordHash = await password.hashPassword(input.password);
+    // Existing account? (2026-12-27 urgent fix.) A person may already hold
+    // a membership at another school — e.g. a platform admin invited as a
+    // teacher. The old flow checked for collisions inside
+    // withTenant(invitedSchool), where FORCE RLS hides other schools'
+    // users, then INSERT collided with the global email unique index and
+    // surfaced as an unexpected error. Now: verify the submitted password
+    // against the existing account(s) BEFORE claiming the invitation, so
+    // a wrong password is a clear error and the invitation stays usable.
+    // A verified existing account gets a SEPARATE membership for this
+    // school (own roles/session/context; platform-admin flag never
+    // copied, guardian identity never merged).
+    const existing = row.email ? await this.lookupExistingAccounts(row.email) : [];
+    let verifiedExisting: ExistingAccountRow | null = null;
+    if (existing.length > 0) {
+      for (const candidate of existing) {
+        const ok = await password
+          .verifyPassword(candidate.password_hash, input.password)
+          .catch(() => false);
+        if (ok && candidate.is_active) {
+          // Prefer a membership already at this school (attach roles to it).
+          if (!verifiedExisting || candidate.school_id === row.school_id) {
+            verifiedExisting = candidate;
+          }
+          if (candidate.school_id === row.school_id) break;
+        }
+      }
+      if (!verifiedExisting) {
+        throw new UnauthorizedError(
+          "EXISTING_ACCOUNT_PASSWORD_MISMATCH",
+          "An account with this email already exists. Enter your existing SchoolKit password to attach this invitation to that account. The invitation has not been used.",
+        );
+      }
+    }
 
-    const created = await withTenant(row.school_id, async (db) => {
+    const passwordHash = verifiedExisting
+      ? verifiedExisting.password_hash
+      : await password.hashPassword(input.password);
+
+    let created;
+    try {
+      created = await withTenant(row.school_id, async (db) => {
       // 1. Atomic claim. updateMany returns { count }, no throw on miss.
       //    The WHERE clause includes `acceptedAt: null`, so a concurrent
       //    accept that already flipped it to a timestamp will produce count=0
@@ -137,35 +192,54 @@ export class InvitationsService {
         );
       }
 
-      // 2. Email collision re-check inside the same tx. If a user with this
-      //    email appeared between invite-time and accept-time, we abort —
-      //    the claim's acceptedAt write rolls back with the rest of the tx.
-      if (row.email) {
-        const collision = await db.user.findFirst({
-          where: { email: row.email },
-          select: { id: true },
+      // 2. Resolve the membership this acceptance lands on.
+      //    - Verified existing account already at THIS school: attach the
+      //      invited role(s) to that membership (name corrected to what
+      //      they just confirmed; password unchanged).
+      //    - Verified existing account at another school, or brand-new
+      //      invitee: create a membership row for this school. For an
+      //      existing account the password hash is carried over, so the
+      //      same password signs in — then login asks which school.
+      //    An unverified same-school collision (e.g. an account with no
+      //    password set, invisible to the login lookup) is a clear
+      //    conflict, never a unique-violation 500.
+      const sameSchool = row.email
+        ? await db.user.findFirst({
+            where: { email: row.email },
+            select: { id: true },
+          })
+        : null;
+      let user;
+      if (sameSchool && verifiedExisting?.school_id === row.school_id && sameSchool.id === verifiedExisting.user_id) {
+        user = await db.user.update({
+          where: { id: sameSchool.id },
+          data: {
+            firstName: input.firstName,
+            lastName: input.lastName,
+            emailVerified: true,
+          },
+          select: USER_RESPONSE_SELECT,
         });
-        if (collision) {
-          throw new ConflictError(
-            "EMAIL_TAKEN",
-            "A user with that email already exists in this school.",
-          );
-        }
+      } else if (sameSchool) {
+        throw new ConflictError(
+          "EMAIL_TAKEN",
+          "A user with that email already exists in this school. Sign in with that account, or ask an administrator to check the existing user.",
+        );
+      } else {
+        // emailVerified=true because accepting the invitation proves the
+        // invitee controls the email it was sent to.
+        user = await db.user.create({
+          data: {
+            schoolId: row.school_id,
+            email: row.email,
+            firstName: input.firstName,
+            lastName: input.lastName,
+            passwordHash,
+            emailVerified: row.email !== null,
+          },
+          select: USER_RESPONSE_SELECT,
+        });
       }
-
-      // 3. Create the user. emailVerified=true because accepting the
-      //    invitation proves the invitee controls the email it was sent to.
-      const user = await db.user.create({
-        data: {
-          schoolId: row.school_id,
-          email: row.email,
-          firstName: input.firstName,
-          lastName: input.lastName,
-          passwordHash,
-          emailVerified: row.email !== null,
-        },
-        select: USER_RESPONSE_SELECT,
-      });
 
       // 4. Assign the admin role. Look up the system role via basePrisma
       //    because roles has no RLS (system roles are shared across tenants;
@@ -181,9 +255,15 @@ export class InvitationsService {
           `System role '${row.role_key}' is not seeded. Run pnpm db:seed.`,
         );
       }
-      await db.userRole.create({
-        data: { userId: user.id, roleId: role.id },
+      const heldRole = await db.userRole.findFirst({
+        where: { userId: user.id, roleId: role.id },
+        select: { id: true },
       });
+      if (!heldRole) {
+        await db.userRole.create({
+          data: { userId: user.id, roleId: role.id },
+        });
+      }
 
       // Sprint 3 (#626): appointment roles ride on the invitation and are
       // granted alongside the main role in this same transaction — never
@@ -221,9 +301,14 @@ export class InvitationsService {
           );
         }
         for (const key of appointmentKeys) {
-          await db.userRole.create({
-            data: { userId: user.id, roleId: roleByKey.get(key)!.id },
+          const roleId = roleByKey.get(key)!.id;
+          const held = await db.userRole.findFirst({
+            where: { userId: user.id, roleId },
+            select: { id: true },
           });
+          if (!held) {
+            await db.userRole.create({ data: { userId: user.id, roleId } });
+          }
           grantedAppointmentKeys.push(key);
         }
       }
@@ -244,6 +329,8 @@ export class InvitationsService {
             roleKey: row.role_key,
             // Only what was actually granted, never merely promised.
             appointmentRoleKeys: grantedAppointmentKeys,
+            context: "STAFF",
+            attachedExistingAccount: verifiedExisting !== null,
           },
         },
       });
@@ -256,7 +343,10 @@ export class InvitationsService {
         where: { id: row.invitation_id },
         select: { pendingMonthlyGross: true },
       });
-      if (pending?.pendingMonthlyGross) {
+      const existingSalary = pending?.pendingMonthlyGross
+        ? await db.staffSalary.findFirst({ where: { userId: user.id }, select: { id: true } })
+        : null;
+      if (pending?.pendingMonthlyGross && !existingSalary) {
         await db.staffSalary.create({
           data: {
             schoolId: row.school_id,
@@ -278,8 +368,19 @@ export class InvitationsService {
         });
       }
 
-      return { user, schoolId: row.school_id };
-    });
+        return { user, schoolId: row.school_id, attachedExistingAccount: verifiedExisting !== null };
+      });
+    } catch (e) {
+      // A race (concurrent accept/signup with the same email at this
+      // school) must be a clear conflict, never an unexpected error.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        throw new ConflictError(
+          "EMAIL_TAKEN",
+          "A user with that email already exists in this school. Sign in with that account, or ask an administrator to check the existing user.",
+        );
+      }
+      throw e;
+    }
 
     // Session minted post-commit. See method-level comment for the rationale.
     const { rawToken: bearerToken } = await createSession(created.schoolId, created.user.id, ctx);
@@ -292,7 +393,23 @@ export class InvitationsService {
       select: SCHOOL_RESPONSE_SELECT,
     });
 
-    return { user: created.user, school, token: bearerToken };
+    return {
+      user: created.user,
+      school,
+      token: bearerToken,
+      context: "STAFF",
+      attachedExistingAccount: created.attachedExistingAccount,
+    };
+  }
+
+  // Every staff membership holding this email, across schools, via the
+  // existing SECURITY DEFINER login lookup (no new function). Rows with
+  // no password set are invisible here by design; the same-school
+  // collision check in accept() covers that case with a clear error.
+  private async lookupExistingAccounts(email: string): Promise<ExistingAccountRow[]> {
+    return basePrisma.$queryRaw<ExistingAccountRow[]>`
+      SELECT * FROM auth_lookup_user_for_login(${email})
+    `;
   }
 
   // Shared lookup: hash the raw token, call the SECURITY DEFINER function,

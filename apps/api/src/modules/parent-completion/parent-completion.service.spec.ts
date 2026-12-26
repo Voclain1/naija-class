@@ -179,6 +179,7 @@ describe("parent completion", () => {
     const token = link.claimUrl.split("/claim/")[1]!;
     const publicClaim = await service.getClaim(token);
     expect(publicClaim).toMatchObject({
+      context: "PARENT",
       studentFirstName: "Adaeze", classArmName: "Basic 1", needsDateOfBirth: true,
     });
 
@@ -363,4 +364,93 @@ describe("parent completion", () => {
     const forged = token.replace(a.schoolId, b.schoolId);
     await expect(service.getClaim(forged)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
+  it("teacher + parent, same person: contexts stay separate, no bleed, no merge", async () => {
+    const { schoolId, authCtx } = await school("dual");
+    const email = `dual-${runId}@example.test`;
+    const setup = await withTenant(schoolId, async (db) => {
+      // Staff membership: teacher at this school.
+      const teacherRole = await basePrisma.role.findFirstOrThrow({
+        where: { schoolId: null, key: "teacher", isSystem: true },
+        select: { id: true },
+      });
+      const teacher = await db.user.create({
+        data: {
+          schoolId, email, firstName: "Dual", lastName: "Person",
+          passwordHash: "argon2id$placeholder", emailVerified: true,
+        },
+        select: { id: true },
+      });
+      await db.userRole.create({ data: { userId: teacher.id, roleId: teacherRole.id } });
+      // Parent identity: separate Guardian row, same email, linked to ONE child.
+      const guardian = await db.guardian.create({
+        data: {
+          schoolId, firstName: "Dual", lastName: "Person", relationship: "FATHER",
+          phone: "+2348055556666", email,
+        },
+        select: { id: true },
+      });
+      const ownChild = await db.student.create({
+        data: {
+          schoolId, admissionNumber: `PC-DUAL-OWN-${runId}`, firstName: "Own",
+          lastName: "Person", dateOfBirth: null, dateOfBirthUnknown: true, gender: "FEMALE",
+        },
+        select: { id: true },
+      });
+      const otherChild = await db.student.create({
+        data: {
+          schoolId, admissionNumber: `PC-DUAL-OTHER-${runId}`, firstName: "Other",
+          lastName: "Child", dateOfBirth: null, dateOfBirthUnknown: true, gender: "MALE",
+        },
+        select: { id: true },
+      });
+      await db.studentGuardian.create({
+        data: { schoolId, studentId: ownChild.id, guardianId: guardian.id, isPrimary: true },
+      });
+      return { teacherId: teacher.id, guardianId: guardian.id, ownChildId: ownChild.id, otherChildId: otherChild.id };
+    });
+
+    // Parent context: own child only — proposing for another child fails
+    // even though the same person teaches at this school.
+    const guardianCtx = { sessionId: "sess", guardianId: setup.guardianId, schoolId };
+    const own = await service.submitPortalRequest(
+      guardianCtx, setup.ownChildId, { dateOfBirth: "2018-01-02" }, reqCtx,
+    );
+    expect(own.context).toBe("PARENT");
+    await expect(
+      service.submitPortalRequest(guardianCtx, setup.otherChildId, { dateOfBirth: "2018-01-02" }, reqCtx),
+    ).rejects.toBeTruthy();
+    await expect(service.listPortalRequests(guardianCtx, setup.otherChildId)).rejects.toBeTruthy();
+
+    // Staff context is role-bound: a teacher cannot read or approve the
+    // queue, and being the parent grants no staff power.
+    const teacherCtx = { sessionId: "sess", userId: setup.teacherId, schoolId };
+    await expect(service.listRequests(teacherCtx, { status: "PENDING", limit: 100 })).rejects.toBeTruthy();
+    await expect(service.approveRequest(teacherCtx, own.id, {}, reqCtx)).rejects.toBeTruthy();
+    await expect(service.completeness(teacherCtx, {})).rejects.toBeTruthy();
+
+    // Admin approval applies to the guardian record only; the staff
+    // membership is untouched and no identity merge happens.
+    await service.approveRequest(authCtx, own.id, {}, reqCtx);
+    const after = await withTenant(schoolId, async (db) => ({
+      teacher: await db.user.findUniqueOrThrow({
+        where: { id: setup.teacherId },
+        select: { email: true, roles: { select: { role: { select: { key: true } } } } },
+      }),
+      guardians: await db.guardian.findMany({ where: { email }, select: { id: true } }),
+      users: await db.user.findMany({ where: { email }, select: { id: true } }),
+      audits: await db.auditLog.findMany({
+        where: { entityId: own.id },
+        select: { action: true, metadata: true },
+        orderBy: { createdAt: "asc" },
+      }),
+    }));
+    expect(after.teacher.roles.map((r) => r.role.key)).toEqual(["teacher"]);
+    expect(after.guardians).toHaveLength(1);
+    expect(after.users).toHaveLength(1);
+    expect(after.audits.map((a) => (a.metadata as Record<string, unknown>).context)).toEqual([
+      "PARENT",
+      "STAFF",
+    ]);
+  });
+
 });

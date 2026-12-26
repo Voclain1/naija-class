@@ -141,6 +141,7 @@ function toRequestDto(row: RequestRow): ParentCompletionRequestDto {
     null;
   const enrollment = row.student.enrollments[0] ?? null;
   return {
+    context: "PARENT",
     id: row.id,
     studentId: row.studentId,
     studentFirstName: row.student.firstName,
@@ -235,7 +236,7 @@ export class ParentCompletionService {
         select: { id: true, studentId: true, expiresAt: true, createdAt: true },
       });
       await audit(db, authCtx.schoolId, authCtx.userId, "parent-completion.claim-link.create",
-        "student_claim_link", link.id, reqCtx.ipAddress, { studentId });
+        "student_claim_link", link.id, reqCtx.ipAddress, { studentId, context: "STAFF" });
       return {
         ...link,
         claimUrl: `${portalBaseUrl()}/claim/${rawToken}`,
@@ -290,7 +291,7 @@ export class ParentCompletionService {
         });
         link.revokedAt = new Date();
         await audit(db, authCtx.schoolId, authCtx.userId, "parent-completion.claim-link.revoke",
-          "student_claim_link", link.id, reqCtx.ipAddress, { studentId: link.studentId });
+          "student_claim_link", link.id, reqCtx.ipAddress, { studentId: link.studentId, context: "STAFF" });
       }
       return { ...link, isLive: false };
     });
@@ -341,6 +342,7 @@ export class ParentCompletionService {
       ]);
       if (!student) throw new NotFoundError("This claim link is not valid.");
       return {
+        context: "PARENT",
         schoolName: school?.name ?? "",
         studentFirstName: student.firstName,
         studentLastName: student.lastName,
@@ -392,7 +394,7 @@ export class ParentCompletionService {
       }
       await audit(db, link.schoolId, null, "parent-completion.request.submit",
         "parent_completion_request", created.id, reqCtx.ipAddress,
-        { studentId: link.studentId, source: "CLAIM_LINK", fields: proposedFieldNames(input) });
+        { studentId: link.studentId, source: "CLAIM_LINK", context: "PARENT", fields: proposedFieldNames(input) });
       return toRequestDto(created);
     });
   }
@@ -431,7 +433,7 @@ export class ParentCompletionService {
         });
         await audit(db2, guardianCtx.schoolId, null, "parent-completion.request.submit",
           "parent_completion_request", created.id, reqCtx.ipAddress,
-          { studentId, guardianId: guardianCtx.guardianId, source: "PORTAL", fields: proposedFieldNames(input) });
+          { studentId, guardianId: guardianCtx.guardianId, source: "PORTAL", context: "PARENT", fields: proposedFieldNames(input) });
         return toRequestDto(created);
       }),
     );
@@ -645,6 +647,7 @@ export class ParentCompletionService {
           guardianCreated,
           guardianLinked,
           source: request.source,
+          context: "STAFF",
         });
       return toRequestDto(updated);
     });
@@ -683,7 +686,7 @@ export class ParentCompletionService {
       });
       await audit(db, authCtx.schoolId, authCtx.userId, "parent-completion.request.reject",
         "parent_completion_request", requestId, reqCtx.ipAddress,
-        { studentId: updated.studentId, source: updated.source });
+        { studentId: updated.studentId, source: updated.source, context: "STAFF" });
       return toRequestDto(updated);
     });
   }
