@@ -1,5 +1,5 @@
 // Shared "a new school starts usable" bootstrap — the six seeds every school
-// needs before an admin can do anything at all: 14 class levels, one default
+// needs before an admin can do anything at all: 16 class levels, one default
 // arm each, a core subject catalogue, and the grading scheme + components +
 // grade boundaries.
 //
@@ -57,7 +57,7 @@ export async function applySchoolDefaults(
   tx: Prisma.TransactionClient,
   schoolId: string,
 ): Promise<void> {
-  // Phase 1 / Slice 2 — the 14 standard Nigerian class levels (KG 1, KG 2,
+  // Phase 1 / Slice 2 — the 16 standard Nigerian class levels (Crèche, Reception, KG 1, KG 2,
   // Primary 1-6, JSS 1-3, SSS 1-3).
   await tx.classLevel.createMany({
     data: DEFAULT_CLASS_LEVELS.map((level) => ({

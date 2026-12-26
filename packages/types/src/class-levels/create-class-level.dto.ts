@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 // POST /class-levels — body schema for admin-created custom levels (the
-// 14 default rows are seeded at signup; this endpoint exists so a school
-// can add e.g. "Crèche" or "A-Levels" beyond the defaults).
+// 16 default rows are seeded at signup (Crèche to SSS 3); this endpoint
+// exists so a school can add e.g. "Pre-nursery" or "A-Levels" beyond them).
 //
 // `code` is lowercase + digits + hyphens only, mirroring the seed's
 // "kg1", "pri4" style, and is the stable per-school identifier backing

@@ -1,5 +1,5 @@
 // Default-arm naming, shared by both places a ClassLevel can come into
-// existence: the signup bootstrap's 14 seeded levels (auth.service.ts) and
+// existence: the signup bootstrap's 16 seeded levels (auth.service.ts) and
 // an admin's later custom level (ClassLevelsService.create()). One helper so
 // the two call sites can't drift apart on the convention.
 //

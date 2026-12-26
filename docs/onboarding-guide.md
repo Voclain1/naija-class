@@ -364,7 +364,7 @@ The **Parents & guardians** page in the menu lists every parent and whether they
 
 When you signed up, SchoolKit set these up with sensible Nigerian defaults. Look them over, but you only need to change them if your school does things differently.
 
-- **Classes** — KG 1 through SSS 3, with one class each (for example JSS 1A). To add a second stream, rename a class, or set a class size, go to **Sessions & classes → Class Arms** and press **Add class arm** or **Edit**. To hide a level you do not run, deactivate its class.
+- **Classes** — Crèche and Reception, then KG 1 through SSS 3 (deactivate any early-years level you do not run; rename Reception/KG to Pre-nursery/Nursery if that is your naming), with one class each (for example JSS 1A). To add a second stream, rename a class, or set a class size, go to **Sessions & classes → Class Arms** and press **Add class arm** or **Edit**. To hide a level you do not run, deactivate its class.
 - **Grading** — First CA 20, Second CA 20 and Exam 60, with WAEC‑style grades A1 to F9. To change it, go to **Grading** in the menu. The **Scheme** tab sets the parts and their weights (they must add up to 100); the **Boundaries** tab sets the score range for each grade. Press **Save scheme** or **Save boundaries**.
 - **Subjects** — the standard Nigerian subjects for each stage: Nursery, KG, Primary, Junior Secondary and Senior Secondary. Each class takes the subjects of its stage, so there is nothing to match up class by class, and deleting a class you do not run changes nothing. See them in **Sessions & classes → Subjects by class**.
 
@@ -992,19 +992,11 @@ Refresh the page first. If it still does not work, write down which page you wer
 **Settings → Data protection.** This page shows when your school confirmed SchoolKit's data protection terms, and by whom. When the terms are updated, your dashboard shows **Data protection terms to confirm**, and the school owner ticks the box and presses **Confirm** on this page; other staff can read it but only the owner can confirm. The page also has the **Letter to parents** (see [Step 10](#step-10-add-parents)) and links to the Privacy Policy, Terms of Service, Data Processing Agreement and Refund Policy. The same links are at the foot of every sign-in page.
 
 Owners and admins can also discount an existing invoice directly: on the invoice page, enter the discount and reason, confirm the are-you-sure summary with your password, and it applies immediately with no second approver. The original invoice stays preserved and the discount can be reversed.
-## HR: employees, leave, and payroll
+## HR: employees, departments, and probation
 
 Schools on a paid plan (and pioneer schools with HR switched on) get an **HR** section in the staff menu. Add departments, add employees one by one or import them by pasting CSV, and open any employee to see their profile in a slideover. New employees start with an onboarding checklist and a document checklist (contract, ID, certificates, bank details) that you can tick off and verify. Probation runs for 90 days from the start date by default; confirm it when the employee passes, or extend it to a later date if they need more time.
 
 Staff can request leave from **My leave** and see their balances. The owner, admin, Principal, Head Teacher and deputies approve or reject requests on the HR page, see who is away today, check attendance exceptions, and assign lesson cover for an absent teacher. Approved leave shows as excused in staff attendance.
-
-**Payroll** sits in HR, joined to each employee's record. Set up salary structures — a salary made of parts such as basic pay, housing and transport — and put each employee on one, adjusting a part for one person where you need to. Each employee's pay profile holds their bank account, tax number and pension details; these are hidden (masked) on screen, showing only the last few digits. Tax (PAYE), pension and NHF are worked out from settings you can change. SchoolKit starts you off with suggested settings only — **please confirm them with your accountant and your state tax office (Internal Revenue Service) before you rely on them**, because the correct figures are your school's responsibility, not something SchoolKit can guarantee.
-
-When you run payroll for a month, SchoolKit can take account of unpaid leave and late arrivals. Money is **not** deducted for absence unless you switch that on yourself — a missing clock-in is never treated as an absence on its own. Loans and salary advances you record for a member of staff are repaid a little at a time from each month's pay, and someone who joins or leaves part-way through the month is paid for the part they worked.
-
-The bursar prepares the payroll, and the owner or an admin checks and approves it — the person who prepared it cannot approve it. If you are the only owner or admin, you can approve your own run, but SchoolKit will ask for your password and a clear confirmation first. Deputies cannot see or run payroll at all, and health records never appear in payroll. Once a run is approved it cannot be changed or deleted; if something was wrong, you make a supplementary (correction) run, so both the original and the correction stay on record. Every member of staff can see and download **their own** payslip only — nobody can open a colleague's.
-
-After approval, the owner or an admin can download a bank file (a CSV spreadsheet) listing each person's bank account and amount, to upload to your bank. You can download it with amounts in naira, or in kobo if your bank asks for that (so ₦150,000 appears as 15000000) — check what your bank expects before uploading, and keep the file safe, because it contains full bank account numbers. SchoolKit also gives you a remittance summary: the total tax, pension and NHF to pay over for that month, person by person and in total, matching the payslips.
 
 # Getting help
 

@@ -85,7 +85,7 @@ describe("ClassLevelsService", () => {
   // ----------------------------------------------------------------------
 
   describe("seed-on-signup", () => {
-    it("fresh signup auto-seeds exactly the 14 default class levels in correct order", async () => {
+    it("fresh signup auto-seeds exactly the 16 default class levels in correct order", async () => {
       const { authCtx } = await createActiveSchool("seed");
       const list = await service.list(authCtx);
 
@@ -105,7 +105,7 @@ describe("ClassLevelsService", () => {
     });
 
     it("fresh signup also auto-creates one default arm per seeded level (e.g. \"JSS 1\" -> \"JSS 1A\")", async () => {
-      // 2026-08-02: each of the 14 seeded levels now gets exactly one arm at
+      // 2026-08-02: each of the 16 seeded levels now gets exactly one arm at
       // signup, so a single-arm school can enroll students without a manual
       // "create an arm" step. Query class_arms directly rather than through
       // ClassArmsService — this spec is about ClassLevelsService's (and
@@ -113,12 +113,12 @@ describe("ClassLevelsService", () => {
       // service's own behavior.
       const { authCtx, schoolId } = await createActiveSchool("seed-arms");
       const levels = await service.list(authCtx);
-      expect(levels).toHaveLength(14);
+      expect(levels).toHaveLength(16);
 
       const arms = await withTenant(schoolId, (db) =>
         db.classArm.findMany({ where: { schoolId }, select: { classLevelId: true, name: true, code: true } }),
       );
-      expect(arms).toHaveLength(14);
+      expect(arms).toHaveLength(16);
 
       for (const level of levels) {
         const arm = arms.find((a) => a.classLevelId === level.id);
@@ -136,15 +136,15 @@ describe("ClassLevelsService", () => {
       expect(armAuditRows).toBe(0);
     });
 
-    it("two separate signups each get their own 14 — no cross-tenant leakage", async () => {
+    it("two separate signups each get their own 16 — no cross-tenant leakage", async () => {
       const a = await createActiveSchool("iso-a");
       const b = await createActiveSchool("iso-b");
       const listA = await service.list(a.authCtx);
       const listB = await service.list(b.authCtx);
-      expect(listA).toHaveLength(14);
-      expect(listB).toHaveLength(14);
+      expect(listA).toHaveLength(16);
+      expect(listB).toHaveLength(16);
       // Different ids per school but matching codes (deterministic seed).
-      expect(new Set(listA.map((l) => l.id)).size).toBe(14);
+      expect(new Set(listA.map((l) => l.id)).size).toBe(16);
       const aIds = new Set(listA.map((l) => l.id));
       for (const row of listB) {
         expect(aIds.has(row.id)).toBe(false);
@@ -162,21 +162,20 @@ describe("ClassLevelsService", () => {
 
       const created = await service.create(
         authCtx,
-        { name: "Crèche", code: "creche", stage: "NURSERY", orderIndex: 0 },
+        { name: "A-Levels", code: "a-levels", stage: "SSS", orderIndex: 16 },
         reqCtx,
       );
 
       expect(created.id).toBeTruthy();
-      expect(created.name).toBe("Crèche");
-      expect(created.code).toBe("creche");
-      expect(created.orderIndex).toBe(0);
+      expect(created.name).toBe("A-Levels");
+      expect(created.code).toBe("a-levels");
+      expect(created.orderIndex).toBe(16);
       expect(created.isActive).toBe(true);
 
-      // Now 15 total (14 seeded + 1 custom). The custom row sorts first
-      // because orderIndex=0 is below the seed's 1..14.
+      // Now 17 total (16 seeded + 1 custom), custom last at orderIndex 16.
       const list = await service.list(authCtx);
-      expect(list).toHaveLength(15);
-      expect(list[0]!.id).toBe(created.id);
+      expect(list).toHaveLength(17);
+      expect(list[16]!.id).toBe(created.id);
 
       // Audit row landed.
       const audit = await withTenant(schoolId, (db) =>
@@ -186,7 +185,7 @@ describe("ClassLevelsService", () => {
       );
       expect(audit).toBeTruthy();
 
-      // Default arm was also created — "Crèche" -> "CrècheA" / "creche-a" —
+      // Default arm was also created — "A-Levels" -> "A-LevelsA" / "a-levels-a" —
       // and unlike the signup-bootstrap seed, THIS path (a standalone admin
       // mutation) writes its own class-arm.create audit row, tagged
       // autoCreated so it's distinguishable from one typed in by hand.
@@ -194,8 +193,8 @@ describe("ClassLevelsService", () => {
         db.classArm.findFirst({ where: { schoolId, classLevelId: created.id } }),
       );
       expect(arm).toBeTruthy();
-      expect(arm!.name).toBe("CrècheA");
-      expect(arm!.code).toBe("creche-a");
+      expect(arm!.name).toBe("A-LevelsA");
+      expect(arm!.code).toBe("a-levels-a");
       expect(arm!.classTeacherId).toBeNull();
       expect(arm!.capacity).toBeNull();
       expect(arm!.isActive).toBe(true);

@@ -24,8 +24,8 @@ every new school with:
 
 | Seeded | Detail |
 |---|---|
-| 14 class levels | KG 1 → SSS 3 |
-| 14 class arms | one per level, e.g. "JSS 1A" |
+| 16 class levels | Crèche → SSS 3 |
+| 16 class arms | one per level, e.g. "JSS 1A" |
 | 3 subjects | English Language, Mathematics, Civic Education |
 | Grading scheme | WAEC-style: CA1/CA2/Exam at 20/20/60, A1–F9 boundaries |
 
@@ -171,7 +171,7 @@ Currently on:
 
 | Screen | Missing step | Prevented dead end |
 |---|---|---|
-| `/enrollments` | students | 14 classes reading "No enrollments yet" |
+| `/enrollments` | students | 16 classes reading "No enrollments yet" |
 | `/students` | enrollments (only once a roster exists) | a roster that is in no class |
 | `/finance/invoices` | fee-catalog, enrollments | Generate completing with 0 invoices |
 | `/report-cards` | enrollments | a board that builds 0 cards |
