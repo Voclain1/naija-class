@@ -337,7 +337,7 @@ describe("ClassLevelsService", () => {
 
       const after = await service.list(authCtx);
       expect(after.map((l) => l.id)).not.toContain(sss3.id);
-      expect(after).toHaveLength(13);
+      expect(after).toHaveLength(15);
 
       const armAfter = await withTenant(schoolId, (db) =>
         db.classArm.findUnique({ where: { id: armBefore!.id } }),
