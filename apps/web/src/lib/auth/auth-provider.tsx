@@ -10,6 +10,7 @@ import type {
   SchoolMeDto,
   SignupOwnerInput,
   SignupOwnerUserDto,
+  SupportAccessMeDto,
   TotpChallengeInput,
 } from "@school-kit/types";
 
@@ -44,6 +45,7 @@ export interface AuthState {
   school: SchoolMeDto | null;
   roles: AuthMeRoleDto[];
   permissions: string[];
+  supportAccess: SupportAccessMeDto | null;
 }
 
 export interface AuthContextValue extends AuthState {
@@ -80,6 +82,7 @@ const initialState: AuthState = {
   school: null,
   roles: [],
   permissions: [],
+  supportAccess: null,
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -91,6 +94,7 @@ function applyMeToState(me: MeResponse): AuthState {
     school: me.school,
     roles: me.roles,
     permissions: me.permissions,
+    supportAccess: me.supportAccess ?? null,
   };
 }
 

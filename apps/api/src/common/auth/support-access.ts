@@ -1,0 +1,51 @@
+// Least-scope setup permissions for a platform support session.
+// Deliberately excludes: student/guardian PII, health, payroll, finance
+// transactions/invoices/payments, messaging, roles/users, bank destination.
+// Fee CATALOGUE (categories/items) is setup; charging/collecting is not.
+export const SUPPORT_SETUP_PERMISSIONS = [
+  "school.read", "school.update",
+  "academic-year.read", "academic-year.create", "academic-year.update",
+  "term.read", "term.create", "term.update",
+  "class-level.read", "class-level.create", "class-level.update",
+  "class-arm.read", "class-arm.create", "class-arm.update",
+  "subject.read", "class-subject.read",
+  "fee-category.read", "fee-category.create", "fee-category.update",
+  "fee-item.read", "fee-item.create", "fee-item.update",
+] as const;
+
+// Deny-by-default route allowlist for support sessions. AuthGuard attaches
+// support context; SupportScopeGuard (global) refuses every route not listed
+// here, so a future owner/admin endpoint can never silently become reachable
+// by a support session. Patterns are method + path with :id segments.
+export const SUPPORT_SETUP_ROUTES: ReadonlyArray<readonly [string, string]> = [
+  ["GET", "/auth/me"],
+  ["POST", "/platform-admin/support-access/exit"],
+  ["GET", "/schools/me"],
+  ["PATCH", "/schools/me"],
+  ["POST", "/schools/me/logo"],
+  ["GET", "/schools/me/logo-url"],
+  ["GET", "/academic-years"], ["POST", "/academic-years"],
+  ["GET", "/academic-years/:id"], ["PATCH", "/academic-years/:id"],
+  ["POST", "/academic-years/:id/set-current"],
+  ["GET", "/academic-years/:id/terms"], ["POST", "/academic-years/:id/terms"],
+  ["GET", "/terms/:id"], ["PATCH", "/terms/:id"], ["POST", "/terms/:id/set-current"],
+  ["GET", "/class-levels"], ["POST", "/class-levels"],
+  ["GET", "/class-levels/:id"], ["PATCH", "/class-levels/:id"],
+  ["GET", "/class-arms"], ["GET", "/class-levels/:id/class-arms"], ["POST", "/class-levels/:id/class-arms"],
+  ["GET", "/class-arms/:id"], ["PATCH", "/class-arms/:id"],
+  ["GET", "/fee-categories"], ["POST", "/fee-categories"],
+  ["GET", "/fee-categories/:id"], ["PATCH", "/fee-categories/:id"],
+  ["GET", "/fee-items"], ["POST", "/fee-items"], ["POST", "/fee-items/band"],
+  ["GET", "/fee-items/:id"], ["PATCH", "/fee-items/:id"],
+];
+
+export function supportRouteAllowed(method: string, path: string): boolean {
+  const clean = path.split("?")[0].replace(/\/+$/, "") || "/";
+  // Strip global prefix /api/v1 if present.
+  const p = clean.replace(/^\/api\/v1/, "");
+  return SUPPORT_SETUP_ROUTES.some(([m, pattern]) => {
+    if (m !== method.toUpperCase()) return false;
+    const pp = pattern.split("/"); const ap = p.split("/");
+    return pp.length === ap.length && pp.every((seg, i) => seg.startsWith(":") || seg === ap[i]);
+  });
+}

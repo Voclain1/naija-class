@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import { SUPPORT_SETUP_PERMISSIONS, supportRouteAllowed } from "./support-access";
+
+describe("platform support access scope", () => {
+  it("allows setup routes only", () => {
+    expect(supportRouteAllowed("PATCH", "/schools/me")).toBe(true);
+    expect(supportRouteAllowed("POST", "/schools/me/logo")).toBe(true);
+    expect(supportRouteAllowed("POST", "/class-levels")).toBe(true);
+    expect(supportRouteAllowed("POST", "/academic-years/abc/terms")).toBe(true);
+    expect(supportRouteAllowed("POST", "/fee-items/band")).toBe(true);
+    expect(supportRouteAllowed("GET", "/auth/me")).toBe(true);
+  });
+  it("refuses PII, health, payroll, finance and deletes", () => {
+    for (const [m, p] of [["GET","/students"],["GET","/health/records"],["GET","/hr/payroll"],["POST","/payments"],["GET","/invoices"],["DELETE","/terms/abc"],["DELETE","/class-levels/abc"],["POST","/users/invite"],["GET","/guardians"]] as const) {
+      expect(supportRouteAllowed(m, p)).toBe(false);
+    }
+  });
+  it("permissions exclude sensitive areas", () => {
+    const joined = SUPPORT_SETUP_PERMISSIONS.join(" ");
+    for (const bad of ["student", "guardian", "health", "payroll", "payment", "invoice", "user.", "role"]) {
+      expect(joined).not.toContain(bad);
+    }
+    expect(SUPPORT_SETUP_PERMISSIONS).toContain("fee-item.create");
+    expect(SUPPORT_SETUP_PERMISSIONS).not.toContain("fee-item.delete");
+  });
+});

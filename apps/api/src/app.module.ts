@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
-import { APP_FILTER, APP_GUARD } from "@nestjs/core";
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
+import { SupportScopeInterceptor } from "./common/auth/support-scope.interceptor";
 import { ConfigModule } from "@nestjs/config";
 import { ThrottlerModule } from "@nestjs/throttler";
 
@@ -267,6 +268,7 @@ const isProd = process.env.NODE_ENV === "production";
       provide: APP_GUARD,
       useClass: ClientIpThrottlerGuard,
     },
+    { provide: APP_INTERCEPTOR, useClass: SupportScopeInterceptor },
   ],
 })
 export class AppModule {}

@@ -21,6 +21,9 @@ import {
   platformAdminCreateSchoolSchema,
   platformAdminListUsersQuerySchema,
   platformAdminLoginSchema,
+  platformSupportAccessSchema,
+  type PlatformSupportAccessInput,
+  type PlatformSupportAccessResponse,
   platformAdminDeleteSchoolSchema,
   platformAdminResendOwnerInvitationSchema,
   platformAdminSuspendSchoolSchema,
@@ -116,6 +119,10 @@ import { getMessagingReconciliation, getMessagingWallet, reconcileNotificationRe
 import { VoiceAdminService } from "./voice-admin.service";
 import { PlatformAdminService } from "./platform-admin.service";
 import { ResendSyncService } from "./resend-sync.service";
+import { SupportAccessService } from "./support-access.service";
+import { AuthGuard } from "../../common/auth/auth.guard";
+import { CurrentUser } from "../../common/auth/current-user.decorator";
+import type { AuthContext } from "../../common/auth/auth-context";
 
 // Genuinely separate top-level surface — see CLAUDE.md's "Platform
 // super-admin" note. /platform-admin/login is the ONLY public route here
@@ -143,6 +150,7 @@ export class PlatformAdminController {
     private readonly payments: PaymentsService,
     private readonly messagingTopUps: MessagingTopUpService,
     private readonly resendSync: ResendSyncService,
+    private readonly supportAccess: SupportAccessService,
   ) {}
 
   // POST /platform-admin/login — same tighter-than-global throttle as
@@ -159,6 +167,38 @@ export class PlatformAdminController {
       ipAddress: ip,
       userAgent: req.header("user-agent") ?? null,
     });
+  }
+
+  // POST /platform-admin/schools/:schoolId/support-access — enter one school
+  // for guided setup (60 min, setup-only, reason required, owner notified).
+  @Post("schools/:schoolId/support-access")
+  @HttpCode(201)
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @UseGuards(PlatformAdminGuard)
+  async enterSupportAccess(
+    @CurrentPlatformAdmin() admin: PlatformAdminContext,
+    @Param("schoolId", ParseUUIDPipe) schoolId: string,
+    @Body(new ZodValidationPipe(platformSupportAccessSchema)) dto: PlatformSupportAccessInput,
+    @Ip() ip: string, @Req() req: Request,
+  ): Promise<PlatformSupportAccessResponse> {
+    return this.supportAccess.enter(admin, schoolId, dto.reason, { ipAddress: ip, userAgent: req.header("user-agent") ?? null });
+  }
+
+  @Post("schools/:schoolId/support-access/:supportSessionId/revoke")
+  @HttpCode(200)
+  @UseGuards(PlatformAdminGuard)
+  async revokeSupportAccess(@CurrentPlatformAdmin() admin: PlatformAdminContext, @Param("schoolId", ParseUUIDPipe) schoolId: string, @Param("supportSessionId", ParseUUIDPipe) supportSessionId: string) {
+    await this.supportAccess.revoke(admin, schoolId, supportSessionId);
+    return { revoked: true };
+  }
+
+  // Exit is called with the SUPPORT token (staff cookie), not platform token.
+  @Post("support-access/exit")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async exitSupportAccess(@CurrentUser() user: AuthContext) {
+    if (user.support) await this.supportAccess.exit(user.support.supportSessionId, user.schoolId, user.userId);
+    return { exited: true };
   }
 
   @Get("messaging/controls")

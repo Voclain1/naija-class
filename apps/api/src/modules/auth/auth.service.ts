@@ -52,6 +52,7 @@ import { portalBaseUrl } from "../../common/portal-url";
 import { generateUniqueSchoolSlug } from "../../common/slug/school-slug.js";
 import { TotpService } from "./totp.service.js";
 import { deliverWelcomeEmail } from "./welcome-email.js";
+import { SUPPORT_SETUP_PERMISSIONS } from "../../common/auth/support-access";
 import { publicSiteUrls } from "../../common/school-site-url.js";
 import { staffSiteUrl } from "../../common/school-site-url";
 import { signInSchoolScope } from "../../common/slug/school-code.js";
@@ -927,6 +928,17 @@ export class AuthService {
   // is_active is re-checked below as belt-and-braces against AuthContext
   // staleness, even though AuthGuard already rejected !is_active.
   async getMe(authCtx: AuthContext): Promise<MeResponse> {
+    if (authCtx.support) {
+      const school = await basePrisma.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: SCHOOL_RESPONSE_SELECT });
+      const now = new Date();
+      return {
+        user: { id: authCtx.userId, schoolId: authCtx.schoolId, email: null, phone: null, firstName: "SchoolKit", lastName: "Support", isActive: true, emailVerified: true, phoneVerified: false, tourCompletedAt: now, createdAt: now, updatedAt: now },
+        school: { ...school, bankName: null, bankAccountName: null, bankAccountNumber: null, bankDetailsEnabled: false, paystackSubaccountCode: null, paystackSplitCode: null, paystackPaymentsEnabled: false, resultWorkflowMode: school.resultWorkflowMode as "SIMPLE" | "CONTROLLED", modulePreferences: readSchoolModulePreferences(school.modulePreferences), paystackSubaccountBusinessName: null, portalUrl: portalBaseUrl(), siteUrls: publicSiteUrls(school.slug) },
+        roles: [{ key: "support_setup", name: "SchoolKit Support (setup only)", permissions: [...SUPPORT_SETUP_PERMISSIONS] }],
+        permissions: [...SUPPORT_SETUP_PERMISSIONS],
+        supportAccess: { supportSessionId: authCtx.support.supportSessionId, schoolId: authCtx.schoolId, schoolName: school.name, scope: "SETUP", reason: authCtx.support.reason, expiresAt: authCtx.support.expiresAt },
+      };
+    }
     type Grant = Prisma.UserRoleGetPayload<{ select: typeof ROLE_GRANT_SELECT }>;
     const { user, grants, financePermissions } = await withTenant(
       authCtx.schoolId,

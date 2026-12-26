@@ -14,6 +14,7 @@ import {
 import type { AuthContext } from "./auth-context";
 import { FINANCE_OPTION_METADATA_KEY, financeVisibilityFor } from "./finance-visibility";
 import { PERMISSIONS_METADATA_KEY } from "./permissions.decorator";
+import { SUPPORT_SETUP_PERMISSIONS } from "./support-access";
 
 // Permission-string authorization gate. Slice 13's RBAC rollup.
 //
@@ -57,6 +58,12 @@ export class PermissionsGuard implements CanActivate {
 
     const req = ctx.switchToHttp().getRequest<Request & { user?: AuthContext }>();
     const authCtx = req.user;
+    if (authCtx?.support) {
+      const held = new Set<string>(SUPPORT_SETUP_PERMISSIONS);
+      const missingSupport = required.filter((p) => !held.has(p));
+      if (missingSupport.length > 0) throw new ForbiddenError(`Support access does not include: ${missingSupport.join(", ")}.`);
+      return true;
+    }
     if (!authCtx) {
       // PermissionsGuard ran without AuthGuard ahead of it.
       throw new UnauthorizedError("AUTH_REQUIRED", "Authentication required.");

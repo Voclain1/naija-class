@@ -1006,6 +1006,10 @@ The bursar prepares the payroll, and the owner or an admin checks and approves i
 
 After approval, the owner or an admin can download a bank file (a CSV spreadsheet) listing each person's bank account and amount, to upload to your bank. You can download it with amounts in naira, or in kobo if your bank asks for that (so ₦150,000 appears as 15000000) — check what your bank expects before uploading, and keep the file safe, because it contains full bank account numbers. SchoolKit also gives you a remittance summary: the total tax, pension and NHF to pay over for that month, person by person and in total, matching the payslips.
 
+## Guided setup by the SchoolKit team
+
+When you are setting up, the SchoolKit team can enter your school for **guided setup only** — adding your classes, term dates, logo and fee list for you. The session lasts **60 minutes**, the owner is emailed when it starts with the reason, and every action is recorded. The team cannot see your students, health records, payroll, invoices or payments, cannot invite staff or import students, and the session cannot be extended — if more time is needed, a new session is started and the owner is emailed again.
+
 # Getting help
 
 We are happy to help — no question is too small.

@@ -43,8 +43,8 @@ function attributes() {
   };
 }
 
-export function setSessionCookie(res: NextResponse, token: string): void {
-  res.cookies.set(SESSION_COOKIE_NAME, token, { ...attributes(), maxAge: SESSION_COOKIE_MAX_AGE });
+export function setSessionCookie(res: NextResponse, token: string, maxAgeSeconds: number = SESSION_COOKIE_MAX_AGE): void {
+  res.cookies.set(SESSION_COOKIE_NAME, token, { ...attributes(), maxAge: maxAgeSeconds });
 }
 
 /**

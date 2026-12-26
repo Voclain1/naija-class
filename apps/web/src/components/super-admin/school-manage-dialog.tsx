@@ -35,6 +35,7 @@ import { AssistantActivationSection } from "./assistant-activation-section";
 import { FeatureSwitchesSection, PlanSection, SmartImportSection, SmsSenderSection } from "./school-features-section";
 import { DeleteSchoolSection, SchoolAccessSection } from "./school-lifecycle-sections";
 import { SchoolSwitchesSection } from "./school-switches-section";
+import { SupportAccessSection } from "./support-access-section";
 import { ownerStatusOf, parseTokenCount } from "./school-manage";
 
 // Platform-admin tools, slice 1 (2026-10-06): one school's settings that are
@@ -368,6 +369,7 @@ export function SchoolManageDialog({ school, onClose, onChanged, onDeleted }: Pr
           )}
         </section>
 
+        <SupportAccessSection schoolId={school.schoolId} schoolName={school.name} />
         <SchoolAccessSection school={school} onChanged={onChanged} />
         <DeleteSchoolSection school={school} onDeleted={onDeleted} />
 

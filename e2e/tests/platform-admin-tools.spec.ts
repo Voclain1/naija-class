@@ -164,7 +164,7 @@ test("a platform admin suspends a school, reactivates it, then deletes it", asyn
 
     // ---- Suspend ------------------------------------------------------------
     await openManage();
-    await dialog.getByLabel(/^Reason/).fill("E2E: subscription unpaid");
+    await dialog.getByLabel(/^Reason \(kept in the audit log/).fill("E2E: subscription unpaid");
     await dialog.getByRole("button", { name: "Suspend school" }).click();
     await expect(dialog.getByText("Nobody at this school can sign in.", { exact: false })).toBeVisible();
     // Slice 3: the dialog's History shows it straight away, with who did it.

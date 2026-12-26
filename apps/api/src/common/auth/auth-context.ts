@@ -8,4 +8,12 @@ export interface AuthContext {
   sessionId: string;
   userId: string;
   schoolId: string;
+  // Present only for a platform support session (setup-only, time-boxed).
+  // userId is the platform admin; schoolId is the entered school.
+  support?: {
+    supportSessionId: string;
+    scope: "SETUP";
+    reason: string;
+    expiresAt: string;
+  };
 }

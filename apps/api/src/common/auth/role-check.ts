@@ -3,6 +3,7 @@ import { ForbiddenError, PERMISSION_WILDCARD, UnauthorizedError } from "@school-
 import { withTenant } from "@school-kit/db";
 
 import type { AuthContext } from "./auth-context";
+import { SUPPORT_SETUP_PERMISSIONS } from "./support-access";
 
 // Defense-in-depth role + active-status gate, shared by every handler that
 // performs a tenant-scoped mutation on behalf of an owner or admin.
@@ -34,6 +35,7 @@ import type { AuthContext } from "./auth-context";
  * deactivation can land between requests.
  */
 export async function getActiveUserRoleKeys(authCtx: AuthContext): Promise<string[]> {
+  if (authCtx.support) return ["support_setup"];
   const { isActive, roleKeys } = await fetchActiveAndRoles(authCtx);
   if (!isActive) {
     throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
@@ -64,6 +66,12 @@ export async function assertUserActiveAndHasOneOf(
   authCtx: AuthContext,
   allowedRoleKeys: readonly string[],
 ): Promise<void> {
+  if (authCtx.support) {
+    // Route allowlist (SupportScopeInterceptor) is the boundary; setup
+    // services assert owner/admin, which support may satisfy for setup only.
+    if (allowedRoleKeys.includes("owner") || allowedRoleKeys.includes("admin")) return;
+    throw new ForbiddenError("Support access is setup-only.");
+  }
   const { isActive, roleKeys } = await fetchActiveAndRoles(authCtx);
 
   if (!isActive) {
@@ -83,6 +91,7 @@ export async function assertUserActiveAndHasOneOf(
  * still decides whether the request is allowed at all.
  */
 export async function userHoldsPermission(authCtx: AuthContext, permission: string): Promise<boolean> {
+  if (authCtx.support) return (SUPPORT_SETUP_PERMISSIONS as readonly string[]).includes(permission);
   return withTenant(authCtx.schoolId, async (db) => {
     const grants = await db.userRole.findMany({
       where: { userId: authCtx.userId },
