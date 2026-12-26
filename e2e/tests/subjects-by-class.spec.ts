@@ -18,7 +18,7 @@ test("subjects by class: standard subjects per stage, add, remove, hide and unhi
     await expect(page.getByRole("heading", { name: "Subjects by class" })).toBeVisible({ timeout: 60_000 });
 
     // The standard subjects are there without any mapping; KG is its own
-    // stage, and a stage with no classes (Nursery is not seeded) has no section.
+    // stage; Nursery is seeded through Creche/Reception, so its section shows.
     const jss = page.getByTestId("stage-JSS");
     const sss = page.getByTestId("stage-SSS");
     await expect(jss.getByText("Basic Science", { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -26,7 +26,9 @@ test("subjects by class: standard subjects per stage, add, remove, hide and unhi
     await expect(jss.getByText("Physics", { exact: true })).toHaveCount(0);
     await expect(page.getByTestId("stage-KG")).toBeVisible();
     await expect(page.getByTestId("stage-KG").getByText("Phonics", { exact: true })).toBeVisible();
-    await expect(page.getByTestId("stage-NURSERY")).toHaveCount(0);
+    await expect(page.getByTestId("stage-NURSERY")).toHaveCount(1);
+    await expect(page.getByTestId("stage-NURSERY")).toBeVisible();
+    await expect(page.getByTestId("stage-NURSERY").getByText("Number Work", { exact: true })).toBeVisible();
 
     // Add a subject of the school's own to JSS.
     const own = `Diction ${uniqueSuffix().slice(-4)}`;

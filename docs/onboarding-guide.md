@@ -364,7 +364,7 @@ The **Parents & guardians** page in the menu lists every parent and whether they
 
 When you signed up, SchoolKit set these up with sensible Nigerian defaults. Look them over, but you only need to change them if your school does things differently.
 
-- **Classes** — KG 1 through SSS 3, with one class each (for example JSS 1A). To add a second stream, rename a class, or set a class size, go to **Sessions & classes → Class Arms** and press **Add class arm** or **Edit**. To hide a level you do not run, deactivate its class.
+- **Classes** — Crèche and Reception, then KG 1 through SSS 3 (deactivate any early-years level you do not run; rename Reception/KG to Pre-nursery/Nursery if that is your naming), with one class each (for example JSS 1A). To add a second stream, rename a class, or set a class size, go to **Sessions & classes → Class Arms** and press **Add class arm** or **Edit**. To hide a level you do not run, deactivate its class.
 - **Grading** — First CA 20, Second CA 20 and Exam 60, with WAEC‑style grades A1 to F9. To change it, go to **Grading** in the menu. The **Scheme** tab sets the parts and their weights (they must add up to 100); the **Boundaries** tab sets the score range for each grade. Press **Save scheme** or **Save boundaries**.
 - **Subjects** — the standard Nigerian subjects for each stage: Nursery, KG, Primary, Junior Secondary and Senior Secondary. Each class takes the subjects of its stage, so there is nothing to match up class by class, and deleting a class you do not run changes nothing. See them in **Sessions & classes → Subjects by class**.
 

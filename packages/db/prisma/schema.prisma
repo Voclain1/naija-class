@@ -855,7 +855,7 @@ model ClassLevel {
   name       String // "KG 1", "Primary 4" — human-facing; renamable
   code       String // "kg1", "pri4" — stable per-school identifier (unique)
   stage      ClassStage // NURSERY | PRIMARY | JSS | SSS — coarse grouping
-  orderIndex Int        @map("order_index") // sort order; seeded 1..14
+  orderIndex Int        @map("order_index") // sort order; seeded 0..15
   isActive   Boolean    @default(true) @map("is_active")
   createdAt  DateTime   @default(now()) @map("created_at")
   updatedAt  DateTime   @updatedAt @map("updated_at")
