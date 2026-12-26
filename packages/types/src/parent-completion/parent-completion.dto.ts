@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { RELATIONSHIP_VALUES, type RelationshipDto } from "../guardians/create-guardian.dto.js";
+import { RELATIONSHIP_VALUES } from "../guardians/create-guardian.dto.js";
+import type { RelationshipDto } from "../guardians/guardian.dto.js";
 
 // Parent completion (2026-12-27, docs/modules/parent-completion.md).
 //
@@ -101,13 +102,13 @@ export const listCompletionRequestsQuerySchema = z
   .strict();
 export type ListCompletionRequestsQuery = z.infer<typeof listCompletionRequestsQuerySchema>;
 
-export const completenessQuerySchema = z
+export const parentCompletenessQuerySchema = z
   .object({
     /** Defaults to the school's current term when omitted. */
     termId: z.string().uuid().optional(),
   })
   .strict();
-export type CompletenessQuery = z.infer<typeof completenessQuerySchema>;
+export type ParentCompletenessQuery = z.infer<typeof parentCompletenessQuerySchema>;
 
 export type ParentCompletionSourceDto = "CLAIM_LINK" | "PORTAL";
 export type ParentCompletionStatusDto = "PENDING" | "APPROVED" | "REJECTED";

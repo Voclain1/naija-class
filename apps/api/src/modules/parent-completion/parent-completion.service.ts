@@ -8,7 +8,7 @@ import {
   GoneError,
   NotFoundError,
   type ClassCompletenessDto,
-  type CompletenessQuery,
+  type ParentCompletenessQuery,
   type CreateClaimLinkInput,
   type ListCompletionRequestsQuery,
   type ParentCompletionCompletenessResponse,
@@ -188,7 +188,7 @@ async function audit(
   entityType: string,
   entityId: string,
   ipAddress: string | null,
-  metadata: Record<string, unknown>,
+  metadata: Prisma.InputJsonValue,
 ): Promise<void> {
   await db.auditLog.create({
     data: { schoolId, userId, action, entityType, entityId, ipAddress, metadata },
@@ -697,7 +697,7 @@ export class ParentCompletionService {
 
   async completeness(
     authCtx: AuthContext,
-    query: CompletenessQuery,
+    query: ParentCompletenessQuery,
   ): Promise<ParentCompletionCompletenessResponse> {
     await assertUserActiveAndHasOneOf(authCtx, ADMIN_ROLES);
     return withTenant(authCtx.schoolId, async (db) => {

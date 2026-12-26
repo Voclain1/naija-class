@@ -3,7 +3,7 @@ export const FIELD_LABELS: Record<StudentCorrectionField, string> = { firstName:
 export type CorrectionValues = Record<StudentCorrectionField, string>;
 export interface CorrectionDraft { studentId: string; admissionNumber: string; originalName: string; before: CorrectionValues; values: CorrectionValues; clearMiddleName: boolean; clearEmail: boolean }
 export function correctionDraft(s: StudentDto): CorrectionDraft {
-  const before: CorrectionValues = { firstName: s.firstName, middleName: s.middleName ?? "", lastName: s.lastName, dateOfBirth: (s.dateOfBirth instanceof Date ? s.dateOfBirth.toISOString() : s.dateOfBirth).slice(0, 10), gender: s.gender, email: s.email ?? "" };
+  const before: CorrectionValues = { firstName: s.firstName, middleName: s.middleName ?? "", lastName: s.lastName, dateOfBirth: s.dateOfBirth ? (s.dateOfBirth instanceof Date ? s.dateOfBirth.toISOString() : s.dateOfBirth).slice(0, 10) : "", gender: s.gender, email: s.email ?? "" };
   return { studentId: s.id, admissionNumber: s.admissionNumber, originalName: [s.firstName, s.middleName, s.lastName].filter(Boolean).join(" "), before, values: { ...before }, clearMiddleName: false, clearEmail: false };
 }
 /** Only explicit changes leave the browser. Blank optionals do not silently clear records. */

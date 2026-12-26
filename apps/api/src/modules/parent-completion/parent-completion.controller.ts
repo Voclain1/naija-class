@@ -10,11 +10,11 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
-  completenessQuerySchema,
+  parentCompletenessQuerySchema,
   createClaimLinkSchema,
   listCompletionRequestsQuerySchema,
   reviewCompletionRequestSchema,
-  type CompletenessQuery,
+  type ParentCompletenessQuery,
   type CreateClaimLinkInput,
   type ListCompletionRequestsQuery,
   type ParentCompletionCompletenessResponse,
@@ -114,7 +114,7 @@ export class ParentCompletionController {
   @Permissions("student.read")
   async completeness(
     @CurrentUser() authCtx: AuthContext,
-    @Query(new ZodValidationPipe(completenessQuerySchema)) query: CompletenessQuery,
+    @Query(new ZodValidationPipe(parentCompletenessQuerySchema)) query: ParentCompletenessQuery,
   ): Promise<ParentCompletionCompletenessResponse> {
     return this.service.completeness(authCtx, query);
   }
