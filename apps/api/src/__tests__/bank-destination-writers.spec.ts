@@ -24,7 +24,20 @@ const ALLOWED = new Set([
 // Writes a bank name, but to a DIFFERENT record: the Paystack payout request
 // (docs/modules/school-bank-details.md §1: collection account ≠ payout account).
 // Allowed only while the file never touches the school row itself.
-const OTHER_RECORDS = new Set(["apps/api/src/modules/schools/paystack-setup.service.ts"]);
+//
+// hr-payroll.service.ts (HR Phase 3, deliberate addition): writes bankName to
+// the EMPLOYEE's pay profile (hr_employee_pay_profiles), never the school's
+// collection destination. The employee is re-validated inside the caller's
+// tenant (schoolId + employeeId) before the upsert, the route requires
+// payroll.process (owner/admin/bursar; deputies hold none), every DTO masks
+// the account number to ••••last4, the audit entry records only basicKobo +
+// account last4, and the full number leaves only through the audited
+// payroll.transfer bank-file export. The never-school-row test below pins
+// that this file cannot redirect parent payments.
+const OTHER_RECORDS = new Set([
+  "apps/api/src/modules/schools/paystack-setup.service.ts",
+  "apps/api/src/modules/hr/hr-payroll.service.ts",
+]);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

@@ -71,7 +71,7 @@ permissions to existing system roles. Health data is not part of HR leave.
 
 Payroll connected to the HR employee record, under the same entitlement as
 the rest of HR (paid plan, or pioneer `hr` switch; otherwise
-`HR_NOT_ENTITLED`). Migration `20270402120000_hr_payroll` adds the tables
+`HR_NOT_ENTITLED`). Migration `20270403120000_hr_payroll` adds the tables
 with RLS tenant isolation on `school_id`. All money is integer kobo, never
 floats. Run creation and other money-moving or repeatable actions carry
 idempotency keys, so a retry never creates a second run or double-applies a

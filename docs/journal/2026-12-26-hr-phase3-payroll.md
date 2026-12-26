@@ -11,7 +11,7 @@ confirm), immutable approved runs with supplementary corrections, own-only
 payslip self-service, generic bank CSV export in kobo (`payroll.transfer`,
 audited), remittance summary. Entitlement paid/pioneer unchanged; deputies
 no pay access; health excluded. Money integer kobo, idempotency keys,
-audit entries. Migration `20270402120000_hr_payroll` (RLS tenant isolation).
+audit entries. Migration `20270403120000_hr_payroll` (RLS tenant isolation).
 Docs: `docs/modules/hr-core.md` Phase 3 section, onboarding guide HR section
 + regenerated help index. `what-changed.ts` deliberately untouched until
 live. Not merged/deployed; preview + Voclain approval required.

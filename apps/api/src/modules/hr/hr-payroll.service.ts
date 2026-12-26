@@ -53,6 +53,21 @@ export interface PayrollComputeResult {
   nhfKobo: number; loanRepaymentKobo: number;
 }
 
+/** One computed run line, ready for the nested Prisma create. */
+export interface HrPayrollLineCreate {
+  schoolId: string; employeeId: string; employeeName: string;
+  departmentName: string | null; basicKobo: number;
+  earnings: HrPayrollLineAmount[]; deductions: HrPayrollLineAmount[];
+  grossKobo: number; totalDeductionsKobo: number; netKobo: number;
+  payeKobo: number; pensionEmployeeKobo: number; pensionEmployerKobo: number;
+  nhfKobo: number; loanRepaymentKobo: number; loanId: string | null;
+  unpaidLeaveDays: number; absentDays: number; lateDays: number;
+  payableDays: number; workingDays: number;
+  bankName: string | null; bankCode: string | null;
+  accountNumberSnapshot: string | null; accountNameSnapshot: string | null;
+  varianceFlag: string | null;
+}
+
 const round = (n: number) => Math.round(n);
 
 /** Monthly PAYE from annual bands: annualise taxable pay, apply bands, /12. */
@@ -387,7 +402,7 @@ export class HrPayrollService {
     });
     const prevNet = new Map((previous?.lines ?? []).map((l) => [l.employeeId, l.netKobo]));
     const workingDays = hrLeaveWorkingDays(start, end);
-    const lines = [];
+    const lines: HrPayrollLineCreate[] = [];
     for (const e of employees) {
       const profile = e.payProfile;
       if (!profile || profile.basicKobo <= 0) continue;
@@ -438,8 +453,8 @@ export class HrPayrollService {
       lines.push({
         schoolId: authCtx.schoolId, employeeId: e.id,
         employeeName: `${e.firstName} ${e.lastName}`, departmentName: e.department?.name ?? null,
-        basicKobo: result.basicKobo, earnings: result.earnings as never,
-        deductions: result.deductions as never, grossKobo: result.grossKobo,
+        basicKobo: result.basicKobo, earnings: result.earnings,
+        deductions: result.deductions, grossKobo: result.grossKobo,
         totalDeductionsKobo: result.totalDeductionsKobo, netKobo: result.netKobo,
         payeKobo: result.payeKobo, pensionEmployeeKobo: result.pensionEmployeeKobo,
         pensionEmployerKobo: result.pensionEmployerKobo, nhfKobo: result.nhfKobo,
