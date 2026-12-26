@@ -7345,6 +7345,9 @@ model HrEmployee {
   department      HrDepartment?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   documents       HrEmployeeDocument[]
   onboardingTasks HrOnboardingTask[]
+  leaveRequests   HrLeaveRequest[]
+  coverAbsent     HrCoverAssignment[]  @relation("HrCoverAbsent")
+  coverTeaching   HrCoverAssignment[]  @relation("HrCoverTeacher")
 
   @@unique([schoolId, email])
   @@unique([schoolId, employeeNumber])
@@ -7391,4 +7394,75 @@ model HrOnboardingTask {
 
   @@index([schoolId, employeeId, sortOrder])
   @@map("hr_onboarding_tasks")
+}
+
+// HR Phase 2: leave types/requests and dated lesson cover.
+enum HrLeaveRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model HrLeaveType {
+  id               String   @id @default(uuid())
+  schoolId         String   @map("school_id")
+  name             String
+  code             String
+  daysPerYear      Int      @map("days_per_year")
+  paid             Boolean  @default(true)
+  carryOverCapDays Int      @default(0) @map("carry_over_cap_days")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  requests         HrLeaveRequest[]
+  @@unique([schoolId, code])
+  @@index([schoolId, isActive])
+  @@map("hr_leave_types")
+}
+
+model HrLeaveRequest {
+  id             String               @id @default(uuid())
+  schoolId       String               @map("school_id")
+  employeeId     String               @map("employee_id")
+  leaveTypeId    String               @map("leave_type_id")
+  startDate      DateTime             @map("start_date") @db.Date
+  endDate        DateTime             @map("end_date") @db.Date
+  days           Int
+  status         HrLeaveRequestStatus @default(PENDING)
+  reason         String?
+  decisionNote   String?              @map("decision_note")
+  decidedBy      String?              @map("decided_by")
+  decidedAt      DateTime?            @map("decided_at")
+  idempotencyKey String?              @map("idempotency_key")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  updatedAt      DateTime             @updatedAt @map("updated_at")
+  employee       HrEmployee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType      HrLeaveType          @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  coverAssignments HrCoverAssignment[]
+  @@unique([schoolId, idempotencyKey])
+  @@index([schoolId, status, startDate])
+  @@index([schoolId, employeeId, status])
+  @@map("hr_leave_requests")
+}
+
+model HrCoverAssignment {
+  id               String          @id @default(uuid())
+  schoolId         String          @map("school_id")
+  date             DateTime        @db.Date
+  timetableEntryId String          @map("timetable_entry_id")
+  absentEmployeeId String          @map("absent_employee_id")
+  coverEmployeeId  String          @map("cover_employee_id")
+  leaveRequestId   String?         @map("leave_request_id")
+  note             String?
+  createdBy        String          @map("created_by")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+  absentEmployee   HrEmployee      @relation("HrCoverAbsent", fields: [absentEmployeeId], references: [id], onDelete: Cascade)
+  coverEmployee    HrEmployee      @relation("HrCoverTeacher", fields: [coverEmployeeId], references: [id], onDelete: Cascade)
+  leaveRequest     HrLeaveRequest? @relation(fields: [leaveRequestId], references: [id], onDelete: SetNull)
+  @@unique([schoolId, timetableEntryId, date])
+  @@index([schoolId, date])
+  @@index([schoolId, coverEmployeeId, date])
+  @@map("hr_cover_assignments")
 }

@@ -58,7 +58,7 @@ test("hr core entitlement departments onboarding probation import", async ({ bro
     ].join("\n"));
     await page.getByRole("button", { name: "Import employees" }).click();
     await expect(page.getByText(/Import complete: 1 created, 1 skipped/)).toBeVisible();
-    await expect(page.getByText(`Chidi Eze${suffix}`)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Employees" }).getByText(`Chidi Eze${suffix}`)).toBeVisible();
     await expect(page.getByText(`Secondary ${suffix} (1)`)).toBeVisible();
   } finally {
     await context.close();

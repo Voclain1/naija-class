@@ -837,6 +837,9 @@ describe("Phase 3 RBAC close-out: seeded role grants", () => {
         // items or assets (store.manage, asset.manage).
         4 +
         // Staff attendance (2026-12-19): clock own record only.
+        1 +
+        // HR Phase 2 (2026-12-26): self-service leave request, own profile
+        // only; no pay/health/other-staff data and no approval right.
         1,
     );
     for (const p of ["store.read", "store.sell", "store.approve", "asset.read"]) expect(bursarPerms.has(p)).toBe(true);
@@ -854,6 +857,10 @@ describe("Phase 3 RBAC close-out: seeded role grants", () => {
     // no personal judgement and a bursar has an everyday reason to see them.
     // This is the most sensitive thing a school writes about a child, and "no
     // reason to read it" is the whole test (the-school-day.md Part C).
+    expect(bursarPerms.has("hr.leave.request")).toBe(true);
+    expect(bursarPerms.has("hr.leave.approve")).toBe(false);
+    expect(bursarPerms.has("hr.read")).toBe(false);
+    expect(bursarPerms.has("hr.manage")).toBe(false);
     expect(bursarPerms.has("behaviour.read")).toBe(false);
     expect(bursarPerms.has("behaviour.create")).toBe(false);
   });
@@ -1560,9 +1567,10 @@ describe("health records RBAC coverage (#630)", () => {
     expect(perms("documentUrl")).toEqual(["health.read"]);
   });
 
-  it("the Health officer holds only the health permissions", () => {
+  it("the Health officer holds the health permissions plus own-record self-service (clock + leave request)", () => {
+    // hr.leave.request is own-profile only: no pay/health/other-staff data.
     expect([...roleSeed("health_officer").permissions].sort()).toEqual(
-      ["health.manage", "health.read", "health.write", "sickbay.manage", "staff-attendance.clock"],
+      ["health.manage", "health.read", "health.write", "hr.leave.request", "sickbay.manage", "staff-attendance.clock"],
     );
   });
 
@@ -1650,8 +1658,9 @@ describe("Phase 9 CP6.1 RBAC coverage: the library", () => {
     expect(perms("updateSettings")).toEqual(["library.settings"]);
   });
 
-  it("the Librarian holds the library permissions and nothing else", () => {
+  it("the Librarian holds the library permissions plus own-record self-service (clock + leave request)", () => {
     expect([...roleSeed("librarian").permissions].sort()).toEqual([
+      "hr.leave.request",
       "library.lend",
       "library.manage",
       "library.read",
@@ -1709,8 +1718,8 @@ describe("Phase 9 CP6b.1 RBAC coverage: hostels", () => {
     expect(perms("setFee")).toEqual(["charge.raise"]);
   });
 
-  it("the House master holds hostel.house and nothing else", () => {
-    expect([...roleSeed("house_master").permissions].sort()).toEqual(["hostel.house", "staff-attendance.clock"]);
+  it("the House master holds hostel.house plus own-record self-service (clock + leave request)", () => {
+    expect([...roleSeed("house_master").permissions].sort()).toEqual(["hostel.house", "hr.leave.request", "staff-attendance.clock"]);
   });
 
   it("admin holds all three; the bursar reads; a teacher holds hostel.house only", () => {
@@ -1772,8 +1781,8 @@ describe("Phase 9 CP7.1 RBAC coverage: admissions", () => {
     for (const handler of ["getSettings", "updateSettings", "officers", "setOfficers"]) expect(perms(handler), handler).toEqual(["admission.settings"]);
   });
 
-  it("the Admissions officer holds read/review/manage and nothing else; leadership reviews, never manages", () => {
-    expect([...roleSeed("admission_officer").permissions].sort()).toEqual(["admission.manage", "admission.read", "admission.review", "staff-attendance.clock"]);
+  it("the Admissions officer holds read/review/manage plus own-record self-service; leadership reviews, never manages", () => {
+    expect([...roleSeed("admission_officer").permissions].sort()).toEqual(["admission.manage", "admission.read", "admission.review", "hr.leave.request", "staff-attendance.clock"]);
     const admin = new Set(roleSeed("admin").permissions);
     for (const p of ["admission.read", "admission.review", "admission.manage", "admission.settings"]) expect(admin.has(p), p).toBe(true);
     // Sprint 3 confirmed deputy scope: Principal/Head/Vice/Assistant review
@@ -1906,7 +1915,8 @@ describe("Phase 9 CP8.1 RBAC coverage: messaging", () => {
       for (const perm of exp.has) expect(held.has(perm), `${key} must hold ${perm}`).toBe(true);
       for (const perm of exp.not) expect(held.has(perm), `${key} must not hold ${perm}`).toBe(false);
     }
-    expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["messages.read", "messages.reply", "messages.start", "staff-attendance.clock"]);
+    // hr.leave.request: own-profile self-service only, as for every staff role.
+    expect([...roleSeed("inbox_officer").permissions].sort()).toEqual(["hr.leave.request", "messages.read", "messages.reply", "messages.start", "staff-attendance.clock"]);
     const admin = new Set(roleSeed("admin").permissions);
     for (const p of ["messages.read", "messages.reply", "messages.start", "messages.settings"]) expect(admin.has(p), p).toBe(true);
     for (const key of ["teacher", "bursar"]) {

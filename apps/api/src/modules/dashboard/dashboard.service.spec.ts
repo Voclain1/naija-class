@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { NotFoundError } from "@school-kit/types";
+import { lagosTodayIso, NotFoundError } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service.js";
 import { DashboardService } from "./dashboard.service.js";
@@ -29,6 +29,12 @@ const TODAY = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMo
 // term" assertions hold whenever the suite runs (the old fixed 2025/2026
 // dates silently changed meaning as real time passed them).
 const daysFromToday = (n: number) => new Date(TODAY.getTime() + n * 86_400_000);
+// Term lifecycle / term-health in the service use Africa/Lagos today
+// (lagosTodayIso), while attendance aggregates use UTC today above. Anchor
+// exact daysSinceEnd fixtures to Lagos so the 23:00-24:00 UTC window
+// (already tomorrow in Lagos) does not shift them by one day.
+const LAGOS_TODAY = new Date(`${lagosTodayIso()}T00:00:00.000Z`);
+const daysFromLagosToday = (n: number) => new Date(LAGOS_TODAY.getTime() + n * 86_400_000);
 
 describe("DashboardService (integration)", () => {
   const runId = Math.random().toString(36).slice(2, 8);
@@ -339,8 +345,8 @@ describe("DashboardService (integration)", () => {
           academicYearId: year.id,
           sequence: 1,
           name: "First Term",
-          startDate: daysFromToday(-60),
-          endDate: daysFromToday(-10),
+          startDate: daysFromLagosToday(-60),
+          endDate: daysFromLagosToday(-10),
           isCurrent: true,
         },
         select: { id: true },
@@ -391,11 +397,11 @@ describe("DashboardService (integration)", () => {
         select: { id: true },
       });
       const ended = await db.term.create({
-        data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: daysFromToday(-60), endDate: daysFromToday(-3), isCurrent: true },
+        data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: daysFromLagosToday(-60), endDate: daysFromLagosToday(-3), isCurrent: true },
         select: { id: true },
       });
       const next = await db.term.create({
-        data: { schoolId, academicYearId: year.id, sequence: 2, name: "Second Term", startDate: daysFromToday(7), endDate: daysFromToday(90) },
+        data: { schoolId, academicYearId: year.id, sequence: 2, name: "Second Term", startDate: daysFromLagosToday(7), endDate: daysFromLagosToday(90) },
         select: { id: true },
       });
       const level = await db.classLevel.create({

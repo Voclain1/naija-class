@@ -996,6 +996,8 @@ Owners and admins can also discount an existing invoice directly: on the invoice
 
 Schools on a paid plan (and pioneer schools with HR switched on) get an **HR** section in the staff menu. Add departments, add employees one by one or import them by pasting CSV, and open any employee to see their profile in a slideover. New employees start with an onboarding checklist and a document checklist (contract, ID, certificates, bank details) that you can tick off and verify. Probation runs for 90 days from the start date by default; confirm it when the employee passes, or extend it to a later date if they need more time.
 
+Staff can request leave from **My leave** and see their balances. The owner, admin, Principal, Head Teacher and deputies approve or reject requests on the HR page, see who is away today, check attendance exceptions, and assign lesson cover for an absent teacher. Approved leave shows as excused in staff attendance.
+
 # Getting help
 
 We are happy to help — no question is too small.

@@ -17,9 +17,20 @@ import {
   type UpdateHrDocumentInput,
   type UpdateHrEmployeeInput,
   type UpdateHrOnboardingTaskInput,
+  type AssignHrCoverInput,
+  type CreateHrLeaveRequestInput,
+  type CreateHrLeaveTypeInput,
+  type HrAttendanceExceptionDto,
+  type HrAwayTodayDto,
+  type HrCoverLessonDto,
+  type HrLeaveBalanceDto,
+  type HrLeaveRequestDto,
+  type HrLeaveTypeDto,
+  type HrMyLeaveDto,
 } from "@school-kit/types";
 import type { AuthContext } from "../../common/auth/auth-context";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service";
+import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
 
@@ -31,6 +42,27 @@ export const HR_ONBOARDING_TEMPLATE = [
   "Meet department head and buddy",
   "Safeguarding and handbook acknowledgement",
 ] as const;
+
+export const HR_LEAVE_TYPE_TEMPLATE = [
+  { name: "Annual leave", code: "ANNUAL", daysPerYear: 20, paid: true, carryOverCapDays: 5 },
+  { name: "Sick leave", code: "SICK", daysPerYear: 10, paid: true, carryOverCapDays: 0 },
+  { name: "Maternity leave", code: "MATERNITY", daysPerYear: 60, paid: true, carryOverCapDays: 0 },
+  { name: "Paternity leave", code: "PATERNITY", daysPerYear: 5, paid: true, carryOverCapDays: 0 },
+  { name: "Casual leave", code: "CASUAL", daysPerYear: 5, paid: true, carryOverCapDays: 0 },
+  { name: "Study leave", code: "STUDY", daysPerYear: 10, paid: true, carryOverCapDays: 0 },
+  { name: "Compassionate leave", code: "COMPASSIONATE", daysPerYear: 5, paid: true, carryOverCapDays: 0 },
+  { name: "Unpaid leave", code: "UNPAID", daysPerYear: 30, paid: false, carryOverCapDays: 0 },
+] as const;
+
+/** Weekdays (Mon-Fri) inclusive; school holidays are not subtracted in v1. */
+export function hrLeaveWorkingDays(start: Date, end: Date): number {
+  let days = 0;
+  for (let t = start.getTime(); t <= end.getTime(); t += 86400000) {
+    const d = new Date(t).getUTCDay();
+    if (d >= 1 && d <= 5) days += 1;
+  }
+  return days;
+}
 
 export const HR_DOCUMENT_TEMPLATE = [
   { type: "CONTRACT", title: "Signed employment contract" },
@@ -444,6 +476,251 @@ export class HrService {
       await this.audit(db, authCtx, ip, "hr.onboarding.task_updated", employeeId,
         { title: updated.title, status: updated.status });
       return updated;
+    });
+  }
+  // ---- Phase 2: leave, cover, attendance exceptions, self-service ----
+  private leaveTypeDto(r: { id: string; name: string; code: string; daysPerYear: number; paid: boolean; carryOverCapDays: number; isActive: boolean }): HrLeaveTypeDto {
+    return { id: r.id, name: r.name, code: r.code, daysPerYear: r.daysPerYear, paid: r.paid, carryOverCapDays: r.carryOverCapDays, isActive: r.isActive };
+  }
+  private async ensureLeaveTypes(db: TenantDb, authCtx: AuthContext) {
+    const count = await db.hrLeaveType.count({ where: { schoolId: authCtx.schoolId } });
+    if (count === 0) {
+      await db.hrLeaveType.createMany({ data: HR_LEAVE_TYPE_TEMPLATE.map((t) => ({ schoolId: authCtx.schoolId, ...t })), skipDuplicates: true });
+    }
+  }
+  async listLeaveTypes(authCtx: AuthContext): Promise<HrLeaveTypeDto[]> {
+    await this.assertEntitled(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      await this.ensureLeaveTypes(db, authCtx);
+      const rows = await db.hrLeaveType.findMany({ where: { schoolId: authCtx.schoolId, isActive: true }, orderBy: { name: "asc" } });
+      return rows.map((r) => this.leaveTypeDto(r));
+    });
+  }
+  async createLeaveType(authCtx: AuthContext, input: CreateHrLeaveTypeInput, ip?: string) {
+    await this.assertEntitled(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const existing = await db.hrLeaveType.findFirst({ where: { schoolId: authCtx.schoolId, code: input.code }, select: { id: true } });
+      if (existing) throw new ConflictError("HR_LEAVE_TYPE_EXISTS", "A leave type with this code already exists");
+      const row = await db.hrLeaveType.create({ data: { schoolId: authCtx.schoolId, name: input.name, code: input.code, daysPerYear: input.daysPerYear, paid: input.paid ?? true, carryOverCapDays: input.carryOverCapDays ?? 0 } });
+      await this.audit(db, authCtx, ip, "hr.leave_type.created", row.id, { code: row.code });
+      return this.leaveTypeDto(row);
+    });
+  }
+  private leaveInclude() {
+    return { employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } }, leaveType: { select: { name: true, paid: true } } };
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private leaveDto(r: any, overlapCount = 0): HrLeaveRequestDto {
+    return { id: r.id, employeeId: r.employeeId, employeeName: `${r.employee.firstName} ${r.employee.lastName}`,
+      departmentName: r.employee.department?.name ?? null, leaveTypeId: r.leaveTypeId,
+      leaveTypeName: r.leaveType.name, paid: r.leaveType.paid, startDate: r.startDate, endDate: r.endDate,
+      days: r.days, status: r.status, reason: r.reason, decisionNote: r.decisionNote,
+      decidedBy: r.decidedBy, decidedAt: r.decidedAt, overlapCount, createdAt: r.createdAt, updatedAt: r.updatedAt };
+  }
+  private async balances(db: TenantDb, authCtx: AuthContext, employeeId: string): Promise<HrLeaveBalanceDto[]> {
+    const year = new Date().getUTCFullYear();
+    const types = await db.hrLeaveType.findMany({ where: { schoolId: authCtx.schoolId, isActive: true }, orderBy: { name: "asc" } });
+    const reqs = await db.hrLeaveRequest.findMany({ where: { schoolId: authCtx.schoolId, employeeId,
+      startDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) },
+      status: { in: ["APPROVED", "PENDING"] } }, select: { leaveTypeId: true, days: true, status: true } });
+    return types.map((t) => {
+      const used = reqs.filter((r) => r.leaveTypeId === t.id && r.status === "APPROVED").reduce((a, r) => a + r.days, 0);
+      const pending = reqs.filter((r) => r.leaveTypeId === t.id && r.status === "PENDING").reduce((a, r) => a + r.days, 0);
+      return { leaveTypeId: t.id, name: t.name, code: t.code, paid: t.paid, entitledDays: t.daysPerYear,
+        usedDays: used, pendingDays: pending, remainingDays: Math.max(0, t.daysPerYear - used - pending) };
+    });
+  }
+  async myLeave(authCtx: AuthContext): Promise<HrMyLeaveDto> {
+    await this.assertEntitled(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      await this.ensureLeaveTypes(db, authCtx);
+      const employee = await db.hrEmployee.findFirst({ where: { schoolId: authCtx.schoolId, userId: authCtx.userId } });
+      if (!employee) throw new NotFoundError("No HR employee profile is linked to your account yet. Ask the school admin to link it.");
+      const [balances, requests, types] = await Promise.all([
+        this.balances(db, authCtx, employee.id),
+        db.hrLeaveRequest.findMany({ where: { schoolId: authCtx.schoolId, employeeId: employee.id }, include: this.leaveInclude(), orderBy: { createdAt: "desc" }, take: 100 }),
+        db.hrLeaveType.findMany({ where: { schoolId: authCtx.schoolId, isActive: true }, orderBy: { name: "asc" } }),
+      ]);
+      return { employeeId: employee.id, employeeName: `${employee.firstName} ${employee.lastName}`,
+        balances, requests: requests.map((r) => this.leaveDto(r)), types: types.map((t) => this.leaveTypeDto(t)) };
+    });
+  }
+  async requestLeave(authCtx: AuthContext, input: CreateHrLeaveRequestInput, ip?: string) {
+    await this.assertEntitled(authCtx);
+    const start = new Date(`${input.startDate}T00:00:00.000Z`);
+    const end = new Date(`${input.endDate}T00:00:00.000Z`);
+    if (end < start) throw new ConflictError("HR_LEAVE_DATES_INVALID", "End date must be on or after the start date");
+    const days = hrLeaveWorkingDays(start, end);
+    if (days === 0) throw new ConflictError("HR_LEAVE_NO_WORKING_DAYS", "Those dates contain no working days (Mon-Fri)");
+    return withTenant(authCtx.schoolId, async (db) => {
+      const employee = await db.hrEmployee.findFirst({ where: { schoolId: authCtx.schoolId, userId: authCtx.userId } });
+      if (!employee) throw new NotFoundError("No HR employee profile is linked to your account yet. Ask the school admin to link it.");
+      if (input.idempotencyKey) {
+        // Own-record scope: a replay key can never surface another employee's request.
+        const prior = await db.hrLeaveRequest.findFirst({ where: { schoolId: authCtx.schoolId, employeeId: employee.id, idempotencyKey: input.idempotencyKey }, include: this.leaveInclude() });
+        if (prior) return this.leaveDto(prior); // idempotent replay: original wins
+      }
+      if (employee.status === "EXITED" || employee.status === "SUSPENDED") throw new ConflictError("HR_LEAVE_NOT_ELIGIBLE", "Leave cannot be requested for this employee status");
+      const type = await db.hrLeaveType.findFirst({ where: { id: input.leaveTypeId, schoolId: authCtx.schoolId, isActive: true } });
+      if (!type) throw new NotFoundError("Leave type not found");
+      const clash = await db.hrLeaveRequest.findFirst({ where: { schoolId: authCtx.schoolId, employeeId: employee.id,
+        status: { in: ["PENDING", "APPROVED"] }, startDate: { lte: end }, endDate: { gte: start } }, select: { id: true } });
+      if (clash) throw new ConflictError("HR_LEAVE_OVERLAP", "You already have a pending or approved leave request covering those dates");
+      const balance = (await this.balances(db, authCtx, employee.id)).find((b) => b.leaveTypeId === type.id);
+      if (balance && days > balance.remainingDays && type.paid) {
+        throw new ConflictError("HR_LEAVE_BALANCE", `Only ${balance.remainingDays} day(s) of ${type.name} remain this year`);
+      }
+      const row = await db.hrLeaveRequest.create({ data: { schoolId: authCtx.schoolId, employeeId: employee.id,
+        leaveTypeId: type.id, startDate: start, endDate: end, days, reason: input.reason ?? null,
+        idempotencyKey: input.idempotencyKey ?? null }, include: this.leaveInclude() });
+      await this.audit(db, authCtx, ip, "hr.leave.requested", row.id, { employeeId: employee.id, days, type: type.code });
+      return this.leaveDto(row);
+    });
+  }
+  async cancelMyLeave(authCtx: AuthContext, id: string, ip?: string) {
+    await this.assertEntitled(authCtx);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const employee = await db.hrEmployee.findFirst({ where: { schoolId: authCtx.schoolId, userId: authCtx.userId }, select: { id: true } });
+      if (!employee) throw new NotFoundError("No HR employee profile is linked to your account yet");
+      const row = await db.hrLeaveRequest.findFirst({ where: { id, schoolId: authCtx.schoolId, employeeId: employee.id }, include: this.leaveInclude() });
+      if (!row) throw new NotFoundError("Leave request not found");
+      if (row.status !== "PENDING") throw new ConflictError("HR_LEAVE_NOT_CANCELLABLE", "Only a pending request can be cancelled");
+      const updated = await db.hrLeaveRequest.update({ where: { id }, data: { status: "CANCELLED" }, include: this.leaveInclude() });
+      await this.audit(db, authCtx, ip, "hr.leave.cancelled", id, { employeeId: employee.id });
+      return this.leaveDto(updated);
+    });
+  }
+  async listLeaveRequests(authCtx: AuthContext, status?: string): Promise<HrLeaveRequestDto[]> {
+    await this.assertEntitled(authCtx);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const rows = await db.hrLeaveRequest.findMany({ where: { schoolId: authCtx.schoolId,
+        ...(status ? { status: status as never } : {}) }, include: this.leaveInclude(),
+        orderBy: [{ status: "asc" }, { startDate: "asc" }], take: 200 });
+      const out: HrLeaveRequestDto[] = [];
+      for (const r of rows) {
+        const overlap = await db.hrLeaveRequest.count({ where: { schoolId: authCtx.schoolId, id: { not: r.id },
+          status: "APPROVED", startDate: { lte: r.endDate }, endDate: { gte: r.startDate } } });
+        out.push(this.leaveDto(r, overlap));
+      }
+      return out;
+    });
+  }
+  async decideLeave(authCtx: AuthContext, id: string, approve: boolean, note: string | undefined, ip?: string) {
+    await this.assertEntitled(authCtx);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const row = await db.hrLeaveRequest.findFirst({ where: { id, schoolId: authCtx.schoolId }, include: { ...this.leaveInclude(), employee: { select: { firstName: true, lastName: true, userId: true, department: { select: { name: true } } } } } });
+      if (!row) throw new NotFoundError("Leave request not found");
+      if (row.status !== "PENDING") throw new ConflictError("HR_LEAVE_ALREADY_DECIDED", "This request has already been decided");
+      const mine = await db.hrEmployee.findFirst({ where: { schoolId: authCtx.schoolId, userId: authCtx.userId }, select: { id: true } });
+      if (mine && mine.id === row.employeeId) {
+        const roles = await db.userRole.findMany({ where: { userId: authCtx.userId }, select: { role: { select: { key: true } } } });
+        if (!roles.some((r) => r.role.key === "owner" || r.role.key === "admin")) {
+          throw new ForbiddenError("HR_LEAVE_SELF_APPROVE", "You cannot approve your own leave. Another approver must decide it.");
+        }
+      }
+      const updated = await db.hrLeaveRequest.update({ where: { id }, data: {
+        status: approve ? "APPROVED" : "REJECTED", decisionNote: note ?? null,
+        decidedBy: authCtx.userId, decidedAt: new Date() }, include: this.leaveInclude() });
+      if (approve && row.employee.userId) {
+        // Feed the staff attendance register: EXCUSED for each working day,
+        // never overwriting a real clock-in.
+        for (let t = row.startDate.getTime(); t <= row.endDate.getTime(); t += 86400000) {
+          const date = new Date(t); const dow = date.getUTCDay();
+          if (dow < 1 || dow > 5) continue;
+          const existing = await db.staffAttendanceRecord.findFirst({ where: { schoolId: authCtx.schoolId, userId: row.employee.userId, date }, select: { id: true, clockInAt: true } });
+          if (!existing) {
+            await db.staffAttendanceRecord.create({ data: { schoolId: authCtx.schoolId, userId: row.employee.userId, date, status: "EXCUSED", note: `Approved leave: ${row.leaveType.name}` } });
+          } else if (!existing.clockInAt) {
+            await db.staffAttendanceRecord.update({ where: { id: existing.id }, data: { status: "EXCUSED", note: `Approved leave: ${row.leaveType.name}` } });
+          }
+        }
+      }
+      await this.audit(db, authCtx, ip, approve ? "hr.leave.approved" : "hr.leave.rejected", id,
+        { employeeId: row.employeeId, days: row.days });
+      return this.leaveDto(updated);
+    });
+  }
+  async awayToday(authCtx: AuthContext): Promise<HrAwayTodayDto[]> {
+    await this.assertEntitled(authCtx);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    return withTenant(authCtx.schoolId, async (db) => {
+      const rows = await db.hrLeaveRequest.findMany({ where: { schoolId: authCtx.schoolId, status: "APPROVED",
+        startDate: { lte: today }, endDate: { gte: today } }, include: this.leaveInclude(), orderBy: { startDate: "asc" } });
+      return rows.map((r) => ({ employeeId: r.employeeId, employeeName: `${r.employee.firstName} ${r.employee.lastName}`,
+        leaveTypeName: r.leaveType.name, startDate: r.startDate, endDate: r.endDate }));
+    });
+  }
+  async attendanceExceptions(authCtx: AuthContext, dateStr?: string): Promise<HrAttendanceExceptionDto[]> {
+    await this.assertEntitled(authCtx);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    const date = dateStr ? new Date(`${dateStr}T00:00:00.000Z`) : new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z");
+    return withTenant(authCtx.schoolId, async (db) => {
+      const [records, employees, leaves] = await Promise.all([
+        db.staffAttendanceRecord.findMany({ where: { schoolId: authCtx.schoolId, date } }),
+        db.hrEmployee.findMany({ where: { schoolId: authCtx.schoolId, userId: { not: null } }, select: { userId: true, firstName: true, lastName: true } }),
+        db.hrLeaveRequest.findMany({ where: { schoolId: authCtx.schoolId, status: "APPROVED", startDate: { lte: date }, endDate: { gte: date } }, include: this.leaveInclude() }),
+      ]);
+      const nameOf = (userId: string) => { const e = employees.find((x) => x.userId === userId); return e ? `${e.firstName} ${e.lastName}` : "Staff member"; };
+      const out: HrAttendanceExceptionDto[] = [];
+      for (const r of records) {
+        if (r.status === "ABSENT") out.push({ kind: "ABSENT", userId: r.userId, employeeName: nameOf(r.userId), date: dateStr ?? date.toISOString().slice(0, 10), detail: "Marked absent" });
+        else if (r.status === "LATE") out.push({ kind: "LATE", userId: r.userId, employeeName: nameOf(r.userId), date: dateStr ?? date.toISOString().slice(0, 10), detail: "Clocked in late" });
+        else if (r.clockInAt && !r.clockOutAt && date.getTime() < Date.now() - 86400000) out.push({ kind: "NOT_CLOCKED_OUT", userId: r.userId, employeeName: nameOf(r.userId), date: dateStr ?? date.toISOString().slice(0, 10), detail: "Clocked in, no clock-out recorded" });
+      }
+      for (const l of leaves) out.push({ kind: "ON_LEAVE", userId: "", employeeName: `${l.employee.firstName} ${l.employee.lastName}`, date: dateStr ?? date.toISOString().slice(0, 10), detail: `On approved ${l.leaveType.name}` });
+      return out;
+    });
+  }
+  async coverLessons(authCtx: AuthContext, employeeId: string, dateStr: string): Promise<HrCoverLessonDto[]> {
+    await this.assertEntitled(authCtx);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    const date = new Date(`${dateStr}T00:00:00.000Z`);
+    const dow = date.getUTCDay() === 0 ? 7 : date.getUTCDay();
+    return withTenant(authCtx.schoolId, async (db) => {
+      const employee = await db.hrEmployee.findFirst({ where: { id: employeeId, schoolId: authCtx.schoolId } });
+      if (!employee) throw new NotFoundError("Employee not found");
+      if (!employee.userId) return [];
+      const entries = await db.timetableEntry.findMany({ where: { schoolId: authCtx.schoolId, dayOfWeek: dow,
+        teachers: { some: { teacherId: employee.userId } } },
+        include: { bellSlot: true, subject: { select: { name: true } }, timetable: { select: { classArm: { select: { name: true } } } } },
+        orderBy: { bellSlot: { position: "asc" } } });
+      const covers = await db.hrCoverAssignment.findMany({ where: { schoolId: authCtx.schoolId, date,
+        timetableEntryId: { in: entries.map((e) => e.id) } }, include: { coverEmployee: { select: { firstName: true, lastName: true } } } });
+      return entries.map((e) => { const c = covers.find((x) => x.timetableEntryId === e.id); return {
+        entryId: e.id, date: dateStr, classArmName: e.timetable.classArm.name, subjectName: e.subject.name,
+        slotLabel: e.bellSlot.label, startMinute: e.bellSlot.startMinute, endMinute: e.bellSlot.endMinute,
+        coverEmployeeId: c?.coverEmployeeId ?? null,
+        coverEmployeeName: c ? `${c.coverEmployee.firstName} ${c.coverEmployee.lastName}` : null }; });
+    });
+  }
+  async assignCover(authCtx: AuthContext, input: AssignHrCoverInput, ip?: string) {
+    await this.assertEntitled(authCtx);
+    await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin", "principal", "head_teacher", "vice_principal", "assistant_head_teacher"]);
+    const date = new Date(`${input.date}T00:00:00.000Z`);
+    return withTenant(authCtx.schoolId, async (db) => {
+      if (input.absentEmployeeId === input.coverEmployeeId) throw new ConflictError("HR_COVER_SELF", "Cover teacher must be a different person");
+      const [absent, cover, entry] = await Promise.all([
+        db.hrEmployee.findFirst({ where: { id: input.absentEmployeeId, schoolId: authCtx.schoolId }, select: { id: true } }),
+        db.hrEmployee.findFirst({ where: { id: input.coverEmployeeId, schoolId: authCtx.schoolId }, select: { id: true, status: true } }),
+        db.timetableEntry.findFirst({ where: { id: input.timetableEntryId, schoolId: authCtx.schoolId }, select: { id: true } }),
+      ]);
+      if (!absent) throw new NotFoundError("Absent employee not found");
+      if (!cover) throw new NotFoundError("Cover employee not found");
+      if (!entry) throw new NotFoundError("Lesson not found");
+      const coverOnLeave = await db.hrLeaveRequest.findFirst({ where: { schoolId: authCtx.schoolId, employeeId: input.coverEmployeeId,
+        status: "APPROVED", startDate: { lte: date }, endDate: { gte: date } }, select: { id: true } });
+      if (coverOnLeave) throw new ConflictError("HR_COVER_ON_LEAVE", "That teacher is on approved leave that day");
+      const existing = await db.hrCoverAssignment.findFirst({ where: { schoolId: authCtx.schoolId, timetableEntryId: input.timetableEntryId, date } });
+      const row = existing
+        ? await db.hrCoverAssignment.update({ where: { id: existing.id }, data: { absentEmployeeId: input.absentEmployeeId, coverEmployeeId: input.coverEmployeeId, leaveRequestId: input.leaveRequestId ?? null, note: input.note ?? null, createdBy: authCtx.userId } })
+        : await db.hrCoverAssignment.create({ data: { schoolId: authCtx.schoolId, date, timetableEntryId: input.timetableEntryId,
+            absentEmployeeId: input.absentEmployeeId, coverEmployeeId: input.coverEmployeeId,
+            leaveRequestId: input.leaveRequestId ?? null, note: input.note ?? null, createdBy: authCtx.userId } });
+      await this.audit(db, authCtx, ip, "hr.cover.assigned", row.id, { date: input.date, coverEmployeeId: input.coverEmployeeId });
+      return row;
     });
   }
 }

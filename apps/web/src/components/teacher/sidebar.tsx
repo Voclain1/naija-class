@@ -48,6 +48,7 @@ const BASE_ITEMS: NavItem[] = [
   { label: "Classes", href: "/teacher/classes", icon: BookOpen, group: "my-classes", enabled: true },
   { label: "Attendance", href: "/teacher/attendance", icon: CalendarCheck, group: "my-classes", enabled: true },
   { label: "My clock-in", href: "/teacher/clock-in", icon: Clock, group: "my-classes", enabled: true },
+  { label: "My leave", href: "/teacher/leave", icon: CalendarDays, group: "my-classes", enabled: true },
   // Homework (docs/modules/the-school-day.md Part B). Directly under
   // Attendance: both are daily, both are about the class in front of you, and
   // this is the one a student's family sees the same day.

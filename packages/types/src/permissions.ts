@@ -381,6 +381,11 @@ export const STAFF_ATTENDANCE_PERMISSIONS = [
 ] as const;
 export const STAFF_ATTENDANCE_CLOCK_PERMISSIONS = ["staff-attendance.clock"] as const;
 
+// HR Phase 2 leave: request = own leave only, every staff role (like clock);
+// approve = owner/admin/Principal/Head/deputies, no pay/salary/bank access.
+export const HR_LEAVE_PERMISSIONS = ["hr.leave.request", "hr.leave.approve"] as const;
+export const HR_LEAVE_REQUEST_PERMISSIONS = ["hr.leave.request"] as const;
+
 // School oversight (Sprint 3 expansion, Voclain 2026-12-18): Principal and
 // Head Teacher are appointment roles held alongside a main role. Their duty
 // is whole-school oversight and leadership decisions, not running finance,
@@ -425,6 +430,8 @@ export const SCHOOL_OVERSIGHT_PERMISSIONS = [
   "staff-attendance.clock",
   "staff-attendance.read",
   "staff-attendance.manage",
+  "hr.leave.request",
+  "hr.leave.approve",
   "presence.read",
   "presence.review",
   "timetable.read",
@@ -498,6 +505,8 @@ export const DEPUTY_OVERSIGHT_PERMISSIONS = [
   "attendance.mark",
   "staff-attendance.clock",
   "staff-attendance.read",
+  "hr.leave.request",
+  "hr.leave.approve",
   "presence.read",
   "timetable.read",
   "report-card.read",
@@ -1224,6 +1233,7 @@ export const ALL_PERMISSIONS = [
   ...WEBSITE_MANAGE_PERMISSIONS,
   ...FINANCE_VISIBILITY_PERMISSIONS,
   ...STAFF_ATTENDANCE_PERMISSIONS,
+  ...HR_LEAVE_PERMISSIONS,
   ...STUDENT_CREDIT_PERMISSIONS,
   /* extend per phase */
 ] as const;

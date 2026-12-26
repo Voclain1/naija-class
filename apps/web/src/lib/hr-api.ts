@@ -13,6 +13,15 @@ import type {
   UpdateHrDocumentInput,
   UpdateHrEmployeeInput,
   UpdateHrOnboardingTaskInput,
+  AssignHrCoverInput,
+  CreateHrLeaveRequestInput,
+  CreateHrLeaveTypeInput,
+  HrAttendanceExceptionDto,
+  HrAwayTodayDto,
+  HrCoverLessonDto,
+  HrLeaveRequestDto,
+  HrLeaveTypeDto,
+  HrMyLeaveDto,
 } from "@school-kit/types";
 import { apiFetch } from "./api-client";
 
@@ -80,3 +89,15 @@ export function addHrOnboardingTask(employeeId: string, input: CreateHrOnboardin
 export function updateHrOnboardingTask(employeeId: string, taskId: string, input: UpdateHrOnboardingTaskInput): Promise<HrOnboardingTaskDto> {
   return apiFetch<HrOnboardingTaskDto>(`/hr/employees/${employeeId}/onboarding-tasks/${taskId}`, { method: "PATCH", body: input });
 }
+
+export const listHrLeaveTypes = () => apiFetch<HrLeaveTypeDto[]>("/hr/leave/types", { method: "GET" });
+export const createHrLeaveType = (input: CreateHrLeaveTypeInput) => apiFetch<HrLeaveTypeDto>("/hr/leave/types", { method: "POST", body: input });
+export const getMyHrLeave = () => apiFetch<HrMyLeaveDto>("/hr/me/leave", { method: "GET" });
+export const requestHrLeave = (input: CreateHrLeaveRequestInput) => apiFetch<HrLeaveRequestDto>("/hr/me/leave", { method: "POST", body: input });
+export const cancelMyHrLeave = (id: string) => apiFetch<HrLeaveRequestDto>(`/hr/me/leave/${id}/cancel`, { method: "POST", body: {} });
+export const listHrLeaveRequests = (status?: string) => apiFetch<HrLeaveRequestDto[]>(`/hr/leave/requests${status ? `?status=${status}` : ""}`, { method: "GET" });
+export const decideHrLeave = (id: string, approve: boolean, note?: string) => apiFetch<HrLeaveRequestDto>(`/hr/leave/requests/${id}/${approve ? "approve" : "reject"}`, { method: "POST", body: { note } });
+export const listHrAwayToday = () => apiFetch<HrAwayTodayDto[]>("/hr/leave/away-today", { method: "GET" });
+export const listHrAttendanceExceptions = (date?: string) => apiFetch<HrAttendanceExceptionDto[]>(`/hr/attendance/exceptions${date ? `?date=${date}` : ""}`, { method: "GET" });
+export const listHrCoverLessons = (employeeId: string, date: string) => apiFetch<HrCoverLessonDto[]>(`/hr/cover/lessons?employeeId=${employeeId}&date=${date}`, { method: "GET" });
+export const assignHrCover = (input: AssignHrCoverInput) => apiFetch<unknown>("/hr/cover", { method: "POST", body: input });

@@ -2,8 +2,8 @@
 
 New HR module for employee records. Phase 1 covers entitlement, departments,
 employee profiles, document checklists, onboarding tasks, probation, CSV
-import, and an employee detail slideover. Payroll, leave, and performance are
-later phases.
+import, and an employee detail slideover. Payroll and performance are later phases. Phase 2 (below) adds leave, cover,
+attendance exceptions and self-service.
 
 ## Entitlement (paid / pioneer)
 
@@ -48,3 +48,20 @@ status, expiry) in Phase 1; file upload is a later phase.
 `POST /hr/employees/:id/probation/confirm|extend`;
 `POST /hr/employees/:id/documents`, `PATCH/DELETE .../documents/:documentId`;
 `POST /hr/employees/:id/onboarding`, `PATCH .../onboarding/:taskId`.
+
+## Phase 2: leave, cover, attendance exceptions, self-service
+
+Leave types seed lazily with Nigerian-school defaults (annual, sick,
+maternity, paternity, casual, study, compassionate, unpaid); owner/admin can
+add types. Staff request own leave (`hr.leave.request`, own HR profile only,
+working days Mon-Fri, overlap + paid-balance checks, idempotency key).
+Approvers (`hr.leave.approve`: owner/admin/Principal/Head/deputies — no pay,
+salary or bank data) approve/reject; nobody approves their own leave except
+owner/admin. Approved leave writes EXCUSED staff-attendance rows for working
+days without overwriting a real clock-in. Balances are computed per calendar
+year (entitled - approved - pending). Away-today, attendance exceptions
+(absent/late/not-clocked-out/on-leave) and dated lesson cover (unique per
+lesson+date, cover teacher cannot be on approved leave) sit on the HR page;
+teachers get My leave self-service. Migration
+`20270401120000_hr_leave_cover` adds the tables with RLS and grants the new
+permissions to existing system roles. Health data is not part of HR leave.
