@@ -97,12 +97,12 @@ export function LoginForm() {
         // session minted yet. Choosing resubmits with that schoolCode.
         setStep({ kind: "school-choice", memberships: result.memberships });
         setSubmitting(false);
-      } else if (result.passwordUpdateRequired) {
+      } else if ("passwordUpdateRequired" in result && result.passwordUpdateRequired) {
         router.replace(`/reset-password/${encodeURIComponent(result.resetToken)}?why=old-rules`);
         // Stay in the loading state until navigation completes (#631):
         // reverting to "Sign in" here looked like a failed sign-in.
         return;
-      } else {
+      } else if ("roles" in result) {
         router.replace(destinationFor(result.roles));
         return;
       }
@@ -159,10 +159,10 @@ export function LoginForm() {
       } else if ("requiresSchoolSelection" in result && result.requiresSchoolSelection) {
         setStep({ kind: "school-choice", memberships: result.memberships });
         setSubmitting(false);
-      } else if (result.passwordUpdateRequired) {
+      } else if ("passwordUpdateRequired" in result && result.passwordUpdateRequired) {
         router.replace(`/reset-password/${encodeURIComponent(result.resetToken)}?why=old-rules`);
         return;
-      } else {
+      } else if ("roles" in result) {
         router.replace(destinationFor(result.roles));
         return;
       }

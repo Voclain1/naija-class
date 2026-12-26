@@ -20,6 +20,7 @@ import type {
   StudentPortalSchoolDto,
   StudentPortalStudentDto,
   MeResponse,
+  StaffMembershipChoiceDto,
   StaffMobileLoginInput,
 } from "@school-kit/types";
 
@@ -84,7 +85,12 @@ interface SessionValue {
    */
   signInStaff: (
     input: Omit<StaffMobileLoginInput, "deviceId" | "deviceName">,
-  ) => Promise<{ challengeToken: string } | { resetToken: string } | null>;
+  ) => Promise<
+    | { challengeToken: string }
+    | { resetToken: string }
+    | { memberships: StaffMembershipChoiceDto[] }
+    | null
+  >;
   completeStaffTwoFactor: (challengeToken: string, code: string) => Promise<void>;
   unlock: () => Promise<boolean>;
   /**
