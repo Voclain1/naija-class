@@ -4,6 +4,7 @@ import {
   bookOnboardingCallSchema,
   type BookOnboardingCallInput,
   type OnboardingCallBookingDto,
+  type OnboardingCallConfirmationResultDto,
   type OnboardingCallStateDto,
   type PlatformOnboardingCallDto,
 } from "@school-kit/types";
@@ -57,6 +58,16 @@ export class PlatformOnboardingCallsController {
   @Get()
   list(): Promise<PlatformOnboardingCallDto[]> {
     return this.service.listAll();
+  }
+
+  @Post(":schoolId/:bookingId/confirmation-email")
+  @HttpCode(200)
+  sendConfirmation(
+    @CurrentPlatformAdmin() admin: PlatformAdminContext,
+    @Param("schoolId", ParseUUIDPipe) schoolId: string,
+    @Param("bookingId", ParseUUIDPipe) bookingId: string,
+  ): Promise<OnboardingCallConfirmationResultDto> {
+    return this.service.sendConfirmation(admin.userId, schoolId, bookingId);
   }
 
   @Patch(":schoolId/:bookingId")

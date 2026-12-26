@@ -115,3 +115,31 @@ and can be skipped. Each booking reaches our WhatsApp.
   school that has booked sees its booking. The dashboard checklist ("Would you
   like a hand?") and the setup reminder emails link there.
 - In the platform admin, Setup calls is now a tab under **Requests**.
+
+## Confirmation email to the school (2026-12-26)
+
+Booking now also emails the school itself, at the booker's account email,
+from SchoolKit (reply-to hello@schoolkit.ng) through Resend
+(`EmailService.sendWithOutcome`): original lockup header, school, slot in
+Lagos time, Benedict calling on WhatsApp voice call, what to prepare
+(classes, fees, pupils, staff, term dates), pioneer pricing (one full term
+free; Free below 100, Starter ₦45,000/term ≤200, Growth ₦90,000 ≤600,
+Professional ₦180,000 ≤1,200), reschedule by reply/email/WhatsApp, and the
+footer "SchoolKit - a product of Nexagen Platforms LTD" once.
+
+Exactly once per booking: `confirmation_email_status` on the booking is
+claimed by conditional update (null or FAILED → SENDING), Resend receives
+idempotency key `onboarding-call-confirmation:<bookingId>`, and the outcome
+lands as SENT / FAILED (provider refused, retryable) / UNKNOWN (uncertain,
+never auto-retried) with provider ref, attempt count and reason code. Audit
+`onboarding_call.confirmation_email` carries status only. A failed or
+uncertain confirmation never fails the booking; the team alert and WhatsApp
+alert are unchanged.
+
+Bookings made before this shipped have null status. After deploy, the
+platform admin Setup calls list shows each booking's confirmation state and
+a **Send confirmation** button (`POST
+/platform-admin/onboarding-calls/:schoolId/:bookingId/confirmation-email`)
+for the one backfill send; a second call answers `ALREADY_SENT` and sends
+nothing. Verify the account email shown matches the booking contact before
+sending a backfill.
