@@ -404,6 +404,13 @@ export const baseConfig = [
       // lists schools (no RLS) and writes the platform-admin audit row; owners,
       // bookers, preferences and suppressions are read under each school's GUC.
       "**/modules/platform-admin/resend-sync.service.ts",
+      // support-access.service.ts — platform support entry (PlatformAdminGuard
+      // only), cross-tenant by definition: basePrisma reads `schools` (no RLS)
+      // to validate the target school and writes the platform-admin audit row
+      // (schoolId null). The support session and the school's own audit row are
+      // written under that school's GUC through withTenant; no tenant records
+      // are read through basePrisma.
+      "**/modules/platform-admin/support-access.service.ts",
     ],
     rules: {
       // Exempts basePrisma ONLY. The Anthropic ban is deliberately re-asserted

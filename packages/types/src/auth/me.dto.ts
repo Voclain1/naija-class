@@ -9,8 +9,6 @@ export interface AuthMeRoleDto {
   key: string;
   name: string;
   permissions: string[];
-  // Present only inside a platform support session (setup-only).
-  supportAccess?: SupportAccessMeDto | null;
 }
 
 // Response of GET /auth/me. `permissions` is the flattened, deduped union
@@ -26,4 +24,6 @@ export interface MeResponse {
   school: SchoolMeDto;
   roles: AuthMeRoleDto[];
   permissions: string[];
+  // Present only inside a platform support session (setup-only).
+  supportAccess?: SupportAccessMeDto | null;
 }
