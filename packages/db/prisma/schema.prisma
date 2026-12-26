@@ -6227,6 +6227,15 @@ model OnboardingCallBooking {
   note         String?
   createdAt    DateTime  @default(now()) @map("created_at")
   doneAt       DateTime? @map("done_at")
+  // Confirmation email to the school (2026-12-26): null = never attempted
+  // (bookings made before this shipped, eligible for one backfill send),
+  // SENDING = claimed, SENT, FAILED = provider refused (retryable),
+  // UNKNOWN = outcome uncertain (never auto-retried).
+  confirmationEmailStatus      String?   @map("confirmation_email_status")
+  confirmationEmailSentAt      DateTime? @map("confirmation_email_sent_at")
+  confirmationEmailProviderRef String?   @map("confirmation_email_provider_ref")
+  confirmationEmailAttempts    Int       @default(0) @map("confirmation_email_attempts")
+  confirmationEmailLastError   String?   @map("confirmation_email_last_error")
 
   @@index([schoolId, createdAt])
   @@map("onboarding_call_bookings")

@@ -103,6 +103,15 @@ export interface PlatformOnboardingCallDto extends OnboardingCallBookingDto {
    * that account has since gone.
    */
   contactEmail: string | null;
+  /** Confirmation email to the school: null = never attempted, else SENDING/SENT/FAILED/UNKNOWN. */
+  confirmationEmailStatus: string | null;
+  confirmationEmailSentAt: string | null;
+}
+
+/** POST /platform-admin/onboarding-calls/:schoolId/:bookingId/confirmation-email */
+export interface OnboardingCallConfirmationResultDto {
+  status: "SENT" | "FAILED" | "UNKNOWN" | "ALREADY_SENT" | "IN_PROGRESS" | "NO_EMAIL";
+  confirmationEmailSentAt: string | null;
 }
 
 /**
