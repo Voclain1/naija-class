@@ -13,12 +13,13 @@ import { VoiceAdminService } from "./voice-admin.service";
 import { PlatformAdminController } from "./platform-admin.controller";
 import { PlatformAdminService } from "./platform-admin.service";
 import { ResendSyncService } from "./resend-sync.service";
+import { SupportAccessService } from "./support-access.service";
 
 @Module({
   // AiModule: read-only here (AssistantActivationService asks whether AI is
   // configured). Nothing in this module calls a model.
   imports: [EmailModule, PaystackModule, FeatureSwitchesModule, AiModule, AssistantVoiceCoreModule, PaidMessagingModule, PaymentsModule, MessagingWalletModule],
   controllers: [PlatformAdminController],
-  providers: [PlatformAdminService, AssistantActivationService, VoiceAdminService, ResendSyncService],
+  providers: [PlatformAdminService, AssistantActivationService, VoiceAdminService, ResendSyncService, SupportAccessService],
 })
 export class PlatformAdminModule {}

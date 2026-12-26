@@ -106,6 +106,12 @@ export class SchoolsService {
     reqCtx: RequestContext,
   ): Promise<SchoolMeDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    if (authCtx.support) {
+      const forbidden = ["bankName","bankAccountName","bankAccountNumber","bankDetailsEnabled","reportCardDesign","modulePreferences","subjectAttendanceEnabled","positionVisibleToFamilies","positionOnReportCardPdf"] as const;
+      if (forbidden.some((f) => input[f] !== undefined)) {
+        throw new ForbiddenError("Support access cannot change bank, report-card or module settings.");
+      }
+    }
 
     // Where parents are told to pay is the one setting a hijacked session could
     // use to redirect money. A CHANGE needs the password again (403

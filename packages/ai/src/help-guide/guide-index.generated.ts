@@ -464,6 +464,16 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
     "searchable": true
   },
   {
+    "anchor": "guided-setup-help-from-schoolkit-support",
+    "title": "Guided setup help from SchoolKit support",
+    "level": 2,
+    "parents": [
+      "Problems and questions"
+    ],
+    "text": "When you are setting up, the SchoolKit team can enter your school for guided setup only — adding your classes, term dates, logo and fee list for you. The session lasts 60 minutes, the owner is emailed when it starts with the reason, and every action is recorded. Support cannot see your students, health records, payroll, invoices or payments, cannot invite staff or import students, and the session cannot be extended — if more time is needed, a new session is started and the owner is emailed again.",
+    "searchable": true
+  },
+  {
     "anchor": "getting-help",
     "title": "Getting help",
     "level": 1,

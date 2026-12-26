@@ -28,6 +28,7 @@ import {
   PLATFORM_ADMIN_SESSION_COOKIE_NAME,
   setPlatformAdminSessionCookie,
 } from "@/lib/server/platform-admin-session-cookie";
+import { clearSessionCookie, SESSION_COOKIE_NAME, setSessionCookie } from "@/lib/server/session-cookie";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
 
@@ -49,8 +50,17 @@ async function forward(
   });
 
   const text = await resp.text();
-  const data: unknown = text ? JSON.parse(text) : null;
+  let data: unknown = text ? JSON.parse(text) : null;
+  const isSupportEntry = /^schools\/[^/]+\/support-access$/.test(subPath);
+  let supportToken: string | null = null;
+  if (resp.ok && isSupportEntry && data && typeof data === "object" && "token" in data) {
+    supportToken = typeof (data as {token:unknown}).token === "string" ? (data as {token:string}).token : null;
+    const { token: _stripped, ...rest } = data as Record<string, unknown>;
+    data = rest;
+  }
   const out = NextResponse.json(data, { status: resp.status });
+  if (supportToken) setSessionCookie(out, supportToken, 60 * 60); // support grant is 60 minutes, no extension
+  if (subPath === "support-access/exit") clearSessionCookie(out);
 
   if (resp.ok && subPath === "login") {
     const maybeToken =
@@ -113,7 +123,9 @@ export async function POST(req: NextRequest, ctx: Context): Promise<NextResponse
     return forwardLogin(req);
   }
   const cookieStore = await cookies();
-  const sessionToken = cookieStore.get(PLATFORM_ADMIN_SESSION_COOKIE_NAME)?.value;
+  const sessionToken = subPath === "support-access/exit"
+    ? cookieStore.get(SESSION_COOKIE_NAME)?.value
+    : cookieStore.get(PLATFORM_ADMIN_SESSION_COOKIE_NAME)?.value;
   const body = await req.text();
   return forward("POST", subPath, "", sessionToken, body);
 }

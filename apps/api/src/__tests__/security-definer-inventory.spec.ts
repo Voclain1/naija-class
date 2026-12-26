@@ -41,6 +41,7 @@ const SECURITY_DEFINER_FUNCTIONS = [
   // Platform super-admin — school provisioning, the surface's first write
   // (2026-08-07).
   "platform_admin_check_owner_email_available",
+  "platform_support_resolve_session",
   // Paystack assisted setup — cross-tenant operator queue (2026-08-15).
   // See docs/modules/paystack-assisted-setup.md §3: the banking-detail read
   // deliberately does NOT get a second function (it runs under an ordinary

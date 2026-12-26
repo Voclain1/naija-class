@@ -142,7 +142,29 @@ export class AuthGuard implements CanActivate {
     }
 
     if (!row) {
-      throw new UnauthorizedError("INVALID_SESSION", "Session is invalid or has been revoked.");
+      // Platform support session fallback (setup-only, 60 minutes). Resolved
+      // fresh every request -- never cached -- so revocation/expiry and the
+      // is_platform_admin flag take effect immediately.
+      const supportRows = await basePrisma.$queryRaw<Array<{
+        support_session_id: string; school_id: string; platform_admin_user_id: string;
+        scope: string; reason: string; expires_at: Date; revoked_at: Date | null;
+        is_platform_admin: boolean; user_is_active: boolean; school_suspended: boolean;
+      }>>`SELECT * FROM platform_support_resolve_session(${tokenHash})`;
+      const s = supportRows[0];
+      if (!s || s.revoked_at || s.scope !== "SETUP" || !s.is_platform_admin) {
+        throw new UnauthorizedError("INVALID_SESSION", "Session is invalid or has been revoked.");
+      }
+      if (s.expires_at.getTime() <= Date.now()) throw new UnauthorizedError("SESSION_EXPIRED", "Support access has expired. Please enter again from Platform admin.");
+      if (!s.user_is_active) throw new UnauthorizedError("USER_INACTIVE", "Your account has been deactivated.");
+      if (s.school_suspended) throw schoolSuspendedError();
+      if (found.schoolCode !== undefined && (await schoolIdForAddress(found.schoolCode)) !== s.school_id) {
+        throw new UnauthorizedError("INVALID_SESSION", "Session is invalid or has been revoked.");
+      }
+      req.user = {
+        sessionId: s.support_session_id, userId: s.platform_admin_user_id, schoolId: s.school_id,
+        support: { supportSessionId: s.support_session_id, scope: "SETUP", reason: s.reason, expiresAt: s.expires_at.toISOString() },
+      };
+      return true;
     }
 
     if (row.session_revoked_at) {

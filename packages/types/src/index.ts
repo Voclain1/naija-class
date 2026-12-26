@@ -71,6 +71,7 @@ export * from './devices/index.js';
 export * from './dashboard/index.js';
 export * from './paystack-setup/index.js';
 export * from './platform-admin/index.js';
+export * from './platform-admin/platform-support-access.dto.js';
 export * from './setup-state/index.js';
 export * from './curriculum/index.js';
 export * from './calendar/index.js';

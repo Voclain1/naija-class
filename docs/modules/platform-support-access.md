@@ -1,0 +1,37 @@
+# Platform support access — guided setup
+
+## Purpose
+A platform super-admin can enter one school to configure onboarding basics
+(profile, logo, classes, terms, fee catalogue) without the owner inviting
+them as staff and without full impersonation.
+
+## Design
+- Entry: `POST /platform-admin/schools/:schoolId/support-access`
+  (PlatformAdminGuard, reason 10–500 chars required, throttled).
+- Session: `platform_support_sessions`, sha256 token hash only, scope
+  `SETUP`, 60-minute expiry, one live session per admin+school (re-entry
+  supersedes), exit + platform revoke, suspended schools refused.
+- Auth: AuthGuard falls back to `platform_support_resolve_session`
+  (SECURITY DEFINER, inventory in CLAUDE.md), re-reading
+  `is_platform_admin`, active status, suspension, expiry and revocation on
+  every request. Support tokens are never cached.
+- Least scope, deny by default: `SupportScopeInterceptor` allows only the
+  setup route allowlist; `PermissionsGuard` grants only
+  `SUPPORT_SETUP_PERMISSIONS`. Excluded: students/guardians, health,
+  payroll/HR, invoices/payments/transactions, messaging, users/roles,
+  deletes, bank destination (also field-guarded in `patchMe`), report-card
+  and module settings. `/auth/me` redacts bank/Paystack fields.
+- Audit: entry/exit/revoke rows in the tenant audit log plus a platform
+  row; every support action (allowed, refused, error) writes
+  `platform_support.action` with method/path/outcome.
+- Owner notification: email to active owner(s) on entry with reason,
+  scope and expiry; failure does not block entry but is reported as
+  `ownerNotified: false`.
+- UI: Manage dialog → Support access section (reason + confirm);
+  non-dismissible banner with expiry and Exit in the staff shell.
+  The Next proxy must set the HttpOnly staff cookie on entry (stripping
+  the token) and clear it on exit — see PR notes.
+
+## Out of scope
+Staff invites, student import, finance transactions, health, payroll,
+full impersonation, extending a session (re-enter instead).

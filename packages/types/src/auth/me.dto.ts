@@ -1,5 +1,6 @@
 import type { SchoolMeDto } from "../onboarding/school.dto.js";
 import type { SignupOwnerUserDto } from "./signup-owner.dto.js";
+import type { SupportAccessMeDto } from "../platform-admin/platform-support-access.dto.js";
 
 // One role grant as exposed by GET /auth/me. `permissions` may be the
 // wildcard `["*"]` for the owner role, or a string[] of permission keys
@@ -8,6 +9,8 @@ export interface AuthMeRoleDto {
   key: string;
   name: string;
   permissions: string[];
+  // Present only inside a platform support session (setup-only).
+  supportAccess?: SupportAccessMeDto | null;
 }
 
 // Response of GET /auth/me. `permissions` is the flattened, deduped union

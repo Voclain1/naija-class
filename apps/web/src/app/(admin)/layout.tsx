@@ -12,6 +12,8 @@ import { AdminTopbar } from "@/components/admin/topbar";
 import { AssistantDock } from "@/components/assistant/assistant-dock";
 import { StudentWalletAnnouncement } from "@/components/finance/student-wallet-announcement";
 import { TourProvider, useTour } from "@/components/tour/first-login-tour";
+import { SupportAccessBanner } from "@/components/support/support-access-banner";
+import { useAuth } from "@/lib/auth/use-auth";
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
   // Owned here (not inside AdminTopbar) so FirstLoginTour can also force the
@@ -35,7 +37,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     // 2026-10-19 for someone holding one of them alone (home-route.ts); the
     // menu still shows only what their permissions allow.
     <RequireAuth
-      roles={["owner", "admin", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary", "inbox_officer"]}
+      roles={["owner", "admin", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary", "inbox_officer", "support_setup"]}
     >
       <SetupCallGate>
         <TourProvider mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>
@@ -61,6 +63,7 @@ function AdminShell({
   children: ReactNode;
 }) {
   const { active: tourActive, skip: skipTour, startReplay } = useTour();
+  const { supportAccess } = useAuth();
   const pathname = usePathname();
   const isDashboard = pathname === "/dashboard" || pathname === "/";
 
@@ -97,6 +100,7 @@ function AdminShell({
           <div className="print:hidden">
             <CalendarSetupPrompt />
           </div>
+          {supportAccess ? <SupportAccessBanner schoolName={supportAccess.schoolName} expiresAt={supportAccess.expiresAt} /> : null}
           <ReturnAfterSetup key={pathname} />
           <div className="print:hidden">
             <StudentWalletAnnouncement />
