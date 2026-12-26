@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { EmployeeSlideover, hrStatusLabel } from "@/components/hr/employee-slideover";
 import { HrLeavePanel } from "@/components/hr/leave-panel";
+import { HrPayrollPanel } from "@/components/hr/payroll-panel";
 import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { useAuth } from "@/lib/auth/use-auth";
 import {
@@ -46,7 +47,7 @@ function parseCsv(text: string) {
 }
 
 function HrPageInner() {
-  const { permissions } = useAuth();
+  const { permissions, user } = useAuth();
   // ?employee=<id> deep link. Opening pushes so Back closes the panel;
   // Prev/Next replace so one Back still closes.
   const slideover = useSlideoverParam("employee");
@@ -231,6 +232,15 @@ function HrPageInner() {
       </section>
 
       <HrLeavePanel employees={employees} canApprove={permissions.includes("hr.leave.approve") || permissions.includes("*")} />
+
+      {/* Payroll (Phase 3) is money data: only people with payroll.read
+          (owner via "*", admin, bursar) see the panel at all, including
+          their own payslips inside it. Staff without payroll.read reach
+          their payslips only once a self-service surface exists outside
+          this hr.read-gated page. */}
+      {permissions.includes("payroll.read") || permissions.includes("*") ? (
+        <HrPayrollPanel employees={employees} permissions={permissions} currentUserId={user?.id ?? null} />
+      ) : null}
 
       {selectedId ? (
         <EmployeeSlideover key={selectedId} employeeId={selectedId} departments={departments} canManage={canManage}

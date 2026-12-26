@@ -7348,6 +7348,9 @@ model HrEmployee {
   leaveRequests   HrLeaveRequest[]
   coverAbsent     HrCoverAssignment[]  @relation("HrCoverAbsent")
   coverTeaching   HrCoverAssignment[]  @relation("HrCoverTeacher")
+  payProfile      HrEmployeePayProfile?
+  loans           HrLoan[]
+  payrollLines    HrPayrollRunLine[]
 
   @@unique([schoolId, email])
   @@unique([schoolId, employeeNumber])
@@ -7465,4 +7468,170 @@ model HrCoverAssignment {
   @@index([schoolId, date])
   @@index([schoolId, coverEmployeeId, date])
   @@map("hr_cover_assignments")
+}
+
+// HR Phase 3: connected payroll. Money is integer kobo throughout.
+// Statutory config is school-editable; seeded defaults are starting points
+// the school confirms with its accountant/state IRS, not a statement of law.
+enum HrPayrollRunStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PAID
+}
+
+model HrSalaryStructure {
+  id        String   @id @default(uuid())
+  schoolId  String   @map("school_id")
+  name      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  components HrSalaryComponent[]
+  profiles   HrEmployeePayProfile[]
+  @@unique([schoolId, name])
+  @@index([schoolId, isActive])
+  @@map("hr_salary_structures")
+}
+
+model HrSalaryComponent {
+  id          String  @id @default(uuid())
+  schoolId    String  @map("school_id")
+  structureId String  @map("structure_id")
+  name        String
+  kind        String
+  calc        String
+  amountKobo  Int?    @map("amount_kobo")
+  rateBps     Int?    @map("rate_bps")
+  taxable     Boolean @default(true)
+  pensionable Boolean @default(false)
+  sortOrder   Int     @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  structure   HrSalaryStructure @relation(fields: [structureId], references: [id], onDelete: Cascade)
+  @@index([schoolId, structureId, sortOrder])
+  @@map("hr_salary_components")
+}
+
+model HrEmployeePayProfile {
+  id            String    @id @default(uuid())
+  schoolId      String    @map("school_id")
+  employeeId    String    @unique @map("employee_id")
+  structureId   String?   @map("structure_id")
+  basicKobo     Int       @map("basic_kobo")
+  bankName      String?   @map("bank_name")
+  bankCode      String?   @map("bank_code")
+  accountNumber String?   @map("account_number")
+  accountName   String?   @map("account_name")
+  taxId         String?   @map("tax_id")
+  pensionRsa    String?   @map("pension_rsa")
+  pfaName       String?   @map("pfa_name")
+  effectiveFrom DateTime? @map("effective_from") @db.Date
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  employee      HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  structure     HrSalaryStructure? @relation(fields: [structureId], references: [id], onDelete: SetNull)
+  @@index([schoolId])
+  @@map("hr_employee_pay_profiles")
+}
+
+model HrPayrollConfig {
+  id                        String   @id @default(uuid())
+  schoolId                  String   @unique @map("school_id")
+  payeEnabled               Boolean  @default(true) @map("paye_enabled")
+  payeBands                 Json     @map("paye_bands")
+  pensionEmployeeBps        Int      @default(800) @map("pension_employee_bps")
+  pensionEmployerBps        Int      @default(1000) @map("pension_employer_bps")
+  nhfBps                    Int      @default(0) @map("nhf_bps")
+  absenceDeductionEnabled   Boolean  @default(false) @map("absence_deduction_enabled")
+  lateDeductionKoboPerDay   Int      @default(0) @map("late_deduction_kobo_per_day")
+  workingDaysPerMonth       Int      @default(22) @map("working_days_per_month")
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+  @@map("hr_payroll_configs")
+}
+
+model HrLoan {
+  id                    String   @id @default(uuid())
+  schoolId              String   @map("school_id")
+  employeeId            String   @map("employee_id")
+  principalKobo         Int      @map("principal_kobo")
+  monthlyRepaymentKobo  Int      @map("monthly_repayment_kobo")
+  balanceKobo           Int      @map("balance_kobo")
+  status                String   @default("ACTIVE")
+  startPeriod           String   @map("start_period")
+  note                  String?
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+  employee              HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  @@index([schoolId, employeeId, status])
+  @@map("hr_loans")
+}
+
+model HrPayrollRun {
+  id                       String             @id @default(uuid())
+  schoolId                 String             @map("school_id")
+  period                   String
+  status                   HrPayrollRunStatus @default(DRAFT)
+  supplementary            Boolean            @default(false)
+  makerId                  String             @map("maker_id")
+  checkerId                String?            @map("checker_id")
+  approvedAt               DateTime?          @map("approved_at")
+  paidAt                   DateTime?          @map("paid_at")
+  paymentNote              String?            @map("payment_note")
+  decisionNote             String?            @map("decision_note")
+  idempotencyKey           String?            @map("idempotency_key")
+  totalGrossKobo           Int                @default(0) @map("total_gross_kobo")
+  totalDeductionsKobo      Int                @default(0) @map("total_deductions_kobo")
+  totalNetKobo             Int                @default(0) @map("total_net_kobo")
+  totalPayeKobo            Int                @default(0) @map("total_paye_kobo")
+  totalPensionEmployeeKobo Int                @default(0) @map("total_pension_employee_kobo")
+  totalPensionEmployerKobo Int                @default(0) @map("total_pension_employer_kobo")
+  createdAt                DateTime           @default(now()) @map("created_at")
+  updatedAt                DateTime           @updatedAt @map("updated_at")
+  lines                    HrPayrollRunLine[]
+  @@unique([schoolId, idempotencyKey])
+  @@index([schoolId, period, status])
+  @@map("hr_payroll_runs")
+}
+
+model HrPayrollRunLine {
+  id                    String   @id @default(uuid())
+  schoolId              String   @map("school_id")
+  runId                 String   @map("run_id")
+  employeeId            String   @map("employee_id")
+  employeeName          String   @map("employee_name")
+  departmentName        String?  @map("department_name")
+  basicKobo             Int      @map("basic_kobo")
+  earnings              Json
+  deductions            Json
+  grossKobo             Int      @map("gross_kobo")
+  totalDeductionsKobo   Int      @map("total_deductions_kobo")
+  netKobo               Int      @map("net_kobo")
+  payeKobo              Int      @default(0) @map("paye_kobo")
+  pensionEmployeeKobo   Int      @default(0) @map("pension_employee_kobo")
+  pensionEmployerKobo   Int      @default(0) @map("pension_employer_kobo")
+  nhfKobo               Int      @default(0) @map("nhf_kobo")
+  loanRepaymentKobo     Int      @default(0) @map("loan_repayment_kobo")
+  loanId                String?  @map("loan_id")
+  unpaidLeaveDays       Int      @default(0) @map("unpaid_leave_days")
+  absentDays            Int      @default(0) @map("absent_days")
+  lateDays              Int      @default(0) @map("late_days")
+  payableDays           Int      @default(0) @map("payable_days")
+  workingDays           Int      @default(0) @map("working_days")
+  bonusKobo             Int      @default(0) @map("bonus_kobo")
+  otherDeductionKobo    Int      @default(0) @map("other_deduction_kobo")
+  adjustmentNote        String?  @map("adjustment_note")
+  bankName              String?  @map("bank_name")
+  bankCode              String?  @map("bank_code")
+  accountNumberSnapshot String?  @map("account_number_snapshot")
+  accountNameSnapshot   String?  @map("account_name_snapshot")
+  varianceFlag          String?  @map("variance_flag")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+  run                   HrPayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employee              HrEmployee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  @@unique([runId, employeeId])
+  @@index([schoolId, employeeId])
+  @@map("hr_payroll_run_lines")
 }

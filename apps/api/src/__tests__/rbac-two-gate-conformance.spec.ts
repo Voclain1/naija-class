@@ -228,6 +228,17 @@ const I2_DESIGN_EXCEPTIONS = [
       "AnnouncementsController.website -> AnnouncementsService.setShowOnWebsite: assistant_head_teacher holds announcement.create but is rejected by [owner, admin, principal, head_teacher]",
     ],
   },
+  {
+    name: "payroll checker and statutory config are owner/admin, bursar is maker",
+    reason:
+      "HR Phase 3 payroll reuses payroll.process (owner/admin/bursar) for preparing runs, but approval, rejection, marking paid and changing PAYE/pension/NHF config are checker decisions for the owner/admin. A bursar maker therefore always needs an owner/admin checker; a solo owner/admin self-approves only with password and explicit confirmation, audited as self-approval (2026-12-26).",
+    disagreements: [
+      "HrPayrollController.updateConfig -> HrPayrollService.updateConfig: bursar holds payroll.process but is rejected by [owner, admin]",
+      "HrPayrollController.approveRun -> HrPayrollService.approveRun: bursar holds payroll.process but is rejected by [owner, admin]",
+      "HrPayrollController.rejectRun -> HrPayrollService.rejectRun: bursar holds payroll.process but is rejected by [owner, admin]",
+      "HrPayrollController.markPaid -> HrPayrollService.markPaid: bursar holds payroll.process but is rejected by [owner, admin]",
+    ],
+  },
 ] as const;
 
 function routeMethods(instance: object): string[] {
