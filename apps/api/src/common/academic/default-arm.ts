@@ -1,4 +1,4 @@
-import { defaultArmFor, type PrismaClient } from "@school-kit/db";
+import { defaultArmFor } from "@school-kit/db";
 import { NotFoundError, ValidationError } from "@school-kit/types";
 
 // Class arms are optional extras (JSS 2A, SS 1 Gold). Every level is seeded
@@ -8,6 +8,11 @@ import { NotFoundError, ValidationError } from "@school-kit/types";
 // creating that arm first if a school somehow has a level without one
 // (deleted arm, pre-seed school). Nobody should have to create an arm by
 // hand before adding students.
+
+// Structural minimum so both a tenant PrismaClient and a transaction
+// client satisfy it without casts at call sites.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ArmDb = { classArm: any; classLevel: any };
 
 export interface ArmLike {
   id: string;
@@ -103,7 +108,7 @@ export function defaultArmForLevel(level: LevelLike, activeArms: ArmLike[]): Arm
  * Runs inside the caller's tenant transaction.
  */
 export async function ensureDefaultArm(
-  db: Pick<PrismaClient, "classArm" | "classLevel">,
+  db: ArmDb,
   schoolId: string,
   level: LevelLike,
 ): Promise<{ id: string; code: string }> {
@@ -151,7 +156,7 @@ export async function ensureDefaultArm(
 
 /** Placement by level id (single/bulk add): default arm, created if absent. */
 export async function ensureDefaultArmForLevelId(
-  db: Pick<PrismaClient, "classArm" | "classLevel">,
+  db: ArmDb,
   schoolId: string,
   classLevelId: string,
 ): Promise<{ id: string; code: string }> {
