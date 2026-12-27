@@ -162,10 +162,15 @@ export class ImportsService {
   // ----------------------------------------------------------------------
   async uploadStudents(
     authCtx: AuthContext,
-    files: UploadFile[],
+    files: UploadFile | UploadFile[],
     reqCtx: RequestContext,
   ): Promise<ImportUploadResponse> {
-    return this.uploadImportFile(authCtx, files, reqCtx, "STUDENTS");
+    return this.uploadImportFile(
+      authCtx,
+      Array.isArray(files) ? files : [files],
+      reqCtx,
+      "STUDENTS",
+    );
   }
 
   // POST /imports/guardians/upload — slice 8. Symmetric with uploadStudents
@@ -208,7 +213,7 @@ export class ImportsService {
     // the parser would emit on a zero-length parse.
     if (files.length === 0 || files.some((f) => !f || f.size === 0)) {
       throw new ValidationError(
-        "INVALID_FILE_FORMAT",
+        "INVALID_CSV",
         "No file uploaded, or a file was empty.",
       );
     }

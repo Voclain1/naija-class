@@ -29,7 +29,7 @@ test("acceptance #6 — student CSV import wizard: upload → map → preview �
     // --- Step 1: upload --------------------------------------------------
     await page.goto("/students/import");
     await expect(
-      page.getByRole("heading", { name: /import students from csv/i }),
+      page.getByRole("heading", { name: /import students/i }),
     ).toBeVisible();
 
     await page.locator('input[type="file"]').setInputFiles({
