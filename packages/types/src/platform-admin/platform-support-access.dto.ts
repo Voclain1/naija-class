@@ -18,7 +18,6 @@ export interface PlatformSupportAccessResponse {
   schoolSlug: string;
   scope: "SETUP";
   expiresAt: string;
-  ownerNotified: boolean;
 }
 
 export interface SupportAccessMeDto {

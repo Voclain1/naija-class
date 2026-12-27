@@ -1,16 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const sessionFindFirst = vi.fn();
-const schoolFindUnique = vi.fn();
-const userFindUnique = vi.fn();
+const resolveSession = vi.fn();
 
 vi.mock("@school-kit/db", () => ({
   withTenant: async (_schoolId: string, fn: (db: unknown) => unknown) =>
-    fn({
-      platformSupportSession: { findFirst: sessionFindFirst },
-      school: { findUnique: schoolFindUnique },
-      user: { findUnique: userFindUnique },
-    }),
+    fn({ platformSupportSession: { findFirst: sessionFindFirst } }),
+  basePrisma: { $queryRaw: (...args: unknown[]) => resolveSession(...args) },
 }));
 
 const assertUserActiveAndHasOneOf = vi.fn();
@@ -32,9 +28,20 @@ const base = {
 describe("assertImportBackgroundAuthority — support sessions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sessionFindFirst.mockResolvedValue({ id: "session-1" });
-    schoolFindUnique.mockResolvedValue({ suspendedAt: null });
-    userFindUnique.mockResolvedValue({ isActive: true });
+    sessionFindFirst.mockResolvedValue({ tokenHash: "hash-1" });
+    resolveSession.mockResolvedValue([
+      {
+        support_session_id: "session-1",
+        school_id: "school-1",
+        platform_admin_user_id: "admin-1",
+        scope: "SETUP",
+        expires_at: new Date(Date.now() + 60_000),
+        revoked_at: null,
+        is_platform_admin: true,
+        user_is_active: true,
+        school_suspended: false,
+      },
+    ]);
   });
 
   it("allows a live session for the same school and admin, STUDENTS only", async () => {
@@ -70,16 +77,22 @@ describe("assertImportBackgroundAuthority — support sessions", () => {
     );
   });
 
-  it("refuses when the school is suspended or the admin is inactive", async () => {
-    schoolFindUnique.mockResolvedValue({ suspendedAt: new Date() });
-    await expect(assertImportBackgroundAuthority(base)).rejects.toThrow(
-      /AUTHORITY_REVOKED/,
-    );
-    schoolFindUnique.mockResolvedValue({ suspendedAt: null });
-    userFindUnique.mockResolvedValue({ isActive: false });
-    await expect(assertImportBackgroundAuthority(base)).rejects.toThrow(
-      /AUTHORITY_REVOKED/,
-    );
+  it("refuses when the school is suspended, the admin is inactive, or no longer a platform admin", async () => {
+    const live = (await resolveSession())[0];
+    for (const patch of [
+      { school_suspended: true },
+      { user_is_active: false },
+      { is_platform_admin: false },
+      { revoked_at: new Date() },
+      { expires_at: new Date(Date.now() - 1_000) },
+      { school_id: "school-2" },
+      { platform_admin_user_id: "admin-2" },
+    ]) {
+      resolveSession.mockResolvedValue([{ ...live, ...patch }]);
+      await expect(assertImportBackgroundAuthority(base)).rejects.toThrow(
+        /AUTHORITY_REVOKED/,
+      );
+    }
   });
 
   it("without a support session, owner/admin revalidation still applies", async () => {

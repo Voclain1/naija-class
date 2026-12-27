@@ -411,6 +411,14 @@ export const baseConfig = [
       // written under that school's GUC through withTenant; no tenant records
       // are read through basePrisma.
       "**/modules/platform-admin/support-access.service.ts",
+      // background-authority.ts — import validate/commit worker authority
+      // revalidation for support sessions. Its only basePrisma use is the
+      // platform_support_resolve_session SECURITY DEFINER function: the
+      // platform admin's user row belongs to a different school, so a
+      // tenant-scoped users read is hidden by FORCE RLS. The session row
+      // itself is read under the entered school's GUC through withTenant;
+      // no tenant records are read through basePrisma.
+      "**/common/auth/background-authority.ts",
     ],
     rules: {
       // Exempts basePrisma ONLY. The Anthropic ban is deliberately re-asserted
