@@ -203,7 +203,7 @@ export default function SettingsIndex() {
   // school.update alone would otherwise advertise Payments, Admissions,
   // Messaging and the rest, which the support scope refuses (by design).
   const SUPPORT_SETUP_HREFS = new Set([
-    "/settings/modules", "/settings/school", "/settings/admission-numbers",
+    "/settings/school", "/settings/admission-numbers",
     "/settings/academic", "/finance/fees",
   ]);
   const links = LINKS.filter(

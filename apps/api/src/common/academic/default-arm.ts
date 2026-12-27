@@ -38,7 +38,7 @@ export type ClassResolution =
 export function normalizeClassName(raw: string): string {
   const base = raw
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
   return base
@@ -57,7 +57,13 @@ export function resolveClassInput(
     levels.find((l) => l.id === arm.classLevelId)?.code ?? "";
 
   // An exact arm name/code wins — that is how extra arms are chosen.
-  const armMatches = arms.filter(
+  // Exact first: "Crèche A" and the seeded "CrècheA" normalize identically,
+  // and the exact spelling must not become ambiguous.
+  const exact = arms.filter(
+    (a) => a.name.trim().toLowerCase() === raw.trim().toLowerCase()
+      || a.code.trim().toLowerCase() === raw.trim().toLowerCase(),
+  );
+  const armMatches = exact.length > 0 ? exact : arms.filter(
     (a) => normalizeClassName(a.name) === key || normalizeClassName(a.code) === key,
   );
   if (armMatches.length > 1) {

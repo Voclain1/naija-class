@@ -313,7 +313,7 @@ describe("student import — class arm + enrollment (2026-08-09)", () => {
     if (result.status !== "completed") return;
     expect(result.committedRows).toBe(1);
     await withTenant(ctx.schoolId, async (db) => {
-      const arm = await db.classArm.findFirst({ where: { code: "jss-1-a" }, select: { name: true } });
+      const arm = await db.classArm.findFirst({ where: { code: "jss1-a" }, select: { name: true } });
       expect(arm?.name).toBe("JSS 1A");
       expect(await db.enrollment.count({ where: { termId: ctx.termId } })).toBe(1);
     });
