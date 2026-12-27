@@ -64,7 +64,7 @@ const ITEM_PRIORITY: Record<string, number> = {
   // Teacher shell: Dashboard leads, Profile closes. Without these both
   // fell to the 500 default and sorted after every family.
   "/teacher/dashboard": 0, "/teacher/profile": 902,
-  "/students": 10, "/guardians": 11, "/admissions": 12, "/enrollments": 13, "/id-cards/students": 14,
+  "/students": 10, "/students/import": 11, "/guardians": 12, "/admissions": 13, "/enrollments": 14, "/id-cards/students": 15,
   "/teacher/attendance": 20, "/smart-attendance": 21, "/gate": 22, "/timetable": 23,
   "/homework": 24, "/teacher/lesson-plans": 25, "/teacher/curriculum": 26, "/teacher/question-bank": 27,
   "/gradebook": 30, "/report-cards": 31, "/teacher/exam-papers": 32, "/teacher/cbt": 33, "/report-cards/pins": 34,
