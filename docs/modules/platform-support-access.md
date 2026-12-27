@@ -22,7 +22,11 @@ them as staff and without full impersonation.
   support sessions on the shared import lifecycle routes. Queued
   validate/commit jobs carry the support session id and the worker
   re-reads it at execution time (STUDENTS only, same school + admin,
-  scope SETUP, unexpired, unrevoked, school not suspended); an ended
+  scope SETUP, unexpired, unrevoked, school not suspended, admin still a
+  platform admin and active — booleans via the SECURITY DEFINER resolver,
+  never a tenant-scoped `users` read: `users` is FORCE RLS by school_id
+  and the admin's row belongs to another school, so that read returns
+  null and refuses every live session); an ended
   session refuses the job unrecoverably instead of falling back to
   owner/admin membership the support admin does not hold. Admission-number
   settings (`GET`/`PATCH /schools/me/admission-numbers`, mode/format/order

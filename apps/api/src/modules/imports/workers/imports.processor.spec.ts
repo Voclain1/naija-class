@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -378,6 +379,93 @@ describe("ImportsProcessor — validate handler (slice 6 cp3)", () => {
       ).rejects.toThrow(/AUTHORITY_REVOKED/);
       const row = await withTenant(schoolId, (db) => db.importJob.findUnique({ where: { id: jobId }, select: { status: true } }));
       expect(row?.status).not.toBe("READY");
+    });
+
+    // Regression (Win-Right 2026-12-27): the platform admin's user row
+    // belongs to a DIFFERENT school, so `users` FORCE RLS hides it from a
+    // tenant-scoped read in the entered school. Validate/commit must
+    // still run for a live support session (authority booleans come from
+    // the SECURITY DEFINER resolver, not db.user inside withTenant).
+    it("support session validates and commits STUDENTS for a cross-school platform admin", async () => {
+      const target = await createActiveSchool("support-target");
+      const adminHome = await createActiveSchool("support-admin-home");
+      await withTenant(adminHome.schoolId, (db) =>
+        db.user.update({
+          where: { id: adminHome.userId },
+          data: { isPlatformAdmin: true },
+        }),
+      );
+      const session = await withTenant(target.schoolId, (db) =>
+        db.platformSupportSession.create({
+          data: {
+            schoolId: target.schoolId,
+            platformAdminUserId: adminHome.userId,
+            tokenHash: createHash("sha256").update("support-test-token").digest("hex"),
+            scope: "SETUP",
+            reason: "guided setup student import test",
+            expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+          },
+        }),
+      );
+      const supportCtx = {
+        sessionId: session.id,
+        userId: adminHome.userId,
+        schoolId: target.schoolId,
+        support: {
+          supportSessionId: session.id,
+          scope: "SETUP" as const,
+          reason: "guided setup student import test",
+          expiresAt: session.expiresAt.toISOString(),
+        },
+      };
+      const csv = [
+        "Adm No,First Name,Surname,DOB,Sex",
+        "SUP/001,Ada,Okafor,15/03/2014,Female",
+        "SUP/002,Tunde,Bello,01/09/2013,M",
+      ].join("\r\n");
+      const buffer = Buffer.from(csv, "utf-8");
+      const uploaded = await importsService.uploadStudents(
+        supportCtx,
+        { buffer, originalname: "support.csv", size: buffer.length },
+        reqCtx,
+      );
+      await importsService.applyMapping(supportCtx, uploaded.jobId, mapping, reqCtx);
+
+      await processor.process(
+        fakeJob({
+          schoolId: target.schoolId,
+          userId: adminHome.userId,
+          jobId: uploaded.jobId,
+          type: "STUDENTS",
+          supportSessionId: session.id,
+        }),
+      );
+      let row = await withTenant(target.schoolId, (db) =>
+        db.importJob.findUnique({ where: { id: uploaded.jobId } }),
+      );
+      expect(row?.status).toBe("READY");
+      expect(row?.validRows).toBe(2);
+      expect(row?.invalidRows).toBe(0);
+
+      await importsService.triggerCommit(supportCtx, uploaded.jobId, reqCtx);
+      const commitJob = fakeJob({
+        schoolId: target.schoolId,
+        userId: adminHome.userId,
+        jobId: uploaded.jobId,
+        type: "STUDENTS",
+        supportSessionId: session.id,
+      });
+      (commitJob as unknown as { name: string }).name = "commit";
+      await processor.process(commitJob);
+
+      row = await withTenant(target.schoolId, (db) =>
+        db.importJob.findUnique({ where: { id: uploaded.jobId } }),
+      );
+      expect(row?.status).toBe("COMPLETED");
+      const students = await withTenant(target.schoolId, (db) =>
+        db.student.count({ where: { schoolId: target.schoolId } }),
+      );
+      expect(students).toBe(2);
     });
   });
 
