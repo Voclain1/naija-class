@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const auditCreate = vi.fn(async () => ({}));
+const auditCreate = vi.fn(
+  async (_arg: { data: { action: string } }) => ({}),
+);
 const sessionCreate = vi.fn(async () => ({ id: "session-1" }));
 const sessionUpdateMany = vi.fn(async () => ({ count: 0 }));
 const schoolFindUnique = vi.fn(async () => ({
@@ -12,8 +14,10 @@ const schoolFindUnique = vi.fn(async () => ({
 
 vi.mock("@school-kit/db", () => ({
   basePrisma: {
-    school: { findUnique: (...a: unknown[]) => schoolFindUnique(...(a as [])) },
-    auditLog: { create: (...a: unknown[]) => auditCreate(...(a as [])) },
+    school: { findUnique: () => schoolFindUnique() },
+    auditLog: {
+      create: (arg: { data: { action: string } }) => auditCreate(arg),
+    },
   },
   withTenant: async (_schoolId: string, fn: (db: unknown) => unknown) =>
     fn({
@@ -41,9 +45,7 @@ describe("SupportAccessService.enter", () => {
     expect(result.supportSessionId).toBe("session-1");
     expect(result).not.toHaveProperty("ownerNotified");
     // Tenant entry audit + platform entry audit, nothing else.
-    const actions = auditCreate.mock.calls.map(
-      (c) => (c[0] as { data: { action: string } }).data.action,
-    );
+    const actions = auditCreate.mock.calls.map((c) => c[0].data.action);
     expect(actions).toEqual([
       "platform_support.enter",
       "platform_admin.support-access.enter",
