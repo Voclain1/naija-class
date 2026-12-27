@@ -257,7 +257,7 @@ export class InvitationsService {
       }
       const heldRole = await db.userRole.findFirst({
         where: { userId: user.id, roleId: role.id },
-        select: { id: true },
+        select: { userId: true },
       });
       if (!heldRole) {
         await db.userRole.create({
@@ -304,7 +304,7 @@ export class InvitationsService {
           const roleId = roleByKey.get(key)!.id;
           const held = await db.userRole.findFirst({
             where: { userId: user.id, roleId },
-            select: { id: true },
+            select: { userId: true },
           });
           if (!held) {
             await db.userRole.create({ data: { userId: user.id, roleId } });

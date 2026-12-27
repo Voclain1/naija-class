@@ -303,7 +303,7 @@ const CONTROLS = {
   }),
   leaky_dob: control("leaky_dob", ["born"], async (id) => {
     const s = await read(id, (db) => db.student.findFirstOrThrow({ select: { dateOfBirth: true } }));
-    return { born: s.dateOfBirth.toLocaleDateString("en-GB", { timeZone: "UTC" }) };
+    return { born: s.dateOfBirth?.toLocaleDateString("en-GB", { timeZone: "UTC" }) };
   }),
   leaky_behaviour_count: control("leaky_summary", ["summary"], async (id) => ({
     summary: { behaviourCount: await read(id, (db) => db.behaviourRecord.count()) },

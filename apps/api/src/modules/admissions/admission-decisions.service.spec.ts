@@ -377,7 +377,7 @@ describe("Admission decisions (integration)", () => {
       }),
     );
     expect(student).toMatchObject({ firstName: "Chidera", gender: "MALE", address: "4 Allen Avenue, Ikeja" });
-    expect(student.dateOfBirth.toISOString().slice(0, 10)).toBe("2018-05-02");
+    expect(student.dateOfBirth?.toISOString().slice(0, 10)).toBe("2018-05-02");
     expect(student.enrollments).toHaveLength(1);
     expect(student.enrollments[0]).toMatchObject({ termId: A.termId, classArmId: A.armId });
     expect(student.guardians).toHaveLength(1);
