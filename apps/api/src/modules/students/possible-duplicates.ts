@@ -30,7 +30,7 @@ export interface ExistingStudentForDuplicateCheck {
   firstName: string;
   middleName: string | null;
   lastName: string;
-  dateOfBirth: Date;
+  dateOfBirth: Date | null;
   status: PossibleDuplicateStudent["status"];
 }
 
@@ -52,7 +52,7 @@ export function toPossibleDuplicateStudent(row: ExistingStudentForDuplicateCheck
     firstName: row.firstName,
     middleName: row.middleName,
     lastName: row.lastName,
-    dateOfBirth: dateOnlyKey(row.dateOfBirth),
+    dateOfBirth: row.dateOfBirth ? dateOnlyKey(row.dateOfBirth) : null,
     status: row.status,
   };
 }
@@ -81,6 +81,7 @@ export function findPossibleDuplicates(
 
   const onRoll = new Map<string, PossibleDuplicateStudent[]>();
   for (const s of existing) {
+    if (!s.dateOfBirth) continue; // unknown DOB never matches (see header)
     const k = duplicateKey(s.firstName, s.lastName, s.dateOfBirth);
     onRoll.set(k, [...(onRoll.get(k) ?? []), toPossibleDuplicateStudent(s)]);
   }

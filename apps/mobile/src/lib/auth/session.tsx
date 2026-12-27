@@ -20,6 +20,7 @@ import type {
   StudentPortalSchoolDto,
   StudentPortalStudentDto,
   MeResponse,
+  StaffMembershipChoiceDto,
   StaffMobileLoginInput,
 } from "@school-kit/types";
 
@@ -84,7 +85,12 @@ interface SessionValue {
    */
   signInStaff: (
     input: Omit<StaffMobileLoginInput, "deviceId" | "deviceName">,
-  ) => Promise<{ challengeToken: string } | { resetToken: string } | null>;
+  ) => Promise<
+    | { challengeToken: string }
+    | { resetToken: string }
+    | { memberships: StaffMembershipChoiceDto[] }
+    | null
+  >;
   completeStaffTwoFactor: (challengeToken: string, code: string) => Promise<void>;
   unlock: () => Promise<boolean>;
   /**
@@ -265,6 +271,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const response = await staffMobileLogin({ ...input, ...device });
     if (response.requiresTwoFactor) return { challengeToken: response.challengeToken };
     if (response.passwordUpdateRequired) return { resetToken: response.resetToken };
+    if (response.requiresSchoolSelection) return { memberships: response.memberships };
     await adoptStaffSession(response.token);
     return null;
   }, [adoptStaffSession]);
@@ -276,6 +283,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // The password rules are checked before the code is asked for, so the
     // challenge never asks for a new password.
     if (response.passwordUpdateRequired) throw new Error("Unexpected password update after 2FA");
+    if (response.requiresSchoolSelection) throw new Error("Unexpected school selection after 2FA");
     await adoptStaffSession(response.token);
   }, [adoptStaffSession]);
 

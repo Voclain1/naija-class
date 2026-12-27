@@ -34,7 +34,10 @@ import { apiFetch, proxyFetch } from "../api-client";
 export type WebLoginResponse =
   | Omit<Extract<LoginResponse, { requiresTwoFactor: false; token: string }>, "token">
   | Extract<LoginResponse, { passwordUpdateRequired: true }>
-  | Extract<LoginResponse, { requiresTwoFactor: true }>;
+  | Extract<LoginResponse, { requiresTwoFactor: true }>
+  // Several school memberships matched: no session (and no token) until the
+  // person picks a school and resubmits with its schoolCode.
+  | Extract<LoginResponse, { requiresSchoolSelection: true }>;
 export type WebSignupOwnerResponse = Omit<SignupOwnerResponse, "token">;
 
 // ---- Session-mutating calls (via Next.js proxy — cookie managed server-side) ----

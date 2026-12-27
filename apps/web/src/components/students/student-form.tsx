@@ -103,9 +103,11 @@ const studentFormSchema = z.object({
 
 type FormValues = z.infer<typeof studentFormSchema>;
 
-function toIsoDate(value: string | Date): string {
-  // API returns dateOfBirth as "YYYY-MM-DDT00:00:00.000Z" (Prisma DATE → Date).
-  // For <input type="date"> we need a bare YYYY-MM-DD.
+function toIsoDate(value: string | Date | null): string {
+  // API returns dateOfBirth as "YYYY-MM-DDT00:00:00.000Z" (Prisma DATE → Date),
+  // or null when it is not known yet (name+class+gender import).
+  // For <input type="date"> we need a bare YYYY-MM-DD; unknown stays blank.
+  if (!value) return "";
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   return value.slice(0, 10);
 }
@@ -811,7 +813,7 @@ export function StudentForm({ existing, admissionNumbering }: Props) {
                   <span className="font-medium">
                     {[c.firstName, c.middleName, c.lastName].filter(Boolean).join(" ")}
                   </span>{" "}
-                  · {c.admissionNumber} · born {String(c.dateOfBirth).slice(0, 10)} ·{" "}
+                  · {c.admissionNumber} · {c.dateOfBirth ? `born ${c.dateOfBirth.slice(0, 10)}` : "date of birth unknown"} ·{" "}
                   {c.status.charAt(0) + c.status.slice(1).toLowerCase()}
                 </span>
                 <Link

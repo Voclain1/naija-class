@@ -30,4 +30,9 @@ export interface PublicInvitationDto {
   lastName: string | null;
   invitedByName: string;
   expiresAt: string | Date;
+  /** True when this email already has a SchoolKit account: accept attaches
+   * a separate membership for this school after verifying the EXISTING
+   * password — the form must ask for that, not a new password. */
+  existingAccount: boolean;
+  context: "STAFF";
 }

@@ -343,7 +343,7 @@ describe("StudentScanService", () => {
     expect(student?.aiExtracted).toBe(true);
     // And the calendar date must survive the string -> Date conversion
     // without drifting a day in either direction.
-    expect(student?.dateOfBirth.toISOString().slice(0, 10)).toBe("2015-03-04");
+    expect(student?.dateOfBirth?.toISOString().slice(0, 10)).toBe("2015-03-04");
   });
 
   it("refuses a batch with duplicate admission numbers and names both rows", async () => {

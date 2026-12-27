@@ -799,7 +799,7 @@ export function BulkStudentForm({
                   <p key={c.id} className="mt-1 flex flex-wrap items-center justify-between gap-2">
                     <span>
                       Already on the roll: {[c.firstName, c.middleName, c.lastName].filter(Boolean).join(" ")}
-                      {" "}· {c.admissionNumber} · born {String(c.dateOfBirth).slice(0, 10)} ·{" "}
+                      {" "}· {c.admissionNumber} · {c.dateOfBirth ? `born ${c.dateOfBirth.slice(0, 10)}` : "date of birth unknown"} ·{" "}
                       {c.status.charAt(0) + c.status.slice(1).toLowerCase()}
                     </span>
                     <Link

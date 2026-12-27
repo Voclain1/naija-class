@@ -632,7 +632,10 @@ export class StudentsService {
       if (input.firstName !== undefined) data.firstName = input.firstName;
       if (input.middleName !== undefined) data.middleName = input.middleName;
       if (input.lastName !== undefined) data.lastName = input.lastName;
-      if (input.dateOfBirth !== undefined) data.dateOfBirth = input.dateOfBirth;
+      if (input.dateOfBirth !== undefined) {
+        data.dateOfBirth = input.dateOfBirth;
+        data.dateOfBirthUnknown = input.dateOfBirth === null;
+      }
       if (input.gender !== undefined) data.gender = input.gender;
       if (input.photoUrl !== undefined) data.photoUrl = input.photoUrl;
       if (input.address !== undefined) data.address = input.address;
@@ -910,6 +913,7 @@ export const STUDENT_SELECT = {
   middleName: true,
   lastName: true,
   dateOfBirth: true,
+  dateOfBirthUnknown: true,
   gender: true,
   photoUrl: true,
   photoUploadedAt: true,
@@ -938,6 +942,7 @@ export function toStudentDto(row: StudentRow): StudentDto {
     middleName: row.middleName,
     lastName: row.lastName,
     dateOfBirth: row.dateOfBirth,
+    dateOfBirthUnknown: row.dateOfBirthUnknown,
     gender: row.gender,
     photoUrl: row.photoUrl,
     hasPhoto: row.photoUploadedAt !== null,
@@ -1002,7 +1007,8 @@ export async function createStudentInTx(
         firstName: input.firstName,
         middleName: input.middleName ?? null,
         lastName: input.lastName,
-        dateOfBirth: input.dateOfBirth,
+        dateOfBirth: input.dateOfBirth ?? null,
+        dateOfBirthUnknown: !input.dateOfBirth,
         gender: input.gender,
         photoUrl: input.photoUrl ?? null,
         address: input.address ?? null,
@@ -1111,9 +1117,15 @@ export function mapAdmissionNumberUniqueViolation(e: unknown): unknown {
 async function loadPossibleDuplicateMatches(
   db: Prisma.TransactionClient,
   schoolId: string,
-  rows: { firstName: string; lastName: string; dateOfBirth: Date }[],
+  rows: { firstName: string; lastName: string; dateOfBirth?: Date | null }[],
 ): Promise<PossibleDuplicateRowMatch[]> {
-  const dobs = [...new Set(rows.map((r) => dateOnlyKey(r.dateOfBirth)))];
+  // Unknown DOB cannot establish "same child" — those rows skip the warning
+  // rather than matching on name alone (namesakes are common).
+  const known = rows.flatMap((r, index) =>
+    r.dateOfBirth ? [{ ...r, dateOfBirth: r.dateOfBirth, index }] : [],
+  );
+  if (known.length === 0) return [];
+  const dobs = [...new Set(known.map((r) => dateOnlyKey(r.dateOfBirth)))];
   const existing = await db.student.findMany({
     where: {
       schoolId,
@@ -1122,7 +1134,11 @@ async function loadPossibleDuplicateMatches(
     select: POSSIBLE_DUPLICATE_SELECT,
     orderBy: { id: "asc" },
   });
-  return findPossibleDuplicates(rows, existing);
+  return findPossibleDuplicates(known, existing).map((m) => ({
+    ...m,
+    index: known[m.index]!.index,
+    relatedIndexes: m.relatedIndexes.map((i) => known[i]!.index),
+  }));
 }
 
 // The bulk add's one class (POST /students/bulk `enrollment`), checked once:
@@ -1177,7 +1193,8 @@ export async function insertStudentBatchInTx(
       firstName: s.firstName,
       middleName: s.middleName ?? null,
       lastName: s.lastName,
-      dateOfBirth: s.dateOfBirth,
+      dateOfBirth: s.dateOfBirth ?? null,
+      dateOfBirthUnknown: !s.dateOfBirth,
       gender: s.gender,
       photoUrl: s.photoUrl ?? null,
       address: s.address ?? null,

@@ -161,10 +161,11 @@ async function main() {
   });
   const schoolId = school.id;
 
-  // 2. Owner + teacher users (upsert by unique email). emailVerified so login
+  // 2. Owner + teacher users (upsert by the per-school unique email).
+  //    emailVerified so login
   //    has no verification gate; isActive so writes pass the active check.
   const owner = await prisma.user.upsert({
-    where: { email: OWNER_EMAIL },
+    where: { schoolId_email: { schoolId, email: OWNER_EMAIL } },
     update: { passwordHash, isActive: true },
     create: {
       schoolId,
@@ -179,7 +180,7 @@ async function main() {
     select: { id: true },
   });
   const teacher = await prisma.user.upsert({
-    where: { email: TEACHER_EMAIL },
+    where: { schoolId_email: { schoolId, email: TEACHER_EMAIL } },
     update: { passwordHash, isActive: true },
     create: {
       schoolId,

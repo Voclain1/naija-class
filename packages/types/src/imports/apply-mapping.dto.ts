@@ -59,8 +59,12 @@ export const applyStudentImportMappingSchema = z
           usedFields.set(value, (usedFields.get(value) ?? 0) + 1);
         }
 
+        // fullName is the one-column alternative to firstName+lastName
+        // (parent completion): mapping it satisfies both name fields.
         const missing = STUDENT_IMPORT_REQUIRED_FIELDS.filter(
-          (f) => !usedFields.has(f),
+          (f) =>
+            !usedFields.has(f) &&
+            !(usedFields.has("fullName") && (f === "firstName" || f === "lastName")),
         );
         if (missing.length > 0) {
           ctx.addIssue({

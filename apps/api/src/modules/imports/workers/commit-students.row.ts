@@ -84,7 +84,11 @@ export async function commitStudentRow(
       firstName: row.firstName,
       middleName: row.middleName ?? null,
       lastName: row.lastName,
-      dateOfBirth: row.dateOfBirth,
+      // No guardian is created here and none is required: a name+class+
+      // gender row commits with an unknown DOB and no guardian, and parent
+      // completion fills both in later (docs/modules/parent-completion.md).
+      dateOfBirth: row.dateOfBirth ?? null,
+      dateOfBirthUnknown: row.dateOfBirth === undefined,
       gender: row.gender,
       phone: row.phone ?? null,
       email: row.email ?? null,

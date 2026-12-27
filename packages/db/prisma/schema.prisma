@@ -491,10 +491,15 @@ model Branch {
 // ---------- Identity ----------
 
 model User {
-  id                String    @id @default(uuid())
-  schoolId          String    @map("school_id")
-  email             String?   @unique
-  phone             String?   @unique
+  id       String  @id @default(uuid())
+  schoolId String  @map("school_id")
+  // Per-school uniqueness (2026-12-27): one person may hold a separate
+  // membership (this row) at more than one school — e.g. platform admin at
+  // home, teacher at a school that invited them. Each membership has its
+  // own roles/session/context; nothing merges across schools. Login with
+  // several matching memberships requires an explicit school choice.
+  email    String?
+  phone    String?
   firstName         String    @map("first_name")
   lastName          String    @map("last_name")
   passwordHash      String?   @map("password_hash")
@@ -589,6 +594,8 @@ model User {
 
   hostelHouseMasters HostelHouseMaster[] // Phase 9 / CP6b.1 — hostels this member of staff is house master of.
 
+  @@unique([schoolId, email])
+  @@unique([schoolId, phone])
   @@unique([schoolId, id]) // Phase 8 / CP3 — composite FK target (§17 D29)
   @@index([schoolId])
   @@index([schoolId, archivedAt])
@@ -1058,7 +1065,13 @@ model Student {
   firstName       String          @map("first_name")
   middleName      String?         @map("middle_name")
   lastName        String          @map("last_name")
-  dateOfBirth     DateTime        @map("date_of_birth") @db.Date // calendar date — see CLAUDE.md
+  // Nullable since parent completion (2026-12-27): a name+class+gender
+  // import has no date of birth yet. dateOfBirthUnknown is true exactly
+  // when this is null (CHECK constraint in the migration) so "unknown" is
+  // an explicit, queryable state — never a sentinel/fake date, which would
+  // silently poison age maths and report cards.
+  dateOfBirth        DateTime? @map("date_of_birth") @db.Date // calendar date — see CLAUDE.md
+  dateOfBirthUnknown Boolean   @default(false) @map("date_of_birth_unknown")
   gender          Gender
   photoUrl        String?         @map("photo_url") // string only; upload UI deferred (Phase 2/4)
   // 2026-10-19 — an uploaded passport photo exists (storage key student-photo).
@@ -1131,6 +1144,8 @@ model Student {
   // slice 12 adds the two AI-foundation back-relations (tables sit empty in
   // Phase 1 — shape owned by Phase 5).
   guardians         StudentGuardian[]
+  claimLinks        StudentClaimLink[] // Parent completion (2026-12-27).
+  completionRequests ParentCompletionRequest[] // Parent completion.
   enrollments       Enrollment[] // Phase 1 / Slice 9 back-relation.
   masteryRecords    MasteryRecord[] // Phase 1 / Slice 12 back-relation.
   aiInteractionLogs AIInteractionLog[] // Phase 1 / Slice 12 back-relation.
@@ -1339,6 +1354,7 @@ model Guardian {
   updatedAt  DateTime @updatedAt @map("updated_at")
 
   students           StudentGuardian[]
+  completionRequests ParentCompletionRequest[] // Parent completion.
   sessions           GuardianSession[]
   invitations        GuardianInvitation[]
   passwordResets     GuardianPasswordResetToken[]
@@ -1574,6 +1590,88 @@ model StudentGuardian {
   @@index([schoolId])
   @@index([guardianId]) // reverse lookup: a guardian's children
   @@map("student_guardians")
+}
+
+
+// ---------- Parent completion (2026-12-27) ----------
+//
+// docs/modules/parent-completion.md. A child imported with only
+// name+class+gender has no guardian and an unknown date of birth. An admin
+// issues a per-student claim link; a parent opening it (or a signed-in
+// guardian in the portal) PROPOSES details. Proposals are never applied
+// directly — an owner/admin approves from the queue, and every step is
+// audited. Class placement is admin-only and is not a proposed field.
+//
+// The claim token is `skc_<schoolId>_<256-bit random>`: only its SHA-256
+// hash is stored. Embedding the school id (not a secret) lets the public
+// endpoint resolve the tenant and run under ordinary withTenant/RLS, so
+// this feature needs NO new SECURITY DEFINER function.
+
+model StudentClaimLink {
+  id         String    @id @default(uuid())
+  schoolId   String    @map("school_id")
+  studentId  String    @map("student_id")
+  tokenHash  String    @unique @map("token_hash")
+  createdBy  String    @map("created_by") // staff user id, plain like GuardianInvitation.invitedBy
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  consumedAt DateTime? @map("consumed_at") // stamped when a claim from this link is approved
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  student  Student                   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  requests ParentCompletionRequest[]
+
+  @@index([schoolId, studentId])
+  @@index([schoolId, revokedAt, expiresAt])
+  @@map("student_claim_links")
+}
+
+enum ParentCompletionSource {
+  CLAIM_LINK
+  PORTAL
+}
+
+enum ParentCompletionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ParentCompletionRequest {
+  id          String                 @id @default(uuid())
+  schoolId    String                 @map("school_id")
+  studentId   String                 @map("student_id")
+  // Null for a claim where no guardian exists yet: approval creates (or
+  // reuses by email) and links the guardian, then stamps it here.
+  guardianId  String?                @map("guardian_id")
+  claimLinkId String?                @map("claim_link_id")
+  source      ParentCompletionSource
+  status      ParentCompletionStatus @default(PENDING)
+
+  // Proposed values; null = "leave as it is". Phone/email are the
+  // guardian's contact details. There is deliberately no class/name/gender
+  // column: those are admin-only and cannot be proposed.
+  proposedDateOfBirth        DateTime?     @map("proposed_date_of_birth") @db.Date
+  proposedGuardianFirstName  String?       @map("proposed_guardian_first_name")
+  proposedGuardianLastName   String?       @map("proposed_guardian_last_name")
+  proposedRelationship       Relationship? @map("proposed_relationship")
+  proposedGuardianPhone      String?       @map("proposed_guardian_phone")
+  proposedGuardianEmail      String?       @map("proposed_guardian_email")
+
+  reviewedBy String?   @map("reviewed_by")
+  reviewedAt DateTime? @map("reviewed_at")
+  reviewNote String?   @map("review_note")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  student   Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  guardian  Guardian?         @relation(fields: [guardianId], references: [id], onDelete: SetNull)
+  claimLink StudentClaimLink? @relation(fields: [claimLinkId], references: [id], onDelete: SetNull)
+
+  @@index([schoolId, status, createdAt])
+  @@index([schoolId, studentId, status])
+  @@index([schoolId, guardianId])
+  @@map("parent_completion_requests")
 }
 
 // ---------- Phase 1 / Slice 6 — CSV import bookkeeping ----------

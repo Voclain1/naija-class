@@ -1,9 +1,12 @@
 // CSV fixture builder for the student-import E2E (slice 13, acceptance #6).
 //
 // Produces the acceptance-bar shape: 250 rows, 242 good / 8 bad, where the 8
-// failures span the three documented kinds — missing DOB, invalid gender code,
+// failures span the three documented kinds — invalid DOB, invalid gender code,
 // and duplicate admission number (in-file dedup keeps the first occurrence and
-// flags the later one — see validate-students.engine.ts).
+// flags the later one — see validate-students.engine.ts). A blank DOB is no
+// longer a failure (parent completion: name+class+gender lists import with an
+// unknown DOB), so three of the good rows carry a blank DOB to pin that, while
+// a present-but-unparseable DOB still fails validation.
 //
 // Headers are chosen so the mapping wizard's synonym guesser auto-maps all
 // five required fields (Admission No → admissionNumber, etc.), and the file is
@@ -28,16 +31,18 @@ export function buildStudentsImportCsv(token = "x"): StudentsCsvFixture {
   const lines: string[] = [header.join(",")];
   const goodAdmissions: string[] = [];
 
-  // 242 good rows — unique admission numbers, valid DOB (DD/MM/YYYY) + gender.
+  // 242 good rows — unique admission numbers + gender; valid DOB
+  // (DD/MM/YYYY) except the first three, whose blank DOB imports as unknown.
   for (let i = 1; i <= 242; i++) {
     const adm = `ADM-${token}-${String(i).padStart(4, "0")}`;
     goodAdmissions.push(adm);
-    lines.push([adm, `First${i}`, `Last${i}`, "15/09/2012", i % 2 ? "Male" : "Female"].join(","));
+    lines.push([adm, `First${i}`, `Last${i}`, i <= 3 ? "" : "15/09/2012", i % 2 ? "Male" : "Female"].join(","));
   }
 
-  // 3 bad — missing date of birth.
+  // 3 bad — invalid date of birth (31 February does not exist; a blank DOB
+  // would now import, so the failure kind is a malformed date).
   for (let i = 1; i <= 3; i++) {
-    lines.push([`BAD-DOB-${token}-${i}`, `NoDob${i}`, "Pupil", "", "Male"].join(","));
+    lines.push([`BAD-DOB-${token}-${i}`, `BadDob${i}`, "Pupil", "31/02/2012", "Male"].join(","));
   }
 
   // 3 bad — invalid gender code.

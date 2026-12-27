@@ -63,7 +63,8 @@ function formatOrdinal(value: number | null): string {
 // Calendar date → "DD Mon YYYY". Accepts Date or ISO string. Parsing happens on
 // the worker, never in the template's hot path concern — but we keep it defensive
 // (an unparseable string falls back to the raw, escaped, value upstream).
-function formatDate(value: string | Date): string {
+function formatDate(value: string | Date | null): string {
+  if (value === null) return ""; // unknown DOB prints blank, never a fake date
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "";
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

@@ -61,7 +61,7 @@ export function CorrectionCard({ task, caps }: { task: AssistantTask; caps: Assi
 }
 
 function currentOf(s: StudentDto): Picked["current"] {
-  const dob = typeof s.dateOfBirth === "string" ? s.dateOfBirth.slice(0, 10) : new Date(s.dateOfBirth).toISOString().slice(0, 10);
+  const dob = !s.dateOfBirth ? null : typeof s.dateOfBirth === "string" ? s.dateOfBirth.slice(0, 10) : s.dateOfBirth.toISOString().slice(0, 10);
   return { firstName: s.firstName, middleName: s.middleName ?? null, lastName: s.lastName, dateOfBirth: dob, gender: s.gender, email: s.email ?? null };
 }
 

@@ -69,7 +69,10 @@ export function normaliseInput(input: PrepareStudentIntakeInput): StoredInput {
       const row: StoredRow = {};
       for (const [k, v] of Object.entries(s)) {
         if (v === undefined) continue;
-        if (k === "dateOfBirth") row[k] = dateOnly(v as Date);
+        // Derived from whether a date was supplied; never stored, so the
+        // stored row cannot disagree with itself (parent completion).
+        if (k === "dateOfBirthUnknown") continue;
+        if (k === "dateOfBirth") row[k] = v === null ? null : dateOnly(v as Date);
         else if (k === "admittedAt") row[k] = (v as Date).toISOString();
         else row[k] = v as string | null;
       }
@@ -212,20 +215,32 @@ export async function computeIntakePreview(
   // ---- Advisory duplicates (INTAKE_DUPLICATE_RULE). Never merged. ---------
   // The shared matcher (#629): same first + last name and date of birth,
   // in the batch or already on the roll (any status).
-  const dobs = [...new Set(input.students.map((s) => s.dateOfBirth!))];
-  const existing = await db.student.findMany({
-    where: { schoolId, dateOfBirth: { in: dobs.map((d) => new Date(`${d}T00:00:00.000Z`)) } },
-    select: POSSIBLE_DUPLICATE_SELECT,
-    orderBy: { id: "asc" },
-  });
+  // Rows with an unknown date of birth skip the duplicate warning: name
+  // alone cannot establish "same child" (parent completion).
+  const knownDobRows = input.students.flatMap((s, index) =>
+    s.dateOfBirth ? [{ s, index, dateOfBirth: s.dateOfBirth }] : [],
+  );
+  const dobs = [...new Set(knownDobRows.map((r) => r.dateOfBirth))];
+  const existing =
+    dobs.length === 0
+      ? []
+      : await db.student.findMany({
+          where: { schoolId, dateOfBirth: { in: dobs.map((d) => new Date(`${d}T00:00:00.000Z`)) } },
+          select: POSSIBLE_DUPLICATE_SELECT,
+          orderBy: { id: "asc" },
+        });
   const duplicateMatches = findPossibleDuplicates(
-    input.students.map((s) => ({
+    knownDobRows.map(({ s, dateOfBirth }) => ({
       firstName: s.firstName ?? "",
       lastName: s.lastName ?? "",
-      dateOfBirth: s.dateOfBirth!,
+      dateOfBirth,
     })),
     existing,
-  );
+  ).map((m) => ({
+    ...m,
+    index: knownDobRows[m.index]!.index,
+    relatedIndexes: m.relatedIndexes.map((i) => knownDobRows[i]!.index),
+  }));
   for (const match of duplicateMatches) {
     if (match.relatedIndexes.length > 0) {
       rowWarnings[match.index]!.push({ code: "POSSIBLE_DUPLICATE_IN_BATCH", message: "Another row has the same name and date of birth.", relatedIndexes: match.relatedIndexes });
@@ -236,7 +251,7 @@ export async function computeIntakePreview(
   input.students.forEach((s, i) => {
     const ids = onRoll.get(i);
     if (ids && ids.length > 0) rowWarnings[i]!.push({ code: "POSSIBLE_DUPLICATE_ON_ROLL", message: "A student with the same name and date of birth is already on the roll.", relatedStudentIds: ids });
-    if (s.dateOfBirth! > today) rowWarnings[i]!.push({ code: "DATE_OF_BIRTH_IN_FUTURE", message: "The date of birth is after today." });
+    if (s.dateOfBirth && s.dateOfBirth > today) rowWarnings[i]!.push({ code: "DATE_OF_BIRTH_IN_FUTURE", message: "The date of birth is after today." });
   });
 
   // ---- Assemble. ----------------------------------------------------------

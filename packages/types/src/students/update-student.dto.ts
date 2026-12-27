@@ -15,7 +15,9 @@ export const updateStudentSchema = z
     firstName: z.string().trim().min(1).max(60).optional(),
     middleName: z.string().trim().min(1).max(60).nullable().optional(),
     lastName: z.string().trim().min(1).max(60).optional(),
-    dateOfBirth: z.coerce.date().optional(),
+    // Null clears back to unknown (dateOfBirthUnknown is derived from it).
+    dateOfBirth: z.coerce.date().nullable().optional(),
+    dateOfBirthUnknown: z.boolean().optional(),
     gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
     photoUrl: z.string().trim().url().max(500).nullable().optional(),
     address: z.string().trim().min(1).max(500).nullable().optional(),

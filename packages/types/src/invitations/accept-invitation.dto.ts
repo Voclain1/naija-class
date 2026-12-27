@@ -39,5 +39,8 @@ export type AcceptInvitationInput = z.infer<typeof acceptInvitationSchema>;
 export interface AcceptInvitationResponse {
   user: SignupOwnerUserDto;
   school: SignupOwnerSchoolDto;
+  context: "STAFF";
+  /** True when an existing account was verified and a membership attached. */
+  attachedExistingAccount: boolean;
   token: string;
 }

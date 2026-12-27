@@ -24,7 +24,13 @@ export const createStudentSchema = z
     firstName: z.string().trim().min(1).max(60),
     middleName: z.string().trim().min(1).max(60).nullable().optional(),
     lastName: z.string().trim().min(1).max(60),
-    dateOfBirth: z.coerce.date(),
+    // Optional since parent completion (2026-12-27): a name+class+gender
+    // import (or a front desk that has not been told yet) creates the child
+    // with dateOfBirth null + dateOfBirthUnknown true, and a parent/admin
+    // supplies it later. The flag is derived server-side from whether a
+    // date was supplied, so the two can never disagree on the record.
+    dateOfBirth: z.coerce.date().nullable().optional(),
+    dateOfBirthUnknown: z.boolean().optional(),
     gender: z.enum(["MALE", "FEMALE", "OTHER"]),
     photoUrl: z.string().trim().url().max(500).nullable().optional(),
     address: z.string().trim().min(1).max(500).nullable().optional(),
@@ -99,8 +105,8 @@ export interface PossibleDuplicateStudent {
   firstName: string;
   middleName: string | null;
   lastName: string;
-  /** Calendar date, YYYY-MM-DD. */
-  dateOfBirth: string;
+  /** Calendar date, YYYY-MM-DD; null when the existing record's is unknown. */
+  dateOfBirth: string | null;
   status: StudentStatusDto;
 }
 

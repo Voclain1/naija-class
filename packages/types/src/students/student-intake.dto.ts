@@ -141,7 +141,7 @@ export interface StudentIntakeRowDto {
   /** Index into the `students` array that was prepared. */
   index: number;
   /** The values that will be written, as the server normalised them. */
-  values: Omit<IntakeStudentRow, "dateOfBirth" | "admittedAt"> & { dateOfBirth: string; admittedAt?: string };
+  values: Omit<IntakeStudentRow, "dateOfBirth" | "admittedAt"> & { dateOfBirth?: string | null; admittedAt?: string };
   /** The typed number, or null when one is assigned at confirmation. */
   admissionNumber: string | null;
   /** ASSIGNED_ON_CONFIRM: the number is not reserved and is not shown in advance. */

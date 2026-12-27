@@ -24,6 +24,13 @@ const SYNONYMS: Record<StudentImportTargetField, string[]> = {
     "studentid",
     "studentnumber",
   ],
+  fullName: [
+    "fullname",
+    "studentname",
+    "pupilname",
+    "childname",
+    "name",
+  ],
   firstName: [
     "firstname",
     "fname",
@@ -49,6 +56,10 @@ const SYNONYMS: Record<StudentImportTargetField, string[]> = {
     "birthday",
     "birthdate",
     "dateborn",
+  ],
+  dateOfBirthUnknown: [
+    "dateofbirthunknown",
+    "dobunknown",
   ],
   gender: [
     "gender",

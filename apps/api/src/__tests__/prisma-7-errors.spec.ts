@@ -51,20 +51,31 @@ describe("Prisma 7 errors (real database)", () => {
       expect(translatePrismaError(e)).toMatchObject({ code: "SCHOOL_SLUG_TAKEN" });
     });
 
-    it("a taken email is EMAIL_TAKEN, even from another school under FORCE RLS", async () => {
+    // Per-school uniqueness (2026-12-27): the same person may hold a
+    // separate membership at another school, so email/phone only clash
+    // WITHIN one school. The split below pins both halves against real
+    // errors: cross-school succeeds, same-school still translates.
+    it("the same email at another school is a separate membership, not EMAIL_TAKEN", async () => {
+      const created = await withTenant(schoolB, (db) =>
+        db.user.create({ data: { schoolId: schoolB, firstName: "B", lastName: "Two", email } }),
+      );
+      expect(created.schoolId).toBe(schoolB);
+    });
+
+    it("a taken email within the same school is EMAIL_TAKEN", async () => {
       const e = await caught(
-        withTenant(schoolB, (db) =>
-          db.user.create({ data: { schoolId: schoolB, firstName: "B", lastName: "Two", email } }),
+        withTenant(schoolA, (db) =>
+          db.user.create({ data: { schoolId: schoolA, firstName: "A", lastName: "Again", email } }),
         ),
       );
       expect(translatePrismaError(e)).toMatchObject({ code: "EMAIL_TAKEN" });
     });
 
-    it("a taken phone is PHONE_TAKEN, though the failing call also names an email", async () => {
+    it("a taken phone within the same school is PHONE_TAKEN, though the failing call also names an email", async () => {
       const e = await caught(
-        withTenant(schoolB, (db) =>
+        withTenant(schoolA, (db) =>
           db.user.create({
-            data: { schoolId: schoolB, firstName: "B", lastName: "Two", email: `other-${email}`, phone },
+            data: { schoolId: schoolA, firstName: "A", lastName: "Again", email: `other-${email}`, phone },
           }),
         ),
       );

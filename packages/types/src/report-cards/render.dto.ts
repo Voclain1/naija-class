@@ -66,7 +66,7 @@ export interface ReportCardRenderData {
     lastName: string;
     admissionNumber: string;
     gender: string;
-    dateOfBirth: string | Date;
+    dateOfBirth: string | Date | null; // null = unknown, render blank
     photoUrl: string | null;
     photoDataUri?: string | null;
   };

@@ -8,6 +8,7 @@ const mobileDeviceSchema = z.object({
 
 export const staffMobileLoginSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
+  schoolCode: z.string().trim().toLowerCase().min(1).max(63).optional(),
   password: z.string().min(1).max(128),
 }).and(mobileDeviceSchema);
 export type StaffMobileLoginInput = z.infer<typeof staffMobileLoginSchema>;

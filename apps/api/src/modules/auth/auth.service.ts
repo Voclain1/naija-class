@@ -363,34 +363,52 @@ export class AuthService {
     const rows = await basePrisma.$queryRaw<LookupUserForLoginRow[]>`
       SELECT * FROM auth_lookup_user_for_login(${input.email})
     `;
-    const row = rows[0];
 
-    if (!row) {
+    // One person may hold a separate staff membership (User row) at more
+    // than one school (2026-12-27). Signed in at a school's own address:
+    // only that school's membership is considered. Without a school code,
+    // every membership whose password matches is a candidate — and if
+    // more than one matches, NO session is minted: the person explicitly
+    // chooses a school and resubmits with its code. Contexts never merge.
+    const atThisSchool = await signInSchoolScope("schoolCode" in input ? input.schoolCode : undefined);
+    const scoped = rows.filter((r) => atThisSchool(r.school_id));
+
+    if (scoped.length === 0) {
       // Don't short-circuit — keep timing comparable to the row-found path.
-      const dummy = await getDummyVerifyHash();
+      const dummy = rows[0]?.password_hash ?? (await getDummyVerifyHash());
       await password.verifyPassword(dummy, input.password).catch(() => false);
       throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
     }
 
-    const passwordOk = await password
-      .verifyPassword(row.password_hash, input.password)
-      .catch(() => false);
-    if (!passwordOk) {
+    const matches: LookupUserForLoginRow[] = [];
+    for (const candidate of scoped) {
+      const ok = await password
+        .verifyPassword(candidate.password_hash, input.password)
+        .catch(() => false);
+      // Deactivated memberships get the same generic refusal as a wrong
+      // password; they simply never join the match set.
+      if (ok && candidate.is_active) matches.push(candidate);
+    }
+    if (matches.length === 0) {
       throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
     }
-
-    if (!row.is_active) {
-      // Same code as wrong-password. We do NOT want a deactivated user to
-      // know whether the password they typed was correct.
-      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    if (matches.length > 1) {
+      const schools = await basePrisma.school.findMany({
+        where: { id: { in: matches.map((m) => m.school_id) } },
+        select: { id: true, name: true, slug: true },
+        orderBy: { name: "asc" },
+      });
+      return {
+        requiresTwoFactor: false,
+        requiresSchoolSelection: true,
+        memberships: schools.map((s) => ({
+          schoolId: s.id,
+          schoolName: s.name,
+          schoolCode: s.slug,
+        })),
+      };
     }
-
-    // Signed in at a school's own address: only that school's accounts. Same
-    // error, so another school's address says nothing about the account.
-    const atThisSchool = await signInSchoolScope("schoolCode" in input ? input.schoolCode : undefined);
-    if (!atThisSchool(row.school_id)) {
-      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
-    }
+    const row = matches[0]!;
 
     // Check 2FA after password + is_active pass — schoolId is available from
     // the SD function result so we can scope straight to withTenant.
@@ -470,6 +488,7 @@ export class AuthService {
           metadata: {
             ownerEmail: redactEmail(input.email),
             userAgent: ctx.userAgent,
+            context: "STAFF",
           },
         },
       });
@@ -740,68 +759,65 @@ export class AuthService {
     const rows = await basePrisma.$queryRaw<LookupUserForPasswordResetRow[]>`
       SELECT * FROM auth_lookup_user_for_password_reset(${input.email})
     `;
-    const row = rows[0];
 
     // Unknown email or deactivated account: same non-committal response,
-    // no token issued, no email sent. Deactivated is treated the same as
-    // unknown for the same reason login() treats it the same as a wrong
-    // password — we do not want this endpoint to reveal account state.
-    // Asked at a school's own address: only that school's account.
+    // no token issued, no email sent. Asked at a school's own address:
+    // only that school's membership. Without a school code, a person with
+    // memberships at several schools gets one reset link per membership,
+    // each naming its school — only the inbox owner ever sees them, and
+    // resetting one membership never touches another.
     const atThisSchool = await signInSchoolScope(input.schoolCode);
-    if (!row || !row.is_active || !atThisSchool(row.school_id)) {
-      return GENERIC_RESPONSE;
-    }
+    const targets = rows.filter((r) => r.is_active && atThisSchool(r.school_id));
 
-    const rawToken = crypto.randomBytes(32).toString("base64url");
-    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
-    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+    for (const row of targets) {
+      const rawToken = crypto.randomBytes(32).toString("base64url");
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
 
-    await withTenant(row.school_id, async (db) => {
-      await db.passwordResetToken.create({
-        data: {
-          schoolId: row.school_id,
-          userId: row.user_id,
-          tokenHash,
-          expiresAt,
-        },
-      });
-
-      await db.auditLog.create({
-        data: {
-          schoolId: row.school_id,
-          userId: row.user_id,
-          action: PASSWORD_RESET_REQUESTED_AUDIT_ACTION,
-          entityType: "user",
-          entityId: row.user_id,
-          ipAddress: ctx.ipAddress,
-          metadata: {
-            email: redactEmail(input.email),
-            userAgent: ctx.userAgent,
+      await withTenant(row.school_id, async (db) => {
+        await db.passwordResetToken.create({
+          data: {
+            schoolId: row.school_id,
+            userId: row.user_id,
+            tokenHash,
+            expiresAt,
           },
-        },
-      });
-    });
+        });
 
-    const resetUrl = staffSiteUrl(await schoolSlugOf(row.school_id), `/reset-password/${rawToken}`);
-    // Manual-copy fallback, same established pattern as guardian invite's
-    // `[GUARDIAN INVITATION]` log line (guardians.service.ts) — logged
-    // unconditionally, before the best-effort send below, so a Resend
-    // outage never loses the link entirely.
-    this.logger.log(`[PASSWORD RESET] ${resetUrl}`);
-
-    try {
-      await this.email.send({
-        to: input.email,
-        purpose: "staff-password-reset",
-        subject: "Reset your School Kit password",
-        html: `<p>We received a request to reset your School Kit password. This link expires in 1 hour and can only be used once.</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you didn't request this, you can safely ignore this email.</p>`,
+        await db.auditLog.create({
+          data: {
+            schoolId: row.school_id,
+            userId: row.user_id,
+            action: PASSWORD_RESET_REQUESTED_AUDIT_ACTION,
+            entityType: "user",
+            entityId: row.user_id,
+            ipAddress: ctx.ipAddress,
+            metadata: {
+              email: redactEmail(input.email),
+              userAgent: ctx.userAgent,
+              context: "STAFF",
+            },
+          },
+        });
       });
-    } catch (err) {
-      // Best-effort — same as guardian invite delivery. The token row is
-      // already committed; a Resend failure here is logged, never thrown,
-      // and never surfaced to the caller (which would leak account
-      // existence via a differently-shaped error response).
-      this.logger.warn(`Password reset email failed for ${redactEmail(input.email)}: ${String(err)}`);
+
+      const school = await basePrisma.school.findUnique({
+        where: { id: row.school_id },
+        select: { name: true },
+      });
+      const resetUrl = staffSiteUrl(await schoolSlugOf(row.school_id), `/reset-password/${rawToken}`);
+      this.logger.log(`[PASSWORD RESET] ${resetUrl}`);
+
+      try {
+        await this.email.send({
+          to: input.email,
+          purpose: "staff-password-reset",
+          subject: "Reset your School Kit password",
+          html: `<p>We received a request to reset your School Kit password${school ? ` for <strong>${school.name}</strong>` : ""}. This link expires in 1 hour and can only be used once.</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you didn't request this, you can safely ignore this email.</p>`,
+        });
+      } catch (err) {
+        this.logger.warn(`Password reset email failed for ${redactEmail(input.email)}: ${String(err)}`);
+      }
     }
 
     return GENERIC_RESPONSE;
@@ -937,6 +953,8 @@ export class AuthService {
         roles: [{ key: "support_setup", name: "SchoolKit Support (setup only)", permissions: [...SUPPORT_SETUP_PERMISSIONS] }],
         permissions: [...SUPPORT_SETUP_PERMISSIONS],
         supportAccess: { supportSessionId: authCtx.support.supportSessionId, schoolId: authCtx.schoolId, schoolName: school.name, scope: "SETUP", reason: authCtx.support.reason, expiresAt: authCtx.support.expiresAt },
+        context: { kind: "STAFF", schoolId: authCtx.schoolId, schoolName: school.name },
+        memberships: [{ schoolId: authCtx.schoolId, schoolName: school.name, schoolCode: school.slug, isCurrent: true }],
       };
     }
     type Grant = Prisma.UserRoleGetPayload<{ select: typeof ROLE_GRANT_SELECT }>;
@@ -994,6 +1012,32 @@ export class AuthService {
     for (const p of financePermissions) flat.add(p);
     const permissions = flat.has("*") ? ["*"] : Array.from(flat).sort();
 
+    // Explicit staff context + every membership this email holds, so the
+    // UI banner always names the active school and the switcher is a
+    // deliberate sign-in with the other school's code — never a merge.
+    let memberships: MeResponse["memberships"] = [
+      { schoolId: school.id, schoolName: school.name, schoolCode: school.slug, isCurrent: true },
+    ];
+    if (user.email) {
+      const rows = await basePrisma.$queryRaw<LookupUserForLoginRow[]>`
+        SELECT * FROM auth_lookup_user_for_login(${user.email})
+      `;
+      const active = rows.filter((r) => r.is_active);
+      if (active.length > 1) {
+        const schools = await basePrisma.school.findMany({
+          where: { id: { in: active.map((r) => r.school_id) } },
+          select: { id: true, name: true, slug: true },
+          orderBy: { name: "asc" },
+        });
+        memberships = schools.map((s) => ({
+          schoolId: s.id,
+          schoolName: s.name,
+          schoolCode: s.slug,
+          isCurrent: s.id === authCtx.schoolId,
+        }));
+      }
+    }
+
     // paystackSubaccountBusinessName is never persisted — only PATCH
     // /schools/me's own return populates it, right after a fresh verify.
     return {
@@ -1009,6 +1053,8 @@ export class AuthService {
       },
       roles,
       permissions,
+      context: { kind: "STAFF", schoolId: school.id, schoolName: school.name },
+      memberships,
     };
   }
 

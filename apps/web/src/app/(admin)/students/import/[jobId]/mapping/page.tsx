@@ -46,10 +46,12 @@ import { mapWithConcurrency } from "@/lib/concurrency";
 
 const TARGET_FIELD_LABELS: Record<StudentImportTargetField, string> = {
   admissionNumber: "Admission number",
+  fullName: "Full name (split into first/middle/last)",
   firstName: "First name",
   middleName: "Middle name",
   lastName: "Last name",
-  dateOfBirth: "Date of birth",
+  dateOfBirth: "Date of birth (optional)",
+  dateOfBirthUnknown: "Date of birth unknown (yes/no)",
   gender: "Gender",
   phone: "Phone",
   email: "Email",
@@ -199,7 +201,14 @@ export default function ImportStudentsMappingPage() {
   }, [mapping]);
 
   const missingRequired = useMemo(
-    () => requiredFields(autoNumbers).filter((f) => !usedFields.has(f)),
+    () =>
+      requiredFields(autoNumbers).filter(
+        (f) =>
+          !usedFields.has(f) &&
+          // One full-name column satisfies first+last (parent completion:
+          // name + class + gender is a valid import; DOB is optional).
+          !(usedFields.has("fullName") && (f === "firstName" || f === "lastName")),
+      ),
     [usedFields, autoNumbers],
   );
 

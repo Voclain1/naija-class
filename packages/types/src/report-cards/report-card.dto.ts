@@ -69,7 +69,7 @@ export interface ReportCardStudentDto {
   middleName: string | null;
   lastName: string;
   gender: string;
-  dateOfBirth: string | Date;
+  dateOfBirth: string | Date | null; // null = unknown, print blank
   photoUrl: string | null;
 }
 

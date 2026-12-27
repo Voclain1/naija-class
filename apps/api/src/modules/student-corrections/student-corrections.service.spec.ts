@@ -112,7 +112,7 @@ describe("reviewed student corrections against PostgreSQL", () => {
     expect(ada).toMatchObject({ firstName: "Adaeze", middleName: null, lastName: "Okafor", email: null, admissionNumber: "C1", status: "ACTIVE", address: "1 School Road", gender: "FEMALE" });
     const bo = await read(A.bo.id);
     expect(bo.gender).toBe("MALE");
-    expect(bo.dateOfBirth.toISOString().slice(0, 10)).toBe("2013-01-05");
+    expect(bo.dateOfBirth?.toISOString().slice(0, 10)).toBe("2013-01-05");
     const a = await audits();
     expect(a).toHaveLength(2);
     expect(a.map((x) => x.metadata)).toEqual(expect.arrayContaining([

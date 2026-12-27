@@ -28,13 +28,30 @@ export type LoginInput = z.infer<typeof loginSchema>;
 // older Phase 0 rules. No session is issued; `resetToken` is a single-use,
 // 15-minute password-reset token for POST /auth/reset-password, so the person
 // chooses a password under today's rules and then signs in with it.
+export interface StaffMembershipChoiceDto {
+  schoolId: string;
+  schoolName: string;
+  /** Resubmit login with this as schoolCode to enter that membership. */
+  schoolCode: string;
+}
+
 export type LoginResponse =
   | {
       requiresTwoFactor: false;
+      requiresSchoolSelection?: false;
       passwordUpdateRequired?: false;
       user: SignupOwnerUserDto;
       school: SignupOwnerSchoolDto;
       token: string;
     }
   | { requiresTwoFactor: false; passwordUpdateRequired: true; resetToken: string }
-  | { requiresTwoFactor: true; challengeToken: string };
+  | { requiresTwoFactor: true; challengeToken: string }
+  // One person, several school memberships, same password matched more
+  // than one: no session is minted until they explicitly choose a school
+  // (resubmit with schoolCode). Contexts never merge or bleed.
+  | {
+      requiresTwoFactor: false;
+      requiresSchoolSelection: true;
+      passwordUpdateRequired?: false;
+      memberships: StaffMembershipChoiceDto[];
+    };
