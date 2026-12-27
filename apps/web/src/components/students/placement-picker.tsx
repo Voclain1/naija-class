@@ -128,24 +128,22 @@ export function PlacementPicker({
         }
 
         const levelName = new Map(levels.map((l) => [l.id, l.name]));
-        const armOptions: ArmOption[] = activeArms
-          .map((a) => ({
-            kind: "arm" as const,
+        const armOptions: ArmOption[] = [
+          ...activeArms.map((a): ArmOption => ({
+            kind: "arm",
             id: a.id,
             // "JSS 1 — JSS 1A". Arm names are not unique school-wide (the
             // schema calls `name` renamable and only `code` is unique per
             // level), so the level prefix is what makes two arms both called
             // "A" distinguishable in a flat list.
             label: `${levelName.get(a.classLevelId) ?? "Class"} — ${a.name}`,
-          }))
-          .concat(
-            // Levels with no arm yet are still choosable: the server uses
-            // (or creates) the level's default arm. Arms are extras.
-            levels
-              .filter((l) => l.isActive && !activeArms.some((a) => a.classLevelId === l.id))
-              .map((l) => ({ kind: "level" as const, id: l.id, label: l.name })),
-          )
-          .sort((x, y) => x.label.localeCompare(y.label));
+          })),
+          // Levels with no arm yet are still choosable: the server uses
+          // (or creates) the level's default arm. Arms are extras.
+          ...levels
+            .filter((l) => l.isActive && !activeArms.some((a) => a.classLevelId === l.id))
+            .map((l): ArmOption => ({ kind: "level", id: l.id, label: l.name })),
+        ].sort((x, y) => x.label.localeCompare(y.label));
 
         // The TERM may be pre-selected when exactly one is current — it is
         // shown, labelled, and changeable, which is what separates it from the
