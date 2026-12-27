@@ -75,7 +75,7 @@ export default function SubjectsByClassPage() {
       setLevels([...lvls].sort((a, b) => a.orderIndex - b.orderIndex || a.name.localeCompare(b.name)));
       setArms(armRows);
       setSubjects(subs);
-      await loadHides(false);
+      await loadHides(false).catch(() => setHides([])); // optional; support holds no assessment.aggregate
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not load subjects by class.");
     } finally {

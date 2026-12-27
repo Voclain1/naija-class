@@ -28,7 +28,9 @@ import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 
 export interface PlacementValue {
   termId: string;
-  classArmId: string;
+  // Exactly one: an extra arm, or a level (its default arm is used).
+  classArmId?: string;
+  classLevelId?: string;
 }
 
 export interface PlacementSummary { classLabel: string; termLabel: string }
@@ -43,6 +45,7 @@ type State =
 interface ArmOption {
   id: string;
   label: string;
+  kind: "arm" | "level";
 }
 
 /**
@@ -98,7 +101,7 @@ export function PlacementPicker({
         if (cancelled) return;
 
         const activeArms = arms.filter((a: ClassArmDto) => a.isActive);
-        if (activeArms.length === 0) {
+        if (activeArms.length === 0 && levels.filter((l) => l.isActive).length === 0) {
           setState({ kind: "unavailable", reason: "no-arms" });
           // Answer on the form's behalf. The form requires an explicit choice
           // before it will submit, and when there is nothing to choose from
@@ -125,16 +128,22 @@ export function PlacementPicker({
         }
 
         const levelName = new Map(levels.map((l) => [l.id, l.name]));
-        const armOptions: ArmOption[] = activeArms
-          .map((a) => ({
+        const armOptions: ArmOption[] = [
+          ...activeArms.map((a): ArmOption => ({
+            kind: "arm",
             id: a.id,
             // "JSS 1 — JSS 1A". Arm names are not unique school-wide (the
             // schema calls `name` renamable and only `code` is unique per
             // level), so the level prefix is what makes two arms both called
             // "A" distinguishable in a flat list.
             label: `${levelName.get(a.classLevelId) ?? "Class"} — ${a.name}`,
-          }))
-          .sort((x, y) => x.label.localeCompare(y.label));
+          })),
+          // Levels with no arm yet are still choosable: the server uses
+          // (or creates) the level's default arm. Arms are extras.
+          ...levels
+            .filter((l) => l.isActive && !activeArms.some((a) => a.classLevelId === l.id))
+            .map((l): ArmOption => ({ kind: "level", id: l.id, label: l.name })),
+        ].sort((x, y) => x.label.localeCompare(y.label));
 
         // The TERM may be pre-selected when exactly one is current — it is
         // shown, labelled, and changeable, which is what separates it from the
@@ -167,7 +176,7 @@ export function PlacementPicker({
 
   useEffect(() => {
     if (state.kind !== "ready" || !value) { onSummaryChange?.(null); return; }
-    const arm = state.arms.find((a) => a.id === value.classArmId);
+    const arm = state.arms.find((a) => a.id === (value.classArmId ?? value.classLevelId));
     const term = state.terms.find((t) => t.id === value.termId);
     onSummaryChange?.(arm && term ? { classLabel: arm.label, termLabel: `${state.yearLabel} — ${term.name}` } : null);
   }, [state, value, onSummaryChange]);
@@ -195,7 +204,7 @@ export function PlacementPicker({
   }
 
   const termId = value?.termId ?? state.defaultTermId ?? "";
-  const armId = value?.classArmId ?? "";
+  const armId = value?.classArmId ?? value?.classLevelId ?? "";
   const notYet = value === null;
 
   return (
@@ -217,7 +226,11 @@ export function PlacementPicker({
               onChange(null);
               return;
             }
-            onChange({ termId: termId || (requireExplicitTerm ? "" : state.terms[0]!.id), classArmId: next });
+            const chosen = state.arms.find((a) => a.id === next);
+            onChange({
+              termId: termId || (requireExplicitTerm ? "" : state.terms[0]!.id),
+              ...(chosen?.kind === "level" ? { classLevelId: next } : { classArmId: next }),
+            });
           }}
         >
           {/* No pre-selected class, deliberately — see the header. */}
@@ -239,7 +252,7 @@ export function PlacementPicker({
             className="h-9 rounded-md border bg-background px-3 text-sm"
             disabled={disabled}
             value={termId}
-            onChange={(e) => onChange({ termId: e.target.value, classArmId: armId })}
+            onChange={(e) => onChange({ termId: e.target.value, ...(value?.classLevelId ? { classLevelId: armId } : { classArmId: armId }) })}
           >
             {requireExplicitTerm && <option value="">Choose a term…</option>}
             {state.terms.map((t) => (

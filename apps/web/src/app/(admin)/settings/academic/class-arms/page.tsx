@@ -50,7 +50,10 @@ export default function ClassArmsPage() {
         // we want them visible while editing.
         listClassLevels({ includeInactive: true }),
         listClassArms({ includeInactive }),
-        listStaff(),
+        // Staff only fills the class-teacher picker. Guided-setup support
+        // sessions deliberately hold no user.read, so a refusal here must
+        // not blank the page or disable Add — arms need no teacher.
+        listStaff().catch((): UserListItemDto[] => []),
       ]);
       setLevels(
         [...lvls].sort(

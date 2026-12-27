@@ -286,6 +286,39 @@ describe("student import — class arm + enrollment (2026-08-09)", () => {
     });
   });
 
+  it("a LEVEL name resolves to its seeded default arm (Win-Right shape)", async () => {
+    const ctx = await createSchoolWithTerm("levelname");
+    const csv = HEADER + "ARM/020,Chidi,Okeke,2012-09-15,M,JS1\nARM/021,Ngozi,Eze,2012-09-15,F,Basic1\n";
+    const { result } = await runPipeline(ctx, "levelname", csv, mappingWithArm(ctx.termId));
+    expect(result.status).toBe("completed");
+    if (result.status !== "completed") return;
+    expect(result.committedRows).toBe(2);
+    await withTenant(ctx.schoolId, async (db) => {
+      const enrollments = await db.enrollment.findMany({
+        select: { classArm: { select: { name: true } } },
+        orderBy: { createdAt: "asc" },
+      });
+      expect(enrollments.map((e) => e.classArm.name).sort()).toEqual(["JSS 1A", "Primary 1A"]);
+    });
+  });
+
+  it("a level with NO arm gets its default arm created at commit", async () => {
+    const ctx = await createSchoolWithTerm("armless");
+    await withTenant(ctx.schoolId, async (db) => {
+      await db.classArm.deleteMany({ where: { name: "JSS 1A" } });
+    });
+    const csv = HEADER + "ARM/022,Bola,Ade,2012-09-15,M,JSS 1\n";
+    const { result } = await runPipeline(ctx, "armless", csv, mappingWithArm(ctx.termId));
+    expect(result.status).toBe("completed");
+    if (result.status !== "completed") return;
+    expect(result.committedRows).toBe(1);
+    await withTenant(ctx.schoolId, async (db) => {
+      const arm = await db.classArm.findFirst({ where: { code: "jss1-a" }, select: { name: true } });
+      expect(arm?.name).toBe("JSS 1A");
+      expect(await db.enrollment.count({ where: { termId: ctx.termId } })).toBe(1);
+    });
+  });
+
   it("an unknown arm name is a row error — the student is NOT created", async () => {
     const ctx = await createSchoolWithTerm("unknown");
     const csv = HEADER + "ARM/003,Bola,Ade,2012-09-15,M,JSS 9Z\n";
@@ -529,10 +562,10 @@ describe("student import — class arm + enrollment (2026-08-09)", () => {
       ).rejects.toMatchObject({ code: "TARGET_TERM_NOT_FOUND" });
     });
 
-    it("a school with no active class arms is rejected once, not per row", async () => {
+    it("a school with no active class levels is rejected once, not per row", async () => {
       const ctx = await createSchoolWithTerm("noarms");
       await withTenant(ctx.schoolId, async (db) => {
-        await db.classArm.updateMany({ data: { isActive: false } });
+        await db.classLevel.updateMany({ data: { isActive: false } });
       });
 
       const csv = HEADER + "ARM/012,Yusuf,Sani,2012-09-15,M,JSS 1A\n";
@@ -550,7 +583,7 @@ describe("student import — class arm + enrollment (2026-08-09)", () => {
           mappingWithArm(ctx.termId),
           reqCtx,
         ),
-      ).rejects.toMatchObject({ code: "NO_CLASS_ARMS" });
+      ).rejects.toMatchObject({ code: "NO_CLASS_LEVELS" });
     });
   });
 });

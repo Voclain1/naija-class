@@ -85,7 +85,7 @@ function Editor({ task, it }: { task: AssistantTask; it: IntakeTask }) {
   useEffect(() => {
     it.draft = { rows, placement };
     store.setMemo(task.id, "intakeDraft", it.draft);
-    store.reportTask(task.id, { scope: { termId: placement?.termId ?? null, classArmIds: placement ? [placement.classArmId] : [], placeLater: placement === null, studentCount: filled.length } });
+    store.reportTask(task.id, { scope: { termId: placement?.termId ?? null, classArmIds: placement?.classArmId ? [placement.classArmId] : [], placeLater: placement === null, studentCount: filled.length } });
   }, [it, rows, placement, store, task.id, filled.length]);
 
   return (
@@ -131,7 +131,7 @@ function Editor({ task, it }: { task: AssistantTask; it: IntakeTask }) {
         className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
         disabled={!valid || placement === undefined}
         onClick={() => { it.draft = { rows, placement }; it.start({
-          placement: placement ? { mode: "ENROL", termId: placement.termId, classArmId: placement.classArmId } : { mode: "DEFER" },
+          placement: placement ? { mode: "ENROL", ...placement } : { mode: "DEFER" },
           students: filled.map((r) => ({ firstName: r.firstName.trim(), lastName: r.lastName.trim(), dateOfBirth: new Date(`${r.dateOfBirth}T00:00:00.000Z`), gender: r.gender as "MALE" | "FEMALE" | "OTHER", ...(r.admissionNumber.trim() ? { admissionNumber: r.admissionNumber.trim() } : {}) })),
         }); }}
       >

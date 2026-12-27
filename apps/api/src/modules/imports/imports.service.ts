@@ -467,14 +467,15 @@ export class ImportsService {
           );
         }
 
-        // A school with no arms at all cannot satisfy any value in that
-        // column — every row would fail identically. Say so once.
-        const armCount = await db.classArm.count({ where: { isActive: true } });
-        if (armCount === 0) {
+        // No arm prerequisite: a row naming a level resolves to that
+        // level's default arm, created at commit if absent. Only a school
+        // with no levels at all cannot satisfy the column.
+        const levelCount = await db.classLevel.count({ where: { isActive: true } });
+        if (levelCount === 0) {
           throw new ValidationError(
-            "NO_CLASS_ARMS",
-            "This school has no active class arms yet. " +
-              "Create them under Settings → Academic → Class Arms, or leave the class arm column unmapped.",
+            "NO_CLASS_LEVELS",
+            "This school has no classes yet. " +
+              "Add them under Settings → Academic → Class Levels, or leave the class column unmapped.",
           );
         }
       });

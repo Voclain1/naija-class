@@ -198,8 +198,19 @@ const LINKS: SettingsLink[] = [
 ];
 
 export default function SettingsIndex() {
-  const { permissions } = useAuth();
-  const links = LINKS.filter((l) => !l.requiredPermission || hasPermission(permissions, l.requiredPermission));
+  const { permissions, supportAccess } = useAuth();
+  // Guided-setup support sees only the setup cards its session can open —
+  // school.update alone would otherwise advertise Payments, Admissions,
+  // Messaging and the rest, which the support scope refuses (by design).
+  const SUPPORT_SETUP_HREFS = new Set([
+    "/settings/school", "/settings/admission-numbers",
+    "/settings/academic", "/finance/fees",
+  ]);
+  const links = LINKS.filter(
+    (l) =>
+      (!l.requiredPermission || hasPermission(permissions, l.requiredPermission)) &&
+      (!supportAccess || SUPPORT_SETUP_HREFS.has(l.href)),
+  );
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
       {/* This page had NO page header at all — a bare `text-2xl font-semibold`

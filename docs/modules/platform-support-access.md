@@ -32,7 +32,10 @@ them as staff and without full impersonation.
   settings (`GET`/`PATCH /schools/me/admission-numbers`, mode/format/order
   only) are included because the import wizard loads them; the sidebar
   shows an Import students entry gated on `student.import` (hidden from
-  `student.read` holders, who use the roster). Excluded:
+  `student.read` holders, who use the roster). Subjects and subjects-by-class setup routes are included (the academic
+  tabs support can see must work); the Settings hub shows support only
+  the setup cards, and pages must not blank on optional staff/subject-hide
+  lookups support cannot read. Excluded:
   student/guardian records beyond that import, health,
   payroll/HR, invoices/payments/transactions, messaging, users/roles,
   deletes, bank destination (also field-guarded in `patchMe`), report-card

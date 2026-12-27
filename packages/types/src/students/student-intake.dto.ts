@@ -25,8 +25,14 @@ export const MAX_STUDENT_INTAKE_ROWS = MAX_BULK_STUDENTS;
  * default term, and "place later" is a choice the person makes (DEFER), never
  * what an absent field means.
  */
-export const intakePlacementSchema = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("ENROL"), termId: z.string().uuid(), classArmId: z.string().uuid() }).strict(),
+export const intakePlacementSchema = z.union([
+  // An arm, or just its level (resolved to the level's default arm).
+  z.object({
+    mode: z.literal("ENROL"),
+    termId: z.string().uuid(),
+    classArmId: z.string().uuid().optional(),
+    classLevelId: z.string().uuid().optional(),
+  }).strict().refine((v) => Boolean(v.classArmId) !== Boolean(v.classLevelId), { message: "Choose a class." }),
   z.object({ mode: z.literal("DEFER") }).strict(),
 ]);
 export type IntakePlacement = z.infer<typeof intakePlacementSchema>;

@@ -18,6 +18,7 @@ import {
 } from "@school-kit/types";
 
 import { assertRoomForStudents } from "../../common/plans/plan-limits";
+import { ensureDefaultArmForLevelId } from "../../common/academic/default-arm";
 import { loadNumbering, type Numbering } from "../students/admission-numbers";
 import {
   dateOnlyKey as dateOnly,
@@ -31,7 +32,8 @@ import type { StudentPlacement } from "../students/students.service";
 // tenant transaction at prepare, and again at confirm: the confirm writes only
 // if the recomputed fingerprint equals the one the person reviewed.
 //
-// Reads only. Reserves nothing: an automatic admission number is shown as
+// Reads only, bar creating a chosen level's missing default arm (an
+// idempotent setup row). Reserves nothing: an automatic admission number is shown as
 // "assigned on confirm", never as a number the preview cannot promise.
 
 /** A row as stored in the proposal: JSON-safe, dates as strings, sorted keys. */
@@ -110,7 +112,20 @@ export async function computeIntakePreview(
   let summaryPlacement: IntakeSummary["placement"] = { mode: "DEFER" };
   let placementFacts: Record<string, unknown> = { mode: "DEFER" };
   if (input.placement.mode === "ENROL") {
-    const { termId, classArmId } = input.placement;
+    const { termId } = input.placement;
+    // A level alone resolves to its default arm (created if absent — the
+    // one write in this preview, an idempotent setup row like the seed).
+    // A foreign/inactive level is a batch error below, never a throw.
+    let classArmId = input.placement.classArmId ?? "";
+    if (!classArmId && input.placement.classLevelId) {
+      const level = await db.classLevel.findFirst({
+        where: { id: input.placement.classLevelId, schoolId },
+        select: { id: true, isActive: true },
+      });
+      if (level?.isActive) {
+        classArmId = (await ensureDefaultArmForLevelId(db, schoolId, level.id).catch(() => ({ id: "" }))).id;
+      }
+    }
     const term = await db.term.findFirst({
       where: { id: termId, schoolId },
       select: { id: true, name: true, isCurrent: true, academicYearId: true, academicYear: { select: { label: true } } },

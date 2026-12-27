@@ -12,7 +12,7 @@ export class IntakeTask {
   private outcome: StudentIntakeOutcomeDto | null = null;
   private started = false;
   /** The person's rows and placement, kept in memory so "back to editing" keeps them. */
-  draft: { rows: PastedRow[]; placement: { termId: string; classArmId: string } | null | undefined } | null = null;
+  draft: { rows: PastedRow[]; placement: { termId: string; classArmId?: string; classLevelId?: string } | null | undefined } | null = null;
   private listeners = new Set<() => void>();
   private snap: IntakeTaskState;
   constructor() {
