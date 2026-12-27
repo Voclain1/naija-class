@@ -11,7 +11,7 @@ import {
   IMPORTS_QUEUE,
   tenantWorker,
 } from "../../../common/queue";
-import { assertBackgroundAuthority } from "../../../common/auth/background-authority.js";
+import { assertImportBackgroundAuthority } from "../../../common/auth/background-authority.js";
 import { StorageService } from "../../../common/storage";
 import type { CommitJobData, ValidateJobData } from "../imports.service";
 import { runGuardianValidationEngine } from "../validate-guardians.engine";
@@ -71,13 +71,6 @@ export class ImportsProcessor extends WorkerHost {
   private readonly handleValidate = tenantWorker<ValidateJobData, void>(
     async (job, db) => {
       const { jobId, schoolId } = job.data;
-      await assertBackgroundAuthority({
-        schoolId,
-        userId: job.data.userId,
-        allowedRoleKeys: ["owner", "admin"],
-        jobLabel: "import validate",
-      });
-
       const existing = await db.importJob.findUnique({
         where: { id: jobId },
         select: {
@@ -100,6 +93,15 @@ export class ImportsProcessor extends WorkerHost {
         );
         return;
       }
+      // Authority after the row read so the DB type (not the payload)
+      // decides: support sessions may validate STUDENTS only.
+      await assertImportBackgroundAuthority({
+        schoolId,
+        userId: job.data.userId,
+        jobLabel: "import validate",
+        importType: existing.type,
+        supportSessionId: job.data.supportSessionId,
+      });
       // All three import types are handled (STUDENTS + GUARDIANS slice 8;
       // TEACHERS slice 10 cp2). The dispatch below is exhaustive over
       // ImportJobType.
@@ -224,16 +226,14 @@ export class ImportsProcessor extends WorkerHost {
         `commit: job ${job.id ?? "(no id)"} missing schoolId/jobId; refusing to run`,
       );
     }
-    await assertBackgroundAuthority({
-      schoolId: job.data.schoolId,
-      userId: job.data.userId,
-      allowedRoleKeys: ["owner", "admin"],
-      jobLabel: "import commit",
-    });
+    // Authority is asserted inside runCommitHandler once the DB row type
+    // is known (support sessions may commit STUDENTS only), before any
+    // row is written, and re-asserted mid-commit.
     await runCommitHandler({
       jobId: job.data.jobId,
       schoolId: job.data.schoolId,
       userId: job.data.userId,
+      supportSessionId: job.data.supportSessionId,
       storage: this.storage,
       logger: this.logger,
     });

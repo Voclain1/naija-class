@@ -9,7 +9,7 @@ import type {
   TeacherImportRow,
 } from "@school-kit/types";
 
-import { assertBackgroundAuthority } from "../../../common/auth/background-authority.js";
+import { assertImportBackgroundAuthority } from "../../../common/auth/background-authority.js";
 import { StorageService } from "../../../common/storage";
 import { runGuardianValidationEngine } from "../validate-guardians.engine";
 import { runStudentValidationEngine } from "../validate-students.engine";
@@ -45,6 +45,7 @@ export interface CommitHandlerArgs {
   jobId: string;
   schoolId: string;
   userId: string;
+  supportSessionId?: string;
   storage: StorageService;
   logger: Logger;
 }
@@ -99,7 +100,7 @@ export interface CommitHandlerArgs {
 export async function runCommitHandler(
   args: CommitHandlerArgs,
 ): Promise<CommitHandlerResult> {
-  const { jobId, schoolId, userId, storage, logger } = args;
+  const { jobId, schoolId, userId, supportSessionId, storage, logger } = args;
 
   // Step 1 — load + guard.
   const existing = await withTenant(schoolId, async (db) =>
@@ -128,6 +129,14 @@ export async function runCommitHandler(
   // ImportJobType — a new enum member would fail the per-type switches at
   // typecheck time.
   const type = existing.type;
+
+  await assertImportBackgroundAuthority({
+    schoolId,
+    userId,
+    jobLabel: "import commit",
+    importType: type,
+    supportSessionId,
+  });
 
   // Step 2 — parse mapping.
   let mapping;
@@ -259,11 +268,12 @@ export async function runCommitHandler(
     if (rowsSeen % 50 === 0) {
       // Authority can be revoked mid-commit; rows already committed stay
       // (partial-commit semantics), later rows must not be written.
-      await assertBackgroundAuthority({
+      await assertImportBackgroundAuthority({
         schoolId,
         userId,
-        allowedRoleKeys: ["owner", "admin"],
         jobLabel: "import commit",
+        importType: type,
+        supportSessionId,
       });
     }
     try {

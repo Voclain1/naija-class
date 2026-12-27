@@ -19,7 +19,12 @@ them as staff and without full impersonation.
   setup route allowlist; `PermissionsGuard` grants only
   `SUPPORT_SETUP_PERMISSIONS`. Student CSV import (name/class/gender, DOB
   optional) is included; `ImportsService` refuses guardian/teacher jobs for
-  support sessions on the shared import lifecycle routes. Admission-number
+  support sessions on the shared import lifecycle routes. Queued
+  validate/commit jobs carry the support session id and the worker
+  re-reads it at execution time (STUDENTS only, same school + admin,
+  scope SETUP, unexpired, unrevoked, school not suspended); an ended
+  session refuses the job unrecoverably instead of falling back to
+  owner/admin membership the support admin does not hold. Admission-number
   settings (`GET`/`PATCH /schools/me/admission-numbers`, mode/format/order
   only) are included because the import wizard loads them; the sidebar
   shows an Import students entry gated on `student.import` (hidden from

@@ -80,6 +80,9 @@ const AUDIT = {
 export interface ValidateJobData extends TenantJobData {
   jobId: string;
   type: CsvImportJobType;
+  // Set only when a support (guided-setup) session enqueued the job; the
+  // worker revalidates that session instead of owner/admin membership.
+  supportSessionId?: string;
 }
 
 // Job-data shape for the commit worker (slice 7, widened in slice 8 + 10).
@@ -90,6 +93,7 @@ export interface ValidateJobData extends TenantJobData {
 export interface CommitJobData extends TenantJobData {
   jobId: string;
   type: CsvImportJobType;
+  supportSessionId?: string;
 }
 
 interface RequestContext {
@@ -519,6 +523,7 @@ export class ImportsService {
         userId: authCtx.userId,
         jobId,
         type,
+        supportSessionId: authCtx.support?.supportSessionId,
       },
       // Job id mirrors the ImportJob id so BullMQ's dedup catches an
       // accidental double-enqueue (rare, but the column mapping endpoint
@@ -879,6 +884,7 @@ export class ImportsService {
         userId: authCtx.userId,
         jobId,
         type: jobType!,
+        supportSessionId: authCtx.support?.supportSessionId,
       },
       // BullMQ job id mirrors the ImportJob id (same convention as the
       // validate enqueue). A duplicate enqueue from a retry / double-tap
