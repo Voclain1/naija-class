@@ -18,6 +18,7 @@ import {
 } from "@school-kit/types";
 
 import { assertRoomForStudents } from "../../common/plans/plan-limits";
+import { ensureDefaultArmForLevelId } from "../../common/academic/default-arm";
 import { loadNumbering, type Numbering } from "../students/admission-numbers";
 import {
   dateOnlyKey as dateOnly,
@@ -110,7 +111,11 @@ export async function computeIntakePreview(
   let summaryPlacement: IntakeSummary["placement"] = { mode: "DEFER" };
   let placementFacts: Record<string, unknown> = { mode: "DEFER" };
   if (input.placement.mode === "ENROL") {
-    const { termId, classArmId } = input.placement;
+    const { termId } = input.placement;
+    // A level alone resolves to its default arm (created if absent — the
+    // one write in this preview, an idempotent setup row like the seed).
+    const classArmId = input.placement.classArmId
+      ?? (await ensureDefaultArmForLevelId(db, schoolId, input.placement.classLevelId!)).id;
     const term = await db.term.findFirst({
       where: { id: termId, schoolId },
       select: { id: true, name: true, isCurrent: true, academicYearId: true, academicYear: { select: { label: true } } },

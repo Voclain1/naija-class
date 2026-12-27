@@ -15,6 +15,21 @@ import type { StudentStatusDto } from "./student.dto.js";
 // `phone`, `email`, `photoUrl` are stored as-given in Phase 1 (no
 // normalisation; Phase 4 communications will canonicalise). `admissionNumber`
 // is free-text required-unique-per-school.
+// Placement names an arm OR a level. Arms are optional extras — every
+// level has a seeded default arm, so a level alone is enough and the
+// server resolves (or creates) that default. Exactly one of the two.
+export const studentPlacementSchema = z
+  .object({
+    termId: z.string().uuid(),
+    classArmId: z.string().uuid().optional(),
+    classLevelId: z.string().uuid().optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.classArmId) !== Boolean(v.classLevelId), {
+    message: "Choose a class.",
+  });
+export type StudentPlacementInput = z.infer<typeof studentPlacementSchema>;
+
 export const createStudentSchema = z
   .object({
     // Optional since 2026-10-12: left out, a school on automatic numbering
@@ -72,18 +87,13 @@ export const createStudentSchema = z
      * the FORM does is force an explicit answer (an arm, or "place later"), so
      * nothing is guessed on the admin's behalf.
      *
-     * There is deliberately NO default arm and NO default term. The 2026-08-25
+     * There is deliberately NO pre-selected class and NO default term. The 2026-08-25
      * carry-over incident was a pre-ticked default enrolling every student at a
      * newly-onboarded school, and the import path's D3 was overridden at review
      * for the same reason: "a silent default is most dangerous exactly when it
      * is most likely wrong".
      */
-    enrollment: z
-      .object({
-        termId: z.string().uuid(),
-        classArmId: z.string().uuid(),
-      })
-      .optional(),
+    enrollment: studentPlacementSchema.optional(),
   })
   .strict();
 

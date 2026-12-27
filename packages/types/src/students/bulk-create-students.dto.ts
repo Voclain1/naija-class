@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { createStudentSchema, type PossibleDuplicateStudent } from "./create-student.dto.js";
+import { createStudentSchema, studentPlacementSchema, type PossibleDuplicateStudent } from "./create-student.dto.js";
 import type { StudentDto } from "./student.dto.js";
 
 // POST /students/bulk — the bulk add grid's one request (2026-10-12).
@@ -19,7 +19,7 @@ export const bulkCreateStudentsSchema = z
     students: z.array(createStudentSchema.omit({ enrollment: true, creationRequestId: true, confirmDuplicate: true })).min(1).max(MAX_BULK_STUDENTS),
     // One class for the whole batch (2026-10-12): places every student in it
     // for that term, and gives per-class admission numbers their class.
-    enrollment: z.object({ termId: z.string().uuid(), classArmId: z.string().uuid() }).strict().optional(),
+    enrollment: studentPlacementSchema.optional(),
     // #629: indexes into `students` the admin has confirmed after a
     // POSSIBLE_DUPLICATE_STUDENTS warning ("different children — add
     // anyway"). Only those rows skip the warning; any other matching row

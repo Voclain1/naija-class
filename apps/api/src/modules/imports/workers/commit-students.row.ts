@@ -4,6 +4,7 @@ import type { StudentImportRow } from "@school-kit/types";
 import { BaseError } from "@school-kit/types";
 
 import { assignAdmissionNumbers, loadNumbering } from "../../students/admission-numbers";
+import { ensureDefaultArm, resolveClassInput } from "../../../common/academic/default-arm";
 import { CommitRowError } from "./commit-guardians.row";
 
 // Per-row commit for STUDENTS. The outer commit.handler.ts loop wraps this
@@ -57,7 +58,7 @@ export async function commitStudentRow(
   typedInBatch: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   // The arm first: a blank admission number numbered per class needs its code.
-  const arm = row.classArm === undefined ? null : await resolveArm(db, row.classArm);
+  const arm = row.classArm === undefined ? null : await resolveArm(db, schoolId, row.classArm);
 
   // A blank number is SchoolKit's to give (docs/modules/admission-numbers.md
   // slice 2), in this row's own transaction like the single add.
@@ -132,20 +133,21 @@ export async function commitStudentRow(
 }
 
 // Re-resolved at commit rather than trusted from validate (see the header).
-async function resolveArm(db: PrismaClient, name: string): Promise<{ id: string; code: string }> {
-  const matches = await db.classArm.findMany({
-    where: { name: { equals: name, mode: "insensitive" } },
-    select: { id: true, isActive: true, classLevel: { select: { code: true } } },
-  });
-  if (matches.length === 0) {
-    throw new CommitRowError("classArm", `Class arm "${name}" no longer exists.`);
-  }
-  if (matches.length > 1) {
-    throw new CommitRowError("classArm", `Class arm "${name}" is ambiguous — ${matches.length} arms share that name.`);
-  }
-  const [arm] = matches;
-  if (!arm.isActive) {
-    throw new CommitRowError("classArm", `Class arm "${name}" is no longer active.`);
-  }
-  return { id: arm.id, code: arm.classLevel.code };
+// A level name resolves to its default arm, created here if the level has
+// none yet — arms are optional extras, never a prerequisite for import.
+async function resolveArm(
+  db: PrismaClient,
+  schoolId: string,
+  name: string,
+): Promise<{ id: string; code: string }> {
+  const [levels, arms] = await Promise.all([
+    db.classLevel.findMany({ select: { id: true, name: true, code: true, isActive: true } }),
+    db.classArm.findMany({
+      select: { id: true, name: true, code: true, isActive: true, classLevelId: true },
+    }),
+  ]);
+  const resolved = resolveClassInput(levels, arms, name);
+  if (resolved.kind === "error") throw new CommitRowError("classArm", resolved.message);
+  if (resolved.kind === "create-default") return ensureDefaultArm(db, schoolId, resolved.level);
+  return { id: resolved.armId, code: resolved.levelCode };
 }

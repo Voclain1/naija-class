@@ -34,10 +34,10 @@ import { removeHostelBedsAfterWithdrawal } from "../hostels/hostel.service";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 import { financeVisibilityFor } from "../../common/auth/finance-visibility";
 import { assertRoomForStudents } from "../../common/plans/plan-limits";
+import { ensureDefaultArmForLevelId } from "../../common/academic/default-arm";
 import {
   admissionYear,
   assignAdmissionNumbers,
-  classCodeForArm,
   loadNumbering,
 } from "./admission-numbers";
 import {
@@ -566,7 +566,7 @@ export class StudentsService {
       await assertRoomForStudents(db, authCtx.schoolId, input.students.length);
 
       // The batch's class: checked once, then placed with one insert below.
-      const placement = input.enrollment ? await loadPlacement(db, input.enrollment) : null;
+      const placement = input.enrollment ? await loadPlacement(db, authCtx.schoolId, input.enrollment) : null;
 
       // Blank numbers, in row order, when the school numbers automatically.
       const blanks = typed.flatMap((n, index) => (n ? [] : [index]));
@@ -985,6 +985,12 @@ export async function createStudentInTx(
   // (docs/modules/plans.md D3).
   await assertRoomForStudents(db, authCtx.schoolId, 1);
 
+  // Placement by level resolves to the level's default arm (created if
+  // absent) — arms are optional extras, never a prerequisite.
+  const placement = input.enrollment
+    ? await loadPlacement(db, authCtx.schoolId, input.enrollment)
+    : null;
+
   // A blank number is SchoolKit's to give when the school numbers
   // automatically (docs/modules/admission-numbers.md); a typed one wins.
   let admissionNumber = input.admissionNumber;
@@ -993,7 +999,7 @@ export async function createStudentInTx(
     if (!numbering) {
       throw new ValidationError("ADMISSION_NUMBER_REQUIRED", "Enter the student's admission number.");
     }
-    const classCode = input.enrollment ? await classCodeForArm(db, input.enrollment.classArmId) : undefined;
+    const classCode = placement?.classCode;
     [admissionNumber] = await assignAdmissionNumbers(db, authCtx.schoolId, numbering, [{ classCode }], {
       year: admissionYear(input.admittedAt ?? new Date()),
     });
@@ -1057,11 +1063,11 @@ export async function createStudentInTx(
     //
     // Absent `enrollment` is a first-class case, not a degraded one: a
     // school mid-admission legitimately holds unplaced students (D5).
-    if (input.enrollment) {
+    if (placement) {
       const enrollment = await insertEnrollmentInTx(db, authCtx.schoolId, {
         studentId: created.id,
-        termId: input.enrollment.termId,
-        classArmId: input.enrollment.classArmId,
+        termId: placement.termId,
+        classArmId: placement.classArmId,
       });
 
       // Audited as its own event rather than folded into the student's.
@@ -1145,19 +1151,26 @@ async function loadPossibleDuplicateMatches(
 // the same checks insertEnrollmentInTx makes per student.
 export async function loadPlacement(
   db: Prisma.TransactionClient,
-  input: { termId: string; classArmId: string },
+  schoolId: string,
+  input: { termId: string; classArmId?: string; classLevelId?: string },
 ): Promise<{ termId: string; academicYearId: string; classArmId: string; classCode: string }> {
   const term = await db.term.findUnique({ where: { id: input.termId }, select: { academicYearId: true } });
   if (!term) throw new NotFoundError("Term not found.");
+  // A level alone is enough: resolve its seeded default arm, creating it
+  // if the level somehow has none.
+  if (input.classLevelId) {
+    const arm = await ensureDefaultArmForLevelId(db, schoolId, input.classLevelId);
+    return { termId: input.termId, academicYearId: term.academicYearId, classArmId: arm.id, classCode: arm.code };
+  }
   const arm = await db.classArm.findUnique({
-    where: { id: input.classArmId },
+    where: { id: input.classArmId! },
     select: { isActive: true, classLevel: { select: { code: true } } },
   });
   if (!arm) throw new NotFoundError("Class arm not found.");
   if (!arm.isActive) {
     throw new ValidationError("INACTIVE_CLASS_ARM", "Cannot enroll a student into an inactive class arm.");
   }
-  return { termId: input.termId, academicYearId: term.academicYearId, classArmId: input.classArmId, classCode: arm.classLevel.code };
+  return { termId: input.termId, academicYearId: term.academicYearId, classArmId: input.classArmId!, classCode: arm.classLevel.code };
 }
 
 export type StudentBatchRow = Omit<CreateStudentInput, "enrollment" | "creationRequestId" | "confirmDuplicate">;

@@ -13,6 +13,7 @@ import {
   type EngineResult,
 } from "./validate.engine";
 import { loadNumbering } from "../students/admission-numbers";
+import { resolveClassInput, type ArmLike, type LevelLike } from "../../common/academic/default-arm";
 
 // Student validate engine. Slice 6 owned this pipeline; slice 8 extracted
 // the shared CSV-parse loop into validate.engine.ts/parseSourceCsv, so
@@ -142,18 +143,19 @@ export async function runStudentValidationEngine(
     (g) => g.parsedRow.classArm !== undefined,
   );
 
-  // name (lowercased) -> matching arms. Built once.
-  const armsByLowerName = new Map<string, { id: string; isActive: boolean }[]>();
+  // A row may name an arm ("SS1 Gold") or just its level ("Basic1",
+  // "JS1", "Reception") — the level resolves to its seeded default arm,
+  // created at commit if the level somehow has none. Arms are optional
+  // extras; naming the level is always enough.
+  let levels: LevelLike[] = [];
+  let arms: ArmLike[] = [];
   if (rowsWantingArm.length > 0) {
-    const arms = await db.classArm.findMany({
-      select: { id: true, name: true, isActive: true },
-    });
-    for (const arm of arms) {
-      const key = arm.name.trim().toLowerCase();
-      const bucket = armsByLowerName.get(key);
-      if (bucket) bucket.push({ id: arm.id, isActive: arm.isActive });
-      else armsByLowerName.set(key, [{ id: arm.id, isActive: arm.isActive }]);
-    }
+    [levels, arms] = await Promise.all([
+      db.classLevel.findMany({ select: { id: true, name: true, code: true, isActive: true } }),
+      db.classArm.findMany({
+        select: { id: true, name: true, code: true, isActive: true, classLevelId: true },
+      }),
+    ]);
   }
 
   const finalGood: StudentImportRowGood[] = [];
@@ -163,39 +165,17 @@ export async function runStudentValidationEngine(
       finalGood.push(g);
       continue;
     }
-
-    const matches = armsByLowerName.get(rawArm.trim().toLowerCase()) ?? [];
-    const armError = (message: string) => {
+    const resolved = resolveClassInput(levels, arms, rawArm);
+    if (resolved.kind === "error") {
       bad.push({
         rowNumber: g.rowNumber,
         csvRow: rebuildCsvRowFromParsed(
           g.parsedRow as unknown as Record<string, unknown>,
         ),
-        errors: [{ field: "classArm", message }],
+        errors: [{ field: "classArm", message: resolved.message }],
       });
-    };
-
-    if (matches.length === 0) {
-      armError(
-        `Class arm "${rawArm}" not found. Check Settings → Academic → Class Arms for the exact name.`,
-      );
       continue;
     }
-    if (matches.length > 1) {
-      armError(
-        `Class arm "${rawArm}" is ambiguous — ${matches.length} arms share that name. ` +
-          `Rename one, or leave this column blank and enrol from the Enrollments page.`,
-      );
-      continue;
-    }
-    const [only] = matches;
-    if (!only.isActive) {
-      // Mirrors EnrollmentsService.bulkCreate's INACTIVE_CLASS_ARM rather
-      // than inventing a softer rule for the import path.
-      armError(`Class arm "${rawArm}" is not active.`);
-      continue;
-    }
-
     finalGood.push(g);
   }
 
