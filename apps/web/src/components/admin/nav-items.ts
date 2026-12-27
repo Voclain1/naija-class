@@ -34,6 +34,7 @@ import {
   Sparkles,
   SlidersHorizontal,
   UserCircle,
+  Upload,
   UserPlus,
   Users,
   Wallet,
@@ -113,6 +114,11 @@ export function isSchoolModuleVisible(
 export const NAV_ITEMS: NavItem[] = [
   { id: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, enabled: true, requiredPermission: "dashboard.read" },
   { label: "Students", href: "/students", icon: GraduationCap, group: "students", module: "students", keywords: ["pupils", "children", "learners"], enabled: true, requiredPermission: "student.read" },
+  // Guided-setup support sessions hold student.import but deliberately not
+  // student.read, so the roster entry above hides the only import door.
+  // This entry is for them: hidden from student.read holders, who reach
+  // import from the roster as before. No student list is exposed.
+  { label: "Import students", href: "/students/import", icon: Upload, group: "students", module: "students", keywords: ["import", "csv", "upload pupils", "bulk students"], enabled: true, requiredPermission: "student.import", hiddenWithPermission: "student.read" },
   // Added 2026-09-16. The guardian roster — the parent-facing product's front
   // door, which did not exist: parents were reachable only one student at a
   // time. Gated on guardian.read, which owner and admin hold.

@@ -2,7 +2,7 @@
 
 ## Purpose
 A platform super-admin can enter one school to configure onboarding basics
-(profile, logo, classes, terms, fee catalogue, student CSV import) without the owner inviting
+(profile, logo, classes, terms, fee catalogue, admission-number settings, student CSV import) without the owner inviting
 them as staff and without full impersonation.
 
 ## Design
@@ -19,7 +19,11 @@ them as staff and without full impersonation.
   setup route allowlist; `PermissionsGuard` grants only
   `SUPPORT_SETUP_PERMISSIONS`. Student CSV import (name/class/gender, DOB
   optional) is included; `ImportsService` refuses guardian/teacher jobs for
-  support sessions on the shared import lifecycle routes. Excluded:
+  support sessions on the shared import lifecycle routes. Admission-number
+  settings (`GET`/`PATCH /schools/me/admission-numbers`, mode/format/order
+  only) are included because the import wizard loads them; the sidebar
+  shows an Import students entry gated on `student.import` (hidden from
+  `student.read` holders, who use the roster). Excluded:
   student/guardian records beyond that import, health,
   payroll/HR, invoices/payments/transactions, messaging, users/roles,
   deletes, bank destination (also field-guarded in `patchMe`), report-card

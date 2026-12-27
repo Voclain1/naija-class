@@ -13,9 +13,11 @@ describe("platform support access scope", () => {
     expect(supportRouteAllowed("POST", "/imports/abc/mapping")).toBe(true);
     expect(supportRouteAllowed("POST", "/imports/abc/commit")).toBe(true);
     expect(supportRouteAllowed("GET", "/imports/abc")).toBe(true);
+    expect(supportRouteAllowed("GET", "/schools/me/admission-numbers")).toBe(true);
+    expect(supportRouteAllowed("PATCH", "/schools/me/admission-numbers")).toBe(true);
   });
   it("refuses PII, health, payroll, finance and deletes", () => {
-    for (const [m, p] of [["GET","/students"],["POST","/imports/guardians/upload"],["POST","/imports/teachers/upload"],["DELETE","/imports/abc"],["GET","/health/records"],["GET","/hr/payroll"],["POST","/payments"],["GET","/invoices"],["DELETE","/terms/abc"],["DELETE","/class-levels/abc"],["POST","/users/invite"],["GET","/guardians"]] as const) {
+    for (const [m, p] of [["GET","/students"],["POST","/imports/guardians/upload"],["POST","/imports/teachers/upload"],["DELETE","/imports/abc"],["GET","/health/records"],["GET","/hr/payroll"],["POST","/payments"],["GET","/invoices"],["DELETE","/terms/abc"],["DELETE","/class-levels/abc"],["POST","/users/invite"],["GET","/guardians"],["GET","/schools/me/paystack"],["PATCH","/schools/me/bank-account"],["DELETE","/schools/me/admission-numbers"]] as const) {
       expect(supportRouteAllowed(m, p)).toBe(false);
     }
   });

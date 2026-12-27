@@ -27,6 +27,10 @@ export const SUPPORT_SETUP_ROUTES: ReadonlyArray<readonly [string, string]> = [
   ["PATCH", "/schools/me"],
   ["POST", "/schools/me/logo"],
   ["GET", "/schools/me/logo-url"],
+  // Admission-number settings are setup the import wizard depends on
+  // (mode/format/order only; no student records are returned).
+  ["GET", "/schools/me/admission-numbers"],
+  ["PATCH", "/schools/me/admission-numbers"],
   ["GET", "/academic-years"], ["POST", "/academic-years"],
   ["GET", "/academic-years/:id"], ["PATCH", "/academic-years/:id"],
   ["POST", "/academic-years/:id/set-current"],
