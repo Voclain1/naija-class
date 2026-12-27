@@ -14,7 +14,7 @@ export function SupportAccessSection({ schoolId, schoolName }: { schoolId: strin
   const [busy, setBusy] = useState(false);
   async function enter() {
     if (reason.trim().length < 10) { toast.error("Give a reason (at least 10 characters)."); return; }
-    if (!window.confirm(`Enter ${schoolName} for guided setup? Access is setup-only, expires in 60 minutes, the owner is notified and every action is audited.`)) return;
+    if (!window.confirm(`Enter ${schoolName} for guided setup? Access is setup-only, expires in 60 minutes, every action is audited.`)) return;
     setBusy(true);
     try {
       await proxyFetch(`/api/platform-admin/schools/${schoolId}/support-access`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) });
@@ -27,7 +27,7 @@ export function SupportAccessSection({ schoolId, schoolName }: { schoolId: strin
   return (
     <section className="space-y-2 rounded-lg border p-3">
       <h3 className="font-medium">Support access — guided setup</h3>
-      <p className="text-sm text-muted-foreground">Enter this school to configure profile, logo, classes, terms, fee catalogue and student CSV import. No guardian, health, payroll, payment or role records. Owner notified; every action audited; expires in 60 minutes.</p>
+      <p className="text-sm text-muted-foreground">Enter this school to configure profile, logo, classes, terms, fee catalogue and student CSV import. No guardian, health, payroll, payment or role records. Every action audited; expires in 60 minutes.</p>
       <Label htmlFor="support-reason">Reason for guided setup</Label>
       <textarea id="support-reason" className="w-full rounded-md border p-2 text-sm" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Guided onboarding: classes, fees, term and logo setup" />
       <Button onClick={enter} disabled={busy}>{busy ? "Entering…" : "Enter for setup"}</Button>

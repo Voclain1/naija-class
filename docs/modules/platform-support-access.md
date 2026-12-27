@@ -40,9 +40,8 @@ them as staff and without full impersonation.
 - Audit: entry/exit/revoke rows in the tenant audit log plus a platform
   row; every support action (allowed, refused, error) writes
   `platform_support.action` with method/path/outcome.
-- Owner notification: email to active owner(s) on entry with reason,
-  scope and expiry; failure does not block entry but is reported as
-  `ownerNotified: false`.
+- No owner/admin email on entry (deactivated 2026-12-27): the tenant +
+  platform audit rows are the record.
 - UI: Manage dialog → Support access section (reason + confirm);
   non-dismissible banner with expiry and Exit in the staff shell.
   The Next proxy must set the HttpOnly staff cookie on entry (stripping
