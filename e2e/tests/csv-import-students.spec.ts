@@ -7,7 +7,9 @@ import { uniqueSuffix } from "../fixtures/unique.js";
 // Slice 13 — acceptance #6 / #12: the CSV student-import wizard, end to end
 // through the real UI, using a fixture CSV. Drives all four steps (upload →
 // map → validate/preview → commit/done) and asserts the acceptance numbers:
-// 250 rows, 242 imported, 8 in the error report.
+// 250 rows, 242 imported, 8 in the error report. Three imported rows have a
+// blank DOB (unknown, parent-completed later); the DOB failures in the error
+// report are malformed dates, which still fail validation.
 //
 // Discipline (see fixtures/): one fresh ACTIVE school per test (loginAsAdmin),
 // UI-driven for the wizard under test, specific DOM/URL waits (never sleeps).
