@@ -2,7 +2,7 @@
 
 ## Purpose
 A platform super-admin can enter one school to configure onboarding basics
-(profile, logo, classes, terms, fee catalogue) without the owner inviting
+(profile, logo, classes, terms, fee catalogue, student CSV import) without the owner inviting
 them as staff and without full impersonation.
 
 ## Design
@@ -17,7 +17,10 @@ them as staff and without full impersonation.
   every request. Support tokens are never cached.
 - Least scope, deny by default: `SupportScopeInterceptor` allows only the
   setup route allowlist; `PermissionsGuard` grants only
-  `SUPPORT_SETUP_PERMISSIONS`. Excluded: students/guardians, health,
+  `SUPPORT_SETUP_PERMISSIONS`. Student CSV import (name/class/gender, DOB
+  optional) is included; `ImportsService` refuses guardian/teacher jobs for
+  support sessions on the shared import lifecycle routes. Excluded:
+  student/guardian records beyond that import, health,
   payroll/HR, invoices/payments/transactions, messaging, users/roles,
   deletes, bank destination (also field-guarded in `patchMe`), report-card
   and module settings. `/auth/me` redacts bank/Paystack fields.
@@ -33,5 +36,5 @@ them as staff and without full impersonation.
   the token) and clear it on exit — see PR notes.
 
 ## Out of scope
-Staff invites, student import, finance transactions, health, payroll,
+Staff invites, guardian/teacher import, finance transactions, health, payroll,
 full impersonation, extending a session (re-enter instead).

@@ -1,5 +1,7 @@
 // Least-scope setup permissions for a platform support session.
-// Deliberately excludes: student/guardian PII, health, payroll, finance
+// Includes student CSV import only (name/class/gender, DOB optional) so
+// guided onboarding does not wait on an owner invite. Deliberately excludes:
+// student/guardian records beyond that import, health, payroll, finance
 // transactions/invoices/payments, messaging, roles/users, bank destination.
 // Fee CATALOGUE (categories/items) is setup; charging/collecting is not.
 export const SUPPORT_SETUP_PERMISSIONS = [
@@ -11,6 +13,7 @@ export const SUPPORT_SETUP_PERMISSIONS = [
   "subject.read", "class-subject.read",
   "fee-category.read", "fee-category.create", "fee-category.update",
   "fee-item.read", "fee-item.create", "fee-item.update",
+  "student.import",
 ] as const;
 
 // Deny-by-default route allowlist for support sessions. AuthGuard attaches
@@ -37,6 +40,15 @@ export const SUPPORT_SETUP_ROUTES: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/fee-categories/:id"], ["PATCH", "/fee-categories/:id"],
   ["GET", "/fee-items"], ["POST", "/fee-items"], ["POST", "/fee-items/band"],
   ["GET", "/fee-items/:id"], ["PATCH", "/fee-items/:id"],
+  // Student CSV import lifecycle only. Guardian/teacher uploads and job
+  // deletion stay excluded; ImportsService also refuses non-STUDENTS jobs
+  // for support sessions on these shared :id routes.
+  ["POST", "/imports/students/upload"],
+  ["POST", "/imports/:id/mapping"],
+  ["POST", "/imports/:id/commit"],
+  ["GET", "/imports/:id"],
+  ["GET", "/imports/:id/bad-rows.csv"],
+  ["GET", "/imports/:id/error-report.csv"],
 ];
 
 export function supportRouteAllowed(method: string, path: string): boolean {
