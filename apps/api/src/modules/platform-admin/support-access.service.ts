@@ -62,7 +62,7 @@ export class SupportAccessService {
         const r = await this.email.sendWithOutcome({
           to: o.email, purpose: "platform-support-access",
           subject: `SchoolKit support access started for ${schoolName}`,
-          html: `<p>SchoolKit support has entered <strong>${escapeHtml(schoolName)}</strong> for guided setup.</p><p>Reason: ${escapeHtml(reason)}</p><p>Access is setup-only (school profile, classes, terms and fee catalogue — no student, health, payroll or payment records) and expires at ${expiresAt.toISOString()}.</p><p>Every action is recorded in your school audit log. Reply to this email if you did not expect this.</p>`,
+          html: `<p>SchoolKit support has entered <strong>${escapeHtml(schoolName)}</strong> for guided setup.</p><p>Reason: ${escapeHtml(reason)}</p><p>Access is setup-only (school profile, classes, terms, fee catalogue and student CSV import — no guardian, health, payroll, payment or role records) and expires at ${expiresAt.toISOString()}.</p><p>Every action is recorded in your school audit log. Reply to this email if you did not expect this.</p>`,
         });
         if (r.status === "ACCEPTED") sent = true;
       }

@@ -6,6 +6,7 @@ import { Queue } from "bullmq";
 import { Prisma, withTenant } from "@school-kit/db";
 import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   ValidationError,
   applyGuardianImportMappingSchema,
@@ -96,6 +97,21 @@ interface RequestContext {
   userAgent: string | null;
 }
 
+// Support (guided-setup) sessions may run the student CSV import only.
+// The shared lifecycle routes also serve guardian/teacher jobs, so the
+// job type is re-checked here — route allowlisting alone cannot see it.
+function assertSupportStudentImportOnly(
+  authCtx: AuthContext,
+  // The DB enum is wider than CsvImportJobType: scanned-register jobs
+  // (STUDENTS_SCAN) share these lifecycle routes, and support sessions
+  // must be refused for them too — hence the widened parameter.
+  type: CsvImportJobType | "STUDENTS_SCAN",
+): void {
+  if (authCtx.support && type !== "STUDENTS") {
+    throw new ForbiddenError("Support access includes student CSV import only.");
+  }
+}
+
 interface UploadFile {
   buffer: Buffer;
   originalname: string;
@@ -175,6 +191,7 @@ export class ImportsService {
     type: CsvImportJobType,
   ): Promise<ImportUploadResponse> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    assertSupportStudentImportOnly(authCtx, type);
 
     // Multer fileFilter already rejected non-text uploads; we accept any
     // file (the spec doesn't pin a MIME type because Nigerian schools
@@ -319,6 +336,7 @@ export class ImportsService {
         select: { id: true, status: true, type: true },
       });
       if (!job) throw new NotFoundError("Import job not found.");
+      assertSupportStudentImportOnly(authCtx, job.type);
       if (job.status !== "PENDING") {
         throw new ConflictError(
           "JOB_NOT_IN_PENDING_STATE",
@@ -532,6 +550,7 @@ export class ImportsService {
         select: IMPORT_JOB_SELECT,
       });
       if (!row) throw new NotFoundError("Import job not found.");
+      assertSupportStudentImportOnly(authCtx, row.type);
       return toImportJobDto(row);
     });
   }
@@ -638,6 +657,7 @@ export class ImportsService {
         },
       });
       if (!row) throw new NotFoundError("Import job not found.");
+      assertSupportStudentImportOnly(authCtx, row.type);
       if (row.status !== "READY" && row.status !== "COMPLETED") {
         throw new ConflictError(
           "JOB_NOT_VALIDATED",
@@ -796,6 +816,7 @@ export class ImportsService {
         select: { id: true, status: true, type: true, validRows: true },
       });
       if (!job) throw new NotFoundError("Import job not found.");
+      assertSupportStudentImportOnly(authCtx, job.type);
       if (job.status !== "READY") {
         throw new ConflictError(
           "JOB_NOT_IN_READY_STATE",
@@ -908,6 +929,7 @@ export class ImportsService {
         },
       });
       if (!row) throw new NotFoundError("Import job not found.");
+      assertSupportStudentImportOnly(authCtx, row.type);
       if (row.status !== "COMPLETED") {
         throw new ConflictError(
           "JOB_NOT_COMPLETED",
