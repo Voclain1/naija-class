@@ -38,6 +38,10 @@ import {
 import { StorageService, pathFor as storagePathFor } from "../../common/storage";
 import { preflightCsv } from "./imports.csv-parser";
 import {
+  normalizeImportFiles,
+  type ImportUploadFile,
+} from "./imports.file-normalizer";
+import {
   EngineFatalError,
   badRowsToCsv,
   buildBadRowsFromSource,
@@ -158,10 +162,15 @@ export class ImportsService {
   // ----------------------------------------------------------------------
   async uploadStudents(
     authCtx: AuthContext,
-    file: UploadFile,
+    files: UploadFile | UploadFile[],
     reqCtx: RequestContext,
   ): Promise<ImportUploadResponse> {
-    return this.uploadImportFile(authCtx, file, reqCtx, "STUDENTS");
+    return this.uploadImportFile(
+      authCtx,
+      Array.isArray(files) ? files : [files],
+      reqCtx,
+      "STUDENTS",
+    );
   }
 
   // POST /imports/guardians/upload — slice 8. Symmetric with uploadStudents
@@ -173,7 +182,7 @@ export class ImportsService {
     file: UploadFile,
     reqCtx: RequestContext,
   ): Promise<ImportUploadResponse> {
-    return this.uploadImportFile(authCtx, file, reqCtx, "GUARDIANS");
+    return this.uploadImportFile(authCtx, [file], reqCtx, "GUARDIANS");
   }
 
   // POST /imports/teachers/upload — slice 10 cp2. Same shell as students /
@@ -185,12 +194,12 @@ export class ImportsService {
     file: UploadFile,
     reqCtx: RequestContext,
   ): Promise<ImportUploadResponse> {
-    return this.uploadImportFile(authCtx, file, reqCtx, "TEACHERS");
+    return this.uploadImportFile(authCtx, [file], reqCtx, "TEACHERS");
   }
 
   private async uploadImportFile(
     authCtx: AuthContext,
-    file: UploadFile,
+    files: UploadFile[],
     reqCtx: RequestContext,
     type: CsvImportJobType,
   ): Promise<ImportUploadResponse> {
@@ -202,10 +211,17 @@ export class ImportsService {
     // export CSVs from Excel and the type field is unreliable). If the
     // body is empty we surface INVALID_CSV with a clearer message than
     // the parser would emit on a zero-length parse.
-    if (!file || file.size === 0) {
+    if (files.length === 0 || files.some((f) => !f || f.size === 0)) {
       throw new ValidationError(
         "INVALID_CSV",
-        "No file uploaded, or the file was empty.",
+        "No file uploaded, or a file was empty.",
+      );
+    }
+    const totalSize = files.reduce((sum, f) => sum + f.size, 0);
+    if (totalSize > 20 * 1024 * 1024) {
+      throw new ValidationError(
+        "INVALID_FILE_FORMAT",
+        "These files are too large together. Upload at most 20 MB at a time.",
       );
     }
 
@@ -213,7 +229,12 @@ export class ImportsService {
     // BEFORE the withTenant transaction so we never open a DB tx for an
     // upload we're going to reject. Preflight is type-agnostic (just
     // CSV shape + row count + header inspection).
-    const preflight = preflightCsv(file.buffer);
+    // Multi-format: DOCX/XLSX/TSV/TXT/PDF (and several files at once,
+    // e.g. one Word list per class) are normalized to one canonical CSV
+    // here; everything downstream keeps parsing CSV. See
+    // imports.file-normalizer.ts for formats, class hints and guards.
+    const normalized = await normalizeImportFiles(files as ImportUploadFile[]);
+    const preflight = preflightCsv(normalized.csvBuffer);
 
     // We need a jobId to derive the storage path; Postgres' uuid()
     // default lives on the column, but doing the insert + put atomically
@@ -251,7 +272,7 @@ export class ImportsService {
         storagePath = await this.storage.put(
           authCtx.schoolId,
           { kind: "import-source", jobId },
-          file.buffer,
+          normalized.csvBuffer,
           "text/csv",
         );
 
@@ -271,8 +292,11 @@ export class ImportsService {
               type,
               totalRows: preflight.totalRows,
               headerCount: preflight.headers.length,
-              fileName: file.originalname,
-              fileSize: file.size,
+              fileName: files.map((f) => f.originalname).join(", ").slice(0, 500),
+              fileSize: totalSize,
+              sourceFormats: normalized.formats,
+              sourceFileCount: normalized.fileCount,
+              sourceTableCount: normalized.tableCount,
             },
           },
         });

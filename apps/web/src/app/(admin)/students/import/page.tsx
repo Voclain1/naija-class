@@ -18,10 +18,10 @@ import { withBasePath } from "@/lib/base-path";
 // Inline error states match the API's documented error codes
 // (FILE_TOO_LARGE, TOO_MANY_ROWS, INVALID_CSV, AMBIGUOUS_HEADERS).
 //
-// We accept .csv only. The server doesn't pin a MIME type because
-// Excel-exported CSVs come through with a variety of types, but we use the
-// `accept` attribute as a friendly client-side filter; the real check is
-// always server-side.
+// We accept CSV, TSV, TXT, Excel (.xlsx), Word (.docx) and PDF, and
+// several files at once (one list per class). The server sniffs the real
+// format from the file contents; `accept` is only a friendly picker
+// filter, the real check is always server-side.
 export default function ImportStudentsUploadPage() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -31,14 +31,17 @@ export default function ImportStudentsUploadPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
 
-  const handleFile = useCallback(
-    async (file: File) => {
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
       setBusy(true);
       setErrorCode(null);
       setErrorMessage(null);
-      setFileName(file.name);
+      setFileName(
+        files.length === 1 ? (files[0]?.name ?? "") : `${files.length} files`,
+      );
       try {
-        const res = await uploadStudentsCsv(file);
+        const res = await uploadStudentsCsv(files);
         // Park the headers + sample rows so the mapping page can render
         // without an extra fetch — see lib/imports/session.ts for why.
         saveUploadResponse(res);
@@ -61,30 +64,31 @@ export default function ImportStudentsUploadPage() {
 
   const onPick = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) void handleFile(file);
+      const files = [...(e.target.files ?? [])];
+      if (files.length > 0) void handleFiles(files);
       // Reset so the same file can be re-picked after an error.
       e.target.value = "";
     },
-    [handleFile],
+    [handleFiles],
   );
 
   const onDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       setDragOver(false);
-      const file = e.dataTransfer.files?.[0];
-      if (file) void handleFile(file);
+      const files = [...e.dataTransfer.files];
+      if (files.length > 0) void handleFiles(files);
     },
-    [handleFile],
+    [handleFiles],
   );
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <WizardStepper steps={IMPORT_WIZARD_STEPS} currentStep={1} title="Import students from CSV" />
+      <WizardStepper steps={IMPORT_WIZARD_STEPS} currentStep={1} title="Import students" />
       <p className="text-sm text-muted-foreground">
-        Upload a CSV exported from your spreadsheet. You&apos;ll map columns
-        on the next screen, then review what&apos;s ready to import.
+        Upload your student list as CSV, Excel, Word or PDF — one file, or
+        one file per class. You&apos;ll map columns on the next screen, then
+        review what&apos;s ready to import.
       </p>
 
       <div className="flex items-center justify-between rounded-md border bg-muted/30 px-4 py-3">
@@ -145,19 +149,20 @@ export default function ImportStudentsUploadPage() {
         <Upload className="h-8 w-8 text-muted-foreground" />
         <div className="flex flex-col gap-1">
           <p className="text-sm font-medium">
-            Drag &amp; drop a CSV here, or click to browse
+            Drag &amp; drop your student list here, or click to browse
           </p>
           <p className="text-xs text-muted-foreground">
-            Up to 5&nbsp;MB · 10,000 rows max
+            CSV, Excel, Word, PDF or text · up to 5&nbsp;MB per file · 10,000 rows max
           </p>
         </div>
         <input
           ref={inputRef}
           type="file"
-          accept=".csv,text/csv"
+          accept=".csv,.tsv,.txt,.xlsx,.docx,.pdf,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
+          multiple
           onChange={onPick}
           className="hidden"
-          aria-label="Choose CSV file"
+          aria-label="Choose student list files"
         />
         <Button
           type="button"
@@ -202,9 +207,11 @@ function humanizeErrorCode(code: string): string {
     case "TOO_MANY_ROWS":
       return "Too many rows in this file";
     case "INVALID_CSV":
-      return "We couldn't read this as a CSV";
+      return "We couldn't read this file";
+    case "INVALID_FILE_FORMAT":
+      return "We couldn't read this file";
     case "AMBIGUOUS_HEADERS":
-      return "Duplicate column headers in your CSV";
+      return "Duplicate column headers in your file";
     case "INVALID_UPLOAD":
       return "We couldn't read the uploaded file";
     case "NETWORK_ERROR":
