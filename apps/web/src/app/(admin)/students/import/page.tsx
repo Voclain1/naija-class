@@ -38,7 +38,7 @@ export default function ImportStudentsUploadPage() {
       setErrorCode(null);
       setErrorMessage(null);
       setFileName(
-        files.length === 1 ? files[0].name : `${files.length} files`,
+        files.length === 1 ? (files[0]?.name ?? "") : `${files.length} files`,
       );
       try {
         const res = await uploadStudentsCsv(files);
