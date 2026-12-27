@@ -100,7 +100,13 @@ interface RequestContext {
 // Support (guided-setup) sessions may run the student CSV import only.
 // The shared lifecycle routes also serve guardian/teacher jobs, so the
 // job type is re-checked here — route allowlisting alone cannot see it.
-function assertSupportStudentImportOnly(authCtx: AuthContext, type: CsvImportJobType): void {
+function assertSupportStudentImportOnly(
+  authCtx: AuthContext,
+  // The DB enum is wider than CsvImportJobType: scanned-register jobs
+  // (STUDENTS_SCAN) share these lifecycle routes, and support sessions
+  // must be refused for them too — hence the widened parameter.
+  type: CsvImportJobType | "STUDENTS_SCAN",
+): void {
   if (authCtx.support && type !== "STUDENTS") {
     throw new ForbiddenError("Support access includes student CSV import only.");
   }
