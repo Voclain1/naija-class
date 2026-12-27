@@ -109,6 +109,21 @@ describe("admin nav items", () => {
     });
   });
 
+  it("lists Import students for support sessions without student.read", () => {
+    // Support setup holds student.import only; the roster (student.read)
+    // stays hidden, and owner/admin keep reaching import from the roster.
+    expect(NAV_ITEMS.find((i) => i.label === "Import students")).toMatchObject({
+      enabled: true,
+      href: "/students/import",
+      requiredPermission: "student.import",
+      hiddenWithPermission: "student.read",
+    });
+    expect(NAV_ITEMS.find((i) => i.label === "Students")).toMatchObject({
+      href: "/students",
+      requiredPermission: "student.read",
+    });
+  });
+
   it("keeps unavailable products out of the daily navigation", () => {
     expect(LATER_PHASE_ITEMS).toEqual([]);
   });
