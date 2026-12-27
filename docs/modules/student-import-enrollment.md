@@ -318,3 +318,37 @@ and the three mapping-submit preconditions.
 The pre-existing student-import specs were **not modified** — that is the
 real proof of D5's backward compatibility, and if a future change needs to
 edit them, D5 has been broken.
+
+---
+
+## 9. Multi-format upload (2026-12-28)
+
+Schools do not keep student lists in CSV. Win-Right Kings Academy sent one
+Word file per class (S/N + Name + Gender, class only in the filename);
+converting those by hand before onboarding does not scale to the next
+school. Student import therefore accepts **CSV, TSV, TXT, XLSX, DOCX and
+PDF**, and **several files in one upload** (merged, union of columns).
+
+Design: normalize at upload, change nothing downstream.
+`imports.file-normalizer.ts` parses each file into tables and re-serializes
+one canonical CSV, which is stored as `source.csv`. Mapping, validate,
+commit, bad-rows and error-report paths are untouched. A lone CSV keeps
+its original bytes. The original document is not retained.
+
+- DOCX: every table; XLSX: every visible sheet (formulas read as cached
+  results, dates as ISO); PDF: text layer only, columns from the header
+  line — scans are refused clearly and pointed at Smart Import.
+- When a table has no class column, a class hint from its heading, sheet
+  name or filename (`Class__Basic_2.docx` → `Basic 2`) is injected as a
+  `Class` column for the mapping wizard. Hints must look like class names
+  and are visible in the sample rows before mapping.
+- Legacy `.xls`/`.doc`, macro-bearing and password-protected files are
+  refused with the fix in the message.
+- Guards: format sniffed from magic bytes; zip entry/size/ratio caps
+  checked before inflation with a hard output cap (zip-bomb); 5 MB per
+  file, 40 files, 20 MB total, 64 columns; the existing 10,000-row cap
+  applies to the normalized CSV. No new dependency (exceljs + pdfjs-dist
+  already in the tree; DOCX reads `word/document.xml` via Node zlib).
+- Guardian/teacher uploads accept the same formats, single file.
+  Support-access (guided setup) student import works unchanged — same
+  route, same authority checks.

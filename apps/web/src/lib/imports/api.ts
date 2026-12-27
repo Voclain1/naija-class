@@ -25,10 +25,18 @@ import { apiFetch, apiFetchResponse } from "../api-client";
 // We don't reuse apiFetch because it forces application/json. The browser
 // MUST set Content-Type for multipart/form-data so the boundary is
 // generated correctly — passing it manually would break the parse.
+// Students accept several files at once (one Word/Excel list per class)
+// and several formats (CSV, TSV, TXT, XLSX, DOCX, PDF); the server
+// normalizes them into one import. Guardians/teachers stay single-file.
 export async function uploadStudentsCsv(
-  file: File,
+  files: File[],
 ): Promise<ImportUploadResponse> {
-  return uploadImportCsv("/imports/students/upload", file);
+  const form = new FormData();
+  for (const file of files) form.append("file", file);
+  return apiFetch<ImportUploadResponse>("/imports/students/upload", {
+    method: "POST",
+    body: form,
+  });
 }
 
 // POST /imports/guardians/upload — slice 8 cp1. Same multipart contract as

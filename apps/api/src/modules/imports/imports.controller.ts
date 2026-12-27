@@ -11,11 +11,12 @@ import {
   Req,
   Res,
   UploadedFile,
+  UploadedFiles,
   UseFilters,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
-import { FileInterceptor } from "@nestjs/platform-express";
+import { FileInterceptor, FilesInterceptor } from "@nestjs/platform-express";
 import {
   ValidationError,
   type ImportCommitAcceptedResponse,
@@ -58,27 +59,26 @@ export class ImportsController {
   // exceeded — that's the only way to enforce the cap WITHOUT first
   // buffering the entire file. The PayloadTooLargeException filter above
   // converts the resulting HTTP exception to our FILE_TOO_LARGE envelope.
+  // Students accept SEVERAL files at once (one Word/Excel list per class
+  // is how schools actually keep them) and several formats — CSV, TSV,
+  // TXT, XLSX, DOCX, PDF — normalized to one CSV in the service. Each
+  // file keeps the 5 MB multer cap; the service caps the total.
   @Post("students/upload")
   @HttpCode(201)
   @Permissions("student.import")
   @UseInterceptors(
-    FileInterceptor("file", {
-      limits: { fileSize: CSV_MAX_FILE_SIZE_BYTES },
+    FilesInterceptor("file", 40, {
+      limits: { fileSize: CSV_MAX_FILE_SIZE_BYTES, files: 40 },
     }),
   )
   @UseFilters(new UploadErrorFilter("5 MB"))
   async uploadStudents(
     @CurrentUser() authCtx: AuthContext,
-    @UploadedFile() file: Express.Multer.File | undefined,
+    @UploadedFiles() files: Express.Multer.File[] | undefined,
     @Ip() ip: string,
     @Req() req: Request,
   ): Promise<ImportUploadResponse> {
-    if (!file) {
-      // FileInterceptor calls the handler even when no `file` field was
-      // present in the multipart body — we have to detect that here.
-      // Throwing a ValidationError lands in the global HttpExceptionFilter
-      // (not the controller-scoped filter above, since ValidationError
-      // isn't a NestJS HttpException) and emits the standard 400 envelope.
+    if (!files || files.length === 0) {
       throw new ValidationError(
         "INVALID_UPLOAD",
         "No file uploaded. Use multipart/form-data with a 'file' field.",
@@ -86,11 +86,11 @@ export class ImportsController {
     }
     return this.service.uploadStudents(
       authCtx,
-      {
+      files.map((file) => ({
         buffer: file.buffer,
         originalname: file.originalname,
         size: file.size,
-      },
+      })),
       {
         ipAddress: ip,
         userAgent: req.header("user-agent") ?? null,
