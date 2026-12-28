@@ -39,7 +39,7 @@ describe("admin menu families", () => {
     expect(blocks.at(-1)).toMatchObject({ kind: "item", item: { href: "/what-changed" } });
     const students = blocks.find((b) => b.kind === "group" && b.label === "Students");
     expect(students && students.kind === "group" ? students.items.map((i) => i.href) : []).toEqual([
-      "/students", "/students/import", "/guardians", "/admissions", "/enrollments", "/id-cards/students",
+      "/students", "/students/import", "/guardians", "/admissions", "/enrollments", "/id-cards/students", "/enrollments/promote",
     ]);
     // Bursary (the Finance pages, which have their own tabs) stands alone;
     // Staff is a section now that Staff ID cards sit beside it.
