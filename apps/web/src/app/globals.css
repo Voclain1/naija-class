@@ -291,7 +291,7 @@
   .dashboard-welcome { padding: 1.25rem; min-height: 285px; border-radius: 1.3rem; }
   .dashboard-welcome > div:first-of-type { max-width: 100%; }
   .dashboard-welcome h1 { max-width: 290px; font-size: 2.05rem; padding-right: 20px; }
-  .dashboard-welcome-art { width: 135px; height: 130px; top: -18px; right: -28px; opacity: .38; }
+  /* Art may bleed past the card (clipped) but never past the phone screen: right:-28px put it ~10px beyond 390/360px viewports (device-qa-viewports). */.dashboard-welcome-art { width: 135px; height: 130px; top: -18px; right: -14px; opacity: .38; }
   .dashboard-welcome > div:last-child { width: 100%; max-width: 100%; }
   .dashboard-stats .metric-content { padding: .85rem; }
   .dashboard-stats .metric-label { gap: .3rem; align-items: center; }
