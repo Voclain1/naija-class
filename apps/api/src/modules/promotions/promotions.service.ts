@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 
 import { withTenant } from "@school-kit/db";
 import {
+  ForbiddenError,
   NotFoundError,
   ValidationError,
   type CommitPromotionInput,
@@ -89,6 +90,7 @@ export class PromotionsService {
           : "YEAR_PROMOTION";
 
       assertForwardInTime(mode, source, target);
+      assertSupportTermRoll(authCtx, mode);
 
       const [sourceEnrollments, levels, arms, targetEnrollments] =
         await Promise.all([
@@ -303,6 +305,16 @@ export class PromotionsService {
             ? "TERM_ROLL"
             : "YEAR_PROMOTION";
         assertForwardInTime(mode, source, target);
+        assertSupportTermRoll(authCtx, mode);
+        if (authCtx.support) {
+          for (const d of input.decisions) {
+            if (d.action !== "PROMOTE" && d.action !== "EXCLUDE") {
+              throw new ForbiddenError(
+                "Support access can only bring students forward within the same academic year; graduating or repeating students is for the school.",
+              );
+            }
+          }
+        }
 
         const studentIds = input.decisions.map((d) => d.studentId);
         const requestedArmIds = [
@@ -411,6 +423,14 @@ export class PromotionsService {
             continue;
           }
 
+          if (authCtx.support && arm.id !== sourceEnrollment.classArmId) {
+            errors.push({
+              studentId: decision.studentId,
+              reason: "Support access cannot change a student's class arm.",
+            });
+            continue;
+          }
+
           toEnrol.push({
             studentId: decision.studentId,
             classArmId: arm.id,
@@ -507,6 +527,13 @@ export class PromotionsService {
               graduated: result.graduated,
               skipped: result.skipped,
               errors: errors.length,
+              ...(authCtx.support
+                ? {
+                    supportSessionId: authCtx.support.supportSessionId,
+                    supportScope: authCtx.support.scope,
+                    supportReason: authCtx.support.reason,
+                  }
+                : {}),
             },
           },
         });
@@ -514,6 +541,19 @@ export class PromotionsService {
         return result;
       },
       { timeoutMs: COMMIT_TIMEOUT_MS, label: "promotions.commit" },
+    );
+  }
+}
+
+// Support (guided setup) may bring students forward TERM_ROLL only: same
+// academic year, same arm (checked per decision in commit), PROMOTE/EXCLUDE
+// only. Year promotion moves children up a level and graduation ends their
+// schooling — those stay with the school's owner/admin. The route allowlist
+// and promotion.* permissions alone cannot express this, so it lives here.
+function assertSupportTermRoll(authCtx: AuthContext, mode: PromotionMode): void {
+  if (authCtx.support && mode !== "TERM_ROLL") {
+    throw new ForbiddenError(
+      "Support access can only bring students forward within the same academic year.",
     );
   }
 }

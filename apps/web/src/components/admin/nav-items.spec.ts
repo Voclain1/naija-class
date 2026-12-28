@@ -124,6 +124,15 @@ describe("admin nav items", () => {
     });
   });
 
+  it("lists Bring students forward for support sessions without enrollment.read", () => {
+    expect(NAV_ITEMS.find((i) => i.label === "Bring students forward")).toMatchObject({
+      enabled: true,
+      href: "/enrollments/promote",
+      requiredPermission: "promotion.commit",
+      hiddenWithPermission: "enrollment.read",
+    });
+  });
+
   it("keeps unavailable products out of the daily navigation", () => {
     expect(LATER_PHASE_ITEMS).toEqual([]);
   });

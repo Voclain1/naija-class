@@ -19,9 +19,11 @@ describe("platform support access scope", () => {
     expect(supportRouteAllowed("GET", "/subjects")).toBe(true);
     expect(supportRouteAllowed("POST", "/subjects/bulk")).toBe(true);
     expect(supportRouteAllowed("POST", "/class-levels/abc/class-subjects/bulk")).toBe(true);
+    expect(supportRouteAllowed("GET", "/promotions/preview")).toBe(true);
+    expect(supportRouteAllowed("POST", "/promotions/commit")).toBe(true);
   });
   it("refuses PII, health, payroll, finance and deletes", () => {
-    for (const [m, p] of [["GET","/students"],["POST","/imports/guardians/upload"],["POST","/imports/teachers/upload"],["DELETE","/imports/abc"],["GET","/health/records"],["GET","/hr/payroll"],["POST","/payments"],["GET","/invoices"],["DELETE","/terms/abc"],["DELETE","/class-levels/abc"],["POST","/users/invite"],["GET","/guardians"],["GET","/schools/me/paystack"],["PATCH","/schools/me/bank-account"],["DELETE","/schools/me/admission-numbers"],["GET","/staff"],["GET","/subject-hides"]] as const) {
+    for (const [m, p] of [["GET","/students"],["POST","/imports/guardians/upload"],["POST","/imports/teachers/upload"],["DELETE","/imports/abc"],["GET","/health/records"],["GET","/hr/payroll"],["POST","/payments"],["GET","/invoices"],["DELETE","/terms/abc"],["DELETE","/class-levels/abc"],["POST","/users/invite"],["GET","/guardians"],["GET","/schools/me/paystack"],["PATCH","/schools/me/bank-account"],["DELETE","/schools/me/admission-numbers"],["GET","/staff"],["GET","/subject-hides"],["GET","/promotions"],["DELETE","/promotions/commit"]] as const) {
       expect(supportRouteAllowed(m, p)).toBe(false);
     }
   });
@@ -33,5 +35,7 @@ describe("platform support access scope", () => {
     expect(SUPPORT_SETUP_PERMISSIONS).toContain("fee-item.create");
     expect(SUPPORT_SETUP_PERMISSIONS).not.toContain("fee-item.delete");
     expect(SUPPORT_SETUP_PERMISSIONS).toContain("student.import");
+    expect(SUPPORT_SETUP_PERMISSIONS).toContain("promotion.read");
+    expect(SUPPORT_SETUP_PERMISSIONS).toContain("promotion.commit");
   });
 });

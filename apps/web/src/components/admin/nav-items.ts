@@ -131,6 +131,11 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Staff attendance", href: "/staff-attendance", icon: CalendarClock, group: "staff", keywords: ["clock in", "clock out", "staff present", "late", "absent staff"], enabled: true, requiredAnyPermission: ["staff-attendance.read", "staff-attendance.clock"] },
   { label: "HR", href: "/hr", icon: Users, group: "staff", keywords: ["hr", "employees", "departments", "onboarding", "probation", "documents"], enabled: true, requiredPermission: "hr.read" },
   { label: "Students in classes", href: "/enrollments", icon: UserPlus, group: "students", module: "students", keywords: ["enrollments", "classes", "placement", "promote", "term"], enabled: true, requiredPermission: "enrollment.read" },
+  // Guided-setup support holds promotion.commit (TERM_ROLL only, enforced
+  // server-side) but not enrollment.read, so the entry above hides the
+  // Bring students forward door. Hidden from enrollment.read holders, who
+  // reach it from Students in classes as before.
+  { label: "Bring students forward", href: "/enrollments/promote", icon: UserPlus, group: "students", module: "students", keywords: ["bring forward", "term roll", "next term", "promote"], enabled: true, requiredPermission: "promotion.commit", hiddenWithPermission: "enrollment.read" },
   {
     id: "attendance",
     label: "Attendance",
