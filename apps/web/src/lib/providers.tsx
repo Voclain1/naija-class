@@ -9,6 +9,7 @@ import { NavigationProgress } from "@/components/navigation-progress";
 import { Toaster } from "@/components/ui/sonner";
 
 import { AssistantProvider } from "@/components/assistant/assistant-provider";
+import { InstallAppProvider } from "@/components/pwa/install-app";
 
 import { AuthProvider } from "./auth/auth-provider";
 import { PostHogProvider } from "./observability/posthog-provider";
@@ -42,7 +43,10 @@ export function Providers({ children }: { children: ReactNode }) {
           <AuthProvider>
             {/* The assistant's in-memory conversation lives above the staff
                 shells so it survives navigation between them. */}
-            <AssistantProvider>{children}</AssistantProvider>
+            <AssistantProvider>
+              {/* Inside AuthProvider: the install banner waits for sign-in. */}
+              <InstallAppProvider>{children}</InstallAppProvider>
+            </AssistantProvider>
           </AuthProvider>
         </PostHogProvider>
         {/* useSearchParams() requires a Suspense boundary or Next fails the

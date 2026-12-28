@@ -16,6 +16,7 @@ import {
 import { useAuth } from "@/lib/auth/use-auth";
 import { SchoolKitIcon } from "@/components/brand/schoolkit-mark";
 import { SchoolLogo } from "@/components/school/school-logo";
+import { InstallAppButton } from "@/components/pwa/install-app";
 
 import { CommandDialog, useCommandDialogHotkey } from "./command-dialog";
 import { QuickActionPills } from "./quick-action-pills";
@@ -183,6 +184,7 @@ export function AdminTopbar({
           )}
         </div>
 
+        <InstallAppButton />
         <ThemeToggle />
 
         <DropdownMenu>
