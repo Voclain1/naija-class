@@ -103,3 +103,18 @@ export async function setSchoolPlan(schoolId: string, plan: string): Promise<voi
     await tx.school.update({ where: { id: schoolId }, data: { plan: plan as never } });
   });
 }
+
+// Student portal QA (2026-12-29): give a fictional student a known portal
+// password so the signed-in student screens can be swept. Reuses the
+// precomputed argon2 hash above (e2e has no argon2 of its own); the
+// invitation/accept half is covered by the student-portal API specs.
+export const STUDENT_PORTAL_PASSWORD = OLD_RULES_PASSWORD;
+
+export async function setStudentPortalPassword(schoolId: string, studentId: string): Promise<void> {
+  await withTenant(schoolId, (db) =>
+    db.student.update({
+      where: { id: studentId },
+      data: { passwordHash: OLD_RULES_HASH, activatedAt: new Date() },
+    }),
+  );
+}
