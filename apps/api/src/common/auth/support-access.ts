@@ -1,7 +1,9 @@
 // Least-scope setup permissions for a platform support session.
 // Includes student CSV import only (name/class/gender, DOB optional) so
 // guided onboarding does not wait on an owner invite. Deliberately excludes:
-// student/guardian records beyond that import, health, payroll, finance
+// student/guardian records beyond that import and same-year TERM_ROLL
+// (PromotionsService refuses year promotion/graduate/repeat/arm change
+// for support), health, payroll, finance
 // transactions/invoices/payments, messaging, roles/users, bank destination.
 // Fee CATALOGUE (categories/items) is setup; charging/collecting is not.
 export const SUPPORT_SETUP_PERMISSIONS = [
@@ -15,6 +17,7 @@ export const SUPPORT_SETUP_PERMISSIONS = [
   "fee-category.read", "fee-category.create", "fee-category.update",
   "fee-item.read", "fee-item.create", "fee-item.update",
   "student.import",
+  "promotion.read", "promotion.commit",
 ] as const;
 
 // Deny-by-default route allowlist for support sessions. AuthGuard attaches
@@ -59,6 +62,10 @@ export const SUPPORT_SETUP_ROUTES: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/imports/:id"],
   ["GET", "/imports/:id/bad-rows.csv"],
   ["GET", "/imports/:id/error-report.csv"],
+  // Bring students forward, TERM_ROLL only — enforced in PromotionsService
+  // (same academic year, same arm, PROMOTE/EXCLUDE only), not by route alone.
+  ["GET", "/promotions/preview"],
+  ["POST", "/promotions/commit"],
 ];
 
 export function supportRouteAllowed(method: string, path: string): boolean {

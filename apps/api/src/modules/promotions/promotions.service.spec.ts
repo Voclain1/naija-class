@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 
 import { basePrisma, withTenant } from "@school-kit/db";
-import { ValidationError } from "@school-kit/types";
+import { ForbiddenError, ValidationError } from "@school-kit/types";
 
 import { AuthService } from "../auth/auth.service";
 import { PromotionsService } from "./promotions.service";
@@ -590,6 +590,95 @@ describe("PromotionsService", () => {
         enrolled: 1,
         promoted: 1,
       });
+    });
+  });
+
+  describe("support guided setup — TERM_ROLL only", () => {
+    const supportCtx = (f: Fixture) => ({
+      ...f.authCtx,
+      support: {
+        supportSessionId: "support-session-1",
+        scope: "SETUP" as const,
+        reason: "guided setup term roll",
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      },
+    });
+
+    async function enrolFirstTerm(f: Fixture) {
+      await withTenant(f.schoolId, async (db) => {
+        const term = await db.term.findUniqueOrThrow({ where: { id: f.thisYearTerm1Id } });
+        await db.enrollment.create({
+          data: {
+            schoolId: f.schoolId,
+            studentId: f.studentIds[0],
+            termId: f.thisYearTerm1Id,
+            academicYearId: term.academicYearId,
+            classArmId: f.arm1aId,
+            status: "ENROLLED",
+          },
+        });
+      });
+    }
+
+    it("previews and commits First to Second Term same year, audited with support session", async () => {
+      const f = await fixture("support-roll");
+      await enrolFirstTerm(f);
+      const preview = await service.preview(supportCtx(f), {
+        sourceTermId: f.thisYearTerm1Id,
+        targetTermId: f.thisYearTerm2Id,
+      });
+      expect(preview.mode).toBe("TERM_ROLL");
+      expect(preview.candidates).toHaveLength(1);
+
+      const result = await service.commit(
+        supportCtx(f),
+        {
+          sourceTermId: f.thisYearTerm1Id,
+          targetTermId: f.thisYearTerm2Id,
+          decisions: [{ studentId: f.studentIds[0], action: "PROMOTE", classArmId: f.arm1aId }],
+        },
+        reqCtx,
+      );
+      expect(result.enrolled).toBe(1);
+      expect(result.errors).toEqual([]);
+
+      const audit = await withTenant(f.schoolId, (db) =>
+        db.auditLog.findFirst({ where: { action: "promotion.commit", entityId: f.thisYearTerm2Id } }),
+      );
+      expect(audit?.metadata).toMatchObject({
+        mode: "TERM_ROLL",
+        supportSessionId: "support-session-1",
+        supportScope: "SETUP",
+      });
+    });
+
+    it("refuses cross-year preview and commit", async () => {
+      const f = await fixture("support-year");
+      await expect(service.preview(supportCtx(f), {
+        sourceTermId: f.lastYearTermId, targetTermId: f.thisYearTerm1Id,
+      })).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(service.commit(supportCtx(f), {
+        sourceTermId: f.lastYearTermId, targetTermId: f.thisYearTerm1Id,
+        decisions: [{ studentId: f.studentIds[0], action: "PROMOTE", classArmId: f.arm2aId }],
+      }, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+    });
+
+    it("refuses GRADUATE/REPEAT and arm changes", async () => {
+      const f = await fixture("support-refuse");
+      await enrolFirstTerm(f);
+      for (const action of ["GRADUATE", "REPEAT"] as const) {
+        await expect(service.commit(supportCtx(f), {
+          sourceTermId: f.thisYearTerm1Id, targetTermId: f.thisYearTerm2Id,
+          decisions: [{ studentId: f.studentIds[0], action, classArmId: f.arm1aId }],
+          confirmGraduations: true,
+        }, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      }
+      const moved = await service.commit(supportCtx(f), {
+        sourceTermId: f.thisYearTerm1Id, targetTermId: f.thisYearTerm2Id,
+        decisions: [{ studentId: f.studentIds[0], action: "PROMOTE", classArmId: f.arm1bId }],
+      }, reqCtx);
+      expect(moved.enrolled).toBe(0);
+      expect(moved.errors[0].reason).toContain("cannot change");
     });
   });
 });

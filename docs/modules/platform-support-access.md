@@ -2,7 +2,7 @@
 
 ## Purpose
 A platform super-admin can enter one school to configure onboarding basics
-(profile, logo, classes, terms, fee catalogue, admission-number settings, student CSV import) without the owner inviting
+(profile, logo, classes, terms, fee catalogue, admission-number settings, student CSV import, same-year Bring students forward) without the owner inviting
 them as staff and without full impersonation.
 
 ## Design
@@ -40,6 +40,14 @@ them as staff and without full impersonation.
   payroll/HR, invoices/payments/transactions, messaging, users/roles,
   deletes, bank destination (also field-guarded in `patchMe`), report-card
   and module settings. `/auth/me` redacts bank/Paystack fields.
+  Bring students forward (`GET /promotions/preview`,
+  `POST /promotions/commit`, `promotion.read`/`promotion.commit`) is
+  included for TERM_ROLL only: `PromotionsService` refuses support
+  sessions a cross-year promotion, GRADUATE/REPEAT decisions, and any
+  destination arm other than the student's current arm; the commit audit
+  row carries the support session id/scope/reason. This is the guided-setup
+  fix for students imported into First Term who must be enrolled into
+  Second Term of the same year without waiting on an owner invite.
 - Audit: entry/exit/revoke rows in the tenant audit log plus a platform
   row; every support action (allowed, refused, error) writes
   `platform_support.action` with method/path/outcome.
