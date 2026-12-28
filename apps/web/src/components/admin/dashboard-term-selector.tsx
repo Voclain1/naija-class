@@ -163,7 +163,7 @@ export function DashboardTermSelector() {
     <select
       value={termId}
       onChange={(e) => setTermForUrl(e.target.value)}
-      className="h-9 max-w-[5.5rem] rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:max-w-none sm:px-3 sm:text-sm"
+      className="h-9 max-w-[4.5rem] rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:max-w-none sm:px-3 sm:text-sm"
       aria-label="Select term"
     >
       {terms.map((t) => (

@@ -124,6 +124,12 @@ export function AdminTopbar({
       <div className="app-topbar-controls flex shrink-0 items-center gap-1 sm:gap-2">
         <DashboardTermSelector />
 
+        {/* Help + theme hide below sm: with the Install app button (#700)
+            the controls row no longer fits a 360px phone — the account
+            control was pushed past the right edge. Install stays visible
+            (it is the tap target schools are told to use); guide/what's-new
+            remain in the menu drawer and theme follows the device. */}
+        <div className="hidden sm:block">
         <DropdownMenu open={helpOpen} onOpenChange={setHelpOpen}>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="Help">
@@ -164,6 +170,7 @@ export function AdminTopbar({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
 
         <div className="relative">
           <Button
@@ -185,7 +192,9 @@ export function AdminTopbar({
         </div>
 
         <InstallAppButton />
-        <ThemeToggle />
+        <div className="hidden sm:block">
+          <ThemeToggle />
+        </div>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
