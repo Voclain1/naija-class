@@ -1,5 +1,5 @@
 import { DM_Sans } from "next/font/google";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 import { withBasePath } from "@/lib/base-path";
@@ -31,6 +31,10 @@ export const metadata: Metadata = {
   // sign-up pages were left to be indexed on their own. The portal and CBT
   // apps already set the same policy in their layouts.
   robots: { index: false, follow: false },
+  // Installable PWA (components/pwa/install-app.tsx): manifest scope and
+  // start_url are /staff/, matching the base path.
+  manifest: withBasePath("/manifest.webmanifest"),
+  appleWebApp: { capable: true, title: "SchoolKit", statusBarStyle: "default" },
   icons: {
     icon: [
       { url: withBasePath("/brand/schoolkit-favicon-32.png"), sizes: "32x32", type: "image/png" },
@@ -54,3 +58,5 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     </html>
   );
 }
+
+export const viewport: Viewport = { themeColor: "#0E5C43" };
