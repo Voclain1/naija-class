@@ -42,3 +42,12 @@ First CI run red (e2e shard 3/5), three causes, fixed on the branch:
 Still pending (honest): real Android/iOS device pass — install prompt,
 standalone launch, icon/splash, camera gate scan, push, file upload.
 Emulated widths are not a device pass.
+
+Shard timeout fix: shard 3/5 was cancelled at the 40-minute job limit —
+all four tests (20+20+10+10m timeouts) sat in one file and Playwright
+shards by file with workers=1/not fullyParallel, so one shard carried
+every role. Split into qa-roles-{base-a,base-b,appt-a,appt-b,appt-c,
+student}.spec.ts + parent in the original file, shared helpers in
+e2e/fixtures/qa-roles.ts. Also faster: home loads once then resizes
+(no reload per viewport), menu read without re-navigating, waits
+120s->30s fail-fast, group timeouts 8m/6m. Coverage unchanged.
