@@ -93,9 +93,7 @@ export async function toXlsx(doc: ExportDocument): Promise<Buffer> {
     const sheet = workbook.addWorksheet(sheetName(table.title, taken), {
       properties: { tabColor: { argb: `FF${EXPORT_BRAND.green}` } },
     });
-    sheet.oddFooter.center.text = "SchoolKit · schoolkit.ng";
-    sheet.oddFooter.center.size = 9;
-    sheet.oddFooter.center.color = EXPORT_BRAND.green;
+    sheet.headerFooter.oddFooter = `&C&9&K${EXPORT_BRAND.green}SchoolKit · schoolkit.ng`;
     const heading = [doc.title, table.title !== doc.title ? table.title : null].filter(Boolean).join(" — ");
     const headingRow = sheet.addRow([heading]);
     headingRow.font = { bold: true, size: 14, color: { argb: `FF${EXPORT_BRAND.green}` } };

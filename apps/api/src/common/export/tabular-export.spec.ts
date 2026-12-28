@@ -60,7 +60,7 @@ describe("toXlsx", () => {
     expect(header.fill).toMatchObject({ fgColor: { argb: "FF0E5C43" } });
     expect(header.font?.color?.argb).toBe("FFFFFFFF");
     expect(sheet.getRow(7).getCell(1).fill).toMatchObject({ fgColor: { argb: "FFF7F5EF" } });
-    expect(sheet.oddFooter.center.text).toContain("SchoolKit");
+    expect(sheet.headerFooter.oddFooter).toContain("SchoolKit");
   });
 
   it("stores a value starting with = as text, never a formula", async () => {
