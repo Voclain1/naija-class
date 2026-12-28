@@ -48,6 +48,21 @@ describe("toXlsx", () => {
     expect(typeof values[4]![1]).toBe("number");
   });
 
+  it("brands the workbook: green header, cream banding, SchoolKit footer", async () => {
+    const wb = await readBack(
+      await toXlsx(doc([
+        { name: "JSS 1 Blue", taken: 41, last: null },
+        { name: "JSS 2 Blue", taken: 40, last: null },
+      ])),
+    );
+    const sheet = wb.getWorksheet("Registers")!;
+    const header = sheet.getRow(5).getCell(1);
+    expect(header.fill).toMatchObject({ fgColor: { argb: "FF0E5C43" } });
+    expect(header.font?.color?.argb).toBe("FFFFFFFF");
+    expect(sheet.getRow(7).getCell(1).fill).toMatchObject({ fgColor: { argb: "FFF7F5EF" } });
+    expect(sheet.headerFooter.oddFooter).toContain("SchoolKit");
+  });
+
   it("stores a value starting with = as text, never a formula", async () => {
     const wb = await readBack(await toXlsx(doc([{ name: "=HYPERLINK(\"x\")", taken: 1, last: null }])));
     const cell = wb.getWorksheet("Registers")!.getRow(6).getCell(1);
@@ -81,6 +96,12 @@ describe("toPrintHtml", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(html).toContain("Green Field School · First Term 2026/2027 · Printed 2026-10-16");
+  });
+
+  it("brands the PDF: green headings/header and a SchoolKit footer", () => {
+    const html = toPrintHtml(doc([]), { logoDataUri: null, printedOn: "2026-10-16" });
+    expect(html).toContain("th { background: #0E5C43; color: #fff; }");
+    expect(html).toContain("<footer>SchoolKit · schoolkit.ng</footer>");
   });
 
   it("says so when a table is empty", () => {

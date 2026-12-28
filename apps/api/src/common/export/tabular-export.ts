@@ -51,6 +51,11 @@ export interface ExportDocument {
 
 export const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+// Brand (owner, 2026-12-28): exported files are branded, not plain black and
+// white. The school's own name/logo stays primary; SchoolKit green carries
+// the headings and a small footer credit. Same green as the app/PWA theme.
+export const EXPORT_BRAND = { green: "0E5C43", cream: "F7F5EF", ink: "13262E" } as const;
+
 const MAX_COLUMN_WIDTH = 50;
 const MIN_COLUMN_WIDTH = 8;
 
@@ -85,25 +90,37 @@ export async function toXlsx(doc: ExportDocument): Promise<Buffer> {
   const taken = new Set<string>();
 
   for (const table of doc.tables) {
-    const sheet = workbook.addWorksheet(sheetName(table.title, taken));
+    const sheet = workbook.addWorksheet(sheetName(table.title, taken), {
+      properties: { tabColor: { argb: `FF${EXPORT_BRAND.green}` } },
+    });
+    sheet.headerFooter.oddFooter = `&C&9&K${EXPORT_BRAND.green}SchoolKit · schoolkit.ng`;
     const heading = [doc.title, table.title !== doc.title ? table.title : null].filter(Boolean).join(" — ");
-    sheet.addRow([heading]).font = { bold: true, size: 13 };
-    sheet.addRow([[doc.schoolName, doc.subtitle].filter(Boolean).join(" · ")]);
-    if (table.note) sheet.addRow([table.note]);
+    const headingRow = sheet.addRow([heading]);
+    headingRow.font = { bold: true, size: 14, color: { argb: `FF${EXPORT_BRAND.green}` } };
+    const metaRow = sheet.addRow([[doc.schoolName, doc.subtitle].filter(Boolean).join(" · ")]);
+    metaRow.font = { bold: true, color: { argb: `FF${EXPORT_BRAND.ink}` } };
+    if (table.note) sheet.addRow([table.note]).font = { italic: true, color: { argb: "FF4A5A60" } };
     sheet.addRow([]);
 
     const headerRow = sheet.addRow(table.columns.map((c) => c.header));
-    headerRow.font = { bold: true };
+    headerRow.font = { bold: true, color: { argb: "FFFFFFFF" } };
+    headerRow.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${EXPORT_BRAND.green}` } };
+    headerRow.alignment = { vertical: "middle", wrapText: true };
     sheet.views = [{ state: "frozen", ySplit: headerRow.number }];
 
     const widths = table.columns.map((c) => c.header.length);
-    for (const row of table.rows) {
+    table.rows.forEach((row, rowIndex) => {
       const values = table.columns.map((c) => c.value(row));
-      sheet.addRow(values.map((v) => (v === null ? null : v)));
+      const added = sheet.addRow(values.map((v) => (v === null ? null : v)));
+      if (rowIndex % 2 === 1) {
+        added.eachCell({ includeEmpty: true }, (cell) => {
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${EXPORT_BRAND.cream}` } };
+        });
+      }
       values.forEach((v, i) => {
         widths[i] = Math.max(widths[i] ?? 0, v === null ? 0 : String(v).length);
       });
-    }
+    });
     widths.forEach((w, i) => {
       sheet.getColumn(i + 1).width = Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, w + 2));
     });
@@ -170,15 +187,17 @@ export function toPrintHtml(doc: ExportDocument, opts: PrintHtmlOptions): string
   body { font-family: Helvetica, Arial, sans-serif; color: #13262E; font-size: 10pt; margin: 0; padding: 0 2px; }
   header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
   .logo { height: 44px; width: auto; }
-  h1 { font-size: 15pt; margin: 0; }
+  h1 { font-size: 15pt; margin: 0; color: #0E5C43; }
   .meta { margin: 2px 0 0; color: #4a5a60; }
-  h2 { font-size: 12pt; margin: 16px 0 4px; }
+  h2 { font-size: 12pt; margin: 16px 0 4px; color: #0E5C43; }
   .note { margin: 0 0 6px; color: #4a5a60; }
   table { width: 100%; border-collapse: collapse; }
   thead { display: table-header-group; }
   tr { page-break-inside: avoid; }
   th, td { border: 1px solid #c9cfc9; padding: 4px 6px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
-  th { background: #eef0ea; }
+  th { background: #0E5C43; color: #fff; }
+  tbody tr:nth-child(even) td { background: #F7F5EF; }
+  footer { margin-top: 14px; padding-top: 6px; border-top: 1px solid #c9cfc9; color: #0E5C43; font-size: 8pt; }
   .num { text-align: right; }
   .nowrap { white-space: nowrap; }
   .empty { text-align: center; color: #4a5a60; }
@@ -187,5 +206,6 @@ export function toPrintHtml(doc: ExportDocument, opts: PrintHtmlOptions): string
     [doc.schoolName, doc.subtitle, `Printed ${opts.printedOn}`].filter(Boolean).join(" · "),
   )}</p></div></header>
 ${tables}
+<footer>SchoolKit · schoolkit.ng</footer>
 </body></html>`;
 }
