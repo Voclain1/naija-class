@@ -81,7 +81,7 @@ export default function StudentHomePage() {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-5 px-4 pb-16 pt-6 sm:pt-10">
       <section className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12936a] via-[#0e5c43] to-[#063626] p-6 text-white shadow-xl shadow-emerald-900/25 ring-1 ring-emerald-950/10 sm:p-7">
-        <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10" />
+        <span aria-hidden className="pointer-events-none absolute -right-4 -top-14 h-44 w-44 rounded-full bg-white/10" />
         <span aria-hidden className="pointer-events-none absolute -bottom-20 right-16 h-40 w-40 rounded-full bg-amber-300/15" />
         <div className="relative flex items-center gap-4">
           <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/15 text-xl font-bold ring-4 ring-white/20">

@@ -106,21 +106,58 @@ async function sweepHome(
   }
 }
 
-/** Menu link paths at PC width, normalised (strip the /staff mount). */
+/**
+ * Menu link paths at PC width, normalised (strip the /staff mount).
+ *
+ * The staff menu folds into families (nav-groups): a closed section's links
+ * are NOT in the DOM at all (menu-families spec asserts toHaveCount(0)), so
+ * reading `aside a` once only ever sees the open section — the owner
+ * baseline then "lacks" /settings and every role "lacks" its own area.
+ * Open each folded section in turn and union the links seen; a section
+ * button is clicked at most once (by its label), so an accordion that
+ * closes the previous section cannot loop us.
+ */
 async function menuPaths(page: Page): Promise<string[]> {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(600);
-  return page.evaluate(() => {
-    const paths = new Set<string>();
-    for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("aside a[href], nav a[href]"))) {
-      try {
-        let p = new URL(a.href).pathname;
-        if (p.startsWith("/staff/")) p = p.slice("/staff".length);
-        paths.add(p);
-      } catch { /* ignore non-URL hrefs */ }
+  // The menu draws after permissions load.
+  await page
+    .locator("aside a[href], nav a[href]")
+    .first()
+    .waitFor({ timeout: 60_000 })
+    .catch(() => undefined);
+  const collect = () =>
+    page.evaluate(() => {
+      const paths: string[] = [];
+      for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("aside a[href], nav a[href]"))) {
+        try {
+          let p = new URL(a.href).pathname;
+          if (p.startsWith("/staff/")) p = p.slice("/staff".length);
+          paths.push(p);
+        } catch { /* ignore non-URL hrefs */ }
+      }
+      return paths;
+    });
+  const paths = new Set<string>(await collect());
+  const opened = new Set<string>();
+  for (let i = 0; i < 16; i++) {
+    const sections = page.locator(
+      'aside button[aria-expanded="false"], nav button[aria-expanded="false"]',
+    );
+    let clicked = false;
+    for (let j = 0; j < (await sections.count()); j++) {
+      const section = sections.nth(j);
+      const label = ((await section.textContent()) ?? "").trim().replace(/\s+/g, " ");
+      if (!label || opened.has(label)) continue;
+      opened.add(label);
+      await section.click().catch(() => undefined);
+      await page.waitForTimeout(300);
+      clicked = true;
+      break;
     }
-    return [...paths];
-  });
+    for (const p of await collect()) paths.add(p);
+    if (!clicked) break;
+  }
+  return [...paths];
 }
 
 interface RoleCase {
@@ -356,9 +393,24 @@ test("QA student portal: fits PC/tablet/mobile, parent/staff areas blocked", asy
     try {
       await page.goto(`${PORTAL_BASE_URL}/student/login?school=${school.slug}`);
       await page.getByLabel("Admission number").fill(admissionNumber);
-      await page.getByLabel("Password", { exact: true }).fill(STUDENT_PORTAL_PASSWORD);
+      // Not getByLabel("Password", { exact: true }): the student login's
+      // password label also wraps the Show/Hide button, so its accessible
+      // name is "Password Show" and an exact match waits forever (the
+      // first CI run's student timeout). The password input is unambiguous.
+      await page.locator('input[type="password"]').fill(STUDENT_PORTAL_PASSWORD);
       await page.getByRole("button", { name: "Sign in" }).click();
-      await expect(page).toHaveURL(new RegExp(`${PORTAL_BASE_URL}/student$`), { timeout: 60_000 });
+      // Fail fast with the page's own words if sign-in is refused, instead
+      // of a blind 60s URL wait that hides why.
+      await expect
+        .poll(
+          async () => {
+            if (new RegExp(`${PORTAL_BASE_URL}/student$`).test(page.url())) return "signed-in";
+            const alert = page.getByRole("alert");
+            return (await alert.count()) > 0 ? `refused: ${await alert.first().textContent()}` : "waiting";
+          },
+          { timeout: 60_000 },
+        )
+        .toBe("signed-in");
 
       await sweepHome(page, "student", `${PORTAL_BASE_URL}/student`, attach, problems);
 

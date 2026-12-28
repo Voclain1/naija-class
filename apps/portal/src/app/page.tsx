@@ -286,7 +286,7 @@ export default function DashboardPage() {
           tokens). Silent until the summary loads: no made-up zero. */}
       {family ? (
         <section aria-label="Family balance" className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12936a] via-[#0e5c43] to-[#063626] p-5 text-white shadow-xl shadow-emerald-900/25 ring-1 ring-emerald-950/10 sm:p-7">
-          <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full bg-white/10" />
+          <span aria-hidden className="pointer-events-none absolute -right-4 -top-14 h-44 w-44 rounded-full bg-white/10" />
           <span aria-hidden className="pointer-events-none absolute -bottom-20 right-16 h-40 w-40 rounded-full bg-amber-300/15" />
           <div className="relative flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">

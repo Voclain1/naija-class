@@ -24,6 +24,21 @@ coverage instead of pretending:
 - `e2e/fixtures/db.ts`: `setStudentPortalPassword` fixture (known hash)
   so the student screens can be reached without an invite round-trip.
 
+First CI run red (e2e shard 3/5), three causes, fixed on the branch:
+
+- Nav selector: the staff menu folds into families and a closed
+  section's links are not in the DOM, so reading `aside a` once only saw
+  the open section. `menuPaths` now opens each folded section in turn
+  and unions the links.
+- Parent overflow (real product fix, not a weaker oracle): the balance
+  hero's decorative circle sat at `-right-10`, 24px past a phone's right
+  edge. Now `-right-4` (bleed kept, ends at the edge); same fix on the
+  student home hero, which had the identical circle.
+- Student timeout: `getByLabel("Password", { exact: true })` never
+  matched — the label wraps the Show/Hide button, so its accessible
+  name is "Password Show". Fill `input[type="password"]`, and fail fast
+  with the page's alert text if sign-in is refused.
+
 Still pending (honest): real Android/iOS device pass — install prompt,
 standalone launch, icon/splash, camera gate scan, push, file upload.
 Emulated widths are not a device pass.
