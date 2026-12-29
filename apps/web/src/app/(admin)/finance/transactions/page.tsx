@@ -20,6 +20,8 @@ function CollectionTransactionsInner() {
   const [data, setData] = useState<CollectionTransactionsDto | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("ALL");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
 
   // ?txn=TYPE:id deep link. Opening pushes so Back closes the panel;
   // Prev/Next and related jumps replace so one Back still closes.
@@ -33,18 +35,19 @@ function CollectionTransactionsInner() {
     (next: TransactionSelection) => slideover.step(txnParam(next)),
     [slideover],
   );
+  const query = `${from ? `from=${from}` : ""}${from && to ? "&" : ""}${to ? `to=${to}` : ""}`;
   const load = useCallback(() => {
-    apiFetch<CollectionTransactionsDto>("/collection/transactions")
+    apiFetch<CollectionTransactionsDto>(`/collection/transactions${query ? `?${query}` : ""}`)
       .then(setData)
-      .catch(() => setError("Could not load transactions. Try again."));
-  }, []);
+      .catch(() => setError("Could not load transactions. Check the dates and try again."));
+  }, [query]);
   useEffect(load, [load]);
 
   async function downloadCsv() {
-    const res = await apiFetchResponse("/collection/transactions/export.csv");
+    const res = await apiFetchResponse(`/collection/transactions/export.csv${query ? `?${query}` : ""}`);
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
-    a.href = url; a.download = "collection-transactions.csv"; a.click();
+    a.href = url; a.download = `collection-transactions${from ? `_${from}` : ""}${to ? `_${to}` : ""}.csv`; a.click();
     URL.revokeObjectURL(url);
   }
 
@@ -57,7 +60,7 @@ function CollectionTransactionsInner() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Transactions &amp; wallet top-ups</h1>
-          <p className="text-sm text-muted-foreground">All collection money, reconciled in one place.</p>
+          <p className="text-sm text-muted-foreground">Collection money for the chosen dates (Africa/Lagos), reconciled in one place. Pending and unmatched counts cover all time so nothing is lost.</p>
         </div>
         <button type="button" onClick={() => void downloadCsv()}
           className="min-h-11 rounded-md border border-input bg-background px-4 py-2 text-sm font-medium">
@@ -84,6 +87,12 @@ function CollectionTransactionsInner() {
         {data.summary.unmatchedCredits > 0 ? " — resolve unmatched credits so no parent payment is lost." : ""}
       </p>
 
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1 text-sm font-medium">From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="min-h-11 rounded-md border border-input bg-background px-3 py-2" /></label>
+        <label className="flex flex-col gap-1 text-sm font-medium">To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="min-h-11 rounded-md border border-input bg-background px-3 py-2" /></label>
+        {(from || to) && <button type="button" onClick={() => { setFrom(""); setTo(""); }} className="min-h-11 rounded-md border border-input px-4 py-2 text-sm">All dates</button>}
+      </div>
+      {data.hasMore && <p className="text-sm text-muted-foreground">Showing the latest {data.rows.length} rows in this window — totals cover the whole window. Narrow the dates or export CSV for every row.</p>}
       <label className="flex max-w-xs flex-col gap-1 text-sm font-medium">
         Show
         <select value={filter} onChange={(e) => setFilter(e.target.value)}

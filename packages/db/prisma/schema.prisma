@@ -3251,9 +3251,11 @@ model InvoiceAdjustment {
   reversedById          String?                 @map("reversed_by_id")
   reversalReason        String?                 @map("reversal_reason")
   reversedAt            DateTime?               @map("reversed_at")
+  idempotencyKey        String?                 @map("idempotency_key")
   createdAt             DateTime                @default(now()) @map("created_at")
   updatedAt             DateTime                @updatedAt @map("updated_at")
 
+  @@unique([schoolId, idempotencyKey])
   @@index([schoolId, invoiceId, createdAt])
   @@index([schoolId, status])
   @@map("invoice_adjustments")

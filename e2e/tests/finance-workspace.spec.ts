@@ -133,6 +133,9 @@ test("finance transaction detail slideover", async ({ browser }, info) => {
     const classArmId = structure.arms[0]!.id;
     const scaffold = await setupFinanceScaffold(api, { ...structure, classArmId, suffix });
     const student = scaffold.students[0]!;
+    // Wallet is off by default; matching a bank credit to a wallet now
+    // refuses while off, so this journey turns it on first (owner/admin).
+    expect((await api.patch("student-credit/config", { data: { enabled: true } })).ok()).toBe(true);
     const bankReference = `SLIDEOVER-${Date.now()}`;
     const recorded = await api.post("collection/inbound-credits", {
       data: { bankReference, amountKobo: 250000, narration: "Transfer from parent", payerName: "Parent", creditedAt: new Date().toISOString() },

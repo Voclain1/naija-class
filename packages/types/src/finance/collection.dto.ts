@@ -124,7 +124,15 @@ export interface CollectionTransactionDto {
   occurredAt: string;
 }
 
+export const collectionTransactionsQuerySchema = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+}).strict().refine((q) => !q.from || !q.to || q.from <= q.to, "from must be on or before to");
+export type CollectionTransactionsQuery = z.infer<typeof collectionTransactionsQuerySchema>;
+
 export interface CollectionTransactionsDto {
+  window: { from: string | null; to: string | null; timezone: "Africa/Lagos" };
+  hasMore: boolean;
   rows: CollectionTransactionDto[];
   summary: {
     collectedKobo: number;

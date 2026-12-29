@@ -15,12 +15,13 @@ export function DirectDiscountForm({ invoiceId, currentDueKobo, onChanged }: { i
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
   const amountKobo = Math.round((Number.parseFloat(amount) || 0) * 100);
   async function apply() {
     setBusy(true); setError(null);
     try {
-      await discountInvoice(invoiceId, { amountKobo, reason: reason.trim(), currentPassword: password, confirmed: true });
-      setAmount(""); setReason(""); setPassword(""); setConfirmed(false); setReviewing(false);
+      await discountInvoice(invoiceId, { amountKobo, reason: reason.trim(), currentPassword: password, confirmed: true, idempotencyKey });
+      setIdempotencyKey(crypto.randomUUID()); setAmount(""); setReason(""); setPassword(""); setConfirmed(false); setReviewing(false);
       onChanged();
     } catch (e) { setError(financeErrorMessage(e)); } finally { setBusy(false); }
   }
@@ -31,8 +32,8 @@ export function DirectDiscountForm({ invoiceId, currentDueKobo, onChanged }: { i
       {error ? <InlineAlert tone="destructive" title="Discount failed">{error}</InlineAlert> : null}
       {!reviewing ? (
         <div className="flex flex-wrap gap-2">
-          <input aria-label="Discount amount" type="number" min="0" step="0.01" className="w-36 rounded-md border bg-background px-2 py-2 text-sm" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (NGN)" />
-          <input aria-label="Discount reason" className="min-w-48 flex-1 rounded-md border bg-background px-2 py-2 text-sm" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for discount" />
+          <input aria-label="Discount amount" type="number" min="0" step="0.01" className="w-36 rounded-md border bg-background px-2 py-2 text-sm" value={amount} onChange={(e) => { setAmount(e.target.value); setIdempotencyKey(crypto.randomUUID()); }} placeholder="Amount (NGN)" />
+          <input aria-label="Discount reason" className="min-w-48 flex-1 rounded-md border bg-background px-2 py-2 text-sm" value={reason} onChange={(e) => { setReason(e.target.value); setIdempotencyKey(crypto.randomUUID()); }} placeholder="Reason for discount" />
           <Button size="sm" disabled={amountKobo <= 0 || reason.trim().length < 3} onClick={() => setReviewing(true)}>Review discount</Button>
         </div>
       ) : (

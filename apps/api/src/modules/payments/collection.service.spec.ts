@@ -44,3 +44,29 @@ describe("CollectionService.toCsv", () => {
       .toContain('"Ada ""Adaeze"" Okafor"');
   });
 });
+
+describe("wallet-off + window", () => {
+  it("resolve refuses when wallet off, grants nothing", async () => {
+    const svc = new CollectionService({ config: async () => ({ enabled: false }) } as any);
+    const db: any = { student: { findFirst: async () => ({ id: "stu-1" }) },
+      $queryRaw: async () => [],
+      collectionInboundCredit: { findFirst: async () => ({ id: "c1", schoolId: "s1", status: "UNMATCHED", studentId: null, paymentId: null }) } };
+    await expect(svc.resolveInbound(db, { schoolId: "s1", actorUserId: "u1", creditId: "c1", studentId: "stu-1", reason: "match" }))
+      .rejects.toMatchObject({ code: "STUDENT_CREDIT_DISABLED" });
+  });
+  it("window totals come from aggregates, queue counts all-time", async () => {
+    const svc = new CollectionService(null as any);
+    const empty = async () => [];
+    const db: any = {
+      payment: { findMany: empty, aggregate: async ({ where }: any) => ({ _sum: { amount: where.purpose ? 300 : 1000 } }) },
+      bankTransferClaim: { findMany: empty, count: async () => 7 },
+      refund: { findMany: empty, aggregate: async () => ({ _sum: { amount: 50 } }) },
+      collectionInboundCredit: { findMany: empty, count: async ({ where }: any) => where.status === "UNMATCHED" ? 9 : 2,
+        aggregate: async ({ where }: any) => ({ _sum: { amountKobo: where.status === "MATCHED" ? 400 : 600 } }) },
+      student: { findMany: empty } };
+    const out = await svc.transactions(db, "s1", { from: "2026-12-01", to: "2026-12-31" });
+    expect(out.window).toEqual({ from: "2026-12-01", to: "2026-12-31", timezone: "Africa/Lagos" });
+    expect(out.summary).toEqual({ collectedKobo: 1000, walletTopUpsKobo: 300, pendingClaims: 7, unmatchedCredits: 9, refundsKobo: 50 });
+    expect(out.reconciliation).toEqual({ matchedKobo: 400, unmatchedKobo: 600, duplicateCredits: 2 });
+  });
+});

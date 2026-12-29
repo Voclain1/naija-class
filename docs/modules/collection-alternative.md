@@ -13,9 +13,11 @@ later as another rail into the same wallet/ledger/reconciliation.
    `ST-PAUL-2026-001-AMARA-OKAFOR-K7` (school–admission–student–checksum).
 4. Bursar records the statement credit (`POST /collection/inbound-credits`);
    a checksum-valid reference matching a student grants the wallet once
-   (unique bank reference = duplicate protection), oldest arrears apply per
-   wallet settings, balance carries forward. Receipts use the existing
-   payment/receipt path.
+   (unique bank reference = duplicate protection) — only while the student
+   wallet is switched on for the school. Wallet off: the credit queues
+   UNMATCHED and resolving is refused until the owner/admin turns the
+   wallet on; no balance is created. Collection grants do not auto-apply
+   to arrears and carry no receipt (NOT_APPLICABLE); balance carries forward.
 5. Missing/wrong reference → UNMATCHED queue, resolved by bursar with a
    reason (`POST /collection/inbound-credits/:id/resolve`). Never lost,
    never guessed.
@@ -23,7 +25,11 @@ later as another rail into the same wallet/ledger/reconciliation.
 ## Finance surface
 Finance → Transactions (`/finance/transactions`, owner/admin/bursar):
 payments, wallet top-ups, bank claims, refunds, unmatched credits,
-reconciliation totals, CSV export. API: `GET /collection/transactions`,
+reconciliation totals, CSV export. Money totals and CSV share an
+Africa/Lagos date window (`?from=YYYY-MM-DD&to=YYYY-MM-DD`, max one year);
+totals are DB aggregates over the whole window, never sums of the capped
+row list. Pending-claim and unmatched-credit counts are all-time queue
+counts so old items never age out of view. API: `GET /collection/transactions`,
 `GET /collection/transactions/export.csv`,
 `GET /collection/students/:id/identity`.
 
@@ -39,8 +45,8 @@ same inbound-credit matching, so wallet/receipts/alerts need no rebuild.
 
 ## Alerts
 Matched/unmatched state is visible on Transactions; audit log records
-`collection.inbound-matched`. Parent receipt follows the existing payment
-receipt flow. (Push/email alerting on match is a follow-up, not claimed.)
+`collection.inbound-matched`. No parent receipt/email is sent on a collection match yet. (Push/email
+alerting on match is a follow-up, not claimed.)
 
 ## Transaction detail slideover
 

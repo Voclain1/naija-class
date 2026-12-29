@@ -337,6 +337,7 @@ export interface InvoiceAdjustmentDto {
   appliedDirectly: boolean;
   /** Caller proposed/applied this adjustment. */
   isMaker: boolean;
+  replayed?: boolean;
 }
 
 export const ProposeInvoiceAdjustmentSchema = z.object({
@@ -367,6 +368,7 @@ export const DirectDiscountInvoiceSchema = z.object({
   reason: z.string().trim().min(3).max(500),
   currentPassword: z.string().min(1).max(200),
   confirmed: z.literal(true),
+  idempotencyKey: z.string().uuid(),
 });
 export type DirectDiscountInvoiceInput = z.infer<typeof DirectDiscountInvoiceSchema>;
 export type ReverseInvoiceAdjustmentInput = z.infer<typeof ReverseInvoiceAdjustmentSchema>;
