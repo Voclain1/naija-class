@@ -52,7 +52,7 @@ test("QA student portal: fits PC/tablet/mobile, parent/staff areas blocked", asy
         )
         .toBe("signed-in");
 
-      await sweepHome(page, "student", `${PORTAL_BASE_URL}/student`, attach, problems);
+      await sweepHome(page, "student", `${PORTAL_BASE_URL}/student`, attach, problems, 10);
 
       // Blocked: the parent area and the staff app are not the student's.
       // No fees/health surfaces in the student menu either.

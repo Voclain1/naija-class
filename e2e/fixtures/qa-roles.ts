@@ -2,6 +2,7 @@ import { expect, type Browser, type Page, type TestInfo } from "@playwright/test
 
 import { setupAcademicStructure } from "./academic.js";
 import { apiCreateEnrollment, apiCreateStudent } from "./finance.js";
+import { apiCompleteTour } from "./api.js";
 import { createApiContext, loginAsAdmin, loginAsTeacher, uniqueSuffix } from "./index.js";
 
 // QA continuation (2026-12-29): every staff role + parent + student.
@@ -82,6 +83,11 @@ export async function sweepHome(
   url: string,
   attach: Attach,
   problems: string[],
+  // Non-vacuity floor for measured header/main elements. Staff pages have
+  // a sidebar+topbar (hundreds); the student portal home is one hero, one
+  // attendance card and a sign-out button — 15 elements in CI — so it
+  // passes a lower, still non-vacuous floor explicitly.
+  minMeasured = 20,
 ) {
   // Load once at PC width, then resize: responsive layout is CSS, a full
   // reload per viewport (4x per role) was the shard-timeout driver.
@@ -96,7 +102,7 @@ export async function sweepHome(
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.waitForTimeout(150);
     const r = await pastTheEdge(page);
-    expect(r.measured, `${role} ${url} @${vp.name} measured nothing`).toBeGreaterThan(20);
+    expect(r.measured, `${role} ${url} @${vp.name} measured nothing`).toBeGreaterThan(minMeasured);
     expect(r.mainText, `${role} ${url} @${vp.name} rendered no main text`).toBeGreaterThan(40);
     await attach(`${role}-${vp.name}-home.png`, await page.screenshot());
     if (r.out.length || r.bodyOverflow > 1) {
@@ -150,7 +156,10 @@ export async function menuPaths(page: Page): Promise<string[]> {
       const label = ((await section.textContent()) ?? "").trim().replace(/\s+/g, " ");
       if (!label || opened.has(label)) continue;
       opened.add(label);
-      await section.click().catch(() => undefined);
+      // Bounded: a modal over the sidebar (first-login tour) makes the
+      // click wait for actionability until the whole test timeout —
+      // that burned 8m x3 retries on base-a. Fail fast instead.
+      await section.click({ timeout: 5_000 }).catch(() => undefined);
       await page.waitForTimeout(100);
       clicked = true;
       break;
@@ -166,6 +175,11 @@ export interface RoleCase {
   label: string;
   baseRole: string;
   appointments?: string[];
+  /** Duties appointed from settings, NOT at invite time (invite DTO
+   *  deliberately excludes them): admission_officer via
+   *  PUT admissions/officers, inbox_officer via
+   *  PUT messages/settings/staff. Granted after accept, then re-login. */
+  settingsDuty?: "admission_officer" | "inbox_officer";
   home: string;
   /** A menu path that must be present (their own area), if the shell has one. */
   menuHas?: string;
@@ -199,8 +213,8 @@ export const APPOINTMENT_ROLES: RoleCase[] = [
   { label: "teacher+counsellor", baseRole: "teacher", appointments: ["guidance_counsellor"], home: "/behaviour", menuHas: "/behaviour", menuLacks: [...NO_SETTINGS, ...NO_HEALTH, ...NO_FINANCE] },
   // Admissions/inbox duties: home stays the teacher dashboard (home-route.ts
   // ranks teacher above these two), but the duty area must be in the menu.
-  { label: "teacher+admission-officer", baseRole: "teacher", appointments: ["admission_officer"], home: "/teacher/dashboard", menuLacks: [...NO_SETTINGS, ...NO_HEALTH, ...NO_FINANCE] },
-  { label: "teacher+inbox-officer", baseRole: "teacher", appointments: ["inbox_officer"], home: "/teacher/dashboard", menuLacks: [...NO_SETTINGS, ...NO_HEALTH, ...NO_FINANCE] },
+  { label: "teacher+admission-officer", baseRole: "teacher", settingsDuty: "admission_officer", home: "/teacher/dashboard", menuLacks: [...NO_SETTINGS, ...NO_HEALTH, ...NO_FINANCE] },
+  { label: "teacher+inbox-officer", baseRole: "teacher", settingsDuty: "inbox_officer", home: "/teacher/dashboard", menuLacks: [...NO_SETTINGS, ...NO_HEALTH, ...NO_FINANCE] },
 ];
 
 export async function runStaffRoles(
@@ -260,7 +274,25 @@ export async function runStaffRoles(
       expect(accepted.ok(), `${roleCase.label} accept: ${await accepted.text()}`).toBe(true);
       await anon.dispose();
 
-      const session = await loginAsTeacher(browser, email, "Password1!");
+      let session = await loginAsTeacher(browser, email, "Password1!");
+      if (roleCase.settingsDuty) {
+        const grant =
+          roleCase.settingsDuty === "admission_officer"
+            ? await admin.api.put("admissions/officers", { data: { userIds: [session.userId] } })
+            : await admin.api.put("messages/settings/staff", {
+                data: { principalIds: [], headTeacherIds: [], inboxOfficerIds: [session.userId] },
+              });
+        expect(grant.ok(), `${roleCase.label} duty grant: ${await grant.text()}`).toBe(true);
+        await session.context.close();
+        session = await loginAsTeacher(browser, email, "Password1!");
+      }
+      // Pre-dismiss the first-login tour, as loginAsAdmin does for the
+      // owner: a newly invited admin lands on /dashboard with the tour
+      // modal over the sidebar, and menuPaths' section clicks then wait
+      // for actionability until the test timeout (base-a, 8m x3).
+      const tourApi = await createApiContext(session.token);
+      await apiCompleteTour(tourApi);
+      await tourApi.dispose();
       try {
         await sweepHome(session.page, roleCase.label, roleCase.home, attach, problems);
 

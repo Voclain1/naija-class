@@ -51,3 +51,21 @@ student}.spec.ts + parent in the original file, shared helpers in
 e2e/fixtures/qa-roles.ts. Also faster: home loads once then resizes
 (no reload per viewport), menu read without re-navigating, waits
 120s->30s fail-fast, group timeouts 8m/6m. Coverage unchanged.
+
+Third CI run red (shard 3/5, 32m; other shards 4-7m), three causes from
+the Playwright report artifact, fixed on the branch:
+
+- base-a timeout 8m x3 retries: a newly invited admin lands on
+  /dashboard with the first-login tour modal over the sidebar, so
+  menuPaths' section click waited for actionability until the test
+  timeout. Invited sessions now apiCompleteTour first (as loginAsAdmin
+  does for the owner), and section clicks are bounded at 5s fail-fast.
+- appt-c invite refused: admission_officer / inbox_officer are NOT
+  invite appointments (invite DTO deliberately excludes them; they are
+  appointed from settings). The cases now grant via
+  PUT admissions/officers / PUT messages/settings/staff after accept,
+  then re-login.
+- student measured guard: student portal home has 15 measurable
+  header/main elements (hero + attendance card + sign-out, no sidebar),
+  under the staff floor of 20. sweepHome takes an explicit lower
+  non-vacuous floor (10) for that page; main-text guard unchanged.
