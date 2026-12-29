@@ -42,8 +42,9 @@ export class InvoiceAdjustmentService {
   private toDto(row: AdjRow, authCtx: AuthContext, canApprove: boolean): InvoiceAdjustmentDto {
     const notMaker = row.makerId !== authCtx.userId;
     const appliedDirectly = row.checkerId !== null && row.checkerId === row.makerId;
+    const { idempotencyKey: _key, ...rest } = row as AdjRow & { idempotencyKey?: string | null };
     return {
-      ...row,
+      ...rest,
       status: row.status as InvoiceAdjustmentDto["status"],
       canDecide: canApprove && notMaker && row.status === "PENDING_APPROVAL",
       // The maker may reverse only their own DIRECT (owner/admin,
@@ -173,6 +174,13 @@ export class InvoiceAdjustmentService {
     const canApprove = await this.canApprove(authCtx);
     return withTenant(authCtx.schoolId, async (db) => {
       const invoice = await this.lockInvoice(db, authCtx, invoiceId);
+      const prior = await db.invoiceAdjustment.findFirst({
+        where: { schoolId: authCtx.schoolId, idempotencyKey: input.idempotencyKey } });
+      if (prior) {
+        if (prior.invoiceId !== invoiceId || prior.deltaKobo !== -input.amountKobo || prior.reason !== input.reason || prior.makerId !== authCtx.userId)
+          throw new ConflictError("IDEMPOTENCY_KEY_REUSED", "That discount request key was already used for a different discount");
+        return { ...this.toDto(prior, authCtx, canApprove), replayed: true };
+      }
       this.assertAdjustable(invoice);
       const pending = await db.invoiceAdjustment.findFirst({
         where: { schoolId: authCtx.schoolId, invoiceId, status: "PENDING_APPROVAL" },
@@ -189,7 +197,7 @@ export class InvoiceAdjustmentService {
           originalTotalDueKobo: invoice.totalDue, resultingTotalDueKobo,
           makerId: authCtx.userId, checkerId: authCtx.userId,
           decisionNote: "Owner/admin direct discount; password confirmed, no external approval",
-          decidedAt: new Date(),
+          decidedAt: new Date(), idempotencyKey: input.idempotencyKey,
         },
       });
       await db.invoice.update({

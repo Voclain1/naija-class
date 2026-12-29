@@ -37,7 +37,7 @@ function makeDb(invoiceOverrides: Record<string, unknown> = {}) {
     invoiceAdjustment: {
       findFirst: vi.fn(async ({ where }: any) => adjustments.find((a) =>
         (!where.id || a.id === where.id) && a.schoolId === where.schoolId &&
-        a.invoiceId === where.invoiceId && (!where.status || a.status === where.status)) ?? null),
+        (!where.invoiceId || a.invoiceId === where.invoiceId) && (!where.status || a.status === where.status) && (!where.idempotencyKey || a.idempotencyKey === where.idempotencyKey)) ?? null),
       findMany: vi.fn(async () => [...adjustments].reverse()),
       create: vi.fn(async ({ data }: any) => {
         const row = { id: `adj-${++seq}`, status: "PENDING_APPROVAL", checkerId: null,
@@ -177,7 +177,7 @@ describe("owner/admin direct discount", () => {
   const bursar = { sessionId: "s9", userId: "bursar-1", schoolId: "school-1" };
   it("applies immediately with password, preserving the original", async () => {
     const { invoice, audits } = makeDb();
-    const row = await svc.discount(maker, "inv-1", { amountKobo: 20000, reason: "Sibling discount", currentPassword: "Password123", confirmed: true });
+    const row = await svc.discount(maker, "inv-1", { amountKobo: 20000, reason: "Sibling discount", currentPassword: "Password123", confirmed: true, idempotencyKey: "11111111-1111-4111-8111-111111111111" });
     expect(row).toMatchObject({ status: "APPROVED", deltaKobo: -20000, appliedDirectly: true, isMaker: true, canReverse: true });
     expect(invoice.totalDue).toBe(80000);
     expect(invoice.totalAmount).toBe(100000);
@@ -185,13 +185,22 @@ describe("owner/admin direct discount", () => {
   });
   it("rejects wrong password and non-owner/admin roles", async () => {
     makeDb();
-    await expect(svc.discount(maker, "inv-1", { amountKobo: 1000, reason: "No", currentPassword: "wrong", confirmed: true })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
-    await expect(svc.discount(bursar, "inv-1", { amountKobo: 1000, reason: "No", currentPassword: "Password123", confirmed: true })).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+    await expect(svc.discount(maker, "inv-1", { amountKobo: 1000, reason: "No", currentPassword: "wrong", confirmed: true, idempotencyKey: "11111111-1111-4111-8111-111111111111" })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
+    await expect(svc.discount(bursar, "inv-1", { amountKobo: 1000, reason: "No", currentPassword: "Password123", confirmed: true, idempotencyKey: "11111111-1111-4111-8111-111111111111" })).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+  });
+  it("replays same key once, conflicts on different amount", async () => {
+    const { invoice, adjustments, audits } = makeDb();
+    const input = { amountKobo: 20000, reason: "Sibling discount", currentPassword: "Password123", confirmed: true as const, idempotencyKey: "22222222-2222-4222-8222-222222222222" };
+    const first = await svc.discount(maker, "inv-1", input);
+    const replay = await svc.discount(maker, "inv-1", input);
+    expect(replay).toMatchObject({ id: first.id, replayed: true });
+    expect(invoice.totalDue).toBe(80000); expect(adjustments).toHaveLength(1); expect(audits).toHaveLength(1);
+    await expect(svc.discount(maker, "inv-1", { ...input, amountKobo: 10000 })).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
   });
   it("cannot discount below paid, and maker can self-reverse with password", async () => {
     const { invoice } = makeDb({ totalPaid: 90000, status: "PARTIALLY_PAID" });
-    await expect(svc.discount(maker, "inv-1", { amountKobo: 20000, reason: "Too much", currentPassword: "Password123", confirmed: true })).rejects.toMatchObject({ code: "ADJUSTMENT_BELOW_PAID" });
-    const row = await svc.discount(maker, "inv-1", { amountKobo: 10000, reason: "Goodwill", currentPassword: "Password123", confirmed: true });
+    await expect(svc.discount(maker, "inv-1", { amountKobo: 20000, reason: "Too much", currentPassword: "Password123", confirmed: true, idempotencyKey: "11111111-1111-4111-8111-111111111111" })).rejects.toMatchObject({ code: "ADJUSTMENT_BELOW_PAID" });
+    const row = await svc.discount(maker, "inv-1", { amountKobo: 10000, reason: "Goodwill", currentPassword: "Password123", confirmed: true, idempotencyKey: "11111111-1111-4111-8111-111111111111" });
     expect(invoice.totalDue).toBe(90000);
     await expect(svc.reverse(maker, "inv-1", row.id, { reason: "Undo" })).rejects.toMatchObject({ code: "REAUTHENTICATION_REQUIRED" });
     const reversed = await svc.reverse(maker, "inv-1", row.id, { reason: "Undo", currentPassword: "Password123" });

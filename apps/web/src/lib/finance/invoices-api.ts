@@ -177,6 +177,6 @@ export function reverseInvoiceAdjustment(id: string, adjustmentId: string, reaso
   return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/${adjustmentId}/reverse`, { method: "POST", body: { reason, ...(currentPassword ? { currentPassword } : {}) } });
 }
 
-export function discountInvoice(id: string, input: { amountKobo: number; reason: string; currentPassword: string; confirmed: true }): Promise<InvoiceAdjustmentDto> {
+export function discountInvoice(id: string, input: { amountKobo: number; reason: string; currentPassword: string; confirmed: true; idempotencyKey: string }): Promise<InvoiceAdjustmentDto> {
   return apiFetch<InvoiceAdjustmentDto>(`/invoices/${id}/adjustments/discount`, { method: "POST", body: input });
 }

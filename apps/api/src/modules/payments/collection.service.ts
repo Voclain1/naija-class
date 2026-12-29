@@ -92,7 +92,7 @@ export class CollectionService {
     }
     const credit = await db.collectionInboundCredit.create({ data: {
       schoolId: args.schoolId, studentId,
-      status: studentId ? "MATCHED" : "UNMATCHED",
+      status: studentId && (await this.credit.config(db, args.schoolId)).enabled ? "MATCHED" : "UNMATCHED",
       amountKobo: args.input.amountKobo, narration: args.input.narration,
       parsedReference: parsed?.reference ?? null, payerName: args.input.payerName,
       bankReference: args.input.bankReference, creditedAt: new Date(args.input.creditedAt),
@@ -114,6 +114,8 @@ export class CollectionService {
       return credit;
     }
     if (credit.status !== "UNMATCHED" && credit.status !== "MATCHED") throw new ConflictError("INBOUND_NOT_RESOLVABLE", `That bank credit is ${credit.status.toLowerCase()} and cannot be matched.`);
+    if (!(await this.credit.config(db, args.schoolId)).enabled)
+      throw new ValidationError("STUDENT_CREDIT_DISABLED", "The student wallet is switched off for this school. Turn it on before matching bank credits to wallets.");
     // MATCHED with no payment = grant never completed; resolving finishes it.
     await db.collectionInboundCredit.update({ where: { id: credit.id }, data: {
       studentId: args.studentId, status: "MATCHED", resolvedBy: args.actorUserId,
@@ -126,6 +128,10 @@ export class CollectionService {
     await this.lockInbound(db, schoolId, creditId);
     const credit = await db.collectionInboundCredit.findFirst({ where: { id: creditId, schoolId } });
     if (!credit?.studentId || credit.paymentId) return;
+    if (!(await this.credit.config(db, schoolId)).enabled) {
+      await db.collectionInboundCredit.update({ where: { id: credit.id }, data: { status: "UNMATCHED" } });
+      return;
+    }
     await this.assertStudentInSchool(db, schoolId, credit.studentId);
     const payment = await db.payment.create({ data: {
       schoolId, studentId: credit.studentId, invoiceId: null, purpose: "WALLET",
@@ -144,16 +150,32 @@ export class CollectionService {
       metadata: { studentId: credit.studentId, amountKobo: credit.amountKobo, paymentId: payment.id } } });
   }
 
-  async transactions(db: PrismaClient, schoolId: string, take = 200): Promise<CollectionTransactionsDto> {
-    const [payments, claims, refunds, inbound] = await Promise.all([
-      db.payment.findMany({ where: { schoolId }, orderBy: { createdAt: "desc" }, take,
+  async transactions(db: PrismaClient, schoolId: string, opts: { from?: string; to?: string; limit?: number } = {}): Promise<CollectionTransactionsDto> {
+    const take = opts.limit ?? 200;
+    // Africa/Lagos is UTC+1 year-round: [from 00:00 Lagos, to+1 00:00 Lagos).
+    const start = opts.from ? new Date(`${opts.from}T00:00:00+01:00`) : undefined;
+    const end = opts.to ? new Date(new Date(`${opts.to}T00:00:00+01:00`).getTime() + 86400000) : undefined;
+    if ((start && isNaN(start.getTime())) || (end && isNaN(end.getTime())) || (start && end && end.getTime() - start.getTime() > 367 * 86400000))
+      throw new ValidationError("INVALID_DATE_WINDOW", "Date window must be valid and at most one year.");
+    const range = start || end ? { ...(start ? { gte: start } : {}), ...(end ? { lt: end } : {}) } : undefined;
+    const payWhere = { schoolId, ...(range ? { OR: [{ paidAt: range }, { paidAt: null, createdAt: range }] } : {}) };
+    const [payments, claims, refunds, inbound, collected, wallet, refundAgg, pendingClaims, unmatched, matchedAgg, unmatchedAgg, duplicates] = await Promise.all([
+      db.payment.findMany({ where: payWhere, orderBy: { createdAt: "desc" }, take: take + 1,
         select: { id: true, studentId: true, amount: true, status: true, purpose: true,
           reference: true, paystackReference: true, receiptNumber: true, invoiceId: true, paidAt: true, createdAt: true } }),
-      db.bankTransferClaim.findMany({ where: { schoolId }, orderBy: { createdAt: "desc" }, take,
+      db.bankTransferClaim.findMany({ where: { schoolId, ...(range ? { createdAt: range } : {}) }, orderBy: { createdAt: "desc" }, take: take + 1,
         select: { id: true, studentId: true, claimedKobo: true, status: true, bankReference: true, createdAt: true } }),
-      db.refund.findMany({ where: { schoolId }, orderBy: { createdAt: "desc" }, take,
+      db.refund.findMany({ where: { schoolId, ...(range ? { createdAt: range } : {}) }, orderBy: { createdAt: "desc" }, take: take + 1,
         select: { id: true, amount: true, status: true, createdAt: true, payment: { select: { studentId: true, invoiceId: true } } } }),
-      db.collectionInboundCredit.findMany({ where: { schoolId }, orderBy: { createdAt: "desc" }, take }),
+      db.collectionInboundCredit.findMany({ where: { schoolId, ...(range ? { creditedAt: range } : {}) }, orderBy: { creditedAt: "desc" }, take: take + 1 }),
+      db.payment.aggregate({ where: { ...payWhere, status: "SUCCESS" }, _sum: { amount: true } }),
+      db.payment.aggregate({ where: { ...payWhere, status: "SUCCESS", purpose: "WALLET" }, _sum: { amount: true } }),
+      db.refund.aggregate({ where: { schoolId, status: "PROCESSED", ...(range ? { createdAt: range } : {}) }, _sum: { amount: true } }),
+      db.bankTransferClaim.count({ where: { schoolId, status: "PENDING" } }),
+      db.collectionInboundCredit.count({ where: { schoolId, status: "UNMATCHED" } }),
+      db.collectionInboundCredit.aggregate({ where: { schoolId, status: "MATCHED", ...(range ? { creditedAt: range } : {}) }, _sum: { amountKobo: true } }),
+      db.collectionInboundCredit.aggregate({ where: { schoolId, status: "UNMATCHED" }, _sum: { amountKobo: true } }),
+      db.collectionInboundCredit.count({ where: { schoolId, status: "DUPLICATE", ...(range ? { creditedAt: range } : {}) } }),
     ]);
     const studentIds = [...new Set([...payments.map((r) => r.studentId), ...claims.map((r) => r.studentId), ...refunds.map((r) => r.payment.studentId), ...inbound.map((r) => r.studentId).filter((id): id is string => Boolean(id))])];
     const students = await db.student.findMany({ where: { schoolId, id: { in: studentIds } },
@@ -161,7 +183,7 @@ export class CollectionService {
     const byId = new Map(students.map((s) => [s.id, s]));
     const name = (id: string | null) => id && byId.has(id) ? `${byId.get(id)!.firstName} ${byId.get(id)!.lastName}` : null;
     const adm = (id: string | null) => id ? byId.get(id)?.admissionNumber ?? null : null;
-    const rows: CollectionTransactionsDto["rows"] = [
+    const allRows: CollectionTransactionsDto["rows"] = [
       ...payments.map((p) => ({ id: p.id, type: p.purpose === "WALLET" ? "WALLET_TOPUP" as const : "PAYMENT" as const,
         status: p.status, studentId: p.studentId, invoiceId: p.invoiceId, studentName: name(p.studentId), admissionNumber: adm(p.studentId),
         amountKobo: p.amount, reference: p.reference ?? p.paystackReference, receiptNumber: p.receiptNumber,
@@ -176,18 +198,17 @@ export class CollectionService {
         status: c.status, studentId: c.studentId, invoiceId: null, studentName: name(c.studentId), admissionNumber: adm(c.studentId),
         amountKobo: c.amountKobo, reference: c.parsedReference ?? c.bankReference, receiptNumber: null,
         occurredAt: c.creditedAt.toISOString() })),
-    ].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, take);
-    const success = payments.filter((p) => p.status === "SUCCESS");
-    return { rows, summary: {
-      collectedKobo: success.reduce((s, p) => s + p.amount, 0),
-      walletTopUpsKobo: success.filter((p) => p.purpose === "WALLET").reduce((s, p) => s + p.amount, 0),
-      pendingClaims: claims.filter((c) => c.status === "PENDING").length,
-      unmatchedCredits: inbound.filter((c) => c.status === "UNMATCHED").length,
-      refundsKobo: refunds.filter((r) => r.status === "PROCESSED").reduce((s, r) => s + r.amount, 0) },
+    ].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+    return { window: { from: opts.from ?? null, to: opts.to ?? null, timezone: "Africa/Lagos" },
+      hasMore: allRows.length > take, rows: allRows.slice(0, take), summary: {
+      collectedKobo: collected._sum.amount ?? 0,
+      walletTopUpsKobo: wallet._sum.amount ?? 0,
+      pendingClaims, unmatchedCredits: unmatched,
+      refundsKobo: refundAgg._sum.amount ?? 0 },
       reconciliation: {
-        matchedKobo: inbound.filter((c) => c.status === "MATCHED").reduce((s, c) => s + c.amountKobo, 0),
-        unmatchedKobo: inbound.filter((c) => c.status === "UNMATCHED").reduce((s, c) => s + c.amountKobo, 0),
-        duplicateCredits: inbound.filter((c) => c.status === "DUPLICATE").length } };
+        matchedKobo: matchedAgg._sum.amountKobo ?? 0,
+        unmatchedKobo: unmatchedAgg._sum.amountKobo ?? 0,
+        duplicateCredits: duplicates } };
   }
 
   private async studentRef(db: PrismaClient, schoolId: string, studentId: string | null) {

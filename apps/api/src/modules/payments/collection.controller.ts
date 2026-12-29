@@ -1,8 +1,8 @@
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Query, Res, UseGuards } from "@nestjs/common";
 
 import { withTenant } from "@school-kit/db";
 import {
-  recordInboundCreditSchema, resolveInboundCreditSchema,
+  collectionTransactionsQuerySchema, recordInboundCreditSchema, resolveInboundCreditSchema,
   type RecordInboundCreditInput, type ResolveInboundCreditInput,
 } from "@school-kit/types";
 
@@ -32,8 +32,10 @@ export class CollectionController {
   @Get("transactions")
   @Permissions("payment.read")
   @FinanceOption("payments")
-  transactions(@CurrentUser() auth: AuthContext) {
-    return withTenant(auth.schoolId, (db) => this.collection.transactions(db, auth.schoolId));
+  transactions(@CurrentUser() auth: AuthContext, @Query() query: Record<string, string>) {
+    const parsed = collectionTransactionsQuerySchema.safeParse(query);
+    if (!parsed.success) throw new BadRequestException("Invalid date window. Use from and to as YYYY-MM-DD, from on or before to.");
+    return withTenant(auth.schoolId, (db) => this.collection.transactions(db, auth.schoolId, parsed.data));
   }
 
   @Get("transactions/:type/:id")
@@ -49,10 +51,15 @@ export class CollectionController {
   @Permissions("payment.read")
   @FinanceOption("payments")
   @Header("Content-Type", "text/csv; charset=utf-8")
-  @Header("Content-Disposition", 'attachment; filename="collection-transactions.csv"')
-  async exportCsv(@CurrentUser() auth: AuthContext) {
-    return withTenant(auth.schoolId, async (db) =>
-      this.collection.toCsv(await this.collection.transactions(db, auth.schoolId, 1000)));
+  async exportCsv(@CurrentUser() auth: AuthContext, @Query() query: Record<string, string>, @Res() res: any) {
+    const parsed = collectionTransactionsQuerySchema.safeParse(query);
+    if (!parsed.success) throw new BadRequestException("Invalid date window. Use from and to as YYYY-MM-DD, from on or before to.");
+    const csv = await withTenant(auth.schoolId, async (db) =>
+      this.collection.toCsv(await this.collection.transactions(db, auth.schoolId, { ...parsed.data, limit: 100000 })));
+    const name = `collection-transactions${parsed.data.from ? `_${parsed.data.from}` : ""}${parsed.data.to ? `_${parsed.data.to}` : ""}.csv`;
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+    res.send(csv);
   }
 
   @Post("inbound-credits")
