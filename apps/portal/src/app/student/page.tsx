@@ -57,7 +57,10 @@ export default function StudentHomePage() {
 
   async function signOut() {
     await fetch("/api/student-session/logout", { method: "POST" }).catch(() => undefined);
-    router.replace("/student/login");
+    // Keep the school code prefilled so the next sign-in on a shared
+    // phone is admission number + password only.
+    const slug = state.kind === "loaded" ? state.me.school.slug : "";
+    router.replace(slug ? `/student/login?school=${encodeURIComponent(slug)}` : "/student/login");
   }
 
   if (state.kind === "loading") {

@@ -40,7 +40,9 @@ function StudentLoginForm() {
         setError(
           res.status === 502
             ? "We couldn't reach SchoolKit. Please try again shortly."
-            : "That school code, admission number or password is not right.",
+            : res.status === 429
+              ? "Too many tries. Please wait a little, then try again."
+              : "That school code, admission number or password is not right.",
         );
         return;
       }
@@ -66,9 +68,12 @@ function StudentLoginForm() {
           </p>
         </div>
         <form onSubmit={submit} className="flex flex-col gap-4 p-6">
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
+          <label htmlFor="student-school-code" className="flex flex-col gap-1.5 text-sm font-medium">
             School code
             <input
+              id="student-school-code"
+              name="schoolCode"
+              autoComplete="organization"
               className={field}
               value={schoolSlug}
               onChange={(e) => setSchoolSlug(e.target.value)}
@@ -78,9 +83,12 @@ function StudentLoginForm() {
               placeholder="e.g. demo-test"
             />
           </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
+          <label htmlFor="student-admission-number" className="flex flex-col gap-1.5 text-sm font-medium">
             Admission number
             <input
+              id="student-admission-number"
+              name="admissionNumber"
+              autoComplete="username"
               className={field}
               value={admissionNumber}
               onChange={(e) => setAdmissionNumber(e.target.value)}
@@ -90,10 +98,12 @@ function StudentLoginForm() {
               placeholder="The number your school gave you"
             />
           </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
-            Password
+          <div className="flex flex-col gap-1.5 text-sm font-medium">
+            <label htmlFor="student-password">Password</label>
             <span className="relative">
               <input
+                id="student-password"
+                name="password"
                 className={`${field} pr-20`}
                 type={show ? "text" : "password"}
                 value={password}
@@ -104,12 +114,14 @@ function StudentLoginForm() {
               <button
                 type="button"
                 onClick={() => setShow((v) => !v)}
+                aria-pressed={show}
+                aria-controls="student-password"
                 className="absolute right-2 top-1/2 flex min-h-11 -translate-y-1/2 items-center rounded-full px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-700/10"
               >
                 {show ? "Hide" : "Show"}
               </button>
             </span>
-          </label>
+          </div>
           {error && (
             <p role="alert" className="rounded-2xl bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive">
               {error}
