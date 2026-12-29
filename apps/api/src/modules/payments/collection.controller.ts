@@ -1,3 +1,4 @@
+import type { Response } from "express";
 import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Query, Res, UseGuards } from "@nestjs/common";
 
 import { withTenant } from "@school-kit/db";
@@ -51,7 +52,7 @@ export class CollectionController {
   @Permissions("payment.read")
   @FinanceOption("payments")
   @Header("Content-Type", "text/csv; charset=utf-8")
-  async exportCsv(@CurrentUser() auth: AuthContext, @Query() query: Record<string, string>, @Res() res: any) {
+  async exportCsv(@CurrentUser() auth: AuthContext, @Query() query: Record<string, string>, @Res() res: Response) {
     const parsed = collectionTransactionsQuerySchema.safeParse(query);
     if (!parsed.success) throw new BadRequestException("Invalid date window. Use from and to as YYYY-MM-DD, from on or before to.");
     const csv = await withTenant(auth.schoolId, async (db) =>

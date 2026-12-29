@@ -97,7 +97,7 @@ export class CollectionService {
       parsedReference: parsed?.reference ?? null, payerName: args.input.payerName,
       bankReference: args.input.bankReference, creditedAt: new Date(args.input.creditedAt),
       createdBy: args.actorUserId } });
-    if (studentId) await this.grant(db, args.schoolId, args.actorUserId, credit.id);
+    if (studentId && credit.status === "MATCHED") await this.grant(db, args.schoolId, args.actorUserId, credit.id);
     return { credit: await db.collectionInboundCredit.findUniqueOrThrow({ where: { id: credit.id } }), duplicate: false };
   }
 
