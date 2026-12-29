@@ -32,12 +32,12 @@ test("QA student portal: fits PC/tablet/mobile, parent/staff areas blocked", asy
     const page = await context.newPage();
     try {
       await page.goto(`${PORTAL_BASE_URL}/student/login?school=${school.slug}`);
+      // Student pages must not carry the parent portal's title (#665).
+      await expect(page).toHaveTitle(/Student Portal/);
       await page.getByLabel("Admission number").fill(admissionNumber);
-      // Not getByLabel("Password", { exact: true }): the student login's
-      // password label also wraps the Show/Hide button, so its accessible
-      // name is "Password Show" and an exact match waits forever (the
-      // first CI run's student timeout). The password input is unambiguous.
-      await page.locator('input[type="password"]').fill(STUDENT_PORTAL_PASSWORD);
+      // Exact label: the Show/Hide button sits outside the <label>, so the
+      // password field's accessible name is just "Password".
+      await page.getByLabel("Password", { exact: true }).fill(STUDENT_PORTAL_PASSWORD);
       await page.getByRole("button", { name: "Sign in" }).click();
       // Fail fast with the page's own words if sign-in is refused, instead
       // of a blind 60s URL wait that hides why.
