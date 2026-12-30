@@ -139,8 +139,12 @@ export class BillingRunsService {
         let total = 0n;
         for (const arm of fresh.preview.arms) {
           await this.access(db, auth, true);
+          // Approving the preview — which shows the run total, ₦0
+          // included — is the explicit confirmation an all-₦0 run needs
+          // (full scholarships). An empty fee catalogue never reaches
+          // here: the preview's missingFees blocker stops approval above.
           const issued = await this.invoices.generateForArmInTransaction(auth,
-            { termId: fresh.input.termId, classArmId: arm.classArmId, dueDate: fresh.input.dueDate },
+            { termId: fresh.input.termId, classArmId: arm.classArmId, dueDate: fresh.input.dueDate, confirmZeroInvoices: true },
             { ipAddress: ip, assistantRunId: run.id }, db);
           result.created += issued.created; result.skipped += issued.skipped;
           for (const invoice of issued.invoices) {

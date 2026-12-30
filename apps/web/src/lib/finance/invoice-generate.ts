@@ -42,6 +42,10 @@ export interface GenerationScope {
   billableTotalDue: number;
   /** Distinct fee-item count contributing to a billable line, for context. */
   feeItemCount: number;
+  /** True when every new invoice would be ₦0 (no fees, or all waived). */
+  allZeroDue: boolean;
+  /** True when no priced fee/charges basis exists for the billable lines. */
+  noPricedBasis: boolean;
   /** Billable students, for the review list. */
   billable: PreviewLineDto[];
   /** Already-invoiced students, listed so the skip is visible, not implied. */
@@ -74,6 +78,10 @@ export function summariseGeneration(
     // arm / term / year, not on the student), so any billable line carries the
     // same count. Read it off the first rather than pretending to aggregate.
     feeItemCount: billable[0]?.feeItemCount ?? 0,
+    allZeroDue: billable.length > 0 && billable.every((line) => line.totalDue === 0),
+    // totalAmount is fees + charges before discounts: 0 means nothing was
+    // priced at all, as opposed to priced fees fully discounted away.
+    noPricedBasis: billable.length > 0 && billable.every((line) => line.totalAmount === 0),
     billable,
     skipped,
   };
@@ -105,6 +113,23 @@ export function zeroImpactReason(scope: GenerationScope): ZeroImpactReason | nul
     : "no-fees";
 }
 
+/**
+ * Why a run that WOULD create invoices still needs a loud stop: every new
+ * invoice is ₦0. "no-fees" (nothing priced — the empty-catalogue silent
+ * zero from the 30 Dec audit) needs "set your fees first"; "all-zero"
+ * (fees priced but fully discounted/waived for everyone) may be genuine
+ * scholarships, so it asks for explicit confirmation instead of refusing
+ * outright. A mixed run returns null — one waived student among payers is
+ * ordinary. The API enforces the same rule; this is the early, plain-
+ * language version of it.
+ */
+export type ZeroDueReason = "no-fees" | "all-zero";
+
+export function zeroDueReason(scope: GenerationScope): ZeroDueReason | null {
+  if (!scope.allZeroDue) return null;
+  return scope.noPricedBasis ? "no-fees" : "all-zero";
+}
+
 // ---------------------------------------------------------------------------
 // Confirmation copy
 // ---------------------------------------------------------------------------
@@ -129,9 +154,12 @@ export function buildGenerateConfirmation(
 ): GenerateConfirmation {
   const students = `${scope.billableCount} student${scope.billableCount === 1 ? "" : "s"}`;
 
+  const zeroDue = zeroDueReason(scope);
   const subject = isZeroImpact(scope)
     ? `No invoices will be created for ${scope.armName} — ${scope.termName}.`
-    : `${students} in ${scope.armName} will be invoiced ${formatAmount(scope.billableTotalDue)} in total for ${scope.termName}.`;
+    : zeroDue
+      ? `${students} in ${scope.armName} would each be invoiced ₦0 for ${scope.termName}.`
+      : `${students} in ${scope.armName} will be invoiced ${formatAmount(scope.billableTotalDue)} in total for ${scope.termName}.`;
 
   const skipNote =
     scope.skippedCount > 0
@@ -140,17 +168,27 @@ export function buildGenerateConfirmation(
       : "";
 
   return {
-    title: isZeroImpact(scope) ? "Nothing to invoice" : "Create these invoices?",
+    title: isZeroImpact(scope)
+      ? "Nothing to invoice"
+      : zeroDue
+        ? "These invoices would all be ₦0"
+        : "Create these invoices?",
     subject,
     consequence: isZeroImpact(scope)
       ? "Nothing will be created or changed."
-      : "Invoices use the current fees and discounts. Cancelled invoices remain in the history when replacements are created." +
-        skipNote,
+      : zeroDue === "no-fees"
+        ? "No school fees are set for this class and term yet. Set the fees first, then create the invoices — or confirm below that ₦0 invoices are really what you want."
+        : zeroDue === "all-zero"
+          ? "Fees are set, but discounts or waivers bring every student to ₦0. If that is right (for example, full scholarships), confirm below. Otherwise check the fees and discounts first."
+          : "Invoices use the current fees and discounts. Cancelled invoices remain in the history when replacements are created." +
+            skipNote,
     // Never a bare "Generate": the label restates the count so the button
     // itself says what it does, matching how "Cancel this invoice" reads.
     confirmLabel: isZeroImpact(scope)
       ? "Close"
-      : `Create ${students === "1 student" ? "1 invoice" : `${scope.billableCount} invoices`}`,
+      : zeroDue
+        ? `Create ${scope.billableCount} ₦0 invoice${scope.billableCount === 1 ? "" : "s"}`
+        : `Create ${students === "1 student" ? "1 invoice" : `${scope.billableCount} invoices`}`,
     // Never "Cancel" — in a finance screen that word already means "void an
     // invoice". Same reasoning as buildCancelConfirmation's dismissLabel.
     dismissLabel: isZeroImpact(scope) ? "Close" : "Don't create",
@@ -184,11 +222,14 @@ export interface GenerateState {
   phase: GeneratePhase;
   scope: GenerationScope | null;
   error: string | null;
+  /** Explicit "yes, ₦0 is intended" — required before an all-₦0 submit. */
+  zeroConfirmed: boolean;
 }
 
 export type GenerateAction =
   | { type: "open" }
   | { type: "loaded"; scope: GenerationScope }
+  | { type: "set-zero-confirmed"; confirmed: boolean }
   | { type: "submit" }
   | { type: "success" }
   | { type: "error"; message: string }
@@ -198,6 +239,7 @@ export const initialGenerateState: GenerateState = {
   phase: "idle",
   scope: null,
   error: null,
+  zeroConfirmed: false,
 };
 
 export function generateReducer(
@@ -209,11 +251,15 @@ export function generateReducer(
       // Refused mid-flight so an in-progress run cannot be silently
       // retargeted at a different arm or term.
       if (state.phase === "submitting") return state;
-      return { phase: "loading", scope: null, error: null };
+      return { phase: "loading", scope: null, error: null, zeroConfirmed: false };
 
     case "loaded":
       if (state.phase !== "loading") return state;
-      return { phase: "confirming", scope: action.scope, error: null };
+      return { phase: "confirming", scope: action.scope, error: null, zeroConfirmed: false };
+
+    case "set-zero-confirmed":
+      if (state.phase !== "confirming") return state;
+      return { ...state, zeroConfirmed: action.confirmed };
 
     case "submit":
       // THE confirmation gate. Unreachable from `idle` by construction, and
@@ -221,6 +267,10 @@ export function generateReducer(
       // without ever POSTing.
       if (state.phase !== "confirming") return state;
       if (!state.scope || isZeroImpact(state.scope)) return state;
+      // An all-₦0 run needs its own explicit confirmation, separate from
+      // the ordinary create click — that click is exactly how empty-fee
+      // runs used to succeed silently.
+      if (zeroDueReason(state.scope) && !state.zeroConfirmed) return state;
       return { ...state, phase: "submitting", error: null };
 
     case "success":
@@ -232,7 +282,7 @@ export function generateReducer(
       // (generation failed). Both keep the dialog open showing why, and
       // neither optimistically reports success.
       if (state.phase === "loading") {
-        return { phase: "confirming", scope: null, error: action.message };
+        return { phase: "confirming", scope: null, error: action.message, zeroConfirmed: false };
       }
       if (state.phase !== "submitting") return state;
       return { ...state, phase: "confirming", error: action.message };
@@ -251,6 +301,7 @@ export function shouldSendGenerateRequest(state: GenerateState): boolean {
   return (
     state.phase === "submitting" &&
     state.scope !== null &&
-    !isZeroImpact(state.scope)
+    !isZeroImpact(state.scope) &&
+    (!zeroDueReason(state.scope) || state.zeroConfirmed)
   );
 }

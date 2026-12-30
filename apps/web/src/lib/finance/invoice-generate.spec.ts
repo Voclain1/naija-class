@@ -9,6 +9,7 @@ import {
   isZeroImpact,
   shouldSendGenerateRequest,
   summariseGeneration,
+  zeroDueReason,
   zeroImpactReason,
   type GenerateState,
 } from "./invoice-generate.js";
@@ -121,7 +122,7 @@ describe("buildGenerateConfirmation — says what will be created, for whom, for
 
 describe("generateReducer — the confirmation gate", () => {
   const scope = summariseGeneration([line({ studentId: "a" })], "JSS2 Gold", "First Term");
-  const confirming: GenerateState = { phase: "confirming", scope, error: null };
+  const confirming: GenerateState = { phase: "confirming", scope, error: null, zeroConfirmed: false };
 
   it("submit is unreachable from idle — a component cannot wire the button to the request", () => {
     expect(generateReducer(initialGenerateState, { type: "submit" })).toEqual(initialGenerateState);
@@ -153,7 +154,7 @@ describe("generateReducer — the confirmation gate", () => {
 
   it("a zero-impact scope can never authorise a request even from confirming", () => {
     const empty = summariseGeneration([], "A", "T");
-    const state: GenerateState = { phase: "confirming", scope: empty, error: null };
+    const state: GenerateState = { phase: "confirming", scope: empty, error: null, zeroConfirmed: false };
     expect(generateReducer(state, { type: "submit" }).phase).toBe("confirming");
     expect(shouldSendGenerateRequest({ ...state, phase: "submitting" })).toBe(false);
   });
@@ -193,5 +194,70 @@ describe("generateReducer — the confirmation gate", () => {
   it("success clears back to idle", () => {
     const submitting = generateReducer(confirming, { type: "submit" });
     expect(generateReducer(submitting, { type: "success" })).toEqual(initialGenerateState);
+  });
+});
+
+describe("zero-due refusal — an all-₦0 run must never look like a normal run", () => {
+  const noFees = () =>
+    summariseGeneration(
+      [
+        line({ studentId: "a", feeItemCount: 0, totalAmount: 0, totalDue: 0 }),
+        line({ studentId: "b", feeItemCount: 0, totalAmount: 0, totalDue: 0 }),
+      ],
+      "JSS2 Gold",
+      "First Term",
+    );
+
+  it("empty fee catalogue is a no-fees zero-due run, not zero-impact", () => {
+    const scope = noFees();
+    expect(scope.billableCount).toBe(2);
+    expect(isZeroImpact(scope)).toBe(false);
+    expect(zeroDueReason(scope)).toBe("no-fees");
+    const c = buildGenerateConfirmation(scope, naira);
+    expect(c.title).toContain("₦0");
+    expect(c.consequence).toContain("Set the fees first");
+    expect(c.confirmLabel).toBe("Create 2 ₦0 invoices");
+  });
+
+  it("fees priced but fully waived for everyone is all-zero, needing explicit confirmation", () => {
+    const scope = summariseGeneration(
+      [line({ studentId: "a", totalDiscount: 45_000_00, totalDue: 0 })],
+      "A",
+      "T",
+    );
+    expect(zeroDueReason(scope)).toBe("all-zero");
+    expect(buildGenerateConfirmation(scope, naira).consequence).toContain("full scholarships");
+  });
+
+  it("a mixed run (one full waiver among payers) is ordinary — no extra gate", () => {
+    const scope = summariseGeneration(
+      [
+        line({ studentId: "a", totalDiscount: 45_000_00, totalDue: 0 }),
+        line({ studentId: "b" }),
+      ],
+      "A",
+      "T",
+    );
+    expect(zeroDueReason(scope)).toBeNull();
+    expect(buildGenerateConfirmation(scope, naira).title).toBe("Create these invoices?");
+  });
+
+  it("submit is refused for an all-₦0 run until the ₦0 confirmation is ticked", () => {
+    const confirming: GenerateState = {
+      phase: "confirming",
+      scope: noFees(),
+      error: null,
+      zeroConfirmed: false,
+    };
+    expect(generateReducer(confirming, { type: "submit" }).phase).toBe("confirming");
+    expect(shouldSendGenerateRequest({ ...confirming, phase: "submitting" })).toBe(false);
+    const ticked = generateReducer(confirming, { type: "set-zero-confirmed", confirmed: true });
+    const submitting = generateReducer(ticked, { type: "submit" });
+    expect(submitting.phase).toBe("submitting");
+    expect(shouldSendGenerateRequest(submitting)).toBe(true);
+    // Unticking re-arms the gate; reopening never carries a stale tick.
+    const unticked = generateReducer(ticked, { type: "set-zero-confirmed", confirmed: false });
+    expect(generateReducer(unticked, { type: "submit" }).phase).toBe("confirming");
+    expect(generateReducer(ticked, { type: "open" }).zeroConfirmed).toBe(false);
   });
 });

@@ -154,6 +154,14 @@ export const generateInvoicesSchema = z.object({
   termId: z.string().uuid(),
   classArmId: z.string().uuid(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dueDate must be YYYY-MM-DD").optional(),
+  /**
+   * Explicit confirmation that a run in which EVERY new invoice would be
+   * ₦0 is intended (a genuinely free term, or full scholarships/discounts
+   * for every student). Without it the API refuses an all-₦0 run loudly
+   * instead of silently "succeeding" when no fees are set. A mixed run
+   * (some students pay, some are on a full waiver) needs no confirmation.
+   */
+  confirmZeroInvoices: z.literal(true).optional(),
 });
 export type GenerateInvoicesInput = z.infer<typeof generateInvoicesSchema>;
 
