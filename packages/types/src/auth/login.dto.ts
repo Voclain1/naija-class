@@ -55,3 +55,23 @@ export type LoginResponse =
       passwordUpdateRequired?: false;
       memberships: StaffMembershipChoiceDto[];
     };
+
+// Switching between schools one person administers (branches/annexes are
+// separate schools/tenants on SchoolKit — never sections of one tenant).
+// The caller is already signed in at school A; entering school B still
+// requires school B's own password (and its 2FA, when enabled). Sharing an
+// email across memberships never by itself grants entry to another school:
+// a membership created with someone else's email must not become a key to
+// their real school.
+export const switchSchoolSchema = z.object({
+  schoolCode: z.string().trim().toLowerCase().min(1).max(63),
+  password: z.string().min(1).max(128),
+});
+
+export type SwitchSchoolInput = z.infer<typeof switchSchoolSchema>;
+
+// Same branches as login minus school selection: the target is explicit.
+export type SwitchSchoolResponse = Exclude<
+  LoginResponse,
+  { requiresSchoolSelection: true }
+>;

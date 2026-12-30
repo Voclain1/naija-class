@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import { PoweredBySchoolKit, SchoolBrand } from "@/components/school/school-brand";
 import { Button } from "@/components/ui/button";
 
+import { BranchSwitcher } from "./branch-switcher";
 import type { NavItem } from "./nav-items";
 import { NavList } from "./nav-list";
 
@@ -93,6 +94,7 @@ export function MobileNav({
                   <X className="h-4 w-4" />
                 </Button>
               </div>
+              <BranchSwitcher />
               <NavList
                 pathname={pathname}
                 onNavigate={() => onOpenChange(false)}

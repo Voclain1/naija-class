@@ -29,6 +29,6 @@ export interface MeResponse {
   supportAccess?: SupportAccessMeDto | null;
   /** Explicit active context for the staff banner/switcher. */
   context?: { kind: "STAFF"; schoolId: string; schoolName: string };
-  /** Every staff membership for this email; switch by signing in with schoolCode. */
+  /** Every staff membership for this email; the Branches switcher switches with that school's password. */
   memberships?: Array<StaffMembershipChoiceDto & { isCurrent: boolean }>;
 }

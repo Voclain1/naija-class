@@ -21,6 +21,8 @@ import {
   type StaffMobileChallengeInput,
   type StaffMobileLoginInput,
   type StaffSessionListResponse,
+  type SwitchSchoolInput,
+  type SwitchSchoolResponse,
   type MeResponse,
   type ResetPasswordInput,
   type ResetPasswordResponse,
@@ -64,6 +66,7 @@ const LOGIN_2FA_AUDIT_ACTION = "auth.login_2fa";
 const MOBILE_LOGIN_AUDIT_ACTION = "auth.mobile_login";
 const SESSION_REVOKED_AUDIT_ACTION = "auth.session_revoked";
 const LOGOUT_AUDIT_ACTION = "auth.logout";
+const SCHOOL_SWITCH_AUDIT_ACTION = "auth.school_switched";
 const TOTP_ENABLE_AUDIT_ACTION = "auth.2fa.enable";
 const TOTP_DISABLE_AUDIT_ACTION = "auth.2fa.disable";
 const PASSWORD_RESET_REQUESTED_AUDIT_ACTION = "auth.password_reset_requested";
@@ -532,6 +535,94 @@ export class AuthService {
       });
     });
     return rawToken;
+  }
+
+  // Switch the signed-in person to another school they belong to — the
+  // branch/annex case: Standard Nursery & Primary and Standard Model
+  // College are two separate schools (tenants), run by one administrator
+  // who switches between them. Nothing merges: students, fees, staff and
+  // results stay inside each school.
+  //
+  // Security: sharing an email across memberships is NOT proof of identity
+  // for the other school (anyone can sign up a school using someone else's
+  // email, unverified). So switching re-proves the TARGET school's own
+  // password through the exact login path — including its 2FA challenge
+  // and old-password update branch. Only when a session is actually
+  // minted is the school-A session revoked, so a wrong password or an
+  // unfinished 2FA leaves the person exactly where they were.
+  async switchSchool(
+    authCtx: AuthContext,
+    input: SwitchSchoolInput,
+    ctx: RequestContext,
+  ): Promise<SwitchSchoolResponse> {
+    if (authCtx.support) {
+      throw new ForbiddenError(
+        "SUPPORT_SESSION",
+        "Support sessions cannot switch schools.",
+      );
+    }
+    const current = await withTenant(authCtx.schoolId, (db) =>
+      db.user.findUnique({
+        where: { id: authCtx.userId },
+        select: { email: true, isActive: true },
+      }),
+    );
+    if (!current?.isActive || !current.email) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+    // The target must be a different school this same email actively
+    // belongs to. Anything else gets the generic refusal — this endpoint
+    // must not become a way to probe which schools an email belongs to.
+    const target = await basePrisma.school.findUnique({
+      where: { slug: input.schoolCode },
+      select: { id: true },
+    });
+    const rows = await basePrisma.$queryRaw<LookupUserForLoginRow[]>`
+      SELECT * FROM auth_lookup_user_for_login(${current.email})
+    `;
+    const membership = target
+      ? rows.find((r) => r.school_id === target.id && r.is_active)
+      : undefined;
+    if (!target || target.id === authCtx.schoolId || !membership) {
+      // Keep timing comparable with a real password verification.
+      await password
+        .verifyPassword(membership?.password_hash ?? (await getDummyVerifyHash()), input.password)
+        .catch(() => false);
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+
+    const result = await this.login(
+      { email: current.email, password: input.password, schoolCode: input.schoolCode },
+      ctx,
+    );
+    if (result.requiresTwoFactor || result.passwordUpdateRequired || result.requiresSchoolSelection) {
+      // No session minted yet (2FA / password update): stay signed in at
+      // the current school until that finishes. School selection cannot
+      // happen with an explicit schoolCode; treat it as a refusal rather
+      // than ever returning it from this endpoint.
+      if (result.requiresSchoolSelection) {
+        throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+      }
+      return result;
+    }
+
+    await withTenant(target.id, async (db) => {
+      await db.auditLog.create({
+        data: {
+          schoolId: target.id,
+          userId: result.user.id,
+          action: SCHOOL_SWITCH_AUDIT_ACTION,
+          entityType: "user",
+          entityId: result.user.id,
+          ipAddress: ctx.ipAddress,
+          metadata: { fromSchoolId: authCtx.schoolId, userAgent: ctx.userAgent },
+        },
+      });
+    });
+    // One live context at a time on this device: end the school-A session
+    // (audited as logout there) now that school B's session exists.
+    await this.logout(authCtx, ctx);
+    return result;
   }
 
   async mobileLogin(input: StaffMobileLoginInput, ctx: RequestContext): Promise<LoginResponse> {

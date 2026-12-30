@@ -26,6 +26,8 @@ import type {
   TotpSetupResponseDto,
   TotpStatusDto,
   StaffSessionListResponse,
+  SwitchSchoolInput,
+  SwitchSchoolResponse,
 } from "@school-kit/types";
 
 import { apiFetch, proxyFetch } from "../api-client";
@@ -44,6 +46,22 @@ export type WebSignupOwnerResponse = Omit<SignupOwnerResponse, "token">;
 
 export function loginRequest(input: LoginInput): Promise<WebLoginResponse> {
   return proxyFetch<WebLoginResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export type WebSwitchSchoolResponse =
+  | Omit<Extract<SwitchSchoolResponse, { requiresTwoFactor: false; token: string }>, "token">
+  | Extract<SwitchSchoolResponse, { passwordUpdateRequired: true }>
+  | Extract<SwitchSchoolResponse, { requiresTwoFactor: true }>;
+
+// Switch to another school this person belongs to (branches). Goes through
+// the proxy like login: a token in the response swaps the session cookie.
+// A 401 here means the target school's password was wrong — the caller
+// shows it inline; proxyFetch never fires the global eviction event.
+export function switchSchoolRequest(input: SwitchSchoolInput): Promise<WebSwitchSchoolResponse> {
+  return proxyFetch<WebSwitchSchoolResponse>("/api/auth/switch-school", {
     method: "POST",
     body: JSON.stringify(input),
   });

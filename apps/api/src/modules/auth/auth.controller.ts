@@ -27,9 +27,12 @@ import {
   type LoginResponse,
   staffMobileChallengeSchema,
   staffMobileLoginSchema,
+  switchSchoolSchema,
   type StaffMobileChallengeInput,
   type StaffMobileLoginInput,
   type StaffSessionListResponse,
+  type SwitchSchoolInput,
+  type SwitchSchoolResponse,
   type MeResponse,
   type ResetPasswordInput,
   type WebHandoffExchangeInput,
@@ -206,6 +209,27 @@ export class AuthController {
     @Req() req: Request,
   ): Promise<ResetPasswordResponse> {
     return this.authService.resetPassword(dto, {
+      ipAddress: ip,
+      userAgent: req.header("user-agent") ?? null,
+    });
+  }
+
+  // Authenticated. Switch to another school this person belongs to
+  // (branches are separate schools under one administrator). Requires the
+  // target school's own password; throttled like login because it checks
+  // a password. On success the response carries the new session token and
+  // the web proxy swaps the cookie; the old school's session is revoked.
+  @Post("switch-school")
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60000, limit: 10 }, ip: { ttl: 60000, limit: 600 } })
+  @UseGuards(AuthGuard)
+  async switchSchool(
+    @CurrentUser() user: AuthContext,
+    @Body(new ZodValidationPipe(switchSchoolSchema)) dto: SwitchSchoolInput,
+    @Ip() ip: string,
+    @Req() req: Request,
+  ): Promise<SwitchSchoolResponse> {
+    return this.authService.switchSchool(user, dto, {
       ipAddress: ip,
       userAgent: req.header("user-agent") ?? null,
     });
