@@ -204,7 +204,7 @@ function StudentsRosterInner() {
       pages += 1;
     } while (exportCursor && pages < 100);
     return rows;
-  }, [debouncedSearch, status, classArmId]);
+  }, [debouncedSearch, status, classArmId, section]);
 
   // max-w-7xl, wider than the 5xl reading pages use: this one is a TABLE, and
   // at a real roster size the old cap left a third of a 1440px screen empty
