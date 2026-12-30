@@ -12,13 +12,14 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import type {
-  AcademicYearDto,
-  ClassArmDto,
-  ClassLevelDto,
-  EnrollmentDto,
-  EnrollmentStatusDto,
-  TermDto,
+import {
+  stageInSection,
+  type AcademicYearDto,
+  type ClassArmDto,
+  type ClassLevelDto,
+  type EnrollmentDto,
+  type EnrollmentStatusDto,
+  type TermDto,
 } from "@school-kit/types";
 
 import { PageSkeleton } from "@/components/layout/page-primitives";
@@ -41,7 +42,6 @@ import {
 import { studentDisplayName } from "@/lib/finance/invoice-identity";
 import { listStudents } from "@/lib/students/students-api";
 import { useSection } from "@/lib/section/section";
-import { stageInSection } from "@school-kit/types";
 
 // /enrollments — Phase 1 / Slice 9 cp2.
 //

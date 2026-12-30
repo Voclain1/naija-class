@@ -6,10 +6,12 @@ import { Images, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
-import type {
-  ClassArmDto,
-  StudentDto,
-  StudentStatusDto,
+import {
+  stageInSection,
+  type ClassArmDto,
+  type ClassLevelDto,
+  type StudentDto,
+  type StudentStatusDto,
 } from "@school-kit/types";
 
 import { ListExportMenu } from "@/components/shared/list-export-menu";
@@ -29,7 +31,6 @@ import { ApiError } from "@/lib/api-client";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 import { useSection } from "@/lib/section/section";
-import { stageInSection, type ClassLevelDto } from "@school-kit/types";
 import { listStudents } from "@/lib/students/students-api";
 import type { CsvColumn } from "@/lib/csv-export";
 import { classLabel } from "@/lib/students/class-label";
