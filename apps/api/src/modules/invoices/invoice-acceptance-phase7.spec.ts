@@ -30,7 +30,7 @@ function randomPhone(): string {
 }
 const ctx = (schoolId: string, userId: string) => ({ sessionId: "sess", userId, schoolId });
 
-const featuresStub = { isOnFromStored: () => true } as never;
+const featuresStub = { isOnFromStored: () => true, isPlatformDisabled: () => false } as never;
 const storageStub = {
   put: vi.fn(async () => undefined),
   delete: vi.fn(async () => undefined),
