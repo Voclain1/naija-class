@@ -4,17 +4,16 @@ import Link from "next/link";
 import { useState } from "react";
 import {
   CalendarCheck,
-  ClipboardPenLine,
-  FileText,
+  Contact,
+  Users,
   ChevronDown,
   GraduationCap,
+  LayoutList,
   Megaphone,
   MessagesSquare,
   ReceiptText,
   UserPlus,
   Wallet,
-  CalendarClock,
-  Inbox,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -33,14 +32,13 @@ const ICONS: Record<DashboardActionKey, typeof UserPlus> = {
   "take-attendance": CalendarCheck,
   "record-payment": ReceiptText,
   "add-student": UserPlus,
-  "enter-scores": ClipboardPenLine,
   students: GraduationCap,
-  "report-cards": FileText,
+  parents: Contact,
   messages: MessagesSquare,
-  announcements: Megaphone,
   fees: Wallet,
-  timetable: CalendarClock,
-  admissions: Inbox,
+  classes: LayoutList,
+  announcements: Megaphone,
+  staff: Users,
 };
 
 // On phones only the first MOBILE_VISIBLE shortcuts show, with the last cell a

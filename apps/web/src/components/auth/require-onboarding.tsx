@@ -41,9 +41,10 @@ export function RequireOnboarding({
     }
     if (status === "authed") {
       if (school?.status === "ACTIVE") {
-        // Via the setup-call page, which shows once and otherwise goes on to
-        // the dashboard (docs/modules/onboarding-call.md).
-        router.replace("/welcome");
+        // Straight to the dashboard (owner, 2026-12-30): the setup call is
+        // an offer on the checklist (/welcome?book=1), never a gate between
+        // a new school and its first useful screen.
+        router.replace("/dashboard");
         return;
       }
       if (school?.status === "ONBOARDING") {

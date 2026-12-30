@@ -1,7 +1,7 @@
 import { hasPermission } from "@/lib/auth/has-permission";
-import { PRIMARY_TASKS, type PrimaryTaskKey } from "./nav-items";
+import { PRIMARY_TASKS } from "./nav-items";
 
-// The dashboard header's three quick actions.
+// The dashboard header's day-to-day pills.
 //
 // Pure resolver with a sibling .spec.ts, same shape as quick-actions.ts: the
 // permission gating is the only branching here, and apps/web has no DOM test
@@ -11,14 +11,16 @@ import { PRIMARY_TASKS, type PrimaryTaskKey } from "./nav-items";
 // than assumed — see the notes on each.
 
 export type DashboardActionKey =
-  | PrimaryTaskKey
+  | "take-attendance"
+  | "record-payment"
   | "students"
-  | "report-cards"
+  | "parents"
   | "messages"
-  | "announcements"
   | "fees"
-  | "timetable"
-  | "admissions";
+  | "classes"
+  | "add-student"
+  | "announcements"
+  | "staff";
 
 export interface DashboardAction {
   key: DashboardActionKey;
@@ -29,7 +31,7 @@ export interface DashboardAction {
   emphasis: "primary" | "secondary";
 }
 
-// The four daily tasks come from PRIMARY_TASKS (shared with the search dialog,
+// Attendance, payments and add-student come from PRIMARY_TASKS (shared with the search dialog,
 // which keeps their long names). On the dashboard a shorter label reads better
 // in a two-column grid, so Take attendance shows as "Attendance".
 const DASHBOARD_LABELS: Partial<Record<DashboardActionKey, string>> = {
@@ -37,27 +39,42 @@ const DASHBOARD_LABELS: Partial<Record<DashboardActionKey, string>> = {
   "record-payment": "Payments",
 };
 
-// Extra shortcuts to pages staff open most. Each reuses the permission its nav
-// item already requires, so a role never sees a button that would 403.
+// The dashboard pills are the school's day-to-day buttons (owner,
+// 2026-12-30): attendance, money in, students, parents, messages — then
+// fees, classes, adding a student, notices and staff. Seasonal work
+// (enter scores, report cards, timetable, admissions) is NOT a pill: it
+// stays in the menu and in search (PRIMARY_TASKS), so the dashboard does
+// not train owners that setup/seasonal pages are the daily job. Each pill
+// reuses the permission its nav item already requires, so a role never
+// sees a button that would 403.
 const EXTRA_ACTIONS: DashboardAction[] = [
   { key: "students", label: "Students", href: "/students", permission: "student.read", emphasis: "secondary" },
+  { key: "parents", label: "Parents", href: "/guardians", permission: "guardian.read", emphasis: "secondary" },
   { key: "messages", label: "Messages", href: "/messages", permission: "messages.read", emphasis: "secondary" },
-  { key: "announcements", label: "Notices", href: "/announcements", permission: "announcement.create", emphasis: "secondary" },
   { key: "fees", label: "Fees", href: "/finance/dashboard", permission: "finance.dashboard.read", emphasis: "secondary" },
-  { key: "report-cards", label: "Report cards", href: "/report-cards", permission: "report-card.read", emphasis: "secondary" },
-  { key: "timetable", label: "Timetable", href: "/timetable", permission: "timetable.read", emphasis: "secondary" },
-  { key: "admissions", label: "Admissions", href: "/admissions", permission: "admission.read", emphasis: "secondary" },
+  { key: "classes", label: "Classes", href: "/enrollments", permission: "enrollment.read", emphasis: "secondary" },
+  { key: "announcements", label: "Notices", href: "/announcements", permission: "announcement.create", emphasis: "secondary" },
+  { key: "staff", label: "Staff", href: "/staff", permission: "user.read", emphasis: "secondary" },
 ];
 
+// Order is the mobile order too: the first five pills are the daily five
+// (attendance, payments, students, parents, messages).
+const byKey = (key: DashboardActionKey) => EXTRA_ACTIONS.find((a) => a.key === key)!;
+const primary = (key: string): DashboardAction => {
+  const t = PRIMARY_TASKS.find((x) => x.key === key)!;
+  return { key: t.key as DashboardActionKey, label: DASHBOARD_LABELS[t.key] ?? t.label, href: t.href, permission: t.permission, emphasis: t.emphasis };
+};
 const ACTIONS: DashboardAction[] = [
-  ...PRIMARY_TASKS.map(({ key, label, href, permission, emphasis }) => ({
-    key,
-    label: DASHBOARD_LABELS[key] ?? label,
-    href,
-    permission,
-    emphasis,
-  })),
-  ...EXTRA_ACTIONS,
+  primary("take-attendance"),
+  primary("record-payment"),
+  byKey("students"),
+  byKey("parents"),
+  byKey("messages"),
+  byKey("fees"),
+  byKey("classes"),
+  primary("add-student"),
+  byKey("announcements"),
+  byKey("staff"),
 ];
 
 /**
@@ -73,16 +90,16 @@ export function resolveDashboardActions(permissions: string[], selectedModules?:
   return ACTIONS.filter(
     (a) =>
       hasPermission(permissions, a.permission) &&
-      (!selectedModules || selectedModules.includes(taskModule(a.key))),
+      (!selectedModules || taskModule(a.key) === null || selectedModules.includes(taskModule(a.key)!)),
   );
 }
 
-function taskModule(key: DashboardActionKey): string {
+function taskModule(key: DashboardActionKey): string | null {
   if (key === "take-attendance") return "attendance";
   if (key === "record-payment") return "fees";
-  if (key === "add-student" || key === "students") return "students";
-  if (key === "messages" || key === "announcements") return "parent-communication";
+  if (key === "add-student" || key === "students" || key === "classes") return "students";
+  if (key === "messages" || key === "announcements" || key === "parents") return "parent-communication";
   if (key === "fees") return "fees";
-  if (key === "timetable" || key === "admissions") return "students";
-  return "results";
+  return null; // Staff has no module switch in the menu either.
+
 }
