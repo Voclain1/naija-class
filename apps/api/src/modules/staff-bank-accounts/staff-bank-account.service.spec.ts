@@ -116,7 +116,7 @@ describe("StaffBankAccountService", () => {
 
       const result = await svc.create(
         ctx(schoolId, ownerId),
-        { userId: staffId, bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+        { userId: staffId, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
         reqCtx,
       );
       expect(result.accountName).toBe("Betty Bursar");
@@ -130,7 +130,7 @@ describe("StaffBankAccountService", () => {
 
       const result = await svc.create(
         ctx(schoolId, ownerId),
-        { userId: staffId, bankCode: "058", accountNumber: "0123456789", accountName: "  betty bursar  " },
+        { userId: staffId, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "  betty bursar  " },
         reqCtx,
       );
       expect(result.accountName).toBe("Betty Bursar"); // stores the server-resolved value, not the client's
@@ -144,7 +144,7 @@ describe("StaffBankAccountService", () => {
       await expect(
         svc.create(
           ctx(schoolId, ownerId),
-          { userId: staffId, bankCode: "058", accountNumber: "0123456789", accountName: "A Totally Different Name" },
+          { userId: staffId, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "A Totally Different Name" },
           reqCtx,
         ),
       ).rejects.toBeInstanceOf(ConflictError);
@@ -156,7 +156,7 @@ describe("StaffBankAccountService", () => {
       await expect(
         svc.create(
           ctx(schoolId, ownerId),
-          { userId: "00000000-0000-0000-0000-000000000000", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+          { userId: "00000000-0000-0000-0000-000000000000", bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
           reqCtx,
         ),
       ).rejects.toBeInstanceOf(NotFoundError);
@@ -171,7 +171,7 @@ describe("StaffBankAccountService", () => {
       await expect(
         svc.create(
           ctx(a.schoolId, a.ownerId),
-          { userId: staffOfB, bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+          { userId: staffOfB, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
           reqCtx,
         ),
       ).rejects.toBeInstanceOf(NotFoundError);
@@ -184,7 +184,7 @@ describe("StaffBankAccountService", () => {
 
       const first = await svc.create(
         ctx(schoolId, ownerId),
-        { userId: staffId, bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+        { userId: staffId, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
         reqCtx,
       );
 
@@ -194,13 +194,17 @@ describe("StaffBankAccountService", () => {
       const svc2 = new StaffBankAccountService(stub2 as never);
       const second = await svc2.create(
         ctx(schoolId, ownerId),
-        { userId: staffId, bankCode: "044", accountNumber: "9876543210", accountName: "Betty B. Bursar" },
+        { userId: staffId, bankName: "Access Bank", bankCode: "044", accountNumber: "9876543210", accountName: "Betty B. Bursar" },
         reqCtx,
       );
 
       expect(second.id).toBe(first.id); // same row, updated in place — not a second row
       expect(second.bankCode).toBe("044");
-      expect(second.accountNumber).toBe("9876543210");
+      expect(second.bankName).toBe("Access Bank");
+      // The full number never leaves the API — masked to the last 4.
+      expect(second.accountNumberMasked).toBe("••••3210");
+      expect(JSON.stringify(second)).not.toContain("9876543210");
+      expect(second.verified).toBe(true);
 
       const rows = await withTenant(schoolId, (db) =>
         db.staffBankAccount.findMany({ where: { schoolId, userId: staffId } }),
@@ -215,7 +219,7 @@ describe("StaffBankAccountService", () => {
 
       const result = await svc.create(
         ctx(schoolId, ownerId),
-        { userId: staffId, bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+        { userId: staffId, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
         reqCtx,
       );
 
@@ -226,6 +230,81 @@ describe("StaffBankAccountService", () => {
       const meta = audit!.metadata as Record<string, unknown>;
       expect(meta.accountNumberLast4).toBe("6789");
       expect(JSON.stringify(meta)).not.toContain("0123456789");
+    });
+  });
+
+  describe("manual save (no bank code, 2026-12-30)", () => {
+    it("saves bank name + account number + account name without Paystack", async () => {
+      // A Paystack stub that would explode if touched: manual save must not
+      // depend on a payment provider the school may not use.
+      const svc = new StaffBankAccountService(makePaystackStub({
+        resolveAccount: async () => { throw new Error("Paystack must not be called"); },
+        createTransferRecipient: async () => { throw new Error("Paystack must not be called"); },
+      }) as never);
+      const { schoolId, ownerId } = await makeSchool("m1");
+      const staffId = await makeStaff(schoolId, "m1");
+
+      const result = await svc.create(
+        ctx(schoolId, ownerId),
+        { userId: staffId, bankName: "GTBank", accountNumber: "0123456789", accountName: "Sam Staff" },
+        reqCtx,
+      );
+      expect(result.bankName).toBe("GTBank");
+      expect(result.bankCode).toBeNull();
+      expect(result.accountName).toBe("Sam Staff");
+      expect(result.accountNumberMasked).toBe("••••6789");
+      expect(JSON.stringify(result)).not.toContain("0123456789");
+      expect(result.verified).toBe(false);
+      expect(result.active).toBe(true);
+
+      const audit = await withTenant(schoolId, (db) =>
+        db.auditLog.findFirst({ where: { action: "staff-bank-account.create", entityId: result.id } }),
+      );
+      const meta = audit!.metadata as Record<string, unknown>;
+      expect(meta.verified).toBe(false);
+      expect(JSON.stringify(meta)).not.toContain("0123456789");
+    });
+
+    it("saving manually over a verified account clears the recipient", async () => {
+      const svc = new StaffBankAccountService(makePaystackStub() as never);
+      const { schoolId, ownerId } = await makeSchool("m2");
+      const staffId = await makeStaff(schoolId, "m2");
+      const verified = await svc.create(
+        ctx(schoolId, ownerId),
+        { userId: staffId, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+        reqCtx,
+      );
+      expect(verified.verified).toBe(true);
+
+      const manual = await svc.create(
+        ctx(schoolId, ownerId),
+        { userId: staffId, bankName: "Access Bank", accountNumber: "9876543210", accountName: "Sam Staff" },
+        reqCtx,
+      );
+      expect(manual.id).toBe(verified.id);
+      expect(manual.verified).toBe(false);
+      expect(manual.bankCode).toBeNull();
+      const row = await withTenant(schoolId, (db) =>
+        db.staffBankAccount.findUnique({ where: { id: manual.id } }),
+      );
+      expect(row?.paystackRecipientCode).toBeNull();
+    });
+
+    it("list returns the school's accounts masked, and only that school's", async () => {
+      const svc = new StaffBankAccountService(makePaystackStub() as never);
+      const a = await makeSchool("m3a");
+      const b = await makeSchool("m3b");
+      const staffA = await makeStaff(a.schoolId, "m3a");
+      await svc.create(
+        ctx(a.schoolId, a.ownerId),
+        { userId: staffA, bankName: "GTBank", accountNumber: "0123456789", accountName: "Sam Staff" },
+        reqCtx,
+      );
+      const listA = await svc.list(ctx(a.schoolId, a.ownerId));
+      expect(listA).toHaveLength(1);
+      expect(listA[0].accountNumberMasked).toBe("••••6789");
+      expect(JSON.stringify(listA)).not.toContain("0123456789");
+      expect(await svc.list(ctx(b.schoolId, b.ownerId))).toEqual([]);
     });
   });
 
@@ -245,7 +324,7 @@ describe("StaffBankAccountService", () => {
       const staffA = await makeStaff(a.schoolId, "f2a");
       await svc.create(
         ctx(a.schoolId, a.ownerId),
-        { userId: staffA, bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+        { userId: staffA, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
         reqCtx,
       );
 
@@ -261,7 +340,7 @@ describe("StaffBankAccountService", () => {
       const staffId = await makeStaff(schoolId, "d1");
       const created = await svc.create(
         ctx(schoolId, ownerId),
-        { userId: staffId, bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
+        { userId: staffId, bankName: "GTBank", bankCode: "058", accountNumber: "0123456789", accountName: "Betty Bursar" },
         reqCtx,
       );
 

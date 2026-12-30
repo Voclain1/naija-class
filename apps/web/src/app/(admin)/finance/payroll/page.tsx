@@ -4,7 +4,8 @@ import { FileText, Loader2, PlusCircle, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { payrollStatusLabel, type PayrollItemDto, type UserListItemDto } from "@school-kit/types";
+import { payrollStatusLabel, type PayrollItemDto, type StaffBankAccountDto, type UserListItemDto } from "@school-kit/types";
+import Link from "next/link";
 
 import { PayrollFormModal } from "@/components/finance/payroll-form-modal";
 import { InlineAlert } from "@/components/shared/inline-alert";
@@ -20,6 +21,7 @@ import {
   createPayrollItem,
   generatePayslip,
   listPayroll,
+  listStaffBankAccounts,
   listStaffSalaries,
   transferPayrollItem,
 } from "@/lib/finance/payroll-api";
@@ -35,9 +37,11 @@ import { hasPermission } from "@/lib/auth/has-permission";
 // not by this page — see the poll below).
 //
 // One screen, not two (same "flat ledger" precedent as /finance/expenses):
-// staff bank accounts have their own settings screen (CP4a); this page only
-// needs a staff member's NAME, resolved client-side from listStaff() against
-// PayrollItemDto.userId (a plain FK, no server-side include).
+// a staff member's bank name + masked account number live on their staff
+// page (owner/admin only, 2026-12-30); this page shows the masked account
+// beside each payroll item so a missing account is visible before transfer,
+// and links to the staff page to add one. Names resolve client-side from
+// listStaff() against PayrollItemDto.userId (a plain FK, no server include).
 function currentPeriod(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -65,6 +69,8 @@ export default function PayrollPage() {
   // Each staff member's saved monthly salary, kobo (2026-10-19): the
   // "Run payroll" form fills its gross from here.
   const [salaries, setSalaries] = useState<Map<string, number>>(new Map());
+  // Masked bank account per staff member (owner/admin only); absent = none saved.
+  const [bankAccounts, setBankAccounts] = useState<Map<string, StaffBankAccountDto>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -84,6 +90,10 @@ export default function PayrollPage() {
       if (canProcess) {
         const saved = await listStaffSalaries().catch(() => []);
         setSalaries(new Map(saved.map((x) => [x.userId, x.monthlyGross])));
+      }
+      if (canTransfer) {
+        const accounts = await listStaffBankAccounts().catch(() => []);
+        setBankAccounts(new Map(accounts.filter((a) => a.active).map((a) => [a.userId, a])));
       }
     } catch (e) {
       logFinanceError("listPayroll", e);
@@ -252,6 +262,7 @@ export default function PayrollPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Staff</TableHead>
+                {canTransfer ? <TableHead>Bank account</TableHead> : null}
                 <TableHead className="text-right">Gross</TableHead>
                 <TableHead className="text-right">Net</TableHead>
                 <TableHead>Status</TableHead>
@@ -262,6 +273,22 @@ export default function PayrollPage() {
               {items.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell>{staffName(item.userId)}</TableCell>
+                  {canTransfer ? (
+                    <TableCell>
+                      {bankAccounts.get(item.userId) ? (
+                        <span className="text-sm">
+                          {bankAccounts.get(item.userId)!.bankName ?? "Bank"}
+                          <span className="block text-muted-foreground">
+                            {bankAccounts.get(item.userId)!.accountNumberMasked} · {bankAccounts.get(item.userId)!.accountName}
+                          </span>
+                        </span>
+                      ) : (
+                        <Link href={`/staff/${item.userId}`} className="text-sm underline underline-offset-2">
+                          No account — add one
+                        </Link>
+                      )}
+                    </TableCell>
+                  ) : null}
                   <TableCell className="text-right tabular-nums">{formatKobo(item.grossSalary)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatKobo(item.netSalary)}</TableCell>
                   <TableCell>

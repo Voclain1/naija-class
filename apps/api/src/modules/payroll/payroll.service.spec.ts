@@ -151,16 +151,22 @@ describe("PayrollService", () => {
   // Direct insert, bypassing StaffBankAccountService — these tests only need
   // an active recipient code present, not the verify/create round-trip
   // (already covered by staff-bank-account.service.spec.ts).
-  async function makeBankAccount(schoolId: string, userId: string, opts: { active?: boolean } = {}): Promise<void> {
+  async function makeBankAccount(
+    schoolId: string,
+    userId: string,
+    opts: { active?: boolean; verified?: boolean } = {},
+  ): Promise<void> {
     await withTenant(schoolId, (db) =>
       db.staffBankAccount.create({
         data: {
           schoolId,
           userId,
-          bankCode: "058",
+          bankName: "GTBank",
+          bankCode: opts.verified === false ? null : "058",
           accountNumber: "0123456789",
           accountName: "Sam Staff",
-          paystackRecipientCode: `RCP_${Math.random().toString(36).slice(2)}`,
+          paystackRecipientCode:
+            opts.verified === false ? null : `RCP_${Math.random().toString(36).slice(2)}`,
           active: opts.active ?? true,
         },
       }),
@@ -503,6 +509,17 @@ describe("PayrollService", () => {
     it("no bank account: rejects with ConflictError", async () => {
       const { schoolId, ownerId } = await makeSchool("t4");
       const staffId = await makeStaff(schoolId, "t4");
+      const itemId = await makeApprovedPayrollItem(schoolId, ownerId, staffId, "2026-09");
+
+      await expect(
+        svc.transfer(ctx(schoolId, ownerId), itemId, reqCtx),
+      ).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it("manual (unverified) bank account: transfer rejects with ConflictError", async () => {
+      const { schoolId, ownerId } = await makeSchool("t6");
+      const staffId = await makeStaff(schoolId, "t6");
+      await makeBankAccount(schoolId, staffId, { verified: false });
       const itemId = await makeApprovedPayrollItem(schoolId, ownerId, staffId, "2026-09");
 
       await expect(

@@ -1,5 +1,7 @@
 import type {
   CreatePayrollItemInput,
+  CreateStaffBankAccountInput,
+  StaffBankAccountDto,
   ListPayrollQuery,
   PayrollItemDto,
   PayslipUrlDto,
@@ -56,4 +58,23 @@ export function listStaffSalaries(): Promise<StaffSalaryDto[]> {
 
 export function setStaffSalary(userId: string, input: SetStaffSalaryInput): Promise<StaffSalaryDto> {
   return apiFetch<StaffSalaryDto>(`/payroll/salaries/${encodeURIComponent(userId)}`, { method: "PUT", body: input });
+}
+
+// Staff bank accounts (2026-12-30): bank name + account number + account
+// name on the staff member's payroll profile. Owner/admin only
+// (payroll.transfer); every response is masked to the last 4 digits.
+export function listStaffBankAccounts(): Promise<StaffBankAccountDto[]> {
+  return apiFetch<StaffBankAccountDto[]>("/staff-bank-accounts", { method: "GET" });
+}
+
+export function getStaffBankAccount(userId: string): Promise<StaffBankAccountDto | null> {
+  return apiFetch<StaffBankAccountDto | null>(`/staff-bank-accounts/${encodeURIComponent(userId)}`, { method: "GET" });
+}
+
+export function saveStaffBankAccount(input: CreateStaffBankAccountInput): Promise<StaffBankAccountDto> {
+  return apiFetch<StaffBankAccountDto>("/staff-bank-accounts", { method: "POST", body: input });
+}
+
+export function removeStaffBankAccount(id: string): Promise<void> {
+  return apiFetch<void>(`/staff-bank-accounts/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

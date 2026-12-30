@@ -34,9 +34,17 @@ const ALLOWED = new Set([
 // account last4, and the full number leaves only through the audited
 // payroll.transfer bank-file export. The never-school-row test below pins
 // that this file cannot redirect parent payments.
+// staff-bank-account.service.ts (2026-12-30, deliberate addition): writes
+// bankName to the STAFF MEMBER's payroll bank account (staff_bank_accounts),
+// never the school's collection destination. Routes require
+// payroll.transfer (owner/admin only; the bursar holds payroll.process and
+// cannot reach them), every DTO masks the account number to ••••last4, the
+// audit entry records only account last4 + verified flag, and a manually
+// saved account cannot receive a Paystack transfer until verified.
 const OTHER_RECORDS = new Set([
   "apps/api/src/modules/schools/paystack-setup.service.ts",
   "apps/api/src/modules/hr/hr-payroll.service.ts",
+  "apps/api/src/modules/staff-bank-accounts/staff-bank-account.service.ts",
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {

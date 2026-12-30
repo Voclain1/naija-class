@@ -712,10 +712,9 @@ describe("Phase 3 RBAC coverage: payroll route handlers declare @Permissions", (
 
 // ---------------------------------------------------------------------------
 // Payroll CP4a — StaffBankAccountController coverage. Gated by
-// payroll.process throughout (not a new permission string) — setting up
-// WHERE a staff member's salary goes is routine payroll administration, the
-// same tier as creating/approving a PayrollItem; only payroll.transfer (the
-// actual money movement) is admin+owner only.
+// payroll.transfer throughout (2026-12-30, owner/admin only): where a
+// salary is paid is the highest-trust payroll detail, so the bursar who
+// runs payroll (payroll.process) does not see or change account numbers.
 // ---------------------------------------------------------------------------
 
 const PHASE_3_STAFF_BANK_ACCOUNT_CONTROLLERS: Array<[string, Ctor]> = [
@@ -735,13 +734,13 @@ describe("Phase 3 RBAC coverage: staff bank account route handlers declare @Perm
     expect(unknown, `unknown Phase 3 permission(s): ${unknown.join(", ")}`).toEqual([]);
   });
 
-  it("verify/create/findByUser/deactivate all carry payroll.process", () => {
+  it("list/verify/create/findByUser/deactivate all carry payroll.transfer (owner/admin only)", () => {
     const proto = StaffBankAccountController.prototype as unknown as Record<string, unknown>;
-    for (const handler of ["verify", "create", "findByUser", "deactivate"]) {
+    for (const handler of ["list", "verify", "create", "findByUser", "deactivate"]) {
       expect(
         Reflect.getMetadata(PERMISSIONS_METADATA_KEY, proto[handler] as object),
         `${handler} @Permissions`,
-      ).toEqual(["payroll.process"]);
+      ).toEqual(["payroll.transfer"]);
     }
   });
 });
