@@ -123,7 +123,7 @@ function Editor({ task, it }: { task: AssistantTask; it: IntakeTask }) {
       <button type="button" className="text-sm font-medium text-primary underline-offset-4 hover:underline disabled:opacity-50" disabled={rows.length >= 200} onClick={() => setRows((x) => [...x, empty()])}>Add another student</button>
       <div className="rounded-lg bg-muted/40 p-2">
         <p className="mb-2 text-xs font-medium">Where do they go?</p>
-        <PlacementPicker value={placement} onChange={setPlacement} onUnavailable={() => setPlacement(null)} requireExplicitTerm />
+        <PlacementPicker value={placement} onChange={setPlacement} onUnavailable={() => setPlacement(null)} />
       </div>
       {filled.length > 0 && !valid && <Notice>Each student needs a first and last name, a real date of birth and a gender.</Notice>}
       <button

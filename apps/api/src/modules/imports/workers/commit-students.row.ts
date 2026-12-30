@@ -4,6 +4,7 @@ import type { StudentImportRow } from "@school-kit/types";
 import { BaseError } from "@school-kit/types";
 
 import { assignAdmissionNumbers, loadNumbering } from "../../students/admission-numbers";
+import { resolveEnrollmentTerm } from "../../../common/academic/current-term";
 import { ensureDefaultArm, resolveClassInput } from "../../../common/academic/default-arm";
 import { CommitRowError } from "./commit-guardians.row";
 
@@ -120,6 +121,12 @@ export async function commitStudentRow(
   // target and no current term). Fail the row loudly and roll the student
   // back with it — silently creating a roster-only student here is exactly
   // the empty-classes dead end auto-enrol exists to remove.
+  // Callers normally resolve the target once for the whole batch; resolve
+  // here too so a direct row commit still auto-enrols into the current term.
+  if (enrollment === undefined) {
+    const current = await resolveEnrollmentTerm(db, schoolId);
+    if (current) enrollment = { termId: current.id, academicYearId: current.academicYearId };
+  }
   if (enrollment === undefined) {
     throw new CommitRowError(
       "classArm",
