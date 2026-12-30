@@ -20,6 +20,9 @@ export const listStudentsQuerySchema = z
     cursor: z.string().uuid().optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
     classArmId: z.string().uuid().optional(),
+    // Section view: current-term enrollment in a Nursery/Primary or
+    // Secondary class. "all" is accepted and means no section filter.
+    section: z.enum(["all", "nursery-primary", "secondary"]).optional(),
     // Reserved — accepted but unused until a UI surface needs it.
     academicYearId: z.string().uuid().optional(),
   })

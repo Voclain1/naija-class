@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 
 import type { NavItem } from "./nav-items";
 import { NavList } from "./nav-list";
+import { SectionSwitcher } from "./section-switcher";
 
 // Mobile-only equivalent of AdminSidebar — a hamburger trigger (visible only
 // below md, matching AdminSidebar's `hidden md:flex`) that opens a slide-in
@@ -37,11 +38,13 @@ export function MobileNav({
   laterPhaseItems,
   open,
   onOpenChange,
+  showSectionSwitcher = false,
 }: {
   items?: NavItem[];
   laterPhaseItems?: NavItem[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  showSectionSwitcher?: boolean;
 }) {
   const pathname = usePathname();
 
@@ -93,6 +96,7 @@ export function MobileNav({
                   <X className="h-4 w-4" />
                 </Button>
               </div>
+              {showSectionSwitcher && <SectionSwitcher />}
               <NavList
                 pathname={pathname}
                 onNavigate={() => onOpenChange(false)}

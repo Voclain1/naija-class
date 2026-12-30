@@ -28,6 +28,7 @@ function buildListQuery(query: ListStudentsQuery): string {
   if (query.cursor) params.set("cursor", query.cursor);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.classArmId) params.set("classArmId", query.classArmId);
+  if (query.section && query.section !== "all") params.set("section", query.section);
   if (query.academicYearId) params.set("academicYearId", query.academicYearId);
   const qs = params.toString();
   return qs ? `?${qs}` : "";

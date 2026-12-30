@@ -88,6 +88,7 @@ export function AdminTopbar({
   return (
     <header className="app-topbar flex h-16 items-center gap-2 border-b border-border/80 bg-card px-3 sm:gap-4 sm:px-6">
       <MobileNav
+        showSectionSwitcher={navItems === undefined}
         items={effectiveNavItems}
         laterPhaseItems={effectiveLaterPhaseItems}
         open={mobileNavOpen}

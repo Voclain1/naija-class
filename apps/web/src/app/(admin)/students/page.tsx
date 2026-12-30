@@ -6,10 +6,12 @@ import { Images, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
-import type {
-  ClassArmDto,
-  StudentDto,
-  StudentStatusDto,
+import {
+  stageInSection,
+  type ClassArmDto,
+  type ClassLevelDto,
+  type StudentDto,
+  type StudentStatusDto,
 } from "@school-kit/types";
 
 import { ListExportMenu } from "@/components/shared/list-export-menu";
@@ -27,6 +29,8 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { ApiError } from "@/lib/api-client";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
+import { listClassLevels } from "@/lib/class-levels/class-levels-api";
+import { useSection } from "@/lib/section/section";
 import { listStudents } from "@/lib/students/students-api";
 import type { CsvColumn } from "@/lib/csv-export";
 import { classLabel } from "@/lib/students/class-label";
@@ -90,6 +94,8 @@ function StudentsRosterInner() {
   // the panel, and the full profile is one tap inside it.
   const slideover = useSlideoverParam("student");
   const { permissions } = useAuth();
+  const [section] = useSection();
+  const [levels, setLevels] = useState<ClassLevelDto[]>([]);
   const [students, setStudents] = useState<StudentDto[]>([]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [search, setSearch] = useState("");
@@ -114,13 +120,23 @@ function StudentsRosterInner() {
   useEffect(() => {
     void (async () => {
       try {
-        const list = await listClassArms();
+        const [list, levelList] = await Promise.all([listClassArms(), listClassLevels().catch(() => [])]);
         setArms(list.filter((a) => a.isActive));
+        setLevels(levelList);
       } catch {
         // Silent — filter just shows "All classes".
       }
     })();
   }, []);
+
+  const sectionArms = arms.filter((a) => {
+    const level = levels.find((l) => l.id === a.classLevelId);
+    return !level || stageInSection(level.stage, section);
+  });
+  useEffect(() => {
+    if (classArmId && levels.length && !sectionArms.some((a) => a.id === classArmId)) setClassArmId("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, levels]);
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -131,6 +147,7 @@ function StudentsRosterInner() {
         search: debouncedSearch || undefined,
         status: status || undefined,
         classArmId: classArmId || undefined,
+        section,
       });
       if (seq !== loadSeq.current) return;
       setStudents(res.data);
@@ -141,7 +158,7 @@ function StudentsRosterInner() {
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [debouncedSearch, status, classArmId]);
+  }, [debouncedSearch, status, classArmId, section]);
 
   useEffect(() => {
     void load();
@@ -155,6 +172,7 @@ function StudentsRosterInner() {
         search: debouncedSearch || undefined,
         status: status || undefined,
         classArmId: classArmId || undefined,
+        section,
         cursor,
       });
       setStudents((prev) => [...prev, ...res.data]);
@@ -166,7 +184,7 @@ function StudentsRosterInner() {
     } finally {
       setLoadingMore(false);
     }
-  }, [cursor, debouncedSearch, status, classArmId]);
+  }, [cursor, debouncedSearch, status, classArmId, section]);
 
   const fetchExportRows = useCallback(async (): Promise<StudentDto[]> => {
     const rows: StudentDto[] = [];
@@ -177,6 +195,7 @@ function StudentsRosterInner() {
         search: debouncedSearch || undefined,
         status: status || undefined,
         classArmId: classArmId || undefined,
+        section,
         cursor: exportCursor,
         limit: 200,
       });
@@ -185,7 +204,7 @@ function StudentsRosterInner() {
       pages += 1;
     } while (exportCursor && pages < 100);
     return rows;
-  }, [debouncedSearch, status, classArmId]);
+  }, [debouncedSearch, status, classArmId, section]);
 
   // max-w-7xl, wider than the 5xl reading pages use: this one is a TABLE, and
   // at a real roster size the old cap left a third of a 1440px screen empty
@@ -197,7 +216,7 @@ function StudentsRosterInner() {
         title="Students"
         subtitle={
           <span className="print:hidden">
-            Your school&apos;s roster.
+            {section === "all" ? "Your school's roster." : section === "secondary" ? "Secondary section roster." : "Nursery & Primary section roster."}
           </span>
         }
         actions={
@@ -251,7 +270,7 @@ function StudentsRosterInner() {
           search={search}
           status={status}
           classArmId={classArmId}
-          arms={arms}
+          arms={sectionArms}
           onSearchChange={setSearch}
           onStatusChange={setStatus}
           onClassArmChange={setClassArmId}

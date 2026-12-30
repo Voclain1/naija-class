@@ -12,13 +12,14 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import type {
-  AcademicYearDto,
-  ClassArmDto,
-  ClassLevelDto,
-  EnrollmentDto,
-  EnrollmentStatusDto,
-  TermDto,
+import {
+  stageInSection,
+  type AcademicYearDto,
+  type ClassArmDto,
+  type ClassLevelDto,
+  type EnrollmentDto,
+  type EnrollmentStatusDto,
+  type TermDto,
 } from "@school-kit/types";
 
 import { PageSkeleton } from "@/components/layout/page-primitives";
@@ -40,6 +41,7 @@ import {
 } from "@/lib/enrollments/enrollments-api";
 import { studentDisplayName } from "@/lib/finance/invoice-identity";
 import { listStudents } from "@/lib/students/students-api";
+import { useSection } from "@/lib/section/section";
 
 // /enrollments — Phase 1 / Slice 9 cp2.
 //
@@ -60,6 +62,7 @@ import { listStudents } from "@/lib/students/students-api";
 // hit; we group client-side by classArmId. Avoids N+1 across arms.
 
 export default function EnrollmentsPage() {
+  const [section] = useSection();
   const [years, setYears] = useState<AcademicYearDto[]>([]);
   const [terms, setTerms] = useState<TermDto[]>([]);
   const [levels, setLevels] = useState<ClassLevelDto[]>([]);
@@ -263,8 +266,8 @@ export default function EnrollmentsPage() {
   }, [arms]);
 
   const sortedLevels = useMemo(
-    () => [...levels].sort((a, b) => a.orderIndex - b.orderIndex),
-    [levels],
+    () => [...levels].filter((l) => stageInSection(l.stage, section)).sort((a, b) => a.orderIndex - b.orderIndex),
+    [levels, section],
   );
 
   const onInlineStatusChange = useCallback(
@@ -327,7 +330,7 @@ export default function EnrollmentsPage() {
         title="Class placement"
         subtitle={
           <>
-            See who is in each class for a term. Pick a year and term to view. At the start of a new term or
+            {section === "all" ? "See who is in each class for a term." : section === "secondary" ? "Secondary classes only. See who is in each class for a term." : "Nursery & Primary classes only. See who is in each class for a term."} Pick a year and term to view. At the start of a new term or
             session, use <strong>Promote students</strong> to bring every class forward at once.
           </>
         }
