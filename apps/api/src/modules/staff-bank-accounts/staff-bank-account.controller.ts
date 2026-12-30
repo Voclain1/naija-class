@@ -26,10 +26,10 @@ import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { StaffBankAccountService } from "./staff-bank-account.service.js";
 
-// Gated by payroll.process (not a new permission string) — setting up WHERE
-// a staff member's salary goes is routine payroll administration, the same
-// tier as creating/approving a PayrollItem. Only the actual transfer
-// (payroll.transfer) is the admin+owner-only money-movement act.
+// Gated by payroll.transfer — owner/admin only (2026-12-30). Where a
+// salary is paid is the highest-trust payroll detail: the bursar runs
+// payroll (payroll.process) but does not see or change bank account
+// numbers. Same tier as the transfer itself and the HR bank-file export.
 @Controller("staff-bank-accounts")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class StaffBankAccountController {
@@ -40,7 +40,7 @@ export class StaffBankAccountController {
   // "verify" as a userId path param.
   @Post("verify")
   @HttpCode(200)
-  @Permissions("payroll.process")
+  @Permissions("payroll.transfer")
   async verify(
     @Body(new ZodValidationPipe(verifyStaffBankAccountSchema)) dto: VerifyStaffBankAccountInput,
   ): Promise<VerifyBankAccountResultDto> {
@@ -49,7 +49,7 @@ export class StaffBankAccountController {
 
   @Post()
   @HttpCode(201)
-  @Permissions("payroll.process")
+  @Permissions("payroll.transfer")
   async create(
     @Body(new ZodValidationPipe(createStaffBankAccountSchema)) dto: CreateStaffBankAccountInput,
     @CurrentUser() authCtx: AuthContext,
@@ -58,8 +58,15 @@ export class StaffBankAccountController {
     return this.service.create(authCtx, dto, { ipAddress: ip });
   }
 
+  // All accounts in the school, masked — declared before ":userId".
+  @Get()
+  @Permissions("payroll.transfer")
+  async list(@CurrentUser() authCtx: AuthContext): Promise<StaffBankAccountDto[]> {
+    return this.service.list(authCtx);
+  }
+
   @Get(":userId")
-  @Permissions("payroll.process")
+  @Permissions("payroll.transfer")
   async findByUser(
     @CurrentUser() authCtx: AuthContext,
     @Param("userId") userId: string,
@@ -71,7 +78,7 @@ export class StaffBankAccountController {
   // same convention as DiscountRulesController's deactivate.
   @Delete(":id")
   @HttpCode(204)
-  @Permissions("payroll.process")
+  @Permissions("payroll.transfer")
   async deactivate(
     @Param("id") id: string,
     @CurrentUser() authCtx: AuthContext,

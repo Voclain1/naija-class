@@ -3688,10 +3688,11 @@ model StaffBankAccount {
   id                    String   @id @default(uuid())
   schoolId              String   @map("school_id")
   userId                String   @map("user_id") // plain FK -> users.id — the staff member
-  bankCode              String   @map("bank_code")
-  accountNumber         String   @map("account_number")
-  accountName           String   @map("account_name") // Paystack-resolved, never user-typed
-  paystackRecipientCode String   @map("paystack_recipient_code")
+  bankName              String?  @map("bank_name") // typed by owner/admin, e.g. "GTBank" (2026-12-30)
+  bankCode              String?  @map("bank_code") // only on the Paystack-verified path
+  accountNumber         String   @map("account_number") // 10-digit NUBAN; masked in every DTO
+  accountName           String   @map("account_name") // Paystack-resolved when verified, else owner/admin-typed
+  paystackRecipientCode String?  @map("paystack_recipient_code") // null = manual-payment account, no transfer
   active                Boolean  @default(true)
   createdAt             DateTime @default(now()) @map("created_at")
   updatedAt             DateTime @updatedAt @map("updated_at")

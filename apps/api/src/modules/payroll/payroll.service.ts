@@ -488,10 +488,10 @@ export class PayrollService {
   // A staff member's bank account has no DB-level FK from PayrollItem (there
   // isn't a direct relation at all — this looks it up by userId, same plain-
   // FK-by-hand convention as assertUserExists above). Must be active and
-  // already carry a Paystack recipient code (StaffBankAccountService.create
-  // creates the recipient eagerly, at save time — see CP4 plan-first D2 — so
-  // a missing code here means no bank account was ever saved, not a
-  // not-yet-provisioned one).
+  // carry a Paystack recipient code: the verified save path creates the
+  // recipient eagerly (CP4 plan-first D2), while a manual account
+  // (2026-12-30, saved for payment from the school's own bank app) has no
+  // recipient and must never be transferred to until it is verified.
   private async assertTransferableBankAccount(
     db: PrismaClient,
     schoolId: string,
@@ -504,7 +504,13 @@ export class PayrollService {
     if (!account || !account.active) {
       throw new ConflictError(
         "NO_BANK_ACCOUNT_ON_FILE",
-        "This staff member has no active bank account on file. Add one before transferring.",
+        "This staff member has no active bank account on file. Add one on their staff page before transferring.",
+      );
+    }
+    if (!account.paystackRecipientCode) {
+      throw new ConflictError(
+        "BANK_ACCOUNT_NOT_VERIFIED",
+        "This staff member's bank account was saved for manual payment and is not verified for Paystack transfer. Pay from your bank, or verify the account before transferring.",
       );
     }
     return { paystackRecipientCode: account.paystackRecipientCode };

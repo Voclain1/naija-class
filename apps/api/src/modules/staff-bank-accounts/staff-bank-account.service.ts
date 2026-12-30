@@ -26,9 +26,11 @@ const STAFF_BANK_ACCOUNT_SELECT = {
   id: true,
   schoolId: true,
   userId: true,
+  bankName: true,
   bankCode: true,
   accountNumber: true,
   accountName: true,
+  paystackRecipientCode: true,
   active: true,
   createdAt: true,
   updatedAt: true,
@@ -38,22 +40,28 @@ type StaffBankAccountRow = {
   id: string;
   schoolId: string;
   userId: string;
-  bankCode: string;
+  bankName: string | null;
+  bankCode: string | null;
   accountNumber: string;
   accountName: string;
+  paystackRecipientCode: string | null;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
 
+// The full account number never leaves the API — masked to the last 4,
+// the same discipline as HR pay profiles (maskSecret there).
 function toDto(row: StaffBankAccountRow): StaffBankAccountDto {
   return {
     id: row.id,
     schoolId: row.schoolId,
     userId: row.userId,
+    bankName: row.bankName,
     bankCode: row.bankCode,
-    accountNumber: row.accountNumber,
+    accountNumberMasked: `••••${row.accountNumber.slice(-4)}`,
     accountName: row.accountName,
+    verified: row.paystackRecipientCode !== null,
     active: row.active,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -96,17 +104,22 @@ export class StaffBankAccountService {
     }
   }
 
-  // POST /staff-bank-accounts — "saving without verification is not allowed"
-  // (D1) is enforced by never trusting the client-echoed accountName: this
-  // independently re-resolves the account via Paystack and compares, so
-  // there is no way to reach a saved row with a name the server hasn't
-  // itself confirmed matches the bank's own record moments ago.
+  // POST /staff-bank-accounts — two paths (see the DTO):
+  // - bankCode supplied (verified): "saving without verification is not
+  //   allowed" (D1) is enforced by never trusting the client-echoed
+  //   accountName: this independently re-resolves the account via Paystack
+  //   and compares, then creates the transfer recipient.
+  // - no bankCode (manual, 2026-12-30): bank name + account number +
+  //   account name are saved as typed, recipient left null. Schools paying
+  //   from their own bank app are not blocked on Paystack; the transfer
+  //   path refuses an unverified account instead.
   //
   // Upsert, not create-or-reject: one row per (schoolId, userId) is
   // "current bank details," not a history table (schema.prisma header). A
-  // staff member changing banks goes through the exact same verify-then-save
-  // flow as the first-time save — a fresh Paystack recipient is created for
-  // the new account and the row is updated in place.
+  // staff member changing banks goes through the exact same save flow as
+  // the first-time save and the row is updated in place. Saving manually
+  // over a verified account clears the recipient — the old recipient
+  // points at the old account and must never receive the new salary.
   async create(
     authCtx: AuthContext,
     dto: CreateStaffBankAccountInput,
@@ -115,38 +128,37 @@ export class StaffBankAccountService {
     return withTenant(authCtx.schoolId, async (db) => {
       await this.assertUserExists(db, authCtx.schoolId, dto.userId);
 
-      const resolved = await this.paystack.resolveAccount(dto.accountNumber, dto.bankCode);
-      if (!namesMatch(resolved.account_name, dto.accountName)) {
-        throw new ConflictError(
-          "ACCOUNT_VERIFICATION_MISMATCH",
-          "The resolved account name no longer matches what was verified — please verify again before saving.",
-        );
+      let accountName = dto.accountName;
+      let paystackRecipientCode: string | null = null;
+      if (dto.bankCode) {
+        const resolved = await this.paystack.resolveAccount(dto.accountNumber, dto.bankCode);
+        if (!namesMatch(resolved.account_name, dto.accountName)) {
+          throw new ConflictError(
+            "ACCOUNT_VERIFICATION_MISMATCH",
+            "The resolved account name no longer matches what was verified — please verify again before saving.",
+          );
+        }
+        const recipient = await this.paystack.createTransferRecipient({
+          name: resolved.account_name,
+          accountNumber: dto.accountNumber,
+          bankCode: dto.bankCode,
+        });
+        accountName = resolved.account_name;
+        paystackRecipientCode = recipient.recipient_code;
       }
 
-      const recipient = await this.paystack.createTransferRecipient({
-        name: resolved.account_name,
+      const data = {
+        bankName: dto.bankName,
+        bankCode: dto.bankCode ?? null,
         accountNumber: dto.accountNumber,
-        bankCode: dto.bankCode,
-      });
-
+        accountName,
+        paystackRecipientCode,
+        active: true,
+      };
       const saved = await db.staffBankAccount.upsert({
         where: { schoolId_userId: { schoolId: authCtx.schoolId, userId: dto.userId } },
-        create: {
-          schoolId: authCtx.schoolId,
-          userId: dto.userId,
-          bankCode: dto.bankCode,
-          accountNumber: dto.accountNumber,
-          accountName: resolved.account_name,
-          paystackRecipientCode: recipient.recipient_code,
-          active: true,
-        },
-        update: {
-          bankCode: dto.bankCode,
-          accountNumber: dto.accountNumber,
-          accountName: resolved.account_name,
-          paystackRecipientCode: recipient.recipient_code,
-          active: true,
-        },
+        create: { schoolId: authCtx.schoolId, userId: dto.userId, ...data },
+        update: data,
         select: STAFF_BANK_ACCOUNT_SELECT,
       });
 
@@ -160,11 +172,28 @@ export class StaffBankAccountService {
           ipAddress: reqCtx.ipAddress,
           // accountNumber intentionally NOT in metadata — sensitive financial
           // PII, same discipline as BVN. Masked last-4 only.
-          metadata: { staffUserId: dto.userId, accountNumberLast4: dto.accountNumber.slice(-4) },
+          metadata: {
+            staffUserId: dto.userId,
+            accountNumberLast4: dto.accountNumber.slice(-4),
+            verified: paystackRecipientCode !== null,
+          },
         },
       });
 
       return toDto(saved);
+    });
+  }
+
+  // Every staff bank account in the school, masked — the Finance Payroll
+  // screen shows who has an account on file (and who does not) without a
+  // request per person. Owner/admin only at the controller.
+  async list(authCtx: AuthContext): Promise<StaffBankAccountDto[]> {
+    return withTenant(authCtx.schoolId, async (db) => {
+      const rows = await db.staffBankAccount.findMany({
+        where: { schoolId: authCtx.schoolId },
+        select: STAFF_BANK_ACCOUNT_SELECT,
+      });
+      return rows.map(toDto);
     });
   }
 

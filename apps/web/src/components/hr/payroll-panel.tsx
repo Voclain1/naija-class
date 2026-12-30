@@ -211,18 +211,18 @@ export function HrPayrollPanel({
           return "Payroll settings saved. They apply to the next draft you prepare.";
         })} />
 
-      <StructuresSection structures={structures} canProcess={canProcess} busy={busy}
-        onCreate={(input) => act("structure", async () => {
-          const created = await createHrSalaryStructure(input);
-          setStructures((prev) => [...prev, created]);
-          return `Salary structure “${created.name}” created. You can now put people on it below.`;
-        })} />
-
       <ProfilesSection rows={profileRows} structures={structures} canProcess={canProcess} busy={busy}
         onSave={(employeeId, input) => act(`profile-${employeeId}`, async () => {
           const saved = await upsertHrPayProfile(employeeId, input);
           setProfiles((prev) => [...prev.filter((p) => p.employeeId !== employeeId), saved]);
           return `Pay profile saved for ${saved.employeeName}.`;
+        })} />
+
+      <StructuresSection structures={structures} canProcess={canProcess} busy={busy}
+        onCreate={(input) => act("structure", async () => {
+          const created = await createHrSalaryStructure(input);
+          setStructures((prev) => [...prev, created]);
+          return `Salary structure “${created.name}” created. You can now put people on it below.`;
         })} />
 
       <LoansSection loans={loans} employees={employees} canProcess={canProcess} busy={busy}
@@ -648,7 +648,7 @@ function ProfilesSection({ rows, structures, canProcess, busy, onSave }: {
     <section aria-label="Pay profiles" className={sectionCls}>
       <h3 className="font-semibold">People&apos;s pay</h3>
       <p className={hintCls}>
-        Each person&apos;s basic salary, structure and bank account. Account numbers, tax IDs and
+        Each person&apos;s basic salary, bank name, account number and name on the account. Account numbers, tax IDs and
         pension numbers are shown partly hidden — only the last few digits.
       </p>
       {rows.length === 0 ? <p className={hintCls}>No employees yet. Add employees above first, then set up their pay here.</p> : (
