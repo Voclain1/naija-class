@@ -50,26 +50,32 @@ export type NavBlock =
 // standalone Dashboard and Fees & payments lead, My profile and What's new
 // close. Permission filtering happens before this, so ordering can never
 // reveal a page a role cannot open.
+// Owner, 2026-12-30: do not remove menu items — the crucial ones stay at
+// the top, the optional ones below them. Crucial = the work a school does
+// every day (students, attendance/academics, staff, talking to parents);
+// optional/seasonal = results machinery, welfare, facilities, reports and
+// setup, in that order. Every page stays reachable in the menu and search.
 const GROUP_ORDER: NavGroupKey[] = [
-  "students", "academics",
+  "students", "academics", "staff", "communication",
   // Teacher families sit with the daily work, before Examinations &
   // results: a teacher's own classes come before exam machinery. Admin
   // items never use these keys, so the admin order is unchanged.
   "my-classes", "lessons",
-  "results", "communication", "staff",
-  "welfare", "facilities", "reports", "setup", "school",
+  "results", "welfare", "facilities", "reports", "setup", "school",
 ];
 const ITEM_PRIORITY: Record<string, number> = {
   "/dashboard": 0, "/finance/dashboard": 1,
   // Teacher shell: Dashboard leads, Profile closes. Without these both
   // fell to the 500 default and sorted after every family.
   "/teacher/dashboard": 0, "/teacher/profile": 902,
-  "/students": 10, "/students/import": 11, "/guardians": 12, "/admissions": 13, "/enrollments": 14, "/id-cards/students": 15,
+  // Inside Students, daily pages first: the roster, who is in which class,
+  // and parents — then intake (admissions/import) and ID cards.
+  "/students": 10, "/enrollments": 11, "/guardians": 12, "/admissions": 13, "/students/import": 14, "/enrollments/promote": 15, "/id-cards/students": 16,
   "/teacher/attendance": 20, "/smart-attendance": 21, "/gate": 22, "/timetable": 23,
   "/homework": 24, "/teacher/lesson-plans": 25, "/teacher/curriculum": 26, "/teacher/question-bank": 27,
-  "/gradebook": 30, "/report-cards": 31, "/teacher/exam-papers": 32, "/teacher/cbt": 33, "/report-cards/pins": 34,
+  "/staff": 30, "/staff-attendance": 31, "/hr": 32, "/id-cards/staff": 33,
   "/messages": 40, "/announcements": 41, "/news": 42, "/events": 43, "/settings/website": 44,
-  "/staff": 50, "/staff-attendance": 51, "/id-cards/staff": 52,
+  "/gradebook": 50, "/report-cards": 51, "/teacher/exam-papers": 52, "/teacher/cbt": 53, "/report-cards/pins": 54,
   "/behaviour": 60, "/health": 61, "/sickbay": 62,
   "/store": 70, "/transport": 71, "/hostels": 72, "/boarding": 73, "/library": 74,
   "/reports": 80, "/insights": 81,

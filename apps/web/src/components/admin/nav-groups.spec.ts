@@ -25,9 +25,9 @@ describe("admin menu families", () => {
     expect(sections).toEqual([
       "Students",
       "Academics",
-      "Examinations & results",
-      "Communication",
       "Staff",
+      "Communication",
+      "Examinations & results",
       "Student welfare",
       "Facilities",
       "Reports",
@@ -39,13 +39,13 @@ describe("admin menu families", () => {
     expect(blocks.at(-1)).toMatchObject({ kind: "item", item: { href: "/what-changed" } });
     const students = blocks.find((b) => b.kind === "group" && b.label === "Students");
     expect(students && students.kind === "group" ? students.items.map((i) => i.href) : []).toEqual([
-      "/students", "/students/import", "/guardians", "/admissions", "/enrollments", "/id-cards/students", "/enrollments/promote",
+      "/students", "/enrollments", "/guardians", "/admissions", "/students/import", "/enrollments/promote", "/id-cards/students",
     ]);
     // Bursary (the Finance pages, which have their own tabs) stands alone;
     // Staff is a section now that Staff ID cards sit beside it.
     expect(blocks).toContainEqual({ kind: "item", item: expect.objectContaining({ href: "/finance/dashboard" }) });
     const staff = blocks.find((b) => b.kind === "group" && b.label === "Staff");
-    expect(staff && staff.kind === "group" ? staff.items.map((i) => i.href) : []).toEqual(["/staff", "/staff-attendance", "/id-cards/staff", "/hr"]);
+    expect(staff && staff.kind === "group" ? staff.items.map((i) => i.href) : []).toEqual(["/staff", "/staff-attendance", "/hr", "/id-cards/staff"]);
   });
 
   it("orders a teacher menu: Dashboard first, My classes before Examinations, Profile last", () => {

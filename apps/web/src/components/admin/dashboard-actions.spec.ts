@@ -22,18 +22,18 @@ describe("dashboard header quick actions", () => {
     // specific strings would hide every button from the one role that can do
     // everything.
     const actions = resolveDashboardActions(["*"]);
+    // Day-to-day only, daily five first (the mobile-visible set).
     expect(actions.map((a) => a.key)).toEqual([
       "take-attendance",
       "record-payment",
-      "add-student",
-      "enter-scores",
       "students",
+      "parents",
       "messages",
-      "announcements",
       "fees",
-      "report-cards",
-      "timetable",
-      "admissions",
+      "classes",
+      "add-student",
+      "announcements",
+      "staff",
     ]);
   });
 
@@ -52,7 +52,8 @@ describe("dashboard header quick actions", () => {
       "student.create",
       "assessment-score.create",
     ]);
-    expect(actions.map((a) => a.key)).toEqual(["take-attendance", "record-payment", "add-student", "enter-scores"]);
+    // Enter scores is seasonal, not a dashboard pill (menu/search keep it).
+    expect(actions.map((a) => a.key)).toEqual(["take-attendance", "record-payment", "add-student"]);
   });
 
   it("returns nothing for a permission set that admits none of them", () => {
@@ -74,14 +75,13 @@ describe("dashboard header quick actions", () => {
     expect(byKey["take-attendance"]).toBe("/teacher/attendance");
     expect(byKey["record-payment"]).toBe("/finance/payments/record");
     expect(byKey["add-student"]).toBe("/students/intake");
-    expect(byKey["enter-scores"]).toBe("/gradebook");
     expect(byKey["students"]).toBe("/students");
-    expect(byKey["report-cards"]).toBe("/report-cards");
+    expect(byKey["parents"]).toBe("/guardians");
     expect(byKey["messages"]).toBe("/messages");
     expect(byKey["announcements"]).toBe("/announcements");
     expect(byKey["fees"]).toBe("/finance/dashboard");
-    expect(byKey["timetable"]).toBe("/timetable");
-    expect(byKey["admissions"]).toBe("/admissions");
+    expect(byKey["classes"]).toBe("/enrollments");
+    expect(byKey["staff"]).toBe("/staff");
   });
 
   it("labels attendance plainly and hides modules a school switched off", () => {
