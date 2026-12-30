@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import type {
   AuthMeRoleDto,
+  BranchesEntitlementDto,
   LoginInput,
   MeResponse,
   SchoolMeDto,
@@ -21,6 +22,8 @@ import { clearAllSessionDrafts } from "../drafts/session-draft";
 import { identify, resetIdentity, track } from "../observability/events";
 import {
   loginRequest,
+  switchSchoolRequest,
+  addSchoolRequest,
   logoutRequest,
   meRequest,
   sessionRequest,
@@ -37,6 +40,7 @@ import {
 } from "./session-end-navigation";
 import { buildLoginUrl, reasonFromErrorCode } from "./session-end";
 import { stripBasePath, withBasePath } from "@/lib/base-path";
+import { switchLandingUrl } from "./switch-navigation";
 
 export type AuthStatus = "loading" | "authed" | "guest";
 
@@ -47,6 +51,12 @@ export interface AuthState {
   roles: AuthMeRoleDto[];
   permissions: string[];
   supportAccess: SupportAccessMeDto | null;
+  // Every school this person belongs to (branches under one administrator).
+  memberships: Array<StaffMembershipChoiceDto & { isCurrent: boolean }>;
+  // Branches entitlement for the current school: paid plans entitled,
+  // free pioneer schools via the operator grant, otherwise not
+  // entitled and the Branches box stays hidden.
+  branches: BranchesEntitlementDto | null;
 }
 
 export interface AuthContextValue extends AuthState {
@@ -68,6 +78,18 @@ export interface AuthContextValue extends AuthState {
   // for a further challenge) — returns the resolved roles for the same
   // reason `login()` does above.
   loginWithChallenge: (input: TotpChallengeInput) => Promise<AuthMeRoleDto[]>;
+  // Switch to another of this person's schools. Needs that school's own
+  // password; returns a 2FA challenge when that school has 2FA on (finish
+  // with loginWithChallenge, then reload). On a completed switch this
+  // reloads the whole app into the other school's dashboard — contexts
+  // never merge, and no school-A data may linger in memory.
+  switchSchool: (
+    schoolCode: string,
+    password: string,
+  ) => Promise<{ requiresTwoFactor: true; challengeToken: string } | { requiresTwoFactor: false }>;
+  // Create another school (branch) under this administrator and move
+  // into it (full reload; onboarding for the new school follows).
+  addSchool: (schoolName: string, currentPassword: string, password: string) => Promise<void>;
   signup: (input: SignupOwnerInput) => Promise<void>;
   logout: () => Promise<void>;
   // Called by the onboarding flow to keep the auth context's school in sync
@@ -85,6 +107,8 @@ const initialState: AuthState = {
   roles: [],
   permissions: [],
   supportAccess: null,
+  memberships: [],
+  branches: null,
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -97,6 +121,8 @@ function applyMeToState(me: MeResponse): AuthState {
     roles: me.roles,
     permissions: me.permissions,
     supportAccess: me.supportAccess ?? null,
+    memberships: me.memberships ?? [],
+    branches: me.branches ?? null,
   };
 }
 
@@ -275,6 +301,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return me.roles;
   }, []);
 
+  const switchSchool = useCallback(
+    async (
+      schoolCode: string,
+      password: string,
+    ): Promise<{ requiresTwoFactor: true; challengeToken: string } | { requiresTwoFactor: false }> => {
+      if (hasUnsavedWork() && !window.confirm(UNSAVED_SIGN_OUT_MESSAGE)) {
+        throw new Error("Switch cancelled — unsaved work on this page.");
+      }
+      const response = await switchSchoolRequest({ schoolCode, password });
+      if (response.requiresTwoFactor) return response;
+      if (response.passwordUpdateRequired) {
+        throw new Error(
+          "That school's password needs updating first. Sign out and sign in to that school to set a new one.",
+        );
+      }
+      // Cookie now belongs to the other school and the old session is
+      // revoked server-side. Full-document load, same reasoning as
+      // logout: nothing from the previous school stays in memory.
+      clearAllScoreDrafts();
+      clearAllSessionDrafts();
+      window.location.replace(switchLandingUrl(schoolCode, window.location.href));
+      return { requiresTwoFactor: false };
+    },
+    [],
+  );
+
+  const addSchool = useCallback(
+    async (schoolName: string, currentPassword: string, password: string): Promise<void> => {
+      if (hasUnsavedWork() && !window.confirm(UNSAVED_SIGN_OUT_MESSAGE)) {
+        throw new Error("Cancelled — unsaved work on this page.");
+      }
+      const created = await addSchoolRequest({ schoolName, currentPassword, password });
+      clearAllScoreDrafts();
+      clearAllSessionDrafts();
+      window.location.replace(switchLandingUrl(created.school.slug, window.location.href));
+    },
+    [],
+  );
+
   const setSchool = useCallback((school: SchoolMeDto) => {
     setState((prev) => ({ ...prev, school }));
   }, []);
@@ -340,7 +405,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ ...state, login, loginWithChallenge, signup, logout, setSchool, setUser }}
+      value={{ ...state, login, loginWithChallenge, switchSchool, addSchool, signup, logout, setSchool, setUser }}
     >
       {children}
     </AuthContext.Provider>

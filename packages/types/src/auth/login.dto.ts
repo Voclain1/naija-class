@@ -55,3 +55,53 @@ export type LoginResponse =
       passwordUpdateRequired?: false;
       memberships: StaffMembershipChoiceDto[];
     };
+
+// Switching between schools one person administers (branches/annexes are
+// separate schools/tenants on SchoolKit — never sections of one tenant).
+// The caller is already signed in at school A; entering school B still
+// requires school B's own password (and its 2FA, when enabled). Sharing an
+// email across memberships never by itself grants entry to another school:
+// a membership created with someone else's email must not become a key to
+// their real school.
+export const switchSchoolSchema = z.object({
+  schoolCode: z.string().trim().toLowerCase().min(1).max(63),
+  password: z.string().min(1).max(128),
+});
+
+export type SwitchSchoolInput = z.infer<typeof switchSchoolSchema>;
+
+// Same branches as login minus school selection: the target is
+// explicit, so that branch can never come back from a switch. Spelled
+// out rather than Exclude<LoginResponse, ...>: the other branches do
+// not all carry requiresSchoolSelection, so Exclude keeps the
+// selection branch and the type lies.
+export type SwitchSchoolResponse =
+  | {
+      requiresTwoFactor: false;
+      requiresSchoolSelection?: false;
+      passwordUpdateRequired?: false;
+      user: SignupOwnerUserDto;
+      school: SignupOwnerSchoolDto;
+      token: string;
+    }
+  | { requiresTwoFactor: false; passwordUpdateRequired: true; resetToken: string }
+  | { requiresTwoFactor: true; challengeToken: string };
+
+// Add another school (branch) under the same administrator. Public signup
+// refuses an email that already exists, so a second school for the same
+// proprietor is created signed-in instead: prove the current school's
+// password, name the new school, choose its password (may match).
+export const addSchoolSchema = z.object({
+  schoolName: z.string().trim().min(2, "Enter the school name.").max(120),
+  currentPassword: z.string().min(1).max(128),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(128)
+    .regex(/[A-Z]/, "Password needs an uppercase letter (A-Z).")
+    .regex(/[a-z]/, "Password needs a lowercase letter (a-z).")
+    .regex(/[0-9]/, "Password needs a number (0-9).")
+    .regex(/[^A-Za-z0-9]/, "Password needs a symbol, e.g. !"),
+});
+
+export type AddSchoolInput = z.infer<typeof addSchoolSchema>;

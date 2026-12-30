@@ -194,8 +194,30 @@ school. The identities never merge and never bleed:
 
 - `GET /auth/me` returns `context: { kind: "STAFF", schoolId, schoolName }`
   and `memberships: [{ schoolId, schoolName, schoolCode, isCurrent }]`.
-  Render a staff banner naming the active school; switching is a
-  deliberate sign-in with the other membership's `schoolCode`.
+  Render a staff banner naming the active school. Switching is the
+  **Branches** switcher (sidebar + mobile drawer): branches/annexes are
+  separate schools under one administrator, never sections of one
+  tenant. `POST /auth/switch-school { schoolCode, password }` (signed
+  in) re-proves the target school's own password — sharing an email
+  across memberships never grants entry, since a school can be signed
+  up with someone else's unverified email — then its 2FA when enabled,
+  mints that school's session, revokes the previous school's session,
+  and audits `auth.school_switched` in the target school. A wrong
+  password or unfinished 2FA leaves the person in the current school.
+  Owners with one school see "Add another school" (same email) there
+  (`POST /auth/add-school`, owner-only, current password re-proved;
+  public signup still refuses an existing email). **Entitlement
+  (2026-12-30): branches are free for pioneer schools for now and a
+  paying-school feature after the pioneer period** — a paid plan
+  (`plan != FREE`) is entitled automatically, a free-plan pioneer
+  school only while the operator's `branches` feature switch is on
+  for it (the HR pioneer-grant shape). `GET /auth/me` returns
+  `branches: { entitled, plan, source }`; the switcher box is hidden
+  when not entitled and the API refuses add/switch with
+  `BRANCHES_NOT_ENTITLED` (switching needs either side entitled, so a
+  new free branch can always switch back). Each school can always be
+  signed into directly — the gate is the one-administrator flow, not
+  access to the school itself.
 - Login (`POST /auth/login`, also staff-mobile) with an email whose
   password matches several memberships returns **no session**:
   `{ requiresTwoFactor: false, requiresSchoolSelection: true, memberships }`.

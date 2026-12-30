@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import type Redis from "ioredis";
 
 import { Prisma, applySchoolDefaults, basePrisma, withTenant } from "@school-kit/db";
@@ -21,6 +22,10 @@ import {
   type StaffMobileChallengeInput,
   type StaffMobileLoginInput,
   type StaffSessionListResponse,
+  type AddSchoolInput,
+  type BranchesEntitlementDto,
+  type SwitchSchoolInput,
+  type SwitchSchoolResponse,
   type MeResponse,
   type ResetPasswordInput,
   type ResetPasswordResponse,
@@ -50,6 +55,7 @@ import { LoginLockoutService, lockoutIdentity } from "../../common/auth/login-lo
 import { redactEmail } from "../../common/redact";
 import { portalBaseUrl } from "../../common/portal-url";
 import { generateUniqueSchoolSlug } from "../../common/slug/school-slug.js";
+import { FeatureSwitchesService } from "../../common/features/feature-switches.service";
 import { TotpService } from "./totp.service.js";
 import { deliverWelcomeEmail } from "./welcome-email.js";
 import { SUPPORT_SETUP_PERMISSIONS } from "../../common/auth/support-access";
@@ -64,6 +70,8 @@ const LOGIN_2FA_AUDIT_ACTION = "auth.login_2fa";
 const MOBILE_LOGIN_AUDIT_ACTION = "auth.mobile_login";
 const SESSION_REVOKED_AUDIT_ACTION = "auth.session_revoked";
 const LOGOUT_AUDIT_ACTION = "auth.logout";
+const SCHOOL_SWITCH_AUDIT_ACTION = "auth.school_switched";
+const SCHOOL_ADDED_AUDIT_ACTION = "auth.school_added";
 const TOTP_ENABLE_AUDIT_ACTION = "auth.2fa.enable";
 const TOTP_DISABLE_AUDIT_ACTION = "auth.2fa.disable";
 const PASSWORD_RESET_REQUESTED_AUDIT_ACTION = "auth.password_reset_requested";
@@ -164,7 +172,19 @@ export class AuthService {
     private readonly totpService: TotpService = new TotpService(),
     @Inject(REDIS_AUTH_CLIENT) private readonly redis: Redis = null as unknown as Redis,
     private readonly email: EmailService = null as unknown as EmailService,
-  ) {}
+    // Branches entitlement (paid / pioneer grant). @Optional() and an
+    // internally-built default, deliberately NOT a FeatureSwitchesModule
+    // import in AuthModule: that module's factory injects ConfigService,
+    // and controller specs that build AuthModule without ConfigModule
+    // then cannot construct the app at all. The default resolver reads
+    // FEATURES_DISABLED from the process env, same as ConfigService
+    // would; tests may pass their own.
+    @Optional() switches?: FeatureSwitchesService,
+  ) {
+    this.switches = switches ?? new FeatureSwitchesService(new ConfigService(process.env));
+  }
+
+  private readonly switches: FeatureSwitchesService;
 
   // Creates: School → User → UserRole (owner) → AuditLog in a single
   // transaction. Then mints a session row outside the tx and returns the
@@ -174,7 +194,11 @@ export class AuthService {
   // commits or all rolls back. The session is intentionally outside that
   // boundary — failing to mint a session is not failing to create the
   // account; the user can log in. (See ADR-001 in docs/DECISIONS.md.)
-  async signupOwner(input: SignupOwnerInput, ctx: RequestContext): Promise<SignupOwnerResponse> {
+  async signupOwner(
+    input: SignupOwnerInput,
+    ctx: RequestContext,
+    options?: { allowExistingIdentity?: boolean },
+  ): Promise<SignupOwnerResponse> {
     // Pre-check email + phone uniqueness via a SECURITY DEFINER function.
     // We do this BEFORE hashing the password so the cheap rejection path
     // stays cheap. `users` is under FORCE RLS, which means a P2002 from
@@ -182,7 +206,13 @@ export class AuthService {
     // on the (not available)" — Postgres deliberately hides which field
     // collided. Without this pre-check we cannot tell email-taken from
     // phone-taken. See migration 20260515000000_add_signup_uniqueness_function.
-    await this.assertEmailAndPhoneAvailable(input.ownerEmail, input.ownerPhone);
+    // allowExistingIdentity is only for addSchool below: the same
+    // administrator creating a second school (branch) with the same
+    // email/phone. Public signup always runs the uniqueness check —
+    // that refusal is exactly why a branch cannot be created signed-out.
+    if (!options?.allowExistingIdentity) {
+      await this.assertEmailAndPhoneAvailable(input.ownerEmail, input.ownerPhone);
+    }
 
     // schoolSlug is optional on the wire (2026-08-12 — the signup form no
     // longer asks for it; see signup-owner.dto.ts for why). Derive it from
@@ -532,6 +562,215 @@ export class AuthService {
       });
     });
     return rawToken;
+  }
+
+  // Branches entitlement (2026-12-30, Voclain's call): free for pioneer
+  // schools for now, a paying-school feature after the pioneer period.
+  // Same shape as HR: a paid plan (plan != FREE) is entitled
+  // automatically; a free-plan pioneer school is entitled only while
+  // the operator has the `branches` feature switch on for it. Turning
+  // that switch off (or the school staying on Free after pioneer) ends
+  // the free ride — each school can still be signed into directly, so
+  // nobody is locked out of their own school, they just cannot use the
+  // one-administrator switcher / add-another-school flow.
+  async branchesEntitlement(schoolId: string): Promise<BranchesEntitlementDto> {
+    const school = await basePrisma.school.findUnique({
+      where: { id: schoolId },
+      select: { plan: true },
+    });
+    const plan = school?.plan ?? "FREE";
+    if (plan !== "FREE") return { entitled: true, plan, source: "paid" };
+    if (await this.switches.isOn(schoolId, "branches")) {
+      return { entitled: true, plan, source: "pioneer" };
+    }
+    return { entitled: false, plan, source: "none" };
+  }
+
+  private async assertBranchesEntitled(schoolIds: string[]): Promise<void> {
+    for (const schoolId of schoolIds) {
+      if ((await this.branchesEntitlement(schoolId)).entitled) return;
+    }
+    throw new ForbiddenError(
+      "BRANCHES_NOT_ENTITLED",
+      "Branches are available on paid plans and for pioneer schools. Upgrade the school plan or ask the platform team to enable the pioneer Branches grant.",
+    );
+  }
+
+  // Switch the signed-in person to another school they belong to — the
+  // branch/annex case: Standard Nursery & Primary and Standard Model
+  // College are two separate schools (tenants), run by one administrator
+  // who switches between them. Nothing merges: students, fees, staff and
+  // results stay inside each school.
+  //
+  // Security: sharing an email across memberships is NOT proof of identity
+  // for the other school (anyone can sign up a school using someone else's
+  // email, unverified). So switching re-proves the TARGET school's own
+  // password through the exact login path — including its 2FA challenge
+  // and old-password update branch. Only when a session is actually
+  // minted is the school-A session revoked, so a wrong password or an
+  // unfinished 2FA leaves the person exactly where they were.
+  async switchSchool(
+    authCtx: AuthContext,
+    input: SwitchSchoolInput,
+    ctx: RequestContext,
+  ): Promise<SwitchSchoolResponse> {
+    if (authCtx.support) {
+      throw new ForbiddenError(
+        "SUPPORT_SESSION",
+        "Support sessions cannot switch schools.",
+      );
+    }
+    const current = await withTenant(authCtx.schoolId, (db) =>
+      db.user.findUnique({
+        where: { id: authCtx.userId },
+        select: { email: true, isActive: true },
+      }),
+    );
+    if (!current?.isActive || !current.email) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+    // The target must be a different school this same email actively
+    // belongs to. Anything else gets the generic refusal — this endpoint
+    // must not become a way to probe which schools an email belongs to.
+    const target = await basePrisma.school.findUnique({
+      where: { slug: input.schoolCode },
+      select: { id: true },
+    });
+    const rows = await basePrisma.$queryRaw<LookupUserForLoginRow[]>`
+      SELECT * FROM auth_lookup_user_for_login(${current.email})
+    `;
+    const membership = target
+      ? rows.find((r) => r.school_id === target.id && r.is_active)
+      : undefined;
+    if (!target || target.id === authCtx.schoolId || !membership) {
+      // Keep timing comparable with a real password verification.
+      await password
+        .verifyPassword(membership?.password_hash ?? (await getDummyVerifyHash()), input.password)
+        .catch(() => false);
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+
+    // Paying/pioneer gate: either side entitled is enough, so a new
+    // free branch can always switch back to the entitled school that
+    // created it. Neither entitled = refused before any password work.
+    await this.assertBranchesEntitled([authCtx.schoolId, target.id]);
+
+    const result = await this.login(
+      { email: current.email, password: input.password, schoolCode: input.schoolCode },
+      ctx,
+    );
+    // School selection cannot happen with an explicit schoolCode; treat
+    // it as a refusal rather than ever returning it from this endpoint.
+    if ("requiresSchoolSelection" in result && result.requiresSchoolSelection) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+    if (result.requiresTwoFactor || result.passwordUpdateRequired) {
+      // No session minted yet (2FA / password update): stay signed in at
+      // the current school until that finishes.
+      return result;
+    }
+
+    await withTenant(target.id, async (db) => {
+      await db.auditLog.create({
+        data: {
+          schoolId: target.id,
+          userId: result.user.id,
+          action: SCHOOL_SWITCH_AUDIT_ACTION,
+          entityType: "user",
+          entityId: result.user.id,
+          ipAddress: ctx.ipAddress,
+          metadata: { fromSchoolId: authCtx.schoolId, userAgent: ctx.userAgent },
+        },
+      });
+    });
+    // One live context at a time on this device: end the school-A session
+    // (audited as logout there) now that school B's session exists.
+    await this.logout(authCtx, ctx);
+    return result;
+  }
+
+  // Create another school (branch) under the same administrator and
+  // move this device into it. Public signup refuses an email that
+  // already exists, so the second school is created signed-in instead:
+  // owner-only, current school entitled (paid/pioneer — see
+  // branchesEntitlement), current password re-proved. The new school
+  // is its own tenant with its own password (may match), its own
+  // onboarding, and nothing copied across. The previous school's
+  // session is revoked once the new one exists, same as a switch.
+  async addSchool(
+    authCtx: AuthContext,
+    input: AddSchoolInput,
+    ctx: RequestContext,
+  ): Promise<SignupOwnerResponse> {
+    if (authCtx.support) {
+      throw new ForbiddenError("SUPPORT_SESSION", "Support sessions cannot add schools.");
+    }
+    const current = await withTenant(authCtx.schoolId, async (db) => {
+      const user = await db.user.findUnique({
+        where: { id: authCtx.userId },
+        select: {
+          email: true,
+          phone: true,
+          firstName: true,
+          lastName: true,
+          isActive: true,
+          passwordHash: true,
+        },
+      });
+      const grants = await db.userRole.findMany({
+        where: { userId: authCtx.userId },
+        select: { role: { select: { key: true } } },
+      });
+      return { user, roleKeys: grants.map((g) => g.role.key) };
+    });
+    if (!current.user?.isActive || !current.user.email || !current.user.phone) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+    if (!current.roleKeys.includes("owner")) {
+      throw new ForbiddenError(
+        "OWNER_ONLY",
+        "Only the school owner can add another school.",
+      );
+    }
+    await this.assertBranchesEntitled([authCtx.schoolId]);
+    const passwordOk = current.user.passwordHash
+      ? await password
+          .verifyPassword(current.user.passwordHash, input.currentPassword)
+          .catch(() => false)
+      : false;
+    if (!passwordOk) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+
+    const created = await this.signupOwner(
+      {
+        schoolName: input.schoolName,
+        ownerFirstName: current.user.firstName,
+        ownerLastName: current.user.lastName,
+        ownerEmail: current.user.email,
+        ownerPhone: current.user.phone,
+        password: input.password,
+        ndprConsent: true as const,
+      },
+      ctx,
+      { allowExistingIdentity: true },
+    );
+
+    await withTenant(created.school.id, async (db) => {
+      await db.auditLog.create({
+        data: {
+          schoolId: created.school.id,
+          userId: created.user.id,
+          action: SCHOOL_ADDED_AUDIT_ACTION,
+          entityType: "school",
+          entityId: created.school.id,
+          ipAddress: ctx.ipAddress,
+          metadata: { fromSchoolId: authCtx.schoolId, userAgent: ctx.userAgent },
+        },
+      });
+    });
+    await this.logout(authCtx, ctx);
+    return created;
   }
 
   async mobileLogin(input: StaffMobileLoginInput, ctx: RequestContext): Promise<LoginResponse> {
@@ -955,6 +1194,7 @@ export class AuthService {
         supportAccess: { supportSessionId: authCtx.support.supportSessionId, schoolId: authCtx.schoolId, schoolName: school.name, scope: "SETUP", reason: authCtx.support.reason, expiresAt: authCtx.support.expiresAt },
         context: { kind: "STAFF", schoolId: authCtx.schoolId, schoolName: school.name },
         memberships: [{ schoolId: authCtx.schoolId, schoolName: school.name, schoolCode: school.slug, isCurrent: true }],
+        branches: await this.branchesEntitlement(authCtx.schoolId),
       };
     }
     type Grant = Prisma.UserRoleGetPayload<{ select: typeof ROLE_GRANT_SELECT }>;
@@ -1055,6 +1295,7 @@ export class AuthService {
       permissions,
       context: { kind: "STAFF", schoolId: school.id, schoolName: school.name },
       memberships,
+      branches: await this.branchesEntitlement(school.id),
     };
   }
 
