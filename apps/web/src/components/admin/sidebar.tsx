@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth/use-auth";
 
 import { isSchoolModuleVisible, LATER_PHASE_ITEMS, NAV_ITEMS, type NavItem } from "./nav-items";
 import { NavList } from "./nav-list";
+import { SectionSwitcher } from "./section-switcher";
 
 // The (admin) shell is no longer owner/admin-exclusive — bursar reaches it
 // too (see (admin)/layout.tsx's RequireAuth roles), but bursar's permission
@@ -50,6 +51,7 @@ export function AdminSidebar() {
       <div className="flex h-16 items-center border-b border-border/80 px-5">
         <SchoolBrand />
       </div>
+      <SectionSwitcher />
       <NavList pathname={pathname} items={items} laterPhaseItems={laterPhaseItems} />
       <PoweredBySchoolKit />
     </aside>

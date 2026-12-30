@@ -23,6 +23,7 @@ import {
   type StudentDetailDto,
   type StudentDto,
   type StudentListResponse,
+  SECTION_STAGES,
   type StudentSlideoverSummaryDto,
   type UpdateStudentInput,
   type WithdrawStudentInput,
@@ -173,10 +174,13 @@ export class StudentsService {
       // Slice 9: filter by current-term enrollment's classArmId. Uses
       // the Enrollment relation with `term.isCurrent=true` so the
       // filter restricts to students enrolled in that arm THIS term.
-      if (query.classArmId) {
+      if (query.classArmId || (query.section && query.section !== "all")) {
         where.enrollments = {
           some: {
-            classArmId: query.classArmId,
+            ...(query.classArmId ? { classArmId: query.classArmId } : {}),
+            ...(query.section && query.section !== "all"
+              ? { classArm: { classLevel: { stage: { in: SECTION_STAGES[query.section] } } } }
+              : {}),
             term: { isCurrent: true },
           },
         };
