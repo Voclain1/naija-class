@@ -294,15 +294,14 @@ describe("Direct Bank Transfer (integration)", () => {
 
   // ─── 1. flags and settings ─────────────────────────────────────────────────
 
-  it("is OFF by default: feature switch, school opt-in and complete details are each required", async () => {
+  it("needs no Paystack or rollout flip: complete bank details shown to parents is enough", async () => {
     const off = await setupSchool({ feature: false });
     const { invoiceId } = await makeInvoice(off, 100_000_00);
     let r = await request(app.getHttpServer()).get(P(`/students/${off.studentId}/invoices/${invoiceId}/bank-transfer`)).set(auth(off.parent));
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ available: false, unavailableReason: "FEATURE_OFF", targets: [] });
+    expect(r.body).toMatchObject({ available: true, unavailableReason: null });
     r = await checkout(off, invoiceId);
-    expect(r.status).toBe(409);
-    expect(r.body.error).toMatchObject({ code: "BANK_TRANSFER_UNAVAILABLE", details: { reason: "FEATURE_OFF" } });
+    expect(r.status).toBe(201);
 
     const noOptIn = await setupSchool({ enabled: false });
     const i2 = await makeInvoice(noOptIn, 100_000_00);
@@ -748,7 +747,7 @@ describe("Direct Bank Transfer (integration)", () => {
     const fx = await setupSchool();
     const { invoiceId } = await makeInvoice(fx, 50_000_00);
     const { claimId, checkoutId } = await pendingClaim(fx, invoiceId, 50_000_00);
-    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { featureSwitches: { "direct-bank-transfer": false } } });
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { directBankTransferEnabled: false, bankDetailsEnabled: false } });
 
     expect((await submit(fx.parent, checkoutId, { amountKobo: 1_000 })).body.error.code).toBe("BANK_TRANSFER_UNAVAILABLE");
     expect((await checkout(fx, invoiceId)).body.error.code).toBe("BANK_TRANSFER_UNAVAILABLE");
@@ -1314,9 +1313,9 @@ describe("Direct Bank Transfer (integration)", () => {
     expect(links[0]).toMatchObject({ status: "LIVE", hostedUrl: "https://paystack.com/pay/existing-link" });
     expect(paystackStub.initializeTransaction).not.toHaveBeenCalled();
 
-    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { featureSwitches: {} } });
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { directBankTransferEnabled: false, bankDetailsEnabled: false } });
     page = await request(app.getHttpServer()).get(PUB(token));
-    expect(page.body.methods.bankTransfer).toEqual({ available: false, unavailableReason: "FEATURE_OFF" });
+    expect(page.body.methods.bankTransfer).toEqual({ available: false, unavailableReason: "SCHOOL_NOT_OPTED_IN" });
     expect(page.body.methods.paystack.available).toBe(true);
     expect(page.body.targets).toEqual([expect.objectContaining({ payableKobo: 50_000_00 })]);
     await basePrisma.school.update({ where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: false } });
@@ -2465,11 +2464,11 @@ describe("Direct Bank Transfer (integration)", () => {
     expect(jsonOf(r.body)).not.toContain("0123456789"); // options never carry bank details
 
     // the server decides: switch each method and watch the answer move
-    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_test", featureSwitches: {} } });
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { paystackPaymentsEnabled: true, paystackSubaccountCode: "ACCT_test", directBankTransferEnabled: false, bankDetailsEnabled: false } });
     const r2 = await request(app.getHttpServer()).get(url).set(auth(fx.parent));
-    expect(r2.body.invoices[0].methods).toEqual({ paystack: { available: true, unavailableReason: null }, bankTransfer: { available: false, unavailableReason: "FEATURE_OFF" } });
+    expect(r2.body.invoices[0].methods).toEqual({ paystack: { available: true, unavailableReason: null }, bankTransfer: { available: false, unavailableReason: "SCHOOL_NOT_OPTED_IN" } });
     // …and the bank-transfer entry point agrees for the OLD invoice once re-enabled
-    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { featureSwitches: { "direct-bank-transfer": true } } });
+    await basePrisma.school.update({ where: { id: fx.schoolId }, data: { bankDetailsEnabled: true } });
     expect((await checkout(fx, arrears.invoiceId, arrears.installmentIds[0])).status).toBe(201);
 
     expect((await request(app.getHttpServer()).get(url).set(auth(fx.otherParent))).status).toBe(404);

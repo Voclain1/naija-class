@@ -168,7 +168,7 @@ export class SchoolsService {
     if (input.bankName !== undefined) data.bankName = input.bankName;
     if (input.bankAccountName !== undefined) data.bankAccountName = input.bankAccountName;
     if (input.bankAccountNumber !== undefined) data.bankAccountNumber = input.bankAccountNumber;
-    if (input.bankDetailsEnabled !== undefined) data.bankDetailsEnabled = input.bankDetailsEnabled;
+    if (input.bankDetailsEnabled !== undefined) { data.bankDetailsEnabled = input.bankDetailsEnabled; data.directBankTransferEnabled = input.bankDetailsEnabled; }
     if (input.modulePreferences !== undefined) {
       data.modulePreferences = input.modulePreferences as Prisma.InputJsonValue;
     }

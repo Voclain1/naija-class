@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import type { PrismaClient } from "@school-kit/db";
-import { ConflictError, NotFoundError, parseDisabledFeatures, parseFeatureSwitches, resolveFeature } from "@school-kit/types";
+import { ConflictError, NotFoundError, parseDisabledFeatures } from "@school-kit/types";
 
 import { portalBaseUrl } from "../../common/portal-url.js";
 import { parentSiteUrl } from "../../common/school-site-url.js";
@@ -84,10 +84,8 @@ export async function hasCheckoutMethod(db: PrismaClient, schoolId: string): Pro
   if (!school || school.status !== "ACTIVE" || school.suspendedAt || school.deletionStartedAt) return false;
   const disabled = parseDisabledFeatures(process.env.FEATURES_DISABLED);
   return (!!process.env.PAYSTACK_SECRET_KEY?.trim() && school.paystackPaymentsEnabled && !!school.paystackSubaccountCode) ||
-    (school.directBankTransferEnabled && !!completeDestination(school) && resolveFeature({
-      platformDisabled: disabled.all || disabled.keys.has("direct-bank-transfer"),
-      schoolValue: parseFeatureSwitches(school.featureSwitches)["direct-bank-transfer"],
-    }));
+    ((school.directBankTransferEnabled || school.bankDetailsEnabled) && !!completeDestination(school)
+      && !(disabled.all || disabled.keys.has("direct-bank-transfer")));
 }
 
 export function checkoutButtonBase(): string {

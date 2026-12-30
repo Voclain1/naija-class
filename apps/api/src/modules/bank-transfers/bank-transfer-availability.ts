@@ -10,6 +10,7 @@ import { completeDestination } from "./bank-transfer-destination.js";
 export interface SchoolTransferRow {
   featureSwitches: unknown;
   directBankTransferEnabled: boolean;
+  bankDetailsEnabled: boolean;
   bankName: string | null;
   bankAccountName: string | null;
   bankAccountNumber: string | null;
@@ -18,6 +19,7 @@ export interface SchoolTransferRow {
 export const SCHOOL_TRANSFER_SELECT = {
   featureSwitches: true,
   directBankTransferEnabled: true,
+  bankDetailsEnabled: true,
   bankName: true,
   bankAccountName: true,
   bankAccountNumber: true,
@@ -35,11 +37,16 @@ export interface Availability {
  * switch turned off stops the very next request.
  */
 export function evaluateAvailability(features: FeatureSwitchesService, school: SchoolTransferRow): Availability {
-  const platformFeatureEnabled = features.isOnFromStored("direct-bank-transfer", school.featureSwitches);
+  // Direct transfer is a core payment method, not a pilot: a school that
+  // saves complete bank details and shows them to parents (either toggle)
+  // offers it immediately, with no Paystack and no per-school rollout flip.
+  // FEATURES_DISABLED remains the platform kill switch.
+  const platformFeatureEnabled = !features.isPlatformDisabled("direct-bank-transfer");
   const destination = completeDestination(school);
+  const optedIn = school.directBankTransferEnabled || school.bankDetailsEnabled;
   const reason: BankTransferUnavailableReason | null = !platformFeatureEnabled
     ? "FEATURE_OFF"
-    : !school.directBankTransferEnabled
+    : !optedIn
       ? "SCHOOL_NOT_OPTED_IN"
       : !destination
         ? "BANK_DETAILS_INCOMPLETE"

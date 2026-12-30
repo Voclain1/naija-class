@@ -60,7 +60,7 @@ export class BankTransferSettingsService {
 
     return withTenant(authCtx.schoolId, async (db) => {
       const data: Record<string, unknown> = {};
-      if (input.enabled !== undefined) data.directBankTransferEnabled = input.enabled;
+      if (input.enabled !== undefined) { data.directBankTransferEnabled = input.enabled; data.bankDetailsEnabled = input.enabled; }
       if (destinationChanges) {
         data.bankName = next.bankName;
         data.bankAccountName = next.bankAccountName;
@@ -111,7 +111,7 @@ export class BankTransferSettingsService {
     const a = evaluateAvailability(this.features, school);
     const pendingClaimCount = await db.bankTransferClaim.count({ where: { schoolId, status: "PENDING" } });
     return {
-      enabled: school.directBankTransferEnabled,
+      enabled: school.directBankTransferEnabled || school.bankDetailsEnabled,
       platformFeatureEnabled: a.platformFeatureEnabled,
       bankName: school.bankName,
       accountName: school.bankAccountName,
