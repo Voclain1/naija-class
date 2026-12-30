@@ -29,6 +29,7 @@ import {
   initialGenerateState,
   isZeroImpact,
   summariseGeneration,
+  zeroDueReason,
   zeroImpactReason,
 } from "@/lib/finance/invoice-generate";
 import { generateInvoices, previewInvoices } from "@/lib/finance/invoices-api";
@@ -37,7 +38,8 @@ const ZERO_IMPACT_COPY: Record<string, string> = {
   "no-students": "No students are enrolled in this class for this term, so there is nobody to bill.",
   "all-already-invoiced":
     "Every enrolled student already has an invoice for this term. Re-running would create nothing.",
-  "no-fees": "No fees are priced for this class and term, so every invoice would be for ₦0.00.",
+  "no-fees":
+    "No school fees are set for this class and term yet, so every invoice would be ₦0. Set the fees first, then create the invoices.",
 };
 
 export interface GenerateTarget {
@@ -87,16 +89,21 @@ export function GenerateInvoicesDialog({
   const scope = state.scope;
   const confirmation = scope ? buildGenerateConfirmation(scope, formatKobo) : null;
   const zeroImpact = scope ? isZeroImpact(scope) : false;
+  const zeroDue = scope ? zeroDueReason(scope) : null;
 
   const onConfirm = useCallback(() => {
     // Double-click safety lives in the reducer: a second `submit` while
     // already submitting is a no-op, so this cannot produce two POSTs.
     if (!target || !scope || isZeroImpact(scope)) return;
+    if (zeroDueReason(scope) && !state.zeroConfirmed) return;
     dispatch({ type: "submit" });
     generateInvoices({
       termId: target.termId,
       classArmId: target.classArmId,
       dueDate: target.dueDate || undefined,
+      // Only sent for an explicitly confirmed all-₦0 run; the API refuses
+      // such a run without it.
+      ...(zeroDueReason(scope) ? { confirmZeroInvoices: true as const } : {}),
     })
       .then((result) => {
         dispatch({ type: "success" });
@@ -106,7 +113,7 @@ export function GenerateInvoicesDialog({
         logFinanceError("generateInvoices", e);
         dispatch({ type: "error", message: financeErrorMessage(e) });
       });
-  }, [target, scope, onGenerated]);
+  }, [target, scope, state.zeroConfirmed, onGenerated]);
 
   return (
     <>
@@ -121,7 +128,7 @@ export function GenerateInvoicesDialog({
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              {zeroImpact ? (
+              {zeroImpact || zeroDue ? (
                 <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden />
               ) : (
                 <FileText className="h-5 w-5 text-primary" aria-hidden />
@@ -161,6 +168,43 @@ export function GenerateInvoicesDialog({
                 <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
                   {ZERO_IMPACT_COPY[zeroImpactReason(scope) ?? "no-students"]}
                 </p>
+              )}
+
+              {scope && zeroDue && (
+                <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                  <p>
+                    {zeroDue === "no-fees" ? (
+                      <>
+                        No school fees are set for this class and term yet, so every invoice
+                        would be ₦0.{" "}
+                        <a href="/finance/fees" className="font-semibold underline underline-offset-2">
+                          Set the school fees first
+                        </a>
+                        , then come back and create the invoices.
+                      </>
+                    ) : (
+                      <>
+                        Fees are set, but discounts or waivers bring every student to ₦0.
+                        Check the fees and discounts if that is not what you expect.
+                      </>
+                    )}
+                  </p>
+                  <label className="flex cursor-pointer items-start gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      checked={state.zeroConfirmed}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        dispatch({ type: "set-zero-confirmed", confirmed: e.target.checked })
+                      }
+                    />
+                    <span>
+                      I understand every invoice will be ₦0 and I want to create them anyway
+                      (for example, a free term or full scholarships).
+                    </span>
+                  </label>
+                </div>
               )}
 
               {scope && scope.billableCount > 0 && (
@@ -214,7 +258,8 @@ export function GenerateInvoicesDialog({
                   role="alert"
                   className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
                 >
-                  {state.error} No invoices have been created.
+                  {state.error}
+                  {/no invoices/i.test(state.error) ? "" : " No invoices have been created."}
                 </p>
               )}
             </div>
@@ -234,7 +279,12 @@ export function GenerateInvoicesDialog({
               <Button
                 type="button"
                 className="flex-1"
-                disabled={submitting || state.phase !== "confirming" || !scope}
+                disabled={
+                  submitting ||
+                  state.phase !== "confirming" ||
+                  !scope ||
+                  (!!zeroDue && !state.zeroConfirmed)
+                }
                 onClick={onConfirm}
               >
                 {submitting && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />}

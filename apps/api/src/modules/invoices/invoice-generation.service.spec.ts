@@ -578,7 +578,7 @@ describe("InvoiceGenerationService (integration)", () => {
       expect(inv.items[0].netAmount).toBe(13_500_000);
     });
 
-    it("applies FULL_WAIVER discount — netAmount = 0 for that item", async () => {
+    it("applies FULL_WAIVER discount — netAmount = 0 for that item (explicitly confirmed ₦0 run)", async () => {
       const { schoolId, ownerId } = await makeSchool("gen-waiver");
       const { academicYearId, termId, classLevelId, classArmId } =
         await makeAcademicStructure(schoolId);
@@ -602,9 +602,15 @@ describe("InvoiceGenerationService (integration)", () => {
         });
       });
 
+      // Every invoice in the run is ₦0, so the run needs the explicit
+      // confirmation a genuine full scholarship gets in the dialog.
+      await expect(
+        svc.generateForArm(ctx(schoolId, ownerId), { termId, classArmId }, reqCtx),
+      ).rejects.toMatchObject({ code: "INVOICE_ALL_ZERO_CONFIRMATION_REQUIRED" });
+
       const result = await svc.generateForArm(
         ctx(schoolId, ownerId),
-        { termId, classArmId },
+        { termId, classArmId, confirmZeroInvoices: true },
         reqCtx,
       );
 
@@ -800,16 +806,72 @@ describe("InvoiceGenerationService (integration)", () => {
       const studentId = await makeStudent(schoolId, "gen-scope-level-s1");
       await enrollStudent(schoolId, studentId, classArmId, termId, academicYearId);
 
+      // No fee item matches this arm — the run is refused loudly instead
+      // of silently creating a ₦0 invoice (30 Dec setup audit), and the
+      // refusal is idempotent: retrying creates nothing either.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await expect(
+          svc.generateForArm(ctx(schoolId, ownerId), { termId, classArmId }, reqCtx),
+        ).rejects.toMatchObject({ code: "INVOICE_NO_FEES_SET" });
+      }
+      const invoiceCount = await withTenant(schoolId, (db) =>
+        db.invoice.count({ where: { schoolId } }),
+      );
+      expect(invoiceCount).toBe(0);
+
+      // Explicit confirmation still allows a genuinely free term.
+      const result = await svc.generateForArm(
+        ctx(schoolId, ownerId),
+        { termId, classArmId, confirmZeroInvoices: true },
+        reqCtx,
+      );
+      expect(result.created).toBe(1);
+      expect(result.invoices[0].totalAmount).toBe(0);
+      expect(result.invoices[0].items).toHaveLength(0);
+
+      // A confirmed re-run is the ordinary idempotent skip, not a refusal.
+      const rerun = await svc.generateForArm(
+        ctx(schoolId, ownerId),
+        { termId, classArmId },
+        reqCtx,
+      );
+      expect(rerun).toMatchObject({ created: 0, skipped: 1 });
+    });
+
+    it("mixed run: one full waiver among payers needs no ₦0 confirmation", async () => {
+      const { schoolId, ownerId } = await makeSchool("gen-mixed-waiver");
+      const { academicYearId, termId, classLevelId, classArmId } =
+        await makeAcademicStructure(schoolId);
+      const { feeItemId } = await makeFeeSetup(schoolId, ownerId, classLevelId, termId);
+
+      const waivedId = await makeStudent(schoolId, "gen-mixed-waived");
+      const payerId = await makeStudent(schoolId, "gen-mixed-payer");
+      await enrollStudent(schoolId, waivedId, classArmId, termId, academicYearId);
+      await enrollStudent(schoolId, payerId, classArmId, termId, academicYearId);
+      await withTenant(schoolId, async (db) => {
+        await db.discountRule.create({
+          data: {
+            schoolId,
+            studentId: waivedId,
+            name: "Full scholarship",
+            feeItemId,
+            duration: "LIFETIME",
+            discountType: "FULL_WAIVER",
+            value: null,
+            createdBy: ownerId,
+          },
+        });
+      });
+
       const result = await svc.generateForArm(
         ctx(schoolId, ownerId),
         { termId, classArmId },
         reqCtx,
       );
-
-      // No fee item matches — invoice created with zero totals
-      expect(result.created).toBe(1);
-      expect(result.invoices[0].totalAmount).toBe(0);
-      expect(result.invoices[0].items).toHaveLength(0);
+      expect(result.created).toBe(2);
+      const byStudent = new Map(result.invoices.map((inv) => [inv.studentId, inv.totalDue]));
+      expect(byStudent.get(waivedId)).toBe(0);
+      expect(byStudent.get(payerId)).toBe(15_000_000);
     });
 
     it("re-generate skips students who already have an invoice for that term", async () => {

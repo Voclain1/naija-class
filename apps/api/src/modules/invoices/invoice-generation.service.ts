@@ -330,13 +330,22 @@ export class InvoiceGenerationService {
       let skipped = 0;
 
       const slots = await this.termInvoiceSlots(db, authCtx.schoolId, dto.termId, enrollments.map((row) => row.studentId));
+
+      // Plan every new invoice BEFORE creating any of them. The all-₦0
+      // refusal below must be atomic: a run that would bill nobody is
+      // refused whole, never half-created and then reported as a failure.
+      const planned: Array<{
+        studentId: string;
+        existing: ReturnType<typeof slots.get>;
+        openCharges: OpenCharge[];
+        snapshot: ReturnType<typeof buildSnapshot>;
+      }> = [];
       for (const { studentId } of enrollments) {
         const existing = slots.get(studentId);
         if (blocksTermGeneration(existing) || (replacement && replacement.invoiceId !== existing?.id)) {
           skipped += 1;
           continue;
         }
-
         const discountRules = await this.fetchDiscountRules(
           db,
           authCtx.schoolId,
@@ -344,11 +353,43 @@ export class InvoiceGenerationService {
           dto.termId,
           term.academicYearId,
         );
-
         // Phase 9 / CP5.1 — the student's OPEN charges for the term ride on
         // the term invoice, and are marked BILLED in this same transaction.
         const openCharges = await this.charges.openForBilling(db, authCtx.schoolId, studentId, dto.termId);
-        const snapshot = buildSnapshot(feeItems, discountRules, openCharges);
+        planned.push({ studentId, existing, openCharges, snapshot: buildSnapshot(feeItems, discountRules, openCharges) });
+      }
+
+      // No silent zeros (30 Dec setup audit): an empty fee catalogue used
+      // to "succeed" billing every student ₦0, and the owner learned
+      // nothing except that the product did not work. A run whose every
+      // new invoice is ₦0 is now refused loudly, with the next step,
+      // unless the caller explicitly confirms the ₦0 run is intended
+      // (free term / full scholarships for all). A mixed run — some pay,
+      // some are fully waived — is ordinary and needs no confirmation.
+      // The replacement path is exempt: regenerating one named cancelled
+      // invoice is already an explicit act whose preview warns
+      // PROPOSED_TOTAL_ZERO. Refusal creates nothing, so retrying it is
+      // idempotent; a confirmed retry after success simply skips everyone.
+      if (!replacement && !dto.confirmZeroInvoices && planned.length > 0
+        && planned.every((plan) => plan.snapshot.totalDue === 0)) {
+        const hasPricedFees = feeItems.some((item) => item.amount > 0);
+        if (!hasPricedFees) {
+          throw new ConflictError(
+            "INVOICE_NO_FEES_SET",
+            "No school fees are set for this class and term yet, so every invoice would be ₦0. "
+            + "Set the fees first in Fees & payments → School fees, then create the invoices again. "
+            + "No invoices were created.",
+          );
+        }
+        throw new ConflictError(
+          "INVOICE_ALL_ZERO_CONFIRMATION_REQUIRED",
+          "Every invoice in this run would be ₦0. If that is right — for example, full scholarships "
+          + "or discounts for every student — confirm that these ₦0 invoices should be created. "
+          + "Otherwise, check the fees and discounts first. No invoices were created.",
+        );
+      }
+
+      for (const { studentId, existing, openCharges, snapshot } of planned) {
 
         if (existing) {
           // Re-key only the historical slot. Raw SQL also preserves updatedAt.
@@ -413,6 +454,7 @@ export class InvoiceGenerationService {
               totalDiscount: snapshot.totalDiscount,
               totalDue: snapshot.totalDue,
               chargeCount: openCharges.length,
+              ...(dto.confirmZeroInvoices && snapshot.totalDue === 0 ? { zeroInvoiceConfirmed: true } : {}),
               ...(creditAppliedKobo > 0 ? { creditAppliedKobo } : {}),
               ...(existing ? { replacesCancelledInvoiceId: existing.id } : {}),
               ...(replacement?.regeneration ? { regeneration: replacement.regeneration } : {}),
