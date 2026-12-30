@@ -1,5 +1,5 @@
 import { hasPermission } from "@/lib/auth/has-permission";
-import { PRIMARY_TASKS } from "./nav-items";
+import { PRIMARY_TASKS, type PrimaryTaskKey } from "./nav-items";
 
 // The dashboard header's day-to-day pills.
 //
@@ -34,7 +34,7 @@ export interface DashboardAction {
 // Attendance, payments and add-student come from PRIMARY_TASKS (shared with the search dialog,
 // which keeps their long names). On the dashboard a shorter label reads better
 // in a two-column grid, so Take attendance shows as "Attendance".
-const DASHBOARD_LABELS: Partial<Record<DashboardActionKey, string>> = {
+const DASHBOARD_LABELS: Partial<Record<PrimaryTaskKey, string>> = {
   "take-attendance": "Attendance",
   "record-payment": "Payments",
 };
@@ -60,7 +60,7 @@ const EXTRA_ACTIONS: DashboardAction[] = [
 // Order is the mobile order too: the first five pills are the daily five
 // (attendance, payments, students, parents, messages).
 const byKey = (key: DashboardActionKey) => EXTRA_ACTIONS.find((a) => a.key === key)!;
-const primary = (key: string): DashboardAction => {
+const primary = (key: Exclude<PrimaryTaskKey, "enter-scores">): DashboardAction => {
   const t = PRIMARY_TASKS.find((x) => x.key === key)!;
   return { key: t.key as DashboardActionKey, label: DASHBOARD_LABELS[t.key] ?? t.label, href: t.href, permission: t.permission, emphasis: t.emphasis };
 };
@@ -101,5 +101,4 @@ function taskModule(key: DashboardActionKey): string | null {
   if (key === "messages" || key === "announcements" || key === "parents") return "parent-communication";
   if (key === "fees") return "fees";
   return null; // Staff has no module switch in the menu either.
-
 }
