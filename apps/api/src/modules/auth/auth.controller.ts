@@ -28,11 +28,13 @@ import {
   staffMobileChallengeSchema,
   staffMobileLoginSchema,
   switchSchoolSchema,
+  addSchoolSchema,
   type StaffMobileChallengeInput,
   type StaffMobileLoginInput,
   type StaffSessionListResponse,
   type SwitchSchoolInput,
   type SwitchSchoolResponse,
+  type AddSchoolInput,
   type MeResponse,
   type ResetPasswordInput,
   type WebHandoffExchangeInput,
@@ -230,6 +232,24 @@ export class AuthController {
     @Req() req: Request,
   ): Promise<SwitchSchoolResponse> {
     return this.authService.switchSchool(user, dto, {
+      ipAddress: ip,
+      userAgent: req.header("user-agent") ?? null,
+    });
+  }
+
+  // Authenticated, owner-only. Create another school (branch) under the
+  // same administrator and move this device into it.
+  @Post("add-school")
+  @HttpCode(201)
+  @Throttle({ default: { ttl: 60000, limit: 5 }, ip: { ttl: 60000, limit: 600 } })
+  @UseGuards(AuthGuard)
+  async addSchool(
+    @CurrentUser() user: AuthContext,
+    @Body(new ZodValidationPipe(addSchoolSchema)) dto: AddSchoolInput,
+    @Ip() ip: string,
+    @Req() req: Request,
+  ): Promise<SignupOwnerResponse> {
+    return this.authService.addSchool(user, dto, {
       ipAddress: ip,
       userAgent: req.header("user-agent") ?? null,
     });

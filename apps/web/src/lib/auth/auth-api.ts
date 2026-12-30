@@ -28,6 +28,7 @@ import type {
   StaffSessionListResponse,
   SwitchSchoolInput,
   SwitchSchoolResponse,
+  AddSchoolInput,
 } from "@school-kit/types";
 
 import { apiFetch, proxyFetch } from "../api-client";
@@ -62,6 +63,15 @@ export type WebSwitchSchoolResponse =
 // shows it inline; proxyFetch never fires the global eviction event.
 export function switchSchoolRequest(input: SwitchSchoolInput): Promise<WebSwitchSchoolResponse> {
   return proxyFetch<WebSwitchSchoolResponse>("/api/auth/switch-school", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+// Create another school (branch) under the same administrator; the proxy
+// swaps the cookie to the new school's session.
+export function addSchoolRequest(input: AddSchoolInput): Promise<WebSignupOwnerResponse> {
+  return proxyFetch<WebSignupOwnerResponse>("/api/auth/add-school", {
     method: "POST",
     body: JSON.stringify(input),
   });

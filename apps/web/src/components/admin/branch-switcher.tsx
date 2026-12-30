@@ -1,7 +1,6 @@
 "use client";
 
 import { Building2, Check, Plus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
@@ -18,16 +17,25 @@ import { useAuth } from "@/lib/auth/use-auth";
 // never separate names, fees totals or report cards the way two schools
 // under one administrator do.
 export function BranchSwitcher() {
-  const { memberships, roles, supportAccess, switchSchool, loginWithChallenge } = useAuth();
+  const { memberships, branches, roles, supportAccess, switchSchool, addSchool, loginWithChallenge } =
+    useAuth();
   const [target, setTarget] = useState<{ schoolCode: string; schoolName: string } | null>(null);
   const [password, setPassword] = useState("");
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
 
-  // Support sessions are inside one school on purpose; never offer a switch.
-  if (supportAccess || memberships.length === 0) return null;
+  // Support sessions are inside one school on purpose; never offer a
+  // switch. Branches are free for pioneer schools and a paying-school
+  // feature after that (2026-12-30): a school that is neither paid nor
+  // pioneer-granted does not see the box at all, and the API refuses
+  // add/switch for it too — hiding is presentation, not the gate.
+  if (supportAccess || memberships.length === 0 || !branches?.entitled) return null;
   const isOwner = roles.some((r) => r.key === "owner");
 
   function reset() {
@@ -35,8 +43,31 @@ export function BranchSwitcher() {
     setPassword("");
     setChallengeToken(null);
     setCode("");
+    setAdding(false);
+    setNewName("");
+    setCurrentPassword("");
+    setNewPassword("");
     setError(null);
     setBusy(false);
+  }
+
+  async function onAdd(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await addSchool(newName.trim(), currentPassword, newPassword);
+      // Completed add reloads into the new school (auth-provider),
+      // where its own onboarding starts.
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "That did not work. Check the passwords and try again.",
+      );
+      setBusy(false);
+    }
   }
 
   async function onSwitch(e: FormEvent) {
@@ -169,20 +200,81 @@ export function BranchSwitcher() {
         </form>
       )}
 
-      {isOwner && !target && (
-        <Link
-          href="/signup"
-          className="mt-2 flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+      {isOwner && !target && !adding && (
+        <button
+          type="button"
+          className="mt-2 flex w-full items-center gap-1.5 rounded-md px-2.5 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={() => {
+            reset();
+            setAdding(true);
+          }}
         >
           <Plus className="h-4 w-4" aria-hidden />
           Add another school
-        </Link>
+        </button>
       )}
-      {isOwner && memberships.length === 1 && !target && (
+      {isOwner && memberships.length === 1 && !target && !adding && (
         <p className="px-2.5 text-xs text-muted-foreground">
           Running a second school or branch? Add it with this same email and switch between them
           here. Each school keeps its own students and fees.
+          {branches.source === "pioneer" ? " Free while you are a pioneer school." : ""}
         </p>
+      )}
+
+      {adding && (
+        <form onSubmit={onAdd} className="mt-3 space-y-2">
+          <label htmlFor="branch-add-name" className="block text-xs text-muted-foreground">
+            Name of the other school. It gets its own students, fees and staff — nothing is copied
+            from this school, and you will move into it to set it up.
+          </label>
+          <input
+            id="branch-add-name"
+            required
+            minLength={2}
+            maxLength={120}
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="e.g. Standard Model College"
+            className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-sm"
+          />
+          <label htmlFor="branch-add-current" className="block text-xs text-muted-foreground">
+            Your password for this school
+          </label>
+          <input
+            id="branch-add-current"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-sm"
+          />
+          <label htmlFor="branch-add-new" className="block text-xs text-muted-foreground">
+            Password for the new school (can be the same)
+          </label>
+          <input
+            id="branch-add-new"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-sm"
+          />
+          {error && (
+            <p role="alert" className="text-xs text-red-700">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={busy}>
+              {busy ? "Adding…" : "Add school"}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={reset} disabled={busy}>
+              Cancel
+            </Button>
+          </div>
+        </form>
       )}
     </div>
   );

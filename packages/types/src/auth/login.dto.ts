@@ -75,3 +75,22 @@ export type SwitchSchoolResponse = Exclude<
   LoginResponse,
   { requiresSchoolSelection: true }
 >;
+
+// Add another school (branch) under the same administrator. Public signup
+// refuses an email that already exists, so a second school for the same
+// proprietor is created signed-in instead: prove the current school's
+// password, name the new school, choose its password (may match).
+export const addSchoolSchema = z.object({
+  schoolName: z.string().trim().min(2, "Enter the school name.").max(120),
+  currentPassword: z.string().min(1).max(128),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(128)
+    .regex(/[A-Z]/, "Password needs an uppercase letter (A-Z).")
+    .regex(/[a-z]/, "Password needs a lowercase letter (a-z).")
+    .regex(/[0-9]/, "Password needs a number (0-9).")
+    .regex(/[^A-Za-z0-9]/, "Password needs a symbol, e.g. !"),
+});
+
+export type AddSchoolInput = z.infer<typeof addSchoolSchema>;

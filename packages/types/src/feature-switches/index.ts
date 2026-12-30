@@ -61,6 +61,11 @@ export const FEATURE_KEYS = [
   // HR core: paid plans are entitled automatically; this switch is the
   // pioneer grant for free-plan pioneer schools (operator-set).
   "hr",
+  // Branches (separate schools under one administrator): paid plans are
+  // entitled automatically; this switch is the pioneer grant for
+  // free-plan pioneer schools (operator-set, 2026-12-30). After the
+  // pioneer period it is a paying-school feature only.
+  "branches",
   // Direct Bank Transfer (docs/direct-bank-transfer-api.md): parents transfer to
   // the school's own account and submit a claim; finance staff confirm the real
   // credit before anything posts. No gateway, no model. This is the platform's
@@ -95,6 +100,7 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   "assistant-model-routing": "SchoolKit Assistant: AI understanding",
   "assistant-voice": "SchoolKit Assistant: voice",
   hr: "HR core (pioneer grant)",
+  branches: "Branches (pioneer grant)",
   "direct-bank-transfer": "Direct bank transfer",
   "student-credit": "Student wallet",
 };

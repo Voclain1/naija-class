@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import type {
   AuthMeRoleDto,
+  BranchesEntitlementDto,
   LoginInput,
   MeResponse,
   SchoolMeDto,
@@ -22,6 +23,7 @@ import { identify, resetIdentity, track } from "../observability/events";
 import {
   loginRequest,
   switchSchoolRequest,
+  addSchoolRequest,
   logoutRequest,
   meRequest,
   sessionRequest,
@@ -51,6 +53,10 @@ export interface AuthState {
   supportAccess: SupportAccessMeDto | null;
   // Every school this person belongs to (branches under one administrator).
   memberships: Array<StaffMembershipChoiceDto & { isCurrent: boolean }>;
+  // Branches entitlement for the current school: paid plans entitled,
+  // free pioneer schools via the operator grant, otherwise not
+  // entitled and the Branches box stays hidden.
+  branches: BranchesEntitlementDto | null;
 }
 
 export interface AuthContextValue extends AuthState {
@@ -81,6 +87,9 @@ export interface AuthContextValue extends AuthState {
     schoolCode: string,
     password: string,
   ) => Promise<{ requiresTwoFactor: true; challengeToken: string } | { requiresTwoFactor: false }>;
+  // Create another school (branch) under this administrator and move
+  // into it (full reload; onboarding for the new school follows).
+  addSchool: (schoolName: string, currentPassword: string, password: string) => Promise<void>;
   signup: (input: SignupOwnerInput) => Promise<void>;
   logout: () => Promise<void>;
   // Called by the onboarding flow to keep the auth context's school in sync
@@ -99,6 +108,7 @@ const initialState: AuthState = {
   permissions: [],
   supportAccess: null,
   memberships: [],
+  branches: null,
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -112,6 +122,7 @@ function applyMeToState(me: MeResponse): AuthState {
     permissions: me.permissions,
     supportAccess: me.supportAccess ?? null,
     memberships: me.memberships ?? [],
+    branches: me.branches ?? null,
   };
 }
 
@@ -316,6 +327,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const addSchool = useCallback(
+    async (schoolName: string, currentPassword: string, password: string): Promise<void> => {
+      if (hasUnsavedWork() && !window.confirm(UNSAVED_SIGN_OUT_MESSAGE)) {
+        throw new Error("Cancelled — unsaved work on this page.");
+      }
+      const created = await addSchoolRequest({ schoolName, currentPassword, password });
+      clearAllScoreDrafts();
+      clearAllSessionDrafts();
+      window.location.replace(switchLandingUrl(created.school.slug, window.location.href));
+    },
+    [],
+  );
+
   const setSchool = useCallback((school: SchoolMeDto) => {
     setState((prev) => ({ ...prev, school }));
   }, []);
@@ -381,7 +405,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ ...state, login, loginWithChallenge, switchSchool, signup, logout, setSchool, setUser }}
+      value={{ ...state, login, loginWithChallenge, switchSchool, addSchool, signup, logout, setSchool, setUser }}
     >
       {children}
     </AuthContext.Provider>
