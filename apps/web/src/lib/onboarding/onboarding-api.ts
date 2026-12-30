@@ -3,6 +3,7 @@
 // shape is a compile error, not a runtime 400.
 
 import type {
+  OneScreenStartInput,
   OnboardingStep1Input,
   OnboardingStep2Input,
   OnboardingStep3Input,
@@ -17,6 +18,15 @@ function advance(step: number, body: unknown): Promise<OnboardingStepResponse> {
   return apiFetch<OnboardingStepResponse>(`/schools/me/onboarding/${step}`, {
     method: "POST",
     body,
+  });
+}
+
+// The one-screen start — the path the web app sends new owners down.
+// The step wrappers below stay for in-flight clients only.
+export function completeOneScreenStart(input: OneScreenStartInput) {
+  return apiFetch<OnboardingStepResponse>("/schools/me/onboarding/start", {
+    method: "POST",
+    body: input,
   });
 }
 

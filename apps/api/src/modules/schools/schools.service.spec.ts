@@ -746,6 +746,134 @@ describe("SchoolsService (Slice 6)", () => {
     });
   });
 
+
+  // -----------------------------------------------------------------------
+  // completeOneScreenStart — one screen replaces the 5-step wizard
+  // -----------------------------------------------------------------------
+
+  describe("completeOneScreenStart — one-screen start", () => {
+    it("activates in one call: name/phone saved, ticked groups on, others off, calendar created", async () => {
+      const { schoolId, authCtx } = await createOwnedSchool("one-screen");
+      const consentBefore = (await schoolsService.findMe(authCtx)).ndprConsentAt;
+
+      const res = await schoolsService.completeOneScreenStart(
+        authCtx,
+        {
+          name: "One Screen Academy",
+          phone: "+2348012345690",
+          classGroups: ["nursery", "primary"],
+          calendar: step5Payload().calendar,
+        },
+        ctx,
+      );
+
+      expect(res.school.status).toBe("ACTIVE");
+      expect(res.school.onboardingStep).toBe(5);
+      expect(res.school.name).toBe("One Screen Academy");
+      expect(res.school.phone).toBe("+2348012345690");
+      // Consent was captured at signup: not re-asked, not re-stamped.
+      expect(res.school.ndprConsent).toBe(true);
+      expect(new Date(res.school.ndprConsentAt as string).getTime()).toBe(
+        new Date(consentBefore as string).getTime(),
+      );
+
+      const levels = await withTenant(schoolId, (db) =>
+        db.classLevel.findMany({ select: { code: true, isActive: true } }),
+      );
+      const activeCodes = levels.filter((l) => l.isActive).map((l) => l.code).sort();
+      expect(activeCodes).toEqual(
+        ["kg1", "kg2", "pri1", "pri2", "pri3", "pri4", "pri5", "pri6", "reception"].sort(),
+      );
+
+      const years = await withTenant(schoolId, (db) => db.academicYear.count());
+      expect(years).toBe(1);
+    });
+
+    it("finishes a school parked mid-wizard (any onboardingStep)", async () => {
+      const { authCtx } = await createOwnedSchool("one-screen-mid");
+      await schoolsService.advanceOnboarding(
+        authCtx,
+        payload(1, {
+          name: "Mid Wizard Academy",
+          phone: "+2348012345691",
+          email: `mw-${runId}@example.test`,
+        }),
+        ctx,
+      );
+      await schoolsService.advanceOnboarding(authCtx, payload(2, {}), ctx);
+
+      const res = await schoolsService.completeOneScreenStart(
+        authCtx,
+        {
+          name: "Mid Wizard Academy",
+          phone: "+2348012345691",
+          classGroups: ["jss", "sss"],
+          calendar: step5Payload().calendar,
+        },
+        ctx,
+      );
+      expect(res.school.status).toBe("ACTIVE");
+    });
+
+    it("requires consent only when it was never captured, then captures it once", async () => {
+      const { schoolId, authCtx } = await createOwnedSchool("one-screen-consent");
+      await basePrisma.school.update({
+        where: { id: schoolId },
+        data: { ndprConsent: false, ndprConsentAt: null },
+      });
+
+      await expect(
+        schoolsService.completeOneScreenStart(
+          authCtx,
+          { name: "Consent Academy", phone: "+2348012345692", classGroups: ["primary"] },
+          ctx,
+        ),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      const res = await schoolsService.completeOneScreenStart(
+        authCtx,
+        {
+          name: "Consent Academy",
+          phone: "+2348012345692",
+          classGroups: ["primary"],
+          ndprConsent: true,
+          calendar: step5Payload().calendar,
+        },
+        ctx,
+      );
+      expect(res.school.ndprConsent).toBe(true);
+      expect(res.school.ndprConsentAt).not.toBeNull();
+    });
+
+    it("rejects a second run once ACTIVE, and rejects non-owners", async () => {
+      const { schoolId, authCtx } = await createOwnedSchool("one-screen-twice");
+      const { authCtx: adminCtx } = await createAdminUser(schoolId, "one-screen-twice");
+      const input = {
+        name: "Twice Academy",
+        phone: "+2348012345693",
+        classGroups: ["primary"] as const,
+        calendar: step5Payload().calendar,
+      };
+
+      await expect(
+        schoolsService.completeOneScreenStart(adminCtx, { ...input, classGroups: ["primary"] }, ctx),
+      ).rejects.toBeInstanceOf(ForbiddenError);
+
+      await schoolsService.completeOneScreenStart(
+        authCtx,
+        { ...input, classGroups: ["primary"] },
+        ctx,
+      );
+      await expect(
+        schoolsService.completeOneScreenStart(
+          authCtx,
+          { ...input, classGroups: ["primary"] },
+          ctx,
+        ),
+      ).rejects.toBeInstanceOf(ConflictError);
+    });
+  });
+
   // -----------------------------------------------------------------------
   // uploadLogo / getLogoUrl — visual/UX overhaul initiative (2026-07-26)
   // -----------------------------------------------------------------------

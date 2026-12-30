@@ -14,19 +14,16 @@ import { stripBasePath } from "@/lib/base-path";
 
 // Client-side gate wrapping any (admin) page. Three states like before, with
 // an extra branch for ONBOARDING schools so the dashboard becomes structurally
-// unreachable until the wizard is done.
+// unreachable until setup is done.
 //
 //   loading    → branded loading screen.
 //   guest      → router.replace('/login').
-//   ONBOARDING → router.replace('/onboarding/<onboardingStep + 1>').
+//   ONBOARDING → router.replace('/onboarding') — the one-screen start.
 //                We compute the next un-completed step from the auth context;
 //                the API's gate is the source of truth, this redirect just
-//                stops the user landing on /dashboard between completing the
-//                wizard and the next /auth/me refresh.
+//                stops the user landing on /dashboard between completing
+//                setup and the next /auth/me refresh.
 //   ACTIVE     → render children.
-//
-// Clamp to 5 so a future bug that lands the user at onboardingStep=5 while
-// still ONBOARDING does not produce /onboarding/6 (route does not exist).
 //
 // `roles` (optional): restrict the subtree to users holding one of these role
 // keys. Used by the (admin) layout to keep teachers out of the admin shell —
@@ -74,8 +71,7 @@ export function RequireAuth({ children, roles }: { children: ReactNode; roles?: 
       return;
     }
     if (status === "authed" && school?.status === "ONBOARDING") {
-      const nextStep = Math.min((school.onboardingStep ?? 0) + 1, 5);
-      router.replace(`/onboarding/${nextStep}`);
+      router.replace("/onboarding");
       return;
     }
     if (lacksRole) {

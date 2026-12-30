@@ -2,16 +2,20 @@ import { expect, test } from "@playwright/test";
 
 import { loginAsAdmin } from "../fixtures/session.js";
 
-// Setup calls (docs/modules/onboarding-call.md): a new school's owner is sent
-// to the booking page instead of the dashboard, once. Booking shows the
-// confirmation with the WhatsApp button; the page never comes back.
+// Setup calls (docs/modules/onboarding-call.md): a card on the dashboard
+// checklist, never a gate. A new owner lands on the dashboard; booking from
+// the card shows the confirmation with the WhatsApp button, and the booking
+// page does not come back on its own.
 
-test("a new school's owner books a setup call, then never sees the page again", async ({ browser }) => {
+test("dashboard first, then the checklist card books a setup call", async ({ browser }) => {
   const admin = await loginAsAdmin(browser, { setupCallPending: true });
   try {
     const page = admin.page;
     await page.goto("/dashboard");
-    await page.waitForURL(/\/welcome$/);
+    // No gate: the dashboard renders, it does not bounce to /welcome.
+    await expect(page).toHaveURL(/\/dashboard/);
+    await page.getByTestId("checklist-book-call").click();
+    await page.waitForURL(/\/welcome\?book=1$/);
     await expect(page.getByRole("heading", { name: /Let's finish setting up/ })).toBeVisible();
     await expect(page.getByRole("link", { name: "hello@schoolkit.ng" })).toBeVisible();
 
@@ -43,7 +47,7 @@ test("Skip for now closes the page; the checklist's link still books a call", as
   const admin = await loginAsAdmin(browser, { setupCallPending: true });
   try {
     const page = admin.page;
-    await page.goto("/welcome");
+    await page.goto("/welcome?book=1");
     await page.getByTestId("setup-call-skip-top").click();
     await page.waitForURL(/\/dashboard/);
     await page.goto("/welcome");

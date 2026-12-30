@@ -1,10 +1,7 @@
-import { RequireOnboarding } from "@/components/auth/require-onboarding";
-import { Step1BasicsForm } from "@/components/onboarding/step1-basics-form";
+import { redirect } from "next/navigation";
 
+// The 5-step wizard is gone (2026-12-30): setup is one screen now.
+// Old links and schools parked mid-wizard land there instead.
 export default function OnboardingStep1Page() {
-  return (
-    <RequireOnboarding currentStep={1}>
-      <Step1BasicsForm />
-    </RequireOnboarding>
-  );
+  redirect("/onboarding");
 }
