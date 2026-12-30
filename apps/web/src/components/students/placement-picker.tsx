@@ -18,16 +18,16 @@ import { listClassLevels } from "@/lib/class-levels/class-levels-api";
 // added 400 students and stopped saw every class, register and invoice run come
 // back empty, all of them "working correctly".
 //
-// THE ONE THING THIS MUST NOT DO IS GUESS. There is no pre-selected class. The
-// 2026-08-25 carry-over incident was a pre-ticked default that enrolled every
-// student at a newly-onboarded school into one arm, and the CSV import's own
-// term default was overridden at review on the same reasoning: "a silent
-// default is most dangerous exactly when it is most likely wrong". So the admin
-// picks a class, or explicitly picks "not yet" — but the form will not answer
-// for them.
+// THE ONE THING THIS MUST NOT DO IS GUESS THE CLASS. There is no pre-selected
+// class — the 2026-08-25 carry-over incident was a pre-ticked default that
+// enrolled every student at a newly-onboarded school into one arm. So the
+// admin picks a class, or explicitly picks "not yet". Once a class IS picked,
+// auto-enrol (2026-12-30) puts the student in it for the current term (shown
+// labelled, changeable) — no separate enrolment step afterwards.
 
 export interface PlacementValue {
-  termId: string;
+  // Empty/absent means the current term — the server auto-enrols there.
+  termId?: string;
   // Exactly one: an extra arm, or a level (its default arm is used).
   classArmId?: string;
   classLevelId?: string;
@@ -71,7 +71,6 @@ export function PlacementPicker({
   onChange,
   onUnavailable,
   disabled,
-  requireExplicitTerm = false,
   onSummaryChange,
 }: {
   /** null means the admin explicitly chose "not yet". undefined means unanswered. */
@@ -84,7 +83,6 @@ export function PlacementPicker({
    */
   onUnavailable: () => void;
   disabled?: boolean;
-  requireExplicitTerm?: boolean;
   onSummaryChange?: (summary: PlacementSummary | null) => void;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -145,17 +143,17 @@ export function PlacementPicker({
             .map((l): ArmOption => ({ kind: "level", id: l.id, label: l.name })),
         ].sort((x, y) => x.label.localeCompare(y.label));
 
-        // The TERM may be pre-selected when exactly one is current — it is
-        // shown, labelled, and changeable, which is what separates it from the
-        // silent default that caused the carry-over incident. The CLASS never
-        // is: that is the choice being asked for.
+        // Auto-enrol (2026-12-30): the TERM defaults to the current term —
+        // shown, labelled "(current term)", and changeable. The CLASS never
+        // defaults: that is the choice being asked for, and it is what the
+        // carry-over incident pre-ticked.
         const currentTerms = terms.filter((t) => t.isCurrent);
         setState({
           kind: "ready",
           terms,
           yearLabel: currentYear.label,
           arms: armOptions,
-          defaultTermId: !requireExplicitTerm && currentTerms.length === 1 ? currentTerms[0]!.id : null,
+          defaultTermId: currentTerms.length === 1 ? currentTerms[0]!.id : null,
         });
       } catch {
         if (cancelled) return;
@@ -177,8 +175,10 @@ export function PlacementPicker({
   useEffect(() => {
     if (state.kind !== "ready" || !value) { onSummaryChange?.(null); return; }
     const arm = state.arms.find((a) => a.id === (value.classArmId ?? value.classLevelId));
-    const term = state.terms.find((t) => t.id === value.termId);
-    onSummaryChange?.(arm && term ? { classLabel: arm.label, termLabel: `${state.yearLabel} — ${term.name}` } : null);
+    const term = state.terms.find((t) => t.id === (value.termId || state.defaultTermId));
+    onSummaryChange?.(
+      arm ? { classLabel: arm.label, termLabel: term ? `${state.yearLabel} — ${term.name}` : "Current term" } : null,
+    );
   }, [state, value, onSummaryChange]);
 
   if (state.kind === "loading") {
@@ -228,7 +228,9 @@ export function PlacementPicker({
             }
             const chosen = state.arms.find((a) => a.id === next);
             onChange({
-              termId: termId || (requireExplicitTerm ? "" : state.terms[0]!.id),
+              // No term picked yet = current term (auto-enrol). Never the
+              // first term in the list — that could be a past term.
+              ...(termId ? { termId } : {}),
               ...(chosen?.kind === "level" ? { classLevelId: next } : { classArmId: next }),
             });
           }}
@@ -252,12 +254,12 @@ export function PlacementPicker({
             className="h-9 rounded-md border bg-background px-3 text-sm"
             disabled={disabled}
             value={termId}
-            onChange={(e) => onChange({ termId: e.target.value, ...(value?.classLevelId ? { classLevelId: armId } : { classArmId: armId }) })}
+            onChange={(e) => onChange({ ...(e.target.value ? { termId: e.target.value } : {}), ...(value?.classLevelId ? { classLevelId: armId } : { classArmId: armId }) })}
           >
-            {requireExplicitTerm && <option value="">Choose a term…</option>}
+            <option value="">Current term (automatic)</option>
             {state.terms.map((t) => (
               <option key={t.id} value={t.id}>
-                {requireExplicitTerm ? `${state.yearLabel} — ${t.name}` : t.name}
+                {`${state.yearLabel} — ${t.name}`}
                 {t.isCurrent ? " (current term)" : ""}
               </option>
             ))}

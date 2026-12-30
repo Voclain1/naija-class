@@ -20,7 +20,10 @@ import type { StudentStatusDto } from "./student.dto.js";
 // server resolves (or creates) that default. Exactly one of the two.
 export const studentPlacementSchema = z
   .object({
-    termId: z.string().uuid(),
+    // Optional (2026-12-30 auto-enrol): naming a class is enough — the
+    // server enrols into the school's current term. An explicit termId is
+    // still honoured for next-term admissions and backfill.
+    termId: z.string().uuid().optional(),
     classArmId: z.string().uuid().optional(),
     classLevelId: z.string().uuid().optional(),
   })
@@ -87,11 +90,13 @@ export const createStudentSchema = z
      * the FORM does is force an explicit answer (an arm, or "place later"), so
      * nothing is guessed on the admin's behalf.
      *
-     * There is deliberately NO pre-selected class and NO default term. The 2026-08-25
-     * carry-over incident was a pre-ticked default enrolling every student at a
-     * newly-onboarded school, and the import path's D3 was overridden at review
-     * for the same reason: "a silent default is most dangerous exactly when it
-     * is most likely wrong".
+     * There is deliberately NO pre-selected class. The 2026-08-25 carry-over
+     * incident was a pre-ticked default enrolling every student at a
+     * newly-onboarded school into one arm. The TERM is different (2026-12-30
+     * auto-enrol): once the admin has chosen a class, requiring a second,
+     * separate enrolment step is what left roster students invisible to every
+     * class screen. So a class with no term enrols into the current term,
+     * shown labelled in the form; an explicit termId still wins.
      */
     enrollment: studentPlacementSchema.optional(),
   })

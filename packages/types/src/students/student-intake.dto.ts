@@ -29,7 +29,9 @@ export const intakePlacementSchema = z.union([
   // An arm, or just its level (resolved to the level's default arm).
   z.object({
     mode: z.literal("ENROL"),
-    termId: z.string().uuid(),
+    // Optional: a class alone enrols into the current term (auto-enrol,
+    // 2026-12-30). The preview resolves and shows that term before confirm.
+    termId: z.string().uuid().optional(),
     classArmId: z.string().uuid().optional(),
     classLevelId: z.string().uuid().optional(),
   }).strict().refine((v) => Boolean(v.classArmId) !== Boolean(v.classLevelId), { message: "Choose a class." }),

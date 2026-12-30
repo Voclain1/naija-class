@@ -301,6 +301,104 @@ describe("StudentsService.create — placement at creation", () => {
     expect(leaked).toBe(0);
   });
 
+  // ---- auto-enrol (2026-12-30): a class alone is enough ----------------
+
+  it("auto-enrols into the CURRENT term when only a class arm is named", async () => {
+    const { schoolId, authCtx } = await makeSchool("auto-arm");
+    const { termId, armId } = await makeCalendarAndArm(schoolId);
+
+    const created = await service.create(
+      authCtx,
+      { ...requiredFields("P-101"), enrollment: { classArmId: armId } },
+      reqCtx,
+    );
+
+    const enrollments = await withTenant(schoolId, (db) =>
+      db.enrollment.findMany({ where: { studentId: created.id } }),
+    );
+    expect(enrollments).toHaveLength(1);
+    expect(enrollments[0]!.termId).toBe(termId);
+    expect(enrollments[0]!.classArmId).toBe(armId);
+  });
+
+  it("auto-enrols by LEVEL alone — arms are never required", async () => {
+    const { schoolId, authCtx } = await makeSchool("auto-level");
+    const { termId } = await makeCalendarAndArm(schoolId);
+    const level = await withTenant(schoolId, (db) =>
+      db.classLevel.findFirstOrThrow({ where: { schoolId }, orderBy: { orderIndex: "asc" }, select: { id: true } }),
+    );
+
+    const created = await service.create(
+      authCtx,
+      { ...requiredFields("P-102"), enrollment: { classLevelId: level.id } },
+      reqCtx,
+    );
+
+    const enrollments = await withTenant(schoolId, (db) =>
+      db.enrollment.findMany({ where: { studentId: created.id } }),
+    );
+    expect(enrollments).toHaveLength(1);
+    expect(enrollments[0]!.termId).toBe(termId);
+  });
+
+  it("bulk add with a class and no term enrols every student in the current term", async () => {
+    const { schoolId, authCtx } = await makeSchool("auto-bulk");
+    const { termId, armId } = await makeCalendarAndArm(schoolId);
+
+    const { created } = await service.bulkCreate(
+      authCtx,
+      {
+        students: [requiredFields("P-103"), { ...requiredFields("P-104"), firstName: "Chidi" }],
+        enrollment: { classArmId: armId },
+      },
+      reqCtx,
+    );
+
+    expect(created).toHaveLength(2);
+    const enrollments = await withTenant(schoolId, (db) =>
+      db.enrollment.findMany({ where: { termId, classArmId: armId } }),
+    );
+    expect(enrollments).toHaveLength(2);
+  });
+
+  it("refuses loudly and rolls back when a class is named but no current term is set", async () => {
+    const { schoolId, authCtx } = await makeSchool("auto-noterm");
+    const { termId, armId } = await makeCalendarAndArm(schoolId);
+    await withTenant(schoolId, (db) =>
+      db.term.update({ where: { id: termId }, data: { isCurrent: false } }),
+    );
+
+    await expect(
+      service.create(
+        authCtx,
+        { ...requiredFields("P-105"), enrollment: { classArmId: armId } },
+        reqCtx,
+      ),
+    ).rejects.toMatchObject({ code: "NO_CURRENT_TERM" });
+
+    // Never a silent roster-only student.
+    expect(await countStudents(schoolId, "P-105")).toBe(0);
+  });
+
+  it("an idempotent retry with a class creates one student and one enrollment", async () => {
+    const { schoolId, authCtx } = await makeSchool("auto-retry");
+    const { armId } = await makeCalendarAndArm(schoolId);
+    const input = {
+      ...requiredFields("P-106"),
+      creationRequestId: "00000000-0000-4000-8000-000000000106",
+      enrollment: { classArmId: armId },
+    };
+
+    const first = await service.create(authCtx, input, reqCtx);
+    const second = await service.create(authCtx, input, reqCtx);
+
+    expect(second.id).toBe(first.id);
+    const enrollments = await withTenant(schoolId, (db) =>
+      db.enrollment.count({ where: { studentId: first.id } }),
+    );
+    expect(enrollments).toBe(1);
+  });
+
   it("is unaffected by ConflictError on the student itself", async () => {
     const { schoolId, authCtx } = await makeSchool("dupadm");
     const { termId, armId } = await makeCalendarAndArm(schoolId);

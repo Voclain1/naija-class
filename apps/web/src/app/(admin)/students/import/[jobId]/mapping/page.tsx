@@ -102,13 +102,10 @@ export default function ImportStudentsMappingPage() {
   const [treatBlankAs, setTreatBlankAs] =
     useState<StudentImportBlankHandling>("skip");
 
-  // Enrollment target for the optional class-arm column (2026-08-09).
-  // Starts EMPTY on purpose — no silent default to the current term. See
-  // docs/modules/student-import-enrollment.md D3: a default is most
-  // dangerous exactly when it is most likely wrong (a school onboarding
-  // mid-transition between terms would enrol its whole roster into the
-  // wrong one, with nothing downstream to flag it). The server enforces
-  // the same rule; this is just the friendlier half of it.
+  // Enrollment target for the optional class-arm column. Empty means the
+  // CURRENT term (auto-enrol, 2026-12-30) — labelled as such in the select
+  // below, and changeable for next-term onboarding. The server resolves it
+  // the same way, so class rows never land roster-only by accident.
   // Terms are nested under academic years, so the options list is built by
   // fetching years then their terms. Labelled with the year ("2025/2026 —
   // First Term") because a school onboarding mid-session may legitimately
@@ -257,15 +254,9 @@ export default function ImportStudentsMappingPage() {
     };
   }, [mapsClassArm, terms]);
 
-  // No silent default: mapping the column WITHOUT choosing a term blocks
-  // the CTA. The server enforces the same rule (TARGET_TERM_REQUIRED) — this
-  // just surfaces it before a round-trip.
-  const needsTerm = mapsClassArm && targetTermId === "";
-
   const canValidate =
     missingRequired.length === 0 &&
     duplicates.length === 0 &&
-    !needsTerm &&
     !submitting;
 
   const handleChange = useCallback(
@@ -424,8 +415,8 @@ export default function ImportStudentsMappingPage() {
         </div>
       </section>
 
-      {/* Only rendered once a class-arm column is mapped. Deliberately has
-          no pre-selected value — see the targetTermId state declaration. */}
+      {/* Only rendered once a class-arm column is mapped. Empty = current
+          term (auto-enrol), labelled in the first option. */}
       {mapsClassArm && (
         <section className="rounded-md border border-primary/30 bg-primary/5 p-4">
           <div className="flex flex-col gap-1">
@@ -440,7 +431,7 @@ export default function ImportStudentsMappingPage() {
               disabled={terms === null}
             >
               <option value="">
-                {terms === null ? "Loading terms…" : "Choose a term…"}
+                {terms === null ? "Loading terms…" : "Current term (automatic)"}
               </option>
               {(terms ?? []).map((term) => (
                 <option key={term.id} value={term.id}>
@@ -451,8 +442,9 @@ export default function ImportStudentsMappingPage() {
             </select>
             <p className="text-xs text-muted-foreground">
               You mapped a <strong>Class arm</strong> column, so each student
-              will also be enrolled into that class. Every student in this
-              file goes into the term you pick here.
+              will also be put in that class for the current term — pick a
+              different term only if these students start later. To import
+              without enrolling, unmap the class column.
             </p>
             {terms !== null && terms.length === 0 && (
               <p className="text-xs text-destructive">
@@ -473,15 +465,8 @@ export default function ImportStudentsMappingPage() {
         </p>
       )}
 
-      {(missingRequired.length > 0 || duplicates.length > 0 || needsTerm) && (
+      {(missingRequired.length > 0 || duplicates.length > 0) && (
         <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm">
-          {needsTerm && (
-            <p>
-              <strong>Choose a term</strong> above before continuing — you
-              mapped a class arm column, so we need to know which term to
-              enrol these students into.
-            </p>
-          )}
           {missingRequired.length > 0 && (
             <p>
               <strong>Required fields not yet mapped:</strong>{" "}

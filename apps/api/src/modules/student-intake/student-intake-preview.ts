@@ -112,7 +112,9 @@ export async function computeIntakePreview(
   let summaryPlacement: IntakeSummary["placement"] = { mode: "DEFER" };
   let placementFacts: Record<string, unknown> = { mode: "DEFER" };
   if (input.placement.mode === "ENROL") {
-    const { termId } = input.placement;
+    // Auto-enrol: no term named means the current term, resolved here so
+    // the preview the person confirms names the exact term.
+    const { termId: requestedTermId } = input.placement;
     // A level alone resolves to its default arm (created if absent — the
     // one write in this preview, an idempotent setup row like the seed).
     // A foreign/inactive level is a batch error below, never a throw.
@@ -127,9 +129,10 @@ export async function computeIntakePreview(
       }
     }
     const term = await db.term.findFirst({
-      where: { id: termId, schoolId },
+      where: requestedTermId ? { id: requestedTermId, schoolId } : { schoolId, isCurrent: true },
       select: { id: true, name: true, isCurrent: true, academicYearId: true, academicYear: { select: { label: true } } },
     });
+    const termId = term?.id ?? requestedTermId ?? "";
     const arm = await db.classArm.findFirst({
       where: { id: classArmId, schoolId },
       select: { id: true, name: true, isActive: true, capacity: true, classLevel: { select: { name: true, code: true } } },
@@ -142,7 +145,7 @@ export async function computeIntakePreview(
       academicYearId: term?.academicYearId ?? null, classCode: arm?.classLevel.code ?? null,
       armActive: arm?.isActive ?? null, termCurrent: term?.isCurrent ?? null, capacity: arm?.capacity ?? null,
     };
-    if (!term) batchErrors.push({ code: "TERM_NOT_FOUND", message: "The chosen term was not found. Choose the term again." });
+    if (!term) batchErrors.push({ code: "TERM_NOT_FOUND", message: requestedTermId ? "The chosen term was not found. Choose the term again." : "No current term is set, so these students cannot be put in their class yet. Set the current term under Settings → Academic, then try again." });
     if (!arm) batchErrors.push({ code: "CLASS_ARM_NOT_FOUND", message: "The chosen class was not found. Choose the class again." });
     else if (!arm.isActive) batchErrors.push({ code: "CLASS_ARM_INACTIVE", message: "The chosen class is inactive. Choose another class or reactivate it." });
     if (term && !term.isCurrent) {

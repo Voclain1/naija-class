@@ -134,6 +134,18 @@ describe("student intake proposals against PostgreSQL", () => {
     expect(JSON.stringify(stored)).not.toMatch(privateFixtureData);
   });
 
+  it("auto-enrol: a class with no term previews and confirms into the current term", async () => {
+    const p = await prepare(A, { placement: { mode: "ENROL", classArmId: A.armId }, students: rows(2, "Auto", (i) => `AE-${i}`) });
+    expect(p).toMatchObject({
+      canConfirm: true,
+      placement: { mode: "ENROL", termId: A.termId, classArmId: A.armId, termLabel: "2026/2027 · First Term" },
+      batchErrors: [],
+    });
+    const done = await confirm(A, p);
+    expect(done.outcome).toMatchObject({ createdCount: 2, enrolledCount: 2 });
+    expect(await enrolCount(A.schoolId)).toBe(2);
+  });
+
   it("DEFER creates students with no enrolment, and never sends invitations or calls a model", async () => {
     const p = await prepare(A, { placement: { mode: "DEFER" }, students: rows(2, "Bo", (i) => `D-${i}`) });
     expect(p.placement).toEqual({ mode: "DEFER" });

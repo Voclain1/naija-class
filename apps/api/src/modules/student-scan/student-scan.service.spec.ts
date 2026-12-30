@@ -346,6 +346,54 @@ describe("StudentScanService", () => {
     expect(student?.dateOfBirth?.toISOString().slice(0, 10)).toBe("2015-03-04");
   });
 
+  it("auto-enrol: a scanned class with no target term enrols into the current term", async () => {
+    // Structure for this school (created once; other tests never name a class).
+    const { termId, armId } = await withTenant(schoolId, async (db) => {
+      const existing = await db.term.findFirst({ where: { schoolId, isCurrent: true }, select: { id: true } });
+      const arm = await db.classArm.findFirst({ where: { schoolId }, select: { id: true } });
+      if (existing && arm) return { termId: existing.id, armId: arm.id };
+      const year = await db.academicYear.create({
+        data: { schoolId, label: `2026/2027-${runId}`, startDate: new Date("2026-09-01"), endDate: new Date("2027-07-31"), isCurrent: true },
+        select: { id: true },
+      });
+      const term = await db.term.create({
+        data: { schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: new Date("2026-09-01"), endDate: new Date("2026-12-15"), isCurrent: true },
+        select: { id: true },
+      });
+      const level = await db.classLevel.create({
+        data: { schoolId, name: "JSS 1", code: `jss1-${runId}`, orderIndex: 1, stage: "JSS" },
+        select: { id: true },
+      });
+      const createdArm = await db.classArm.create({
+        data: { schoolId, classLevelId: level.id, name: "JSS 1A", code: `jss1a-${runId}` },
+        select: { id: true },
+      });
+      return { termId: term.id, armId: createdArm.id };
+    });
+
+    const { jobId } = await service.extractFromImage(authCtx, upload(), reqCtx);
+    const result = await service.commitScan(
+      authCtx,
+      jobId,
+      {
+        checked: true,
+        // No targetTermId — exactly what the scan screen sends.
+        rows: [
+          { rowNumber: 1, admissionNumber: "SK/2026/AUTO", firstName: "Ada", lastName: "Eze", dateOfBirth: "2015-03-04", gender: "FEMALE", classArm: "JSS 1A" },
+          { rowNumber: 2, admissionNumber: "SK/2026/LATER", firstName: "Bola", lastName: "Ade", dateOfBirth: "2015-04-05", gender: "FEMALE" },
+        ],
+      },
+      reqCtx,
+    );
+
+    expect(result.committedRows).toBe(2);
+    expect(result.notEnrolledRows).toBe(1);
+    const enrollments = await withTenant(schoolId, (db) =>
+      db.enrollment.findMany({ where: { schoolId }, select: { termId: true, classArmId: true, status: true } }),
+    );
+    expect(enrollments).toEqual([{ termId, classArmId: armId, status: "ENROLLED" }]);
+  });
+
   it("refuses a batch with duplicate admission numbers and names both rows", async () => {
     const { jobId } = await service.extractFromImage(authCtx, upload(), reqCtx);
 

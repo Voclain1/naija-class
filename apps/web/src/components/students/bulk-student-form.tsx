@@ -480,8 +480,8 @@ export function BulkStudentForm({
     }
 
     if (guidedReview && serverMode === "on" && serverSession) {
-      if (placement && (!placement.termId || !placementSummary)) {
-        setSummary("Choose the term for this class before reviewing."); return;
+      if (placement && !placementSummary) {
+        setSummary("Choose the class for this batch before reviewing."); return;
       }
       if (!pending.length) return;
       if (pending.length > MAX_BULK_STUDENTS) {
@@ -507,8 +507,8 @@ export function BulkStudentForm({
     if (guidedReview && serverMode !== "off") { setSummary("Wait for the intake availability check, or retry it."); return; }
 
     if (guidedReview) {
-      if (placement && (!placement.termId || !placementSummary)) {
-        setSummary("Choose the term for this class before reviewing."); return;
+      if (placement && !placementSummary) {
+        setSummary("Choose the class for this batch before reviewing."); return;
       }
       if (!pending.length) return;
       const approved = await new Promise<boolean>((resolve) => {
@@ -737,7 +737,6 @@ export function BulkStudentForm({
           }}
           onUnavailable={() => setPlacement(null)}
           disabled={busy || placementLocked}
-          requireExplicitTerm={guidedReview}
           onSummaryChange={setPlacementSummary}
         />
         {placementLocked && (

@@ -32,19 +32,20 @@ export const importOptionsSchema = z
     // NOT a per-row CSV cell: every row in one import goes to the same term,
     // and asking an admin to repeat it 300 times is 300 chances to typo it.
     //
-    // Deliberately has NO default — an explicit choice is required whenever
-    // the classArm column is mapped (approved 2026-08-09, overriding the
-    // plan-first's original "default to Term.isCurrent"). A silent default
-    // is at its most dangerous exactly when it is most likely to be wrong:
-    // a school onboarding mid-transition between terms. The API enforces
-    // this as a precondition at mapping-submit, not per row — see
-    // ImportsService.
+    // Auto-enrol (2026-12-30) reversed the 2026-08-09 "no default" rule:
+    // a row naming a class enrols into the CURRENT term when no target is
+    // chosen, and the mapping screen says so where the choice is made.
+    // Requiring the extra step left imported rosters invisible to every
+    // class screen. An explicit target still wins (next-term onboarding).
     //
     // Lives on the shared options object (alongside dateFormat) for the same
     // reason dateFormat does: the mapping wizard and the validate engine's
     // options plumbing are shared across student/guardian/teacher imports,
     // and forking them per type costs more than one unused optional field.
     // Guardian and teacher imports simply never set it.
+    // Optional since auto-enrol (2026-12-30): rows naming a class enrol
+    // into the current term when this is absent. Set it only to enrol into
+    // a different term.
     targetTermId: z.string().uuid().optional(),
   })
   .strict();

@@ -147,8 +147,9 @@ export const commitScanSchema = z
     checked: z.literal(true, { errorMap: () => ({ message: "Tick that you have checked the rows against the register." }) }),
     // "How did the scan do?" Optional.
     rating: z.enum(SCAN_RATINGS).optional(),
-    // Same option the CSV mapping step offers. Optional: a school mid-
-    // admission legitimately creates students without enrolling them.
+    // Same option the CSV mapping step offers. Optional: rows naming a
+    // class enrol into the current term when this is absent (auto-enrol,
+    // 2026-12-30); rows with no class stay roster-only.
     targetTermId: z.string().uuid().optional(),
   })
   .strict();

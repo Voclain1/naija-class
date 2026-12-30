@@ -77,7 +77,7 @@ function Editor({ task, it }: { task: AssistantTask; it: IntakeTask }) {
       setPasteNote(`${parsed.length} rows read${skipped ? `, ${skipped} skipped (header or incomplete)` : ""}. Check them below.`);
     }
     if (plan.placeLater) setPlacement(null);
-    else if (plan.termId && plan.classArmId) setPlacement({ termId: plan.termId, classArmId: plan.classArmId });
+    else if (plan.classArmId) setPlacement({ ...(plan.termId ? { termId: plan.termId } : {}), classArmId: plan.classArmId });
     store.markApplied(task.id, task.revision);
   }, [task.plan, task.revision, store, task.id]);
 

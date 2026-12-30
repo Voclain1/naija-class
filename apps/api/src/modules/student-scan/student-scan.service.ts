@@ -30,6 +30,7 @@ import {
 import { AiGenerationService } from "../../common/ai/ai-generation.service";
 import type { AuthContext } from "../../common/auth/auth-context";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
+import { resolveEnrollmentTerm } from "../../common/academic/current-term";
 import { assertRoomForStudents } from "../../common/plans/plan-limits";
 import { commitStudentRow } from "../imports/workers/commit-students.row";
 import { readImageDimensions, sniffImageMimeType } from "./image-dimensions";
@@ -402,24 +403,25 @@ export class StudentScanService {
     }
 
     // Resolve the enrollment target ONCE, before the row loop — identical to
-    // commit.handler.ts. academicYearId is derived from the term server-side
-    // and never accepted from input, because Enrollment.academicYearId must
-    // stay consistent with term.academicYearId.
+    // commit.handler.ts. Auto-enrol (2026-12-30): an explicit targetTermId
+    // wins; without one, rows naming a class enrol into the CURRENT term.
+    // (The scan screen never sent a target, so scanned classes used to land
+    // roster-only.) academicYearId is derived from the term server-side and
+    // never accepted from input.
     let enrollmentTarget: { termId: string; academicYearId: string } | undefined;
-    if (dto.targetTermId) {
+    {
       const term = await withTenant(authCtx.schoolId, (db) =>
-        db.term.findUnique({
-          where: { id: dto.targetTermId },
-          select: { id: true, academicYearId: true },
-        }),
+        resolveEnrollmentTerm(db, authCtx.schoolId, dto.targetTermId),
       );
-      if (!term) {
+      if (!term && dto.targetTermId) {
         throw new ValidationError(
           "TARGET_TERM_NOT_FOUND",
           "The selected term no longer exists. Pick another.",
         );
       }
-      enrollmentTarget = { termId: term.id, academicYearId: term.academicYearId };
+      if (term) {
+        enrollmentTarget = { termId: term.id, academicYearId: term.academicYearId };
+      }
     }
 
     // The plan's student cap, for the whole page at once. Blocks only under
@@ -450,7 +452,6 @@ export class StudentScanService {
       }
 
       const row: StudentImportRow = parsed.data;
-      if (row.classArm === undefined || enrollmentTarget === undefined) notEnrolledRows += 1;
 
       try {
         await withTenant(authCtx.schoolId, (db) =>
@@ -459,6 +460,9 @@ export class StudentScanService {
           commitStudentRow(row, authCtx.schoolId, db, enrollmentTarget, true, typedOnPage),
         );
         committedRows += 1;
+        // Only a committed classless row is an un-enrolled student; a
+        // class-naming row either enrolled or failed loudly above.
+        if (row.classArm === undefined) notEnrolledRows += 1;
       } catch (e) {
         failedRows.push({
           rowNumber: reviewed.rowNumber,

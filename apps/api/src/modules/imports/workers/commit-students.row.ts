@@ -19,9 +19,10 @@ import { CommitRowError } from "./commit-guardians.row";
 // "Could not commit: admission number already exists in roster (race)."
 // message.
 //
-// ---- Enrollment (2026-08-09) -------------------------------------------
-// When the row carries a classArm AND the job has a target term, this also
-// creates the student's Enrollment — in the SAME transaction, deliberately.
+// ---- Enrollment (2026-08-09; auto-enrol 2026-12-30) --------------------
+// When the row carries a class, this also creates the student's Enrollment
+// for the job's target term (the current term when none was chosen) — in
+// the SAME transaction, deliberately.
 // See docs/modules/student-import-enrollment.md D6.
 //
 // A row is all-or-nothing. If the enrollment fails, the student is rolled
@@ -110,10 +111,20 @@ export async function commitStudentRow(
     });
   }
 
-  // No arm on this row, or the job has no target term → student only, which
-  // is byte-identical to this function's pre-2026-08-09 behaviour.
-  if (arm === null || enrollment === undefined) {
+  // No class on this row → roster-only student, deliberately (a school
+  // mid-admission holds unplaced students).
+  if (arm === null) {
     return;
+  }
+  // A class WAS named but there is no term to enrol into (no explicit
+  // target and no current term). Fail the row loudly and roll the student
+  // back with it — silently creating a roster-only student here is exactly
+  // the empty-classes dead end auto-enrol exists to remove.
+  if (enrollment === undefined) {
+    throw new CommitRowError(
+      "classArm",
+      "No current term is set, so this student cannot be put in their class yet. Set the current term under Settings → Academic, then import again.",
+    );
   }
 
   // academicYearId is derived server-side from the chosen term by the
