@@ -435,11 +435,12 @@ export class ImportsService {
     // here — once, with an actionable message — rather than as N identical
     // per-row errors the admin has to scroll through a preview to discover.
     //
-    // targetTermId is REQUIRED whenever the classArm column is mapped, with
-    // no silent default to the current term (approved 2026-08-09). A silent
-    // default is most dangerous exactly when it is most likely wrong: a
-    // school onboarding mid-transition between terms would enrol its whole
-    // roster into the wrong one, and nothing downstream would flag it.
+    // Auto-enrol (2026-12-30): mapping the class column is enough — rows
+    // naming a class enrol into the CURRENT term unless an explicit
+    // targetTermId says otherwise. The mapping screen labels that default
+    // where the choice is made. What still fails here, once: an explicit
+    // term that does not exist, no current term to enrol into, or no
+    // classes at all.
     // ----------------------------------------------------------------------
     const mapsClassArm =
       type === "STUDENTS" &&
@@ -447,23 +448,24 @@ export class ImportsService {
 
     if (mapsClassArm) {
       const targetTermId = input.options?.targetTermId;
-      if (!targetTermId) {
-        throw new ValidationError(
-          "TARGET_TERM_REQUIRED",
-          "Choose the term these students should be enrolled into. " +
-            "Alternatively, leave the class arm column unmapped to import students without enrolling them.",
-        );
-      }
 
       await withTenant(authCtx.schoolId, async (db) => {
-        const term = await db.term.findUnique({
-          where: { id: targetTermId },
-          select: { id: true },
-        });
+        const term = targetTermId
+          ? await db.term.findFirst({
+              where: { id: targetTermId, schoolId: authCtx.schoolId },
+              select: { id: true },
+            })
+          : await db.term.findFirst({
+              where: { schoolId: authCtx.schoolId, isCurrent: true },
+              select: { id: true },
+            });
         if (!term) {
           throw new ValidationError(
-            "TARGET_TERM_NOT_FOUND",
-            "The selected term no longer exists. Pick another.",
+            targetTermId ? "TARGET_TERM_NOT_FOUND" : "NO_CURRENT_TERM",
+            targetTermId
+              ? "The selected term no longer exists. Pick another."
+              : "No current term is set, so these students cannot be put in their classes yet. " +
+                "Set the current term under Settings → Academic, or leave the class column unmapped to import without enrolling.",
           );
         }
 

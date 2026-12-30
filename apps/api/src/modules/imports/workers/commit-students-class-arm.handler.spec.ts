@@ -522,13 +522,34 @@ describe("student import — class arm + enrollment (2026-08-09)", () => {
   });
 
   describe("mapping-submit preconditions (D4)", () => {
-    it("mapping the arm column WITHOUT a target term is rejected — no silent default", async () => {
-      const ctx = await createSchoolWithTerm("noterm");
+    it("auto-enrol: mapping the class column WITHOUT a target term enrols into the current term", async () => {
+      const ctx = await createSchoolWithTerm("autoterm");
       const csv = HEADER + "ARM/010,Uche,Nnamdi,2012-09-15,M,JSS 1A\n";
+
+      const { result } = await runPipeline(ctx, "autoterm", csv, mappingWithArm(undefined));
+
+      expect(result.status).toBe("completed");
+      if (result.status !== "completed") return;
+      expect(result.committedRows).toBe(1);
+      expect(result.notEnrolledRows).toBe(0);
+      await withTenant(ctx.schoolId, async (db) => {
+        const enrollment = await db.enrollment.findFirst({
+          select: { classArmId: true, termId: true, status: true },
+        });
+        expect(enrollment).toMatchObject({ classArmId: ctx.armId, termId: ctx.termId, status: "ENROLLED" });
+      });
+    });
+
+    it("mapping the class column with NO current term set is rejected once, loudly", async () => {
+      const ctx = await createSchoolWithTerm("nocurrent");
+      await withTenant(ctx.schoolId, (db) =>
+        db.term.update({ where: { id: ctx.termId }, data: { isCurrent: false } }),
+      );
+      const csv = HEADER + "ARM/013,Uche,Nnamdi,2012-09-15,M,JSS 1A\n";
       const buffer = Buffer.from(csv, "utf-8");
       const uploaded = await importsService.uploadStudents(
         ctx.authCtx,
-        { buffer, originalname: "noterm.csv", size: buffer.length },
+        { buffer, originalname: "nocurrent.csv", size: buffer.length },
         reqCtx,
       );
 
@@ -539,7 +560,7 @@ describe("student import — class arm + enrollment (2026-08-09)", () => {
           mappingWithArm(undefined),
           reqCtx,
         ),
-      ).rejects.toMatchObject({ code: "TARGET_TERM_REQUIRED" });
+      ).rejects.toMatchObject({ code: "NO_CURRENT_TERM" });
     });
 
     it("a target term that doesn't exist is rejected at mapping-submit", async () => {

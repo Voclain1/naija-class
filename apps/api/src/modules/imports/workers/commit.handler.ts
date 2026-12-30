@@ -9,6 +9,7 @@ import type {
   TeacherImportRow,
 } from "@school-kit/types";
 
+import { resolveEnrollmentTerm } from "../../../common/academic/current-term";
 import { assertImportBackgroundAuthority } from "../../../common/auth/background-authority.js";
 import { StorageService } from "../../../common/storage";
 import { runGuardianValidationEngine } from "../validate-guardians.engine";
@@ -212,27 +213,27 @@ export async function runCommitHandler(
   // consistent with term.academicYearId (see that model's schema comment).
   // EnrollmentsService.bulkCreate resolves it identically.
   //
-  // A targetTermId that no longer resolves is treated as "no enrollment
-  // target" rather than a job failure: the students still import (which is
-  // the behaviour the whole feature is built around preserving), and the
-  // not-enrolled count below surfaces it. ImportsService already rejected
-  // an unresolvable term at mapping-submit, so reaching here means the term
-  // was deleted mid-job — rare, and not worth losing 300 good student rows
-  // over.
+  // Auto-enrol (2026-12-30): an explicit targetTermId wins; without one,
+  // rows naming a class enrol into the CURRENT term. An explicit term
+  // deleted mid-job falls back to the current term (logged) rather than
+  // silently producing roster-only students. Only when there is no term
+  // at all does enrollmentTarget stay undefined — then commitStudentRow
+  // fails each class-naming row loudly, and classless rows still import.
   let enrollmentTarget: { termId: string; academicYearId: string } | undefined;
-  if (type === "STUDENTS" && mapping.options.targetTermId) {
-    const term = await withTenant(schoolId, (db) =>
-      db.term.findUnique({
-        where: { id: mapping.options.targetTermId },
-        select: { id: true, academicYearId: true },
-      }),
-    );
+  if (type === "STUDENTS") {
+    const term = await withTenant(schoolId, async (db) => {
+      const explicit = mapping.options.targetTermId
+        ? await resolveEnrollmentTerm(db, schoolId, mapping.options.targetTermId)
+        : null;
+      if (mapping.options.targetTermId && !explicit) {
+        logger.warn(
+          `commit: import ${jobId} targetTermId ${mapping.options.targetTermId} no longer resolves; enrolling into the current term instead`,
+        );
+      }
+      return explicit ?? resolveEnrollmentTerm(db, schoolId);
+    });
     if (term) {
       enrollmentTarget = { termId: term.id, academicYearId: term.academicYearId };
-    } else {
-      logger.warn(
-        `commit: import ${jobId} targetTermId ${mapping.options.targetTermId} no longer resolves; committing students without enrollments`,
-      );
     }
   }
 
@@ -309,8 +310,7 @@ export async function runCommitHandler(
       // created no student, so it is not an un-enrolled student.
       if (
         type === "STUDENTS" &&
-        ((good.parsedRow as StudentImportRow).classArm === undefined ||
-          enrollmentTarget === undefined)
+        (good.parsedRow as StudentImportRow).classArm === undefined
       ) {
         notEnrolledRows += 1;
       }

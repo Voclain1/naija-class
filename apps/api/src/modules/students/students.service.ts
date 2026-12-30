@@ -35,6 +35,7 @@ import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check";
 import { financeVisibilityFor } from "../../common/auth/finance-visibility";
 import { assertRoomForStudents } from "../../common/plans/plan-limits";
 import { ensureDefaultArmForLevelId } from "../../common/academic/default-arm";
+import { NO_CURRENT_TERM_MESSAGE, resolveEnrollmentTerm } from "../../common/academic/current-term";
 import {
   admissionYear,
   assignAdmissionNumbers,
@@ -1152,15 +1153,21 @@ async function loadPossibleDuplicateMatches(
 export async function loadPlacement(
   db: Prisma.TransactionClient,
   schoolId: string,
-  input: { termId: string; classArmId?: string; classLevelId?: string },
+  input: { termId?: string; classArmId?: string; classLevelId?: string },
 ): Promise<{ termId: string; academicYearId: string; classArmId: string; classCode: string }> {
-  const term = await db.term.findUnique({ where: { id: input.termId }, select: { academicYearId: true } });
-  if (!term) throw new NotFoundError("Term not found.");
+  // Auto-enrol: a class with no term enrols into the current term. No
+  // current term is a loud refusal (the caller's transaction rolls the
+  // student back too) — never a silent roster-only student.
+  const term = await resolveEnrollmentTerm(db, schoolId, input.termId);
+  if (!term) {
+    if (input.termId) throw new NotFoundError("Term not found.");
+    throw new ValidationError("NO_CURRENT_TERM", NO_CURRENT_TERM_MESSAGE);
+  }
   // A level alone is enough: resolve its seeded default arm, creating it
-  // if the level somehow has none.
+  // if the level somehow has none. Arms are optional extras.
   if (input.classLevelId) {
     const arm = await ensureDefaultArmForLevelId(db, schoolId, input.classLevelId);
-    return { termId: input.termId, academicYearId: term.academicYearId, classArmId: arm.id, classCode: arm.code };
+    return { termId: term.id, academicYearId: term.academicYearId, classArmId: arm.id, classCode: arm.code };
   }
   const arm = await db.classArm.findUnique({
     where: { id: input.classArmId! },
@@ -1170,7 +1177,7 @@ export async function loadPlacement(
   if (!arm.isActive) {
     throw new ValidationError("INACTIVE_CLASS_ARM", "Cannot enroll a student into an inactive class arm.");
   }
-  return { termId: input.termId, academicYearId: term.academicYearId, classArmId: input.classArmId!, classCode: arm.classLevel.code };
+  return { termId: term.id, academicYearId: term.academicYearId, classArmId: input.classArmId!, classCode: arm.classLevel.code };
 }
 
 export type StudentBatchRow = Omit<CreateStudentInput, "enrollment" | "creationRequestId" | "confirmDuplicate">;

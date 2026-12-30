@@ -52,11 +52,9 @@ test("guided intake reviews without writing, allows editing, then creates and en
     await row(page, 0); await row(page, 1);
     await page.getByRole("combobox", { name: "Class", exact: true }).selectOption(structure.arms[0]!.id);
     const term = page.getByRole("combobox", { name: "Term", exact: true });
-    await expect(term).toHaveValue("");
-    await page.getByRole("button", { name: "Review students", exact: true }).click();
-    await expect(page.getByText("Choose the term for this class before reviewing.")).toBeVisible();
-    expect(posts).toBe(0);
-    await term.selectOption(structure.termId);
+    // Auto-enrol: the term defaults to the current term — no separate
+    // choose-a-term step before reviewing.
+    await expect(term).toHaveValue(structure.termId);
     await page.getByRole("button", { name: "Review students", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Review students before saving" })).toBeVisible();
