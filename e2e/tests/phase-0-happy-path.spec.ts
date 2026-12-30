@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-import { TINY_PNG_BUFFER } from "../fixtures/image.js";
-
 // Phase 0 happy path:
-//   owner signs up → completes the 5-step onboarding wizard → invites
+//   owner signs up → completes the one-screen start → invites
 //   an admin from /settings/users → admin accepts the invitation in a
 //   separate browser context → admin logs out and logs back in via
 //   /login and lands on /dashboard.
@@ -29,14 +27,6 @@ const owner = {
   email: `e2e-owner-${runId}@school-kit.test`,
   phone: `+234${phoneRunId}`,
   password: "Password1!",
-};
-
-// School-level contact captured in onboarding step 1 — distinct from
-// the owner's personal email/phone (the schema decouples them: User.phone
-// is globally unique, School.phone has no constraint).
-const school = {
-  phone: "+2348012345678",
-  email: `e2e-school-${runId}@school-kit.test`,
 };
 
 const admin = {
@@ -99,73 +89,47 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   ]);
   expect(signupResponse.ok()).toBe(true);
 
-  await ownerPage.waitForURL(/\/onboarding\/1$/);
+  await ownerPage.waitForURL(/\/onboarding$/);
 
-  // 2. Onboarding step 1 — school basics (school name pre-filled from
-  //    signup; phone + email are SCHOOL contact, not the owner's).
-  await expect(ownerPage.getByText("School basics")).toBeVisible();
-  await ownerPage.getByLabel("Phone").fill(school.phone);
-  await ownerPage.getByLabel("Email").fill(school.email);
-  await ownerPage.getByRole("button", { name: "Continue" }).click();
-  await ownerPage.waitForURL(/\/onboarding\/2$/);
+  // 2. One-screen start (2026-12-30) — name + phone prefilled from
+  //    signup, Nursery + Primary chips pre-ticked, term dates as one
+  //    line. Consent was captured at signup and is not re-asked; logo
+  //    and invites live in Settings, out of this path. One button
+  //    activates the school and lands on adding students.
+  await expect(ownerPage.getByText("Your school is ready")).toBeVisible();
+  await expect(ownerPage.getByLabel("School name")).toHaveValue(owner.schoolName);
+  await expect(ownerPage.getByLabel("Phone number")).toHaveValue(owner.phone);
+  await expect(ownerPage.getByText("Which classes do you run?")).toBeVisible();
+  await expect(ownerPage.getByTestId("class-group-nursery")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(ownerPage.getByTestId("class-group-primary")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(ownerPage.getByText(/Term dates:/)).toBeVisible();
 
-  // 3. Onboarding step 2 — logo.
-  //
-  // Logo is a real upload (resolved 2026-07-26 — see step2-branding.dto.ts's
-  // header comment for the full history), not a URL text field, so this
-  // exercises the real multipart upload path through the browser rather than
-  // just filling a string. It uploads immediately on file selection
-  // (LogoUpload), independent of this step's own Continue submit — we wait
-  // for the upload's own success toast before continuing, so a slow upload
-  // can't race the click.
-  //
-  // The primary-colour hex field was removed from this step on 2026-08-12
-  // (it lives on Settings > School now), which also retires the pre-existing
-  // ""-rejected-by-.regex() bug this block used to work around.
-  await expect(ownerPage.getByText("Your school logo")).toBeVisible();
-  await ownerPage
-    .locator('input[type="file"]')
-    .setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: TINY_PNG_BUFFER });
-  await expect(ownerPage.getByText("Logo uploaded.")).toBeVisible();
-  await ownerPage.getByRole("button", { name: "Continue" }).click();
-  await ownerPage.waitForURL(/\/onboarding\/3$/);
+  const [startResponse] = await Promise.all([
+    ownerPage.waitForResponse(
+      (r) =>
+        r.url().includes("/schools/me/onboarding/start") &&
+        r.request().method() === "POST",
+    ),
+    ownerPage.getByRole("button", { name: "Start adding students" }).click(),
+  ]);
+  expect(startResponse.ok()).toBe(true);
+  await ownerPage.waitForURL(/\/students\/intake$/);
 
-  // 4. Onboarding step 3 — invites. Skip; we invite via Settings instead
-  //    so we exercise the post-onboarding invite path (the real workflow
-  //    a school owner would use after first launch).
-  await expect(ownerPage.getByText("Invite admins")).toBeVisible();
-  await ownerPage.getByRole("button", { name: "Skip for now" }).click();
-  await ownerPage.waitForURL(/\/onboarding\/4$/);
-
-  // 5. Onboarding step 4 — NDPR confirmation.
-  await expect(
-    ownerPage.getByText("Data protection consent"),
-  ).toBeVisible();
-  await ownerPage
-    .getByRole("checkbox", { name: /authorised to set up SchoolKit/i })
-    .check();
-  await ownerPage
-    .getByRole("button", { name: "Confirm and continue" })
-    .click();
-  await ownerPage.waitForURL(/\/onboarding\/5$/);
-
-  // 6. Onboarding step 5 — academic calendar, then finalise (flips status to
-  //    ACTIVE). Pre-filled by proposeAcademicCalendar(), so the owner can
-  //    accept the defaults without typing — which is what this click does.
-  //    Before #198 this step was a bare "You're all set" screen and a school
-  //    could complete onboarding with no academic year at all.
-  await expect(ownerPage.getByText("Set up your school year")).toBeVisible();
-  await ownerPage.getByRole("button", { name: "Finish setup" }).click();
-  // 6a. The one-time setup-call page (docs/modules/onboarding-call.md);
-  //     setup-call.spec.ts books one, this flow skips it.
-  await ownerPage.waitForURL(/\/welcome$/);
-  await ownerPage.getByTestId("setup-call-skip").click();
-  await ownerPage.waitForURL(/\/dashboard$/);
+  // 3. Dashboard — no setup-call gate on the way (the call is a
+  //    checklist card there; setup-call.spec.ts covers booking it).
+  await ownerPage.goto("/dashboard");
+  await expect(ownerPage).toHaveURL(/\/dashboard$/);
   await expect(
     ownerPage.locator(".dashboard-welcome h1"),
   ).toBeVisible();
 
-  // 6b. First-login product tour auto-shows here — a real owner landing on
+  // 3b. First-login product tour auto-shows here — a real owner landing on
   //     /dashboard for the first time sees it too, and its backdrop blocks
   //     interaction with the page underneath until dismissed. Skip it so
   //     the rest of this test (a different flow entirely) can proceed —
@@ -178,7 +142,7 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
     ownerPage.getByRole("heading", { name: "Welcome to schoolkit" }),
   ).toHaveCount(0);
 
-  // 7. Invite the admin from /settings/users. We intercept the API
+  // 4. Invite the admin from /settings/users. We intercept the API
   //    response to extract acceptUrl — the UI only exposes it via a
   //    transient "Copy link" affordance (apps/web/src/components/
   //    settings/invitations-table.tsx) and the API response is the
@@ -218,7 +182,7 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
   const adminContext = await browser.newContext();
   const adminPage = await adminContext.newPage();
 
-  // 8. Accept the invitation in the admin's "browser".
+  // 5. Accept the invitation in the admin's "browser".
   await adminPage.goto(invitePayload.acceptUrl);
   await expect(
     adminPage.getByText(`Join ${owner.schoolName} as admin`),
@@ -243,7 +207,7 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
     adminPage.locator(".dashboard-welcome h1"),
   ).toBeVisible();
 
-  // 8b. This invited admin is also a first-time /dashboard visitor — their
+  // 5b. This invited admin is also a first-time /dashboard visitor — their
   //     own account independently gets the first-login tour (it's per-User,
   //     not per-School). Dismiss it, same as the owner above.
   await expect(
@@ -254,7 +218,7 @@ test("Phase 0 happy path: signup -> onboarding -> invite -> accept -> login", as
     adminPage.getByRole("heading", { name: "Welcome to schoolkit" }),
   ).toHaveCount(0);
 
-  // 9. Log out via the topbar dropdown, then log back in via /login.
+  // 6. Log out via the topbar dropdown, then log back in via /login.
   //    Per the spec criterion, "admin logs in" is a distinct step from
   //    "accepts the invitation" — accepting auto-creates a session, so
   //    we explicitly log out and re-authenticate to prove the
