@@ -70,11 +70,22 @@ export const switchSchoolSchema = z.object({
 
 export type SwitchSchoolInput = z.infer<typeof switchSchoolSchema>;
 
-// Same branches as login minus school selection: the target is explicit.
-export type SwitchSchoolResponse = Exclude<
-  LoginResponse,
-  { requiresSchoolSelection: true }
->;
+// Same branches as login minus school selection: the target is
+// explicit, so that branch can never come back from a switch. Spelled
+// out rather than Exclude<LoginResponse, ...>: the other branches do
+// not all carry requiresSchoolSelection, so Exclude keeps the
+// selection branch and the type lies.
+export type SwitchSchoolResponse =
+  | {
+      requiresTwoFactor: false;
+      requiresSchoolSelection?: false;
+      passwordUpdateRequired?: false;
+      user: SignupOwnerUserDto;
+      school: SignupOwnerSchoolDto;
+      token: string;
+    }
+  | { requiresTwoFactor: false; passwordUpdateRequired: true; resetToken: string }
+  | { requiresTwoFactor: true; challengeToken: string };
 
 // Add another school (branch) under the same administrator. Public signup
 // refuses an email that already exists, so a second school for the same

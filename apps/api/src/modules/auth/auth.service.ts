@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import type Redis from "ioredis";
 
 import { Prisma, applySchoolDefaults, basePrisma, withTenant } from "@school-kit/db";
@@ -171,14 +172,19 @@ export class AuthService {
     private readonly totpService: TotpService = new TotpService(),
     @Inject(REDIS_AUTH_CLIENT) private readonly redis: Redis = null as unknown as Redis,
     private readonly email: EmailService = null as unknown as EmailService,
-    // Branches entitlement (paid / pioneer grant). Default reads the
-    // school's stored switches with no platform kill list, for tests
-    // that construct the service directly; production DI supplies the
-    // real resolver (AuthModule imports FeatureSwitchesModule).
-    private readonly switches: FeatureSwitchesService = new FeatureSwitchesService(
-      { get: () => undefined } as never,
-    ),
-  ) {}
+    // Branches entitlement (paid / pioneer grant). @Optional() and an
+    // internally-built default, deliberately NOT a FeatureSwitchesModule
+    // import in AuthModule: that module's factory injects ConfigService,
+    // and controller specs that build AuthModule without ConfigModule
+    // then cannot construct the app at all. The default resolver reads
+    // FEATURES_DISABLED from the process env, same as ConfigService
+    // would; tests may pass their own.
+    @Optional() switches?: FeatureSwitchesService,
+  ) {
+    this.switches = switches ?? new FeatureSwitchesService(new ConfigService(process.env));
+  }
+
+  private readonly switches: FeatureSwitchesService;
 
   // Creates: School → User → UserRole (owner) → AuditLog in a single
   // transaction. Then mints a session row outside the tx and returns the
@@ -653,14 +659,14 @@ export class AuthService {
       { email: current.email, password: input.password, schoolCode: input.schoolCode },
       ctx,
     );
-    if (result.requiresTwoFactor || result.passwordUpdateRequired || result.requiresSchoolSelection) {
+    // School selection cannot happen with an explicit schoolCode; treat
+    // it as a refusal rather than ever returning it from this endpoint.
+    if ("requiresSchoolSelection" in result && result.requiresSchoolSelection) {
+      throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
+    }
+    if (result.requiresTwoFactor || result.passwordUpdateRequired) {
       // No session minted yet (2FA / password update): stay signed in at
-      // the current school until that finishes. School selection cannot
-      // happen with an explicit schoolCode; treat it as a refusal rather
-      // than ever returning it from this endpoint.
-      if (result.requiresSchoolSelection) {
-        throw new UnauthorizedError("INVALID_CREDENTIALS", "Invalid email or password.");
-      }
+      // the current school until that finishes.
       return result;
     }
 
