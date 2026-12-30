@@ -8,29 +8,17 @@ import { useAuth } from "@/lib/auth/use-auth";
 
 import { BrandLoadingScreen } from "../brand-loading-screen";
 
-// Mirror of RequireAuth for the (onboarding) route group. Four branches:
+// Gate for the one-screen start (/onboarding). Three branches:
 //
 //   loading        → loading screen.
-//   guest          → /signup (onboarding is only reachable after signup; a
-//                    guest here hasn't created an account yet, not forgotten
-//                    their password — sending them to /login would confuse).
-//   ACTIVE school  → /dashboard (don't let the user re-walk a finished wizard).
-//   ONBOARDING     → enforce the same "you can only access the next un-completed
-//                    step, or any previous step" rule the backend enforces.
-//                    The "required" step is `onboardingStep + 1`; trying to
-//                    access a step > required is a forward-jump → redirect to
-//                    the required step. Step <= required is allowed (the user
-//                    can revisit a previous step to edit).
-//
-// The page passes the step it represents as `currentStep` so the gate has the
-// information it needs without parsing the URL itself.
-export function RequireOnboarding({
-  currentStep,
-  children,
-}: {
-  currentStep: number;
-  children: ReactNode;
-}) {
+//   guest          → /signup (setup is only reachable after signup; a guest
+//                    here hasn't created an account yet, not forgotten their
+//                    password — sending them to /login would confuse).
+//   ACTIVE school  → /dashboard (setup is done; the setup call is a card on
+//                    the dashboard checklist, never a gate).
+//   ONBOARDING     → the one screen, whatever step the old wizard left the
+//                    school at. There are no steps to enforce any more.
+export function RequireOnboarding({ children }: { children: ReactNode }) {
   const { status, school } = useAuth();
   const router = useRouter();
 
@@ -39,30 +27,13 @@ export function RequireOnboarding({
       router.replace("/signup");
       return;
     }
-    if (status === "authed") {
-      if (school?.status === "ACTIVE") {
-        // Straight to the dashboard (owner, 2026-12-30): the setup call is
-        // an offer on the checklist (/welcome?book=1), never a gate between
-        // a new school and its first useful screen.
-        router.replace("/dashboard");
-        return;
-      }
-      if (school?.status === "ONBOARDING") {
-        const requiredStep = Math.min((school.onboardingStep ?? 0) + 1, 5);
-        if (currentStep > requiredStep) {
-          router.replace(`/onboarding/${requiredStep}`);
-        }
-      }
+    if (status === "authed" && school?.status === "ACTIVE") {
+      router.replace("/dashboard");
     }
-  }, [status, school, currentStep, router]);
+  }, [status, school, router]);
 
   if (status !== "authed") return <BrandLoadingScreen />;
   if (school?.status === "ACTIVE") return <BrandLoadingScreen />;
-
-  if (school?.status === "ONBOARDING") {
-    const requiredStep = Math.min((school.onboardingStep ?? 0) + 1, 5);
-    if (currentStep > requiredStep) return <BrandLoadingScreen />;
-  }
 
   return <>{children}</>;
 }

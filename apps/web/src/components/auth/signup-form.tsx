@@ -28,7 +28,7 @@ import { previewSchoolAddress } from "@/lib/school-address/school-address-api";
 // School owner signup. Calls POST /auth/signup-owner via auth-provider's
 // signup(), which stores the bearer, fetches /auth/me, fires the
 // signup_completed PostHog event, and identifies the user. We then push
-// the user into the onboarding wizard at step 1.
+// the user into the one-screen start.
 export function SignupForm() {
   const { signup } = useAuth();
   const router = useRouter();
@@ -60,7 +60,7 @@ export function SignupForm() {
     setEmailTaken(false);
     try {
       await signup(values);
-      router.replace("/onboarding/1");
+      router.replace("/onboarding");
       // Keep the button in its loading state until navigation completes;
       // resetting here made a successful submit look like it failed.
       return;

@@ -104,9 +104,9 @@ export function Step5Success() {
       const res = await advanceStep5(useDefaults ? {} : { calendar: toCalendarInput(selectedCalendar) });
       setSchool(res.school);
       track("onboarding_step_completed", { schoolId: res.school.id, step: 5 });
-      // The one-time setup-call page (docs/modules/onboarding-call.md); it
-      // sends anyone it is not for straight on to the dashboard.
-      router.replace("/welcome");
+      // Straight to adding students. The setup call is a card on the
+      // dashboard checklist, never a gate (2026-12-30).
+      router.replace("/students/intake");
     } catch (err) {
       if (err instanceof ApiError) trackOnboardingServerRejection(school?.id, 5, err);
       // Server-side validation (overlapping terms, terms outside the year) is

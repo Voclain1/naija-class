@@ -25,6 +25,8 @@ import {
   onboardingStep3Schema,
   onboardingStep4Schema,
   onboardingStep5Schema,
+  oneScreenStartSchema,
+  type OneScreenStartInput,
   patchSchoolSchema,
   requestSmsSenderSchema,
   changeSchoolAddressSchema,
@@ -234,6 +236,25 @@ export class SchoolsController {
     @Req() req: Request,
   ): Promise<AdmissionNumberSettingsDto> {
     return this.admissionNumbers.update(authCtx, dto, {
+      ipAddress: ip,
+      userAgent: req.header("user-agent") ?? null,
+    });
+  }
+
+
+  // POST /schools/me/onboarding/start — owner-only. The one-screen start:
+  // name + phone, class groups, term dates, done. Declared BEFORE the
+  // :step handler so "start" is never parsed as a step number. The step
+  // handler below stays for in-flight clients; the web app uses this.
+  @Post("me/onboarding/start")
+  @HttpCode(200)
+  async completeOneScreenStart(
+    @Body(new ZodValidationPipe(oneScreenStartSchema)) dto: OneScreenStartInput,
+    @CurrentUser() authCtx: AuthContext,
+    @Ip() ip: string,
+    @Req() req: Request,
+  ): Promise<OnboardingStepResponse> {
+    return this.schoolsService.completeOneScreenStart(authCtx, dto, {
       ipAddress: ip,
       userAgent: req.header("user-agent") ?? null,
     });

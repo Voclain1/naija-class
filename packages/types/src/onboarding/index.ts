@@ -7,3 +7,4 @@ export * from "./step3-invites.dto.js";
 export * from "./step4-ndpr.dto.js";
 export * from "./academic-calendar.dto.js";
 export * from "./step5-complete.dto.js";
+export * from "./one-screen-start.dto.js";

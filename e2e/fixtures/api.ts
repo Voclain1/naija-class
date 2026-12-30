@@ -153,48 +153,31 @@ export async function apiTypeAdmissionNumbers(api: APIRequestContext): Promise<v
   await unwrap(await api.patch("schools/me/admission-numbers", { data: { mode: "MANUAL" } }), "admission-numbers");
 }
 
-// Drive the five onboarding steps to flip the school from ONBOARDING to ACTIVE.
-// Each step gates on the previous one (the API enforces step order), so this
-// runs strictly sequentially. The school must be ACTIVE before invitations may
-// be sent and before the (teacher) RequireAuth gate will render the portal.
+// Finish setup through the one-screen start to flip the school from
+// ONBOARDING to ACTIVE. All five class groups ticked, so fixtures keep the
+// full seeded class list the old wizard left behind. The school must be
+// ACTIVE before invitations may be sent and before the (teacher)
+// RequireAuth gate will render the portal.
 export async function apiActivateSchool(
   api: APIRequestContext,
   opts: { name: string; phone: string; email: string; leaveSetupCall?: boolean },
 ): Promise<void> {
+  void opts.email; // the one screen does not ask for email; signup captured it
   await unwrap(
-    await api.post("schools/me/onboarding/1", {
-      data: { name: opts.name, phone: opts.phone, email: opts.email },
+    await api.post("schools/me/onboarding/start", {
+      data: {
+        name: opts.name,
+        phone: opts.phone,
+        classGroups: ["creche", "nursery", "primary", "jss", "sss"],
+        calendar: e2eCalendarPayload(),
+      },
     }),
-    "onboarding/1",
+    "onboarding/start",
   );
-  await unwrap(
-    await api.post("schools/me/onboarding/2", { data: {} }),
-    "onboarding/2",
-  );
-  await unwrap(
-    await api.post("schools/me/onboarding/3", { data: { invites: [] } }),
-    "onboarding/3",
-  );
-  await unwrap(
-    await api.post("schools/me/onboarding/4", { data: { ndprConsent: true } }),
-    "onboarding/4",
-  );
-  // Step 5 carries the academic calendar as of 2026-08-21 (#198) — a school
-  // can no longer go ACTIVE without one, which is the whole point of the fix.
-  //
-  // Worth noting what this quietly repairs: setupAcademicStructure() creates
-  // a year and a term but has never set isCurrent, so every e2e school used
-  // to land in exactly the NO_CURRENT state the production census counted.
-  // Activating through the real endpoint now gives each of them a genuine
-  // current term, so fixtures match how real schools are actually shaped.
-  await unwrap(
-    await api.post("schools/me/onboarding/5", { data: { calendar: e2eCalendarPayload() } }),
-    "onboarding/5",
-  );
-  // A new school's owner is offered a setup call once, before the dashboard
-  // (docs/modules/onboarding-call.md). Skipped here for the same reason as
-  // apiCompleteTour: these specs test something else. The page's own
-  // coverage, setup-call.spec.ts, signs up through the real wizard.
+  // The setup call is a dashboard checklist card now, never a gate
+  // (docs/modules/onboarding-call.md). Skipping here keeps the checklist in
+  // the same state these specs were written against; the card's own
+  // coverage is setup-call.spec.ts.
   if (opts.leaveSetupCall) return;
   const skip = await api.post("schools/me/onboarding-call/skip", { data: {} });
   if (!skip.ok()) throw new Error(`onboarding-call/skip failed: ${skip.status()} — ${await skip.text()}`);

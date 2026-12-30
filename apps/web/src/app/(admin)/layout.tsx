@@ -6,7 +6,6 @@ import { usePathname } from "next/navigation";
 import { CalendarSetupPrompt } from "@/components/academic-calendar/calendar-setup-prompt";
 import { ReturnAfterSetup } from "@/components/setup/return-after-setup";
 import { RequireAuth } from "@/components/auth/require-auth";
-import { SetupCallGate } from "@/components/onboarding/setup-call-gate";
 import { AdminSidebar } from "@/components/admin/sidebar";
 import { AdminTopbar } from "@/components/admin/topbar";
 import { AssistantDock } from "@/components/assistant/assistant-dock";
@@ -39,13 +38,14 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     <RequireAuth
       roles={["owner", "admin", "bursar", "health_officer", "librarian", "house_master", "storekeeper", "admission_officer", "principal", "head_teacher", "vice_principal", "assistant_head_teacher", "hod_coordinator", "exam_officer", "guidance_counsellor", "secretary", "inbox_officer", "support_setup"]}
     >
-      <SetupCallGate>
-        <TourProvider mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>
-          <AdminShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>
-            {children}
-          </AdminShell>
-        </TourProvider>
-      </SetupCallGate>
+      {/* No setup-call gate (2026-12-30): the call is a card on the
+          dashboard checklist (/welcome?book=1), never a screen between a
+          new school and its first useful page. */}
+      <TourProvider mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>
+        <AdminShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>
+          {children}
+        </AdminShell>
+      </TourProvider>
     </RequireAuth>
   );
 }

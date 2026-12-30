@@ -1,7 +1,14 @@
 import * as crypto from "node:crypto";
 import { Injectable } from "@nestjs/common";
 
-import { Prisma, basePrisma, withTenant, type PrismaClient } from "@school-kit/db";
+import {
+  Prisma,
+  basePrisma,
+  withTenant,
+  DEFAULT_CLASS_LEVELS,
+  defaultArmFor,
+  type PrismaClient,
+} from "@school-kit/db";
 import {
   ConflictError,
   ForbiddenError,
@@ -16,6 +23,8 @@ import {
   type OnboardingStep4Input,
   type OnboardingStep5Input,
   proposeAcademicCalendar,
+  classLevelCodesForGroups,
+  type OneScreenStartInput,
   type OnboardingStepResponse,
   type PatchSchoolInput,
   type SchoolLogoUrlDto,
@@ -364,6 +373,156 @@ export class SchoolsService {
       case 5:
         return this.applyStep5(authCtx, payload.data, reqCtx);
     }
+  }
+
+
+  // POST /schools/me/onboarding/start — the one-screen start (2026-12-30).
+  //
+  // One call does what the 5-step wizard did, minus the deferrable parts:
+  // name + phone saved, the ticked class groups switched on (unticked seeded
+  // groups switched off), the academic calendar created, school ACTIVE.
+  // Logo, invites, motto and address are deliberately absent — Settings and
+  // the setup checklist own them now, after first value, not before it.
+  //
+  // Any onboardingStep is accepted (0–4): a school parked mid-wizard when
+  // this shipped lands on the one screen and finishes there, no migration.
+  // The step endpoints stay for in-flight clients; this is the web path.
+  //
+  // NDPR consent is captured exactly once. Signup already required it, so
+  // for nearly every school this neither re-asks nor re-stamps it. Only a
+  // school whose consent was never captured must send ndprConsent: true,
+  // which is then stamped here — the one capture that school gets.
+  //
+  // ONE transaction, like applyStep5: ACTIVE without a calendar (or with
+  // the wrong classes showing) is the stuck state this exists to prevent,
+  // so all of it lands together or none of it does.
+  async completeOneScreenStart(
+    authCtx: AuthContext,
+    data: OneScreenStartInput,
+    reqCtx: RequestContext,
+  ): Promise<OnboardingStepResponse> {
+    await assertUserActiveAndHasOneOf(authCtx, ["owner"]);
+
+    const school = await basePrisma.school.findUnique({
+      where: { id: authCtx.schoolId },
+      select: { id: true, status: true, ndprConsent: true },
+    });
+    if (!school) throw new NotFoundError("School not found.");
+    if (school.status !== "ONBOARDING") {
+      throw new ConflictError(
+        "ONBOARDING_ALREADY_COMPLETE",
+        "Onboarding has already been completed for this school.",
+      );
+    }
+    const captureConsent = !school.ndprConsent;
+    if (captureConsent && data.ndprConsent !== true) {
+      throw new ValidationError(
+        "NDPR_CONSENT_REQUIRED",
+        "Please tick the box to agree before finishing setup.",
+      );
+    }
+
+    const { active, inactive } = classLevelCodesForGroups(data.classGroups);
+    const ndprConsentAt = new Date();
+
+    const updated = await withTenant(authCtx.schoolId, async (db) => {
+      // Make sure the seeded levels exist before toggling them: signup
+      // seeds all 16, but a school provisioned without defaults must still
+      // finish setup with usable classes. Idempotent (skipDuplicates on
+      // the (school_id, code) unique index), custom levels untouched.
+      await db.classLevel.createMany({
+        data: DEFAULT_CLASS_LEVELS.map((level) => ({
+          schoolId: authCtx.schoolId,
+          code: level.code,
+          name: level.name,
+          stage: level.stage,
+          orderIndex: level.orderIndex,
+        })),
+        skipDuplicates: true,
+      });
+      const levels = await db.classLevel.findMany({
+        where: { code: { in: DEFAULT_CLASS_LEVELS.map((l) => l.code) } },
+        select: { id: true, code: true, name: true },
+      });
+      // Every switched-on level needs its default arm, or "add a student
+      // to Primary 1" has nowhere to put them. Same helper as signup.
+      await db.classArm.createMany({
+        data: levels
+          .filter((level) => active.includes(level.code))
+          .map((level) => {
+            const arm = defaultArmFor(level);
+            return {
+              schoolId: authCtx.schoolId,
+              classLevelId: level.id,
+              name: arm.name,
+              code: arm.code,
+            };
+          }),
+        skipDuplicates: true,
+      });
+      await db.classLevel.updateMany({
+        where: { code: { in: active } },
+        data: { isActive: true },
+      });
+      await db.classLevel.updateMany({
+        where: { code: { in: inactive } },
+        data: { isActive: false },
+      });
+
+      // A school that somehow already has a calendar (support created it
+      // while it sat in onboarding) keeps it — re-creating would throw
+      // ACADEMIC_CALENDAR_EXISTS and strand the owner on this screen.
+      const existingYears = await db.academicYear.count();
+      if (existingYears === 0) {
+        await this.academicCalendar.createInTransaction(
+          db,
+          authCtx.schoolId,
+          authCtx.userId,
+          data.calendar ?? proposeAcademicCalendar(new Date()),
+          reqCtx.ipAddress,
+        );
+      }
+
+      const row = await db.school.update({
+        where: { id: authCtx.schoolId },
+        data: {
+          name: data.name,
+          phone: data.phone,
+          status: "ACTIVE",
+          onboardingStep: 5,
+          ...(captureConsent
+            ? {
+                ndprConsent: true,
+                ndprConsentAt,
+                ndprConsentVersion: SCHOOL_CONSENT_VERSION,
+                ndprConsentBy: authCtx.userId,
+              }
+            : {}),
+        },
+        select: SCHOOL_RESPONSE_SELECT,
+      });
+
+      await db.auditLog.create({
+        data: {
+          schoolId: authCtx.schoolId,
+          userId: authCtx.userId,
+          action: "onboarding.complete",
+          entityType: "school",
+          entityId: authCtx.schoolId,
+          ipAddress: reqCtx.ipAddress,
+          metadata: {
+            completedAt: new Date().toISOString(),
+            via: "one-screen-start",
+            classGroups: data.classGroups,
+            consentCapturedHere: captureConsent,
+          },
+        },
+      });
+
+      return row;
+    });
+
+    return { school: toSchoolMeDto(updated) };
   }
 
   private async applyStep1(
