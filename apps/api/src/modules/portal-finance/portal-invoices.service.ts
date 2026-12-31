@@ -16,6 +16,7 @@ import { allocateSchedule } from "../payments/installment-progress.js";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
 import { deriveReceiptState } from "../payments/receipt-state.js";
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context";
+import { settlementForStudent } from "../bank-transfers/settlement-routing.js";
 
 // Invoice.termId is a plain FK, no Prisma relation (see schema.prisma's own
 // comment on the column) — same reason InvoiceGenerationService.fetchTerm
@@ -204,16 +205,17 @@ export class PortalInvoicesService {
         : "INVOICE_FIRST";
     const studentRow = await db.student.findFirst({ where: { id: studentId, schoolId },
       select: { firstName: true, lastName: true, admissionNumber: true } });
+    const routed = await settlementForStudent(db, schoolId, studentId);
     const wallet = {
       ...(studentRow && school ? {
         collectionReference: buildCollectionReference({ schoolSlug: school.slug, schoolName: school.name,
           admissionNumber: studentRow.admissionNumber, firstName: studentRow.firstName, lastName: studentRow.lastName }),
         collectionDisplayName: `${school.name} / ${studentRow.firstName} ${studentRow.lastName} (${studentRow.admissionNumber})`,
-        settlement: school.bankDetailsEnabled && school.bankName?.trim() && school.bankAccountName?.trim() && school.bankAccountNumber?.trim()
-          ? { bankName: school.bankName, accountName: school.bankAccountName, accountNumber: school.bankAccountNumber } : null,
+        settlement: routed.transfer.bankDetailsEnabled && routed.transfer.bankName?.trim() && routed.transfer.bankAccountName?.trim() && routed.transfer.bankAccountNumber?.trim()
+          ? { bankName: routed.transfer.bankName, accountName: routed.transfer.bankAccountName, accountNumber: routed.transfer.bankAccountNumber } : null,
       } : {}),
       enabled: walletEnabled,
-      topUpAvailable: walletEnabled && !!school?.paystackPaymentsEnabled && !!school?.paystackSubaccountCode,
+      topUpAvailable: walletEnabled && routed.paystack.enabled && !!routed.paystack.subaccountCode,
       balanceKobo: walletBalanceKobo,
       paymentPreference,
     };

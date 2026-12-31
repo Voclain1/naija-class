@@ -14,6 +14,7 @@ import { portalBaseUrl } from "../../common/portal-url.js";
 import { installmentOutstanding } from "../payments/installment-progress.js";
 import { assertNoPaystackInFlight, PAYSTACK_IN_FLIGHT_WINDOW_MS, PaymentsService } from "../payments/payments.service.js";
 import { ReceiptPdfService } from "../payments/receipt-pdf.service.js";
+import { settlementForInvoice } from "./settlement-routing.js";
 
 export interface PublicOnlineScope {
   id: string;
@@ -67,6 +68,15 @@ export class PublicOnlinePaymentsService {
       this.paystack.isConfigured() && school.paystackPaymentsEnabled && !!school.paystackSubaccountCode;
   }
 
+  /** Section-routed availability: the invoice's section account decides. */
+  routedAvailable(
+    school: { status: string; suspendedAt: Date | null; deletionStartedAt: Date | null },
+    routed: { enabled: boolean; subaccountCode: string | null },
+  ): boolean {
+    return school.status === "ACTIVE" && !school.suspendedAt && !school.deletionStartedAt &&
+      this.paystack.isConfigured() && routed.enabled && !!routed.subaccountCode;
+  }
+
   async start(scope: PublicOnlineScope, input: StartPublicOnlinePaymentInput): Promise<PublicOnlinePaymentDto> {
     const { schoolId, invoiceId, studentId } = scope;
     if (scope.installmentId && input.installmentId && scope.installmentId !== input.installmentId) {
@@ -81,9 +91,10 @@ export class PublicOnlinePaymentsService {
       if (!link) throw new NotFoundError("Payment link not found.");
       if (link.revokedAt || link.expiresAt <= new Date()) throw new GoneError("PAYMENT_LINK_EXPIRED", "This payment link is no longer valid.");
       const school = await db.school.findUniqueOrThrow({
-        where: { id: schoolId }, select: { slug: true, status: true, suspendedAt: true, deletionStartedAt: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
+        where: { id: schoolId }, select: { slug: true, status: true, suspendedAt: true, deletionStartedAt: true },
       });
-      if (!this.available(school) || !school.paystackSubaccountCode) {
+      const routed = (await settlementForInvoice(db, schoolId, invoiceId)).paystack;
+      if (!this.routedAvailable(school, routed) || !routed.subaccountCode) {
         throw new ConflictError("PAYSTACK_NOT_ENABLED", "Online payment is unavailable for this school.");
       }
       const canonicalReturn = `${portalBaseUrl().replace(/\/$/, "")}/pay/return`;
@@ -117,7 +128,7 @@ export class PublicOnlinePaymentsService {
         throw new ConflictError("PAYMENT_WOULD_EXCEED_BALANCE", "The payment exceeds the current payable balance.");
       }
       if (existing) {
-        if (existing.publicCheckoutSubaccount !== school.paystackSubaccountCode) {
+        if (existing.publicCheckoutSubaccount !== routed.subaccountCode) {
           throw new ConflictError("PAYMENT_ROUTING_CHANGED", "The school's payment account changed. Ask the school before continuing.");
         }
         const fresh = Date.now() - existing.createdAt.getTime() < PAYSTACK_IN_FLIGHT_WINDOW_MS;
@@ -130,7 +141,7 @@ export class PublicOnlinePaymentsService {
         data: {
           id, schoolId, invoiceId, studentId, installmentId, amount, method: "PAYSTACK", status: "PENDING",
           paystackReference: `PSK-${schoolId}-${id}`, idempotencyKey: key, publicCheckoutLinkId: scope.id,
-          publicCheckoutSubaccount: school.paystackSubaccountCode,
+          publicCheckoutSubaccount: routed.subaccountCode,
         },
         select: paymentSelect,
       });
@@ -140,7 +151,7 @@ export class PublicOnlinePaymentsService {
           entityId: id, metadata: { linkId: scope.id, invoiceId, installmentId, amount },
         },
       });
-      return { payment, subaccount: school.paystackSubaccountCode, callbackUrl };
+      return { payment, subaccount: routed.subaccountCode, callbackUrl };
     });
     const { payment, subaccount } = reservation;
     if (!subaccount || !payment.paystackReference) return toDto(payment);

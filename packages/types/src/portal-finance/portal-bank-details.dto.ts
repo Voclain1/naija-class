@@ -17,7 +17,19 @@
 // and the account is a property of the school, not of one child's invoices.
 
 import type { SchoolBankDetails } from "../finance/bank-details.js";
+import type { SettlementSection } from "../finance/settlement-routing.js";
 
 export interface PortalBankDetailsResponse {
+  /**
+   * The school-level account. Null when the school routes by section
+   * (docs/modules/section-settlement-routing.md) — showing one unlabelled
+   * account then would send one section's money to the other's bank.
+   */
   bankTransfer: SchoolBankDetails | null;
+  /** Labelled per-section accounts, only those switched on and complete. */
+  sections: Array<{
+    section: SettlementSection;
+    label: string;
+    bankTransfer: SchoolBankDetails;
+  }>;
 }

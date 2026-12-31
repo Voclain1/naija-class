@@ -1,7 +1,11 @@
 import { Injectable } from "@nestjs/common";
 
 import { withTenant } from "@school-kit/db";
-import { resolveSchoolBankDetails, type PortalBankDetailsResponse } from "@school-kit/types";
+import {
+  resolveSchoolBankDetails,
+  SETTLEMENT_SECTION_LABELS,
+  type PortalBankDetailsResponse,
+} from "@school-kit/types";
 
 import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context";
 
@@ -14,8 +18,8 @@ export class PortalBankDetailsService {
   // No withGuardian(): these details are the school's, displayed on purpose
   // to its parents, and do not belong to any one child.
   async getForGuardian(guardianCtx: GuardianAuthContext): Promise<PortalBankDetailsResponse> {
-    const school = await withTenant(guardianCtx.schoolId, (db) =>
-      db.school.findUnique({
+    const { school, sections } = await withTenant(guardianCtx.schoolId, async (db) => ({
+      school: await db.school.findUnique({
         where: { id: guardianCtx.schoolId },
         select: {
           bankName: true,
@@ -24,11 +28,26 @@ export class PortalBankDetailsService {
           bankDetailsEnabled: true,
         },
       }),
-    );
+      sections: await db.schoolSettlementAccount.findMany({
+        where: { schoolId: guardianCtx.schoolId },
+        orderBy: { section: "asc" },
+      }),
+    }));
 
     // Resolved HERE, not in the portal page. See PortalBankDetailsResponse:
     // a school that has filled in an account but not switched it on must not
     // send those digits to a parent's browser at all.
-    return { bankTransfer: resolveSchoolBankDetails(school) };
+    const resolvedSections = sections.flatMap((row) => {
+      const bankTransfer = resolveSchoolBankDetails(row);
+      return bankTransfer
+        ? [{ section: row.section, label: SETTLEMENT_SECTION_LABELS[row.section], bankTransfer }]
+        : [];
+    });
+    return {
+      // Any configured section suppresses the unlabelled school-level
+      // account: it may be the other section's bank.
+      bankTransfer: sections.length ? null : resolveSchoolBankDetails(school),
+      sections: resolvedSections,
+    };
   }
 }

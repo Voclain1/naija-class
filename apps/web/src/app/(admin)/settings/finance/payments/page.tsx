@@ -15,6 +15,7 @@ import {
   getPaystackSetupRequest,
 } from "@/lib/finance/paystack-setup-api";
 import { DirectBankTransferSettings } from "@/components/finance/direct-bank-transfer-settings";
+import { SectionSettlementSettings } from "@/components/finance/section-settlement-settings";
 import { StudentWalletSettings } from "@/components/finance/student-wallet-settings";
 import { BankTransferSettings } from "@/components/finance/bank-transfer-settings";
 import { getSchoolMe, patchSchoolMe } from "@/lib/onboarding/schools-api";
@@ -170,6 +171,7 @@ export default function PaymentsSettingsPage() {
               from the Paystack setup details below. See the component. */}
           <BankTransferSettings />
           <DirectBankTransferSettings />
+          <SectionSettlementSettings />
           <StudentWalletSettings />
 
           {request?.status === "REJECTED" && request.notes && (

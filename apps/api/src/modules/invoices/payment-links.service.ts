@@ -13,6 +13,7 @@ import {
 import type { AuthContext } from "../../common/auth/auth-context.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { issueCheckoutLink } from "../bank-transfers/checkout-link-issuance.js";
+import { settlementForInvoice } from "../bank-transfers/settlement-routing.js";
 import { PaystackService } from "../../common/paystack/paystack.service.js";
 import {
   claimArchiveAttempt,
@@ -57,18 +58,10 @@ export class PaymentLinksService {
 
       const school = await db.school.findUnique({
         where: { id: authCtx.schoolId },
-        select: {
-          name: true,
-          paystackPaymentsEnabled: true,
-          paystackSubaccountCode: true,
-          paystackSplitCode: true,
-        },
+        select: { name: true },
       });
-      if (
-        !school?.paystackPaymentsEnabled ||
-        !school.paystackSubaccountCode ||
-        !school.paystackSplitCode
-      ) {
+      const routed = (await settlementForInvoice(db, authCtx.schoolId, invoiceId)).paystack;
+      if (!school || !routed.enabled || !routed.subaccountCode || !routed.splitCode) {
         return { state: "NOT_CREATED" };
       }
 

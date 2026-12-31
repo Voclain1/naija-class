@@ -20,6 +20,7 @@ import { portalBaseUrl } from "../../common/portal-url";
 import { parentSiteUrl } from "../../common/school-site-url.js";
 import { assertNoPaystackInFlight, GUARDIAN_CHECKOUT_KEY_PREFIX, PAYSTACK_IN_FLIGHT_WINDOW_MS, parsePaystackReference, PaymentsService } from "../payments/payments.service.js";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
+import { settlementForInvoice, settlementForStudent } from "../bank-transfers/settlement-routing.js";
 
 interface RequestContext {
   ipAddress: string | null;
@@ -132,9 +133,10 @@ export class PortalPaymentsService {
           // layer, not just hide the "Pay with Paystack" button in the portal.
           const school = await db2.school.findUnique({
             where: { id: guardianCtx.schoolId },
-            select: { paystackPaymentsEnabled: true, paystackSubaccountCode: true, slug: true },
+            select: { slug: true },
           });
-          if (!school?.paystackPaymentsEnabled || !school.paystackSubaccountCode) {
+          const routed = (await settlementForInvoice(db2, guardianCtx.schoolId, invoiceId)).paystack;
+          if (!school || !routed.enabled || !routed.subaccountCode) {
             throw new ConflictError(
               "PAYSTACK_NOT_ENABLED",
               "Paystack payments are not enabled for this school. Please pay by cash, POS, or bank transfer instead.",
@@ -153,7 +155,7 @@ export class PortalPaymentsService {
 
           if (existing) {
             const reusable = existing.status === "PENDING" && existing.amount === remaining &&
-              existing.publicCheckoutSubaccount === school.paystackSubaccountCode &&
+              existing.publicCheckoutSubaccount === routed.subaccountCode &&
               Date.now() - existing.createdAt.getTime() < PAYSTACK_IN_FLIGHT_WINDOW_MS;
             if (reusable && existing.publicCheckoutUrl && existing.paystackReference) {
               return { kind: "REPLAY" as const, paymentId: existing.id, reference: existing.paystackReference,
@@ -190,7 +192,7 @@ export class PortalPaymentsService {
               installmentId,
               method: "PAYSTACK",
               status: "PENDING", paystackReference: reference, idempotencyKey: key,
-              publicCheckoutSubaccount: school.paystackSubaccountCode, paystackData: { guardianCheckoutReturnTo: returnTo },
+              publicCheckoutSubaccount: routed.subaccountCode, paystackData: { guardianCheckoutReturnTo: returnTo },
               recordedBy: null, // no staff actor — see PortalPaymentDto's own comment
             },
             select: { id: true },
@@ -216,7 +218,7 @@ export class PortalPaymentsService {
             kind: "NEW" as const, paymentId: payment.id, reference,
             customerEmail: resolvedEmail,
             amount: remaining,
-            subaccountCode: school.paystackSubaccountCode,
+            subaccountCode: routed.subaccountCode,
             schoolCode: school.slug,
           };
         }),
@@ -310,8 +312,9 @@ export class PortalPaymentsService {
           }
           const school = await db2.school.findUnique({
             where: { id: guardianCtx.schoolId },
-            select: { paystackPaymentsEnabled: true, paystackSubaccountCode: true, slug: true, featureSwitches: true },
+            select: { slug: true, featureSwitches: true },
           });
+          const routed = (await settlementForStudent(db2, guardianCtx.schoolId, studentId)).paystack;
           // Wallet-off guard, checked on the school row inside the
           // transaction (never the cached read): no top-up row is created
           // for a school that has not switched the wallet on. A replay of
@@ -323,7 +326,7 @@ export class PortalPaymentsService {
               "The student wallet is not switched on for this school. Please pay an invoice or contact the school.",
             );
           }
-          if (!school?.paystackPaymentsEnabled || !school.paystackSubaccountCode) {
+          if (!school || !routed.enabled || !routed.subaccountCode) {
             throw new ConflictError(
               "PAYSTACK_NOT_ENABLED",
               "Online payment is not enabled for this school. Please contact the school to add money to the wallet.",
@@ -331,7 +334,7 @@ export class PortalPaymentsService {
           }
           if (existing) {
             const reusable = existing.status === "PENDING" &&
-              existing.publicCheckoutSubaccount === school.paystackSubaccountCode &&
+              existing.publicCheckoutSubaccount === routed.subaccountCode &&
               Date.now() - existing.createdAt.getTime() < PAYSTACK_IN_FLIGHT_WINDOW_MS;
             if (reusable && existing.publicCheckoutUrl && existing.paystackReference) {
               return { kind: "REPLAY" as const, paymentId: existing.id, reference: existing.paystackReference,
@@ -357,7 +360,7 @@ export class PortalPaymentsService {
               amount: amountKobo,
               method: "PAYSTACK",
               status: "PENDING", paystackReference: reference, idempotencyKey: key,
-              publicCheckoutSubaccount: school.paystackSubaccountCode, paystackData: { guardianCheckoutReturnTo: returnTo },
+              publicCheckoutSubaccount: routed.subaccountCode, paystackData: { guardianCheckoutReturnTo: returnTo },
               recordedBy: null,
             },
             select: { id: true },
@@ -377,7 +380,7 @@ export class PortalPaymentsService {
             kind: "NEW" as const, paymentId: payment.id, reference,
             customerEmail: resolvedEmail,
             amount: amountKobo,
-            subaccountCode: school.paystackSubaccountCode,
+            subaccountCode: routed.subaccountCode,
             schoolCode: school.slug,
           };
         }),

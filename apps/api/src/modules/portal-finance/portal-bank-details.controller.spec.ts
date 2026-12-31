@@ -116,6 +116,7 @@ describe("PortalBankDetailsController", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       bankTransfer: { bankName: "Zenith Bank", bankAccountName: "Bright Future Academy", bankAccountNumber: ACCOUNT_A },
+      sections: [],
     });
     // No toggle, no school id — nothing beyond what the page renders.
     expect(Object.keys(res.body.bankTransfer).sort()).toEqual(["bankAccountName", "bankAccountNumber", "bankName"]);
@@ -132,14 +133,14 @@ describe("PortalBankDetailsController", () => {
     // kept bankTransfer null but returned the raw row alongside it).
     expect(res.text).not.toContain(ACCOUNT_B);
     expect(res.text).not.toContain("Other School Ltd");
-    expect(res.body).toEqual({ bankTransfer: null });
+    expect(res.body).toEqual({ bankTransfer: null, sections: [] });
   });
 
   it("enabled but INCOMPLETE (blank bank name): null, never a partial block", async () => {
     const res = await get(tokenC);
     expect(res.status).toBe(200);
     expect(res.text).not.toContain(ACCOUNT_C); // before toEqual — see the DISABLED case
-    expect(res.body).toEqual({ bankTransfer: null });
+    expect(res.body).toEqual({ bankTransfer: null, sections: [] });
   });
 
   it("CROSS-TENANT: other schools' guardians never receive school A's account", async () => {
@@ -154,7 +155,7 @@ describe("PortalBankDetailsController", () => {
     try {
       const res = await get(tokenA);
       expect(res.text).not.toContain(ACCOUNT_A); // before toEqual — see the DISABLED case
-      expect(res.body).toEqual({ bankTransfer: null });
+      expect(res.body).toEqual({ bankTransfer: null, sections: [] });
     } finally {
       await basePrisma.school.update({ where: { id: schoolA }, data: { bankDetailsEnabled: true } });
     }

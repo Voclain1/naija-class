@@ -8,6 +8,7 @@ import {
 } from "@school-kit/types";
 
 import { StudentCreditService } from "./student-credit.service.js";
+import { settlementForStudent } from "../bank-transfers/settlement-routing.js";
 
 // Collection alternative: direct transfer to the school's settlement
 // account + evidently-clear student reference in narration, matched into
@@ -33,9 +34,10 @@ export class CollectionService {
       schoolSlug: school.slug, schoolName: school.name,
       admissionNumber: student.admissionNumber,
       firstName: student.firstName, lastName: student.lastName });
-    const settlement = school.bankDetailsEnabled && school.bankName?.trim()
-      && school.bankAccountName?.trim() && school.bankAccountNumber?.trim()
-      ? { bankName: school.bankName, accountName: school.bankAccountName, accountNumber: school.bankAccountNumber }
+    const routed = (await settlementForStudent(db, schoolId, studentId)).transfer;
+    const settlement = routed.bankDetailsEnabled && routed.bankName?.trim()
+      && routed.bankAccountName?.trim() && routed.bankAccountNumber?.trim()
+      ? { bankName: routed.bankName, accountName: routed.bankAccountName, accountNumber: routed.bankAccountNumber }
       : null;
     return {
       studentId, studentName: `${student.firstName} ${student.lastName}`,
