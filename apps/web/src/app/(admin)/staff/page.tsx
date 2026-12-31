@@ -83,7 +83,7 @@ export default function StaffRosterPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const { permissions, roles } = useAuth();
+  const { permissions, roles, supportAccess } = useAuth();
   const canInvite = hasPermission(permissions, "user.invite");
   const canReadClasses = hasPermission(permissions, "class-arm.read");
   const [page, setPage] = useState(1);
@@ -204,14 +204,14 @@ export default function StaffRosterPage() {
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-2 print:hidden">
-          <ListExportMenu
+          {!supportAccess && <ListExportMenu
             title="Staff"
             csvFilename="staff.csv"
             columns={STAFF_EXPORT_COLUMNS}
             getRows={() => filtered}
             disabled={filtered.length === 0}
-          />
-          <PrintButton />
+          />}
+          {!supportAccess && <PrintButton />}
           {hasPermission(permissions, "teacher.import") && <Button asChild variant="outline">
             <Link href="/staff/import">
               <FileUp className="mr-1 h-4 w-4" />
@@ -354,7 +354,7 @@ export default function StaffRosterPage() {
         </div>
       ) : (
         <>
-          <div className="print:hidden"><StaffTable rows={visibleRows} onManageInvitation={canInvite ? setSelectedInvitationId : undefined} /></div>
+          <div className="print:hidden"><StaffTable rows={visibleRows} hideDetail={Boolean(supportAccess)} onManageInvitation={canInvite ? setSelectedInvitationId : undefined} /></div>
           <div className="hidden print:block"><StaffTable rows={filtered} printOnly /></div>
           <nav aria-label="Staff pages" className="flex flex-wrap items-center justify-between gap-3 print:hidden">
             <p className="text-sm text-muted-foreground" aria-live="polite">
@@ -397,9 +397,11 @@ function lifecycleLabel(state: StaffLifecycleState) {
   return { ACTIVE: "Active", SUSPENDED: "Suspended", ENDED: "Employment ended", ARCHIVED: "Archived" }[state];
 }
 
-function StaffTable({ rows, printOnly = false, onManageInvitation }: {
+function StaffTable({ rows, printOnly = false, hideDetail = false, onManageInvitation }: {
   rows: StaffRow[];
   printOnly?: boolean;
+  // Support sessions cannot open staff detail (outside setup scope).
+  hideDetail?: boolean;
   onManageInvitation?: (id: string) => void;
 }) {
   const urls = usePhotoUrls("staff", printOnly ? [] : rows.filter((row) => row.hasPhoto).map((row) => row.id));
@@ -421,7 +423,7 @@ function StaffTable({ rows, printOnly = false, onManageInvitation }: {
                 <div className="flex min-w-0 items-start gap-2">
                   {!printOnly && <StaffAvatar name={r.name} url={urls[r.id]} />}
                   <div className="min-w-0 space-y-0.5">
-                    {r.kind === "user" && !printOnly ? (
+                    {r.kind === "user" && !printOnly && !hideDetail ? (
                       <Link className="break-words font-medium underline-offset-4 hover:underline" href={`/staff/${r.id}`}>{r.name}</Link>
                     ) : <span className="break-words font-medium">{r.name}</span>}
                     {r.email && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.email}</p>}
@@ -451,7 +453,7 @@ function StaffTable({ rows, printOnly = false, onManageInvitation }: {
                 )}
               </TableCell>
               <TableCell className="px-1 text-right print:hidden">
-                {!printOnly && (r.kind === "user" || onManageInvitation) && (
+                {!printOnly && ((r.kind === "user" && !hideDetail) || (r.kind === "invitation" && onManageInvitation)) && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" id={`staff-actions-${r.id}`} aria-label={`Actions for ${r.name}`} className="h-11 w-11">

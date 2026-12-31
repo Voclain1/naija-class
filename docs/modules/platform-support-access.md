@@ -2,7 +2,7 @@
 
 ## Purpose
 A platform super-admin can enter one school to configure onboarding basics
-(profile, logo, classes, terms, fee catalogue, admission-number settings, student CSV import, same-year Bring students forward) without the owner inviting
+(profile, logo, classes, terms, fee catalogue, admission-number settings, student CSV import, same-year Bring students forward, and — since 2026-12-31 — staff + parents onboarding) without the owner inviting
 them as staff and without full impersonation.
 
 ## Design
@@ -36,10 +36,25 @@ them as staff and without full impersonation.
   tabs support can see must work); the Settings hub shows support only
   the setup cards, and pages must not blank on optional staff/subject-hide
   lookups support cannot read. Excluded:
-  student/guardian records beyond that import, health,
-  payroll/HR, invoices/payments/transactions, messaging, users/roles,
-  deletes, bank destination (also field-guarded in `patchMe`), report-card
+  student records beyond that import, health,
+  payroll/HR, invoices/payments/transactions, messaging, role
+  changes/suspend/deletes, bank destination (also field-guarded in `patchMe`), report-card
   and module settings. `/auth/me` redacts bank/Paystack fields.
+  Staff + parents onboarding (2026-12-31, Win-Right: we told the school
+  we would set staff and parents up, and support scope refused both):
+  staff directory list, staff invitations (invite/resend/revoke) and the
+  staff join link + approval queue; guardian roster, guardian
+  invite/resend/revoke and the parent join link + approval queue
+  (bulk-approve strong, unlink). `UsersService` still refuses support an
+  administrator invite (owner-only), any salary, and resending a
+  salary-bearing invitation — payroll and top-level access stay the
+  school's; appointment duties (principal/VP/HOD) are delegable by
+  support because the platform admin holds no tenant grants to compare.
+  Still excluded: staff detail/activity, role changes, suspend/reactivate,
+  session revoke, teacher/guardian CSV import, guardian
+  create/update/delete, student-guardian linking, guardian portal
+  deactivate/reactivate/password-reset. Invite audits carry the support
+  session id; the interceptor audits every action as before.
   Bring students forward (`GET /promotions/preview`,
   `POST /promotions/commit`, `promotion.read`/`promotion.commit`) is
   included for TERM_ROLL only: `PromotionsService` refuses support
@@ -59,5 +74,5 @@ them as staff and without full impersonation.
   the token) and clear it on exit — see PR notes.
 
 ## Out of scope
-Staff invites, guardian/teacher import, finance transactions, health, payroll,
-full impersonation, extending a session (re-enter instead).
+Guardian/teacher import, finance transactions, health, payroll,
+administrator invites, full impersonation, extending a session (re-enter instead).
