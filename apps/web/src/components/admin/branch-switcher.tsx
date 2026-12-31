@@ -234,7 +234,7 @@ export function BranchSwitcher() {
             maxLength={120}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="e.g. Standard Model College"
+            placeholder="e.g. Cedar Grove College"
             className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-sm"
           />
           <label htmlFor="branch-add-current" className="block text-xs text-muted-foreground">
