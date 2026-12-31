@@ -1767,6 +1767,80 @@ model StaffJoinRequest {
   @@map("staff_join_requests")
 }
 
+// Parent join link (2026-12-31, docs/modules/parent-join-link.md). The
+// parent shape of the staff join link: one shareable link per school,
+// parents type their child's name + class (never pick from a roster),
+// the system matches the claim STRONG / CHECK / NO_MATCH, and an
+// owner/admin approval creates/links the Guardian and issues the
+// ordinary guardian invitation. Token `skp_<schoolId>_<secret>`, only
+// the SHA-256 hash stored; tenant from the prefix under ordinary RLS.
+model ParentJoinLink {
+  id        String    @id @default(uuid())
+  schoolId  String    @map("school_id")
+  tokenHash String    @unique @map("token_hash")
+  label     String?
+  createdBy String    @map("created_by") // staff user id, plain like GuardianInvitation.invitedBy
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  requests ParentJoinRequest[]
+
+  @@index([schoolId, revokedAt, expiresAt])
+  @@map("parent_join_links")
+}
+
+enum ParentJoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ParentJoinMatchTier {
+  STRONG
+  CHECK
+  NO_MATCH
+}
+
+model ParentJoinRequest {
+  id           String                  @id @default(uuid())
+  schoolId     String                  @map("school_id")
+  linkId       String?                 @map("link_id")
+  firstName    String                  @map("first_name")
+  lastName     String                  @map("last_name")
+  relationship Relationship
+  email        String
+  phone        String
+  // The typed claim. There is deliberately no roster pick: childName is
+  // what the parent typed, classArmId is from the class-names dropdown.
+  childName        String   @map("child_name")
+  childNameKey     String   @map("child_name_key") // normalised, duplicate guard
+  classArmId       String?  @map("class_arm_id")
+  childDateOfBirth DateTime? @map("child_date_of_birth") @db.Date
+  matchTier        ParentJoinMatchTier @map("match_tier")
+  matchReasons     Json     @default("[]") @map("match_reasons")
+  // System-matched (or admin-chosen at approval) student; null on
+  // NO_MATCH until an admin picks a candidate or rejects.
+  matchedStudentId String?  @map("matched_student_id")
+  candidates       Json     @default("[]")
+  status       ParentJoinRequestStatus @default(PENDING)
+  reviewedBy   String?                 @map("reviewed_by")
+  reviewedAt   DateTime?               @map("reviewed_at")
+  guardianId   String?                 @map("guardian_id")
+  // The StudentGuardian link approval created/reused, so a wrong
+  // approval can be unlinked in one tap (access ends immediately).
+  studentGuardianId String?            @map("student_guardian_id")
+  unlinkedAt   DateTime?               @map("unlinked_at")
+  createdAt    DateTime                @default(now()) @map("created_at")
+  updatedAt    DateTime                @updatedAt @map("updated_at")
+
+  link ParentJoinLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+
+  @@index([schoolId, status, createdAt])
+  @@index([schoolId, matchedStudentId, status])
+  @@map("parent_join_requests")
+}
+
 // ---------- Phase 1 / Slice 6 — CSV import bookkeeping ----------
 //
 // One row per import attempt. The row is the source of truth for the

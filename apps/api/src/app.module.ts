@@ -84,6 +84,7 @@ import { BankTransfersModule } from "./modules/bank-transfers/bank-transfers.mod
 import { PortalStudentsModule } from "./modules/portal-students/portal-students.module";
 import { ParentCompletionModule } from "./modules/parent-completion/parent-completion.module";
 import { StaffJoinModule } from "./modules/staff-join/staff-join.module";
+import { ParentJoinModule } from "./modules/parent-join/parent-join.module";
 import { StudentPortalModule } from "./modules/student-portal/student-portal.module";
 import { DevicesModule } from "./modules/devices/devices.module";
 import { ReportCardsModule } from "./modules/report-cards/report-cards.module";
@@ -248,6 +249,7 @@ const isProd = process.env.NODE_ENV === "production";
     PortalStudentsModule,
     ParentCompletionModule,
     StaffJoinModule,
+    ParentJoinModule,
     StudentPortalModule,
     DevicesModule,
     PortalFinanceModule,
