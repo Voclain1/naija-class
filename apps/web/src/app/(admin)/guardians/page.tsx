@@ -8,12 +8,15 @@ import { toast } from "sonner";
 
 import type { GuardianPortalStatusDto, GuardianRosterRowDto } from "@school-kit/types";
 
+import { ParentJoinPanel } from "@/components/guardians/parent-join-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api-client";
+import { hasPermission } from "@/lib/auth/has-permission";
+import { useAuth } from "@/lib/auth/use-auth";
 import {
   deactivateGuardianPortal,
   inviteGuardian,
@@ -76,6 +79,8 @@ export default function GuardiansRosterPage() {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
+  const { permissions } = useAuth();
+  const canInviteParents = hasPermission(permissions, "guardian.invite");
   const statusParam = search.get("status");
   const status = PORTAL_STATUS_FILTERS.some((f) => f.value === statusParam && f.value !== "ALL")
     ? (statusParam as GuardianPortalStatusDto)
@@ -214,6 +219,8 @@ export default function GuardiansRosterPage() {
           </Link>
         </Button>
       </header>
+
+      {canInviteParents && <ParentJoinPanel />}
 
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1.5 text-sm">
