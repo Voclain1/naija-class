@@ -15,6 +15,7 @@ import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
 import { usePhotoUrls } from "@/lib/photos/use-photo-urls";
 import { StaffInvitationDialog } from "@/components/staff/staff-invitation-dialog";
+import { StaffJoinPanel } from "@/components/staff/staff-join-panel";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { StaffAvatar } from "@/components/staff/staff-avatar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -241,6 +242,7 @@ export default function StaffRosterPage() {
           ))}
         </dl>
       )}
+      {canInvite && <StaffJoinPanel />}
       <section aria-label="Directory filters" className="grid grid-cols-1 gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2 xl:grid-cols-3 xl:items-end print:hidden">
         <div className="flex flex-1 flex-col gap-1">
           <label htmlFor="staff-search" className="text-sm font-medium">

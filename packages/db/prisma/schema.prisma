@@ -1674,6 +1674,59 @@ model ParentCompletionRequest {
   @@map("parent_completion_requests")
 }
 
+// Staff join link (2026-12-31, docs/modules/staff-join-link.md). One
+// shareable link per school: staff submit their own details, an owner/admin
+// approves, and approval issues the ordinary Invitation. The token carries
+// the school id as a non-secret prefix (skj_<schoolId>_<secret>) so public
+// routes resolve the tenant and run under ordinary RLS — no SECURITY
+// DEFINER function. Only the SHA-256 hash is stored.
+model StaffJoinLink {
+  id        String    @id @default(uuid())
+  schoolId  String    @map("school_id")
+  tokenHash String    @unique @map("token_hash")
+  label     String?
+  createdBy String    @map("created_by") // staff user id, plain like Invitation.invitedBy
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  requests StaffJoinRequest[]
+
+  @@index([schoolId, revokedAt, expiresAt])
+  @@map("staff_join_links")
+}
+
+enum StaffJoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model StaffJoinRequest {
+  id           String                 @id @default(uuid())
+  schoolId     String                 @map("school_id")
+  linkId       String?                @map("link_id")
+  firstName    String                 @map("first_name")
+  lastName     String                 @map("last_name")
+  email        String
+  phone        String
+  // Free text in the applicant's words ("Maths teacher"). Never a role:
+  // the admin chooses the role at approval.
+  position     String
+  status       StaffJoinRequestStatus @default(PENDING)
+  reviewedBy   String?                @map("reviewed_by")
+  reviewedAt   DateTime?              @map("reviewed_at")
+  // The Invitation approval issued, plain id like Invitation.invitedBy.
+  invitationId String?                @map("invitation_id")
+  createdAt    DateTime               @default(now()) @map("created_at")
+  updatedAt    DateTime               @updatedAt @map("updated_at")
+
+  link StaffJoinLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+
+  @@index([schoolId, status, createdAt])
+  @@map("staff_join_requests")
+}
+
 // ---------- Phase 1 / Slice 6 — CSV import bookkeeping ----------
 //
 // One row per import attempt. The row is the source of truth for the
