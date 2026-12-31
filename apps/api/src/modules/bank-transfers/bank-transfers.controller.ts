@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Ip, Param, Post, Put, Query, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Ip, Param, Post, Put, Query, Res, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
 import {
@@ -11,7 +11,10 @@ import {
   repointBankTransferClaimSchema,
   ValidationError,
   rejectBankTransferClaimSchema,
+  deleteSectionSettlementSchema,
+  settlementSectionSchema,
   updateBankTransferSettingsSchema,
+  updateSectionSettlementSchema,
   type ApproveBankTransferClaimV12Input,
   type BankTransferDuplicateReviewInput,
   type BankTransferDuplicateReviewResultDto,
@@ -29,7 +32,10 @@ import {
   type RepointBankTransferClaimInput,
   type RepointBankTransferClaimResultDto,
   type StaffBankTransferClaimDto,
+  type DeleteSectionSettlementInput,
+  type SectionSettlementSettingsDto,
   type UpdateBankTransferSettingsInput,
+  type UpdateSectionSettlementInput,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
@@ -66,6 +72,38 @@ export class BankTransferSettingsController {
     @Ip() ip: string,
   ): Promise<BankTransferSettingsDto> {
     return this.settings.update(authCtx, body, { ipAddress: ip });
+  }
+
+  // Section settlement accounts (docs/modules/section-settlement-routing.md):
+  // Nursery & Primary and Secondary can settle to different accounts.
+  @Get("sections")
+  @Permissions("payment.read")
+  getSections(@CurrentUser() authCtx: AuthContext): Promise<SectionSettlementSettingsDto> {
+    return this.settings.getSections(authCtx);
+  }
+
+  @Put("sections/:section")
+  @Permissions("school.update")
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  updateSection(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("section", new ZodValidationPipe(settlementSectionSchema)) section: "NURSERY_PRIMARY" | "SECONDARY",
+    @Body(new ZodValidationPipe(updateSectionSettlementSchema)) body: UpdateSectionSettlementInput,
+    @Ip() ip: string,
+  ): Promise<SectionSettlementSettingsDto> {
+    return this.settings.updateSection(authCtx, section, body, { ipAddress: ip });
+  }
+
+  @Delete("sections/:section")
+  @Permissions("school.update")
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  deleteSection(
+    @CurrentUser() authCtx: AuthContext,
+    @Param("section", new ZodValidationPipe(settlementSectionSchema)) section: "NURSERY_PRIMARY" | "SECONDARY",
+    @Body(new ZodValidationPipe(deleteSectionSettlementSchema)) body: DeleteSectionSettlementInput,
+    @Ip() ip: string,
+  ): Promise<SectionSettlementSettingsDto> {
+    return this.settings.deleteSection(authCtx, section, body.currentPassword, { ipAddress: ip });
   }
 }
 

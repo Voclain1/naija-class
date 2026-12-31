@@ -177,6 +177,10 @@ export default function StudentDetailScreen() {
   // Shown only when the school both switched transfers on and filled the
   // account in (transferDetails); otherwise there is nothing to promise.
   const transfer = transferDetails(bankQuery.data?.bankTransfer);
+  const transferSections = (bankQuery.data?.sections ?? []).flatMap((section) => {
+    const details = transferDetails(section.bankTransfer);
+    return details ? [{ label: section.label, details }] : [];
+  });
   const oldestUpdate = Math.min(
     studentQuery.dataUpdatedAt || Infinity,
     invoicesQuery.dataUpdatedAt || Infinity,
@@ -394,6 +398,17 @@ export default function StudentDetailScreen() {
             ))}
           </Card>
         )}
+
+        {transferSections.map((section) => (
+          <Card key={section.label}>
+            <Label>{`Or pay by bank transfer (${section.label})`}</Label>
+            <Heading>{section.details.bankAccountNumber}</Heading>
+            <Body muted>{`${section.details.bankName} · ${section.details.bankAccountName}`}</Body>
+            <Body muted>
+              {`Use ${student?.admissionNumber ?? "your child's admission number"} as the reference so the school knows who paid. A transfer shows here once the school records it.`}
+            </Body>
+          </Card>
+        ))}
 
         {transfer ? (
           <Card>

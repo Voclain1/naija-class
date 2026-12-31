@@ -1,12 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import type { PrismaClient } from "@school-kit/db";
-import { ConflictError, NotFoundError, parseDisabledFeatures } from "@school-kit/types";
+import { ConflictError, NotFoundError } from "@school-kit/types";
 
 import { portalBaseUrl } from "../../common/portal-url.js";
 import { parentSiteUrl } from "../../common/school-site-url.js";
-import { completeDestination } from "./bank-transfer-destination.js";
-import { SCHOOL_TRANSFER_SELECT } from "./bank-transfer-availability.js";
+import { schoolHasAnyCheckoutMethod } from "./settlement-routing.js";
 import { installmentOutstanding } from "../payments/installment-progress.js";
 
 export function hashCheckoutToken(token: string): string {
@@ -77,15 +76,7 @@ export const REMINDER_CHECKOUT_VALIDITY_MS = 72 * 60 * 60_000;
 
 /** Use fresh school settings and the same platform kill switch as transfer checkout. */
 export async function hasCheckoutMethod(db: PrismaClient, schoolId: string): Promise<boolean> {
-  const school = await db.school.findUnique({
-    where: { id: schoolId },
-    select: { ...SCHOOL_TRANSFER_SELECT, status: true, suspendedAt: true, deletionStartedAt: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
-  });
-  if (!school || school.status !== "ACTIVE" || school.suspendedAt || school.deletionStartedAt) return false;
-  const disabled = parseDisabledFeatures(process.env.FEATURES_DISABLED);
-  return (!!process.env.PAYSTACK_SECRET_KEY?.trim() && school.paystackPaymentsEnabled && !!school.paystackSubaccountCode) ||
-    ((school.directBankTransferEnabled || school.bankDetailsEnabled) && !!completeDestination(school)
-      && !(disabled.all || disabled.keys.has("direct-bank-transfer")));
+  return schoolHasAnyCheckoutMethod(db, schoolId);
 }
 
 export function checkoutButtonBase(): string {

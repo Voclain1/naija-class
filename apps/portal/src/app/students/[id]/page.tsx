@@ -87,6 +87,7 @@ type LoadState =
       // resolved server-side — null when the school has not switched it on
       // or left a field blank (see PortalBankDetailsResponse).
       bankTransfer: SchoolBankDetails | null;
+      bankTransferSections: PortalBankDetailsResponse["sections"];
     };
 
 // Invoice states a parent can still pay against. Driven by the status the API
@@ -265,15 +266,18 @@ export default function StudentDetailPage() {
         }
 
         let bankTransfer: SchoolBankDetails | null = null;
+        let bankTransferSections: PortalBankDetailsResponse["sections"] = [];
         if (bankRes?.ok) {
           try {
-            bankTransfer = ((await bankRes.json()) as PortalBankDetailsResponse).bankTransfer ?? null;
+            const body = (await bankRes.json()) as PortalBankDetailsResponse;
+            bankTransfer = body.bankTransfer ?? null;
+            bankTransferSections = body.sections ?? [];
           } catch {
             bankTransfer = null;
           }
         }
 
-        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, creditBalanceKobo, creditEntries, wallet, summaries, bankTransfer });
+        if (!cancelled) setState({ kind: "loaded", student, invoices, historicalReceipts, withdrawnPendingTransferCount, creditBalanceKobo, creditEntries, wallet, summaries, bankTransfer, bankTransferSections });
       } catch {
         if (!cancelled) {
           setState({
@@ -485,6 +489,16 @@ export default function StudentDetailPage() {
                   admissionNumber={state.student.admissionNumber}
                 />
               )}
+            {state.bankTransferSections.map((section) =>
+              state.invoices.some((invoice) => PAYABLE_STATUSES.has(invoice.status)) ? (
+                <BankTransferCard
+                  key={section.section}
+                  details={section.bankTransfer}
+                  admissionNumber={state.student.admissionNumber}
+                  sectionLabel={section.label}
+                />
+              ) : null,
+            )}
           </section>
         </Appear>
       )}
@@ -503,9 +517,11 @@ export default function StudentDetailPage() {
 function BankTransferCard({
   details,
   admissionNumber,
+  sectionLabel,
 }: {
   details: SchoolBankDetails;
   admissionNumber: string;
+  sectionLabel?: string;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -527,7 +543,7 @@ function BankTransferCard({
     >
       <div className="flex flex-col gap-0.5">
         <h3 id="bank-transfer-heading" className="font-medium">
-          Prefer to pay by bank transfer?
+          {sectionLabel ? `Prefer to pay by bank transfer? (${sectionLabel})` : "Prefer to pay by bank transfer?"}
         </h3>
         <p className="text-sm text-muted-foreground">
           You can transfer directly to the school&apos;s account.

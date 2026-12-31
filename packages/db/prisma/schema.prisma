@@ -435,6 +435,7 @@ model School {
   collectionInboundCredits  CollectionInboundCredit[]
   virtualAccountAssignments VirtualAccountAssignment[]
   platformSupportSessions PlatformSupportSession[]
+  settlementAccounts      SchoolSettlementAccount[]
 
   @@map("schools")
 }
@@ -465,6 +466,45 @@ model SchoolPreviousAddress {
 
   @@index([schoolId, retiredAt])
   @@map("school_previous_addresses")
+}
+
+// Section settlement routing (2026-12-31, docs/modules/section-settlement-routing.md).
+//
+// A school that keeps Nursery/Primary and Secondary money in different bank
+// accounts configures one row per section. A configured row is AUTHORITATIVE
+// for that section: its parents are only ever offered this destination /
+// subaccount, never the school-level fields on School above — an incomplete
+// row means the method is unavailable for that section (fail closed), because
+// falling back would send one section's money to the other section's account.
+// No row = school-level fields, unchanged for every existing school.
+enum SettlementSection {
+  NURSERY_PRIMARY // stages NURSERY, KG, PRIMARY
+  SECONDARY // stages JSS, SSS
+}
+
+model SchoolSettlementAccount {
+  id                      String            @id @default(uuid())
+  schoolId                String            @map("school_id")
+  section                 SettlementSection
+  // Direct bank transfer destination shown to this section's parents.
+  bankName                String?           @map("bank_name")
+  bankAccountName         String?           @map("bank_account_name")
+  bankAccountNumber       String?           @map("bank_account_number")
+  bankDetailsEnabled      Boolean           @default(false) @map("bank_details_enabled")
+  // Paystack routing for this section. Codes are operator-created in
+  // Paystack and pasted by owner/admin (verified before saving, like the
+  // school-level code); changing the subaccount clears the split.
+  paystackSubaccountCode  String?           @map("paystack_subaccount_code")
+  paystackSplitCode       String?           @map("paystack_split_code")
+  paystackPaymentsEnabled Boolean           @default(false) @map("paystack_payments_enabled")
+  createdAt               DateTime          @default(now()) @map("created_at")
+  updatedAt               DateTime          @updatedAt @map("updated_at")
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([schoolId, section])
+  @@index([schoolId])
+  @@map("school_settlement_accounts")
 }
 
 enum SchoolStatus {

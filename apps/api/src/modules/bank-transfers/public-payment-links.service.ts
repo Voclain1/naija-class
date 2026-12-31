@@ -23,6 +23,7 @@ import { BankTransferParentService, type PayerScope, type ProofUpload } from "./
 
 import { hashCheckoutToken, issueCheckoutLink } from "./checkout-link-issuance.js";
 import { PublicOnlinePaymentsService } from "./public-online-payments.service.js";
+import { settlementForInvoice } from "./settlement-routing.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -172,8 +173,9 @@ export class PublicPaymentLinksService {
     const scope = this.scope(link);
     const page = await this.parent.pageFor(scope, link.studentId, link.invoiceId);
     const extra = await withTenant(link.schoolId, async (db) => {
-      const [school, student, invoice] = await Promise.all([
-        db.school.findUniqueOrThrow({ where: { id: link.schoolId }, select: { name: true, status: true, suspendedAt: true, deletionStartedAt: true, paystackPaymentsEnabled: true, paystackSubaccountCode: true } }),
+      const [school, routedPaystack, student, invoice] = await Promise.all([
+        db.school.findUniqueOrThrow({ where: { id: link.schoolId }, select: { name: true, status: true, suspendedAt: true, deletionStartedAt: true } }),
+        settlementForInvoice(db, link.schoolId, link.invoiceId).then((r) => r.paystack),
         db.student.findUnique({ where: { id: link.studentId }, select: { firstName: true, lastName: true } }),
         db.invoice
           .findUnique({ where: { id: link.invoiceId }, select: { termId: true } })
@@ -183,7 +185,7 @@ export class PublicPaymentLinksService {
               : null,
           ),
       ]);
-      return { school, student, invoice };
+      return { school, routedPaystack, student, invoice };
     });
     const name = extra.student
       ? `${extra.student.firstName} ${extra.student.lastName.slice(0, 1)}.`.trim()
@@ -199,7 +201,7 @@ export class PublicPaymentLinksService {
       targets: page.targets,
       methods: {
         bankTransfer: { available: page.available && payable, unavailableReason: page.unavailableReason },
-        paystack: { available: payable && this.online.available(extra.school), url: null, startsOnDemand: true },
+        paystack: { available: payable && this.online.routedAvailable(extra.school, extra.routedPaystack), url: null, startsOnDemand: true },
       },
       openCheckout: page.openCheckout ? publicCheckout(page.openCheckout) : null,
       supersededCheckout: page.supersededCheckout,

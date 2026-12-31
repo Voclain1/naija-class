@@ -42,6 +42,7 @@ import { EventNotifierService } from "../notifications/event-notifier.service.js
 import { PaymentConfirmationService } from "./payment-confirmation.service.js";
 import { Sentry } from "../../observability/sentry";
 import { normalizeBankTransactionId } from "../bank-transfers/bank-transfer-destination.js";
+import { settlementForInvoice } from "../bank-transfers/settlement-routing.js";
 
 const RECEIPT_URL_TTL_SECONDS = 15 * 60; // 15 minutes
 
@@ -684,11 +685,8 @@ export class PaymentsService {
       // (the default for every school) must reject this at the API layer;
       // checked before creating the PENDING payment row so a disabled school
       // doesn't accumulate doomed rows.
-      const school = await db.school.findUnique({
-        where: { id: authCtx.schoolId },
-        select: { paystackPaymentsEnabled: true, paystackSubaccountCode: true },
-      });
-      if (!school?.paystackPaymentsEnabled || !school.paystackSubaccountCode) {
+      const routed = (await settlementForInvoice(db, authCtx.schoolId, dto.invoiceId)).paystack;
+      if (!routed.enabled || !routed.subaccountCode) {
         throw new ConflictError(
           "PAYSTACK_NOT_ENABLED",
           "Paystack payments are not enabled for this school. Use a manual payment method (cash, POS, or bank transfer) instead.",
@@ -733,7 +731,7 @@ export class PaymentsService {
       return {
         paymentId: payment.id,
         customerEmail: resolvedEmail,
-        subaccountCode: school.paystackSubaccountCode,
+        subaccountCode: routed.subaccountCode,
       };
     });
 
@@ -881,10 +879,9 @@ export class PaymentsService {
     if (link.archivedAt && hinted && Number.isSafeInteger(providerEvent?.id) &&
         BigInt(providerEvent!.id as number) === link.requestId && providerEvent?.request_code === link.requestCode) {
       reference = hinted;
-      const school = await withTenant(schoolId, (db) => db.school.findUnique({
-        where: { id: schoolId }, select: { paystackSplitCode: true },
-      }));
-      expectedSplit = school?.paystackSplitCode ?? null;
+      expectedSplit = await withTenant(schoolId, async (db) =>
+        (await settlementForInvoice(db, schoolId, invoiceId)).paystack.splitCode,
+      );
     } else {
       const request = await this.paystack.getPaymentRequest(link.requestCode);
       const requestMetadata = request.metadata;

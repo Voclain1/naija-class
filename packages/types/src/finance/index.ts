@@ -1,4 +1,5 @@
 export * from "./bank-details.js";
+export * from "./settlement-routing.js";
 export * from "./bvn.dto.js";
 export * from "./collection-by-level.dto.js";
 export * from "./collection.dto.js";

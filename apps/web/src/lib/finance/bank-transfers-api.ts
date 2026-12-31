@@ -10,7 +10,10 @@ import type {
   PaginatedStaffBankTransferClaimsDto,
   RejectBankTransferClaimInput,
   StaffBankTransferClaimDto,
+  SectionSettlementSettingsDto,
+  SettlementSection,
   UpdateBankTransferSettingsInput,
+  UpdateSectionSettlementInput,
 } from "@school-kit/types";
 import { downloadApiFile } from "../file-download";
 import { apiFetch } from "../api-client";
@@ -48,3 +51,13 @@ export const reviewTransferDuplicates = (id: string, body: BankTransferDuplicate
 
 export const getPendingTransferCounts = (ids: string[], signal?: AbortSignal) =>
   apiFetch<BankTransferPendingCountsDto>(`${root}/pending-counts?${new URLSearchParams({ invoiceIds: ids.join(",") })}`, { signal });
+
+export const getSectionSettlements = (signal?: AbortSignal) =>
+  apiFetch<SectionSettlementSettingsDto>(`${settings}/sections`, { signal });
+export const updateSectionSettlement = (section: SettlementSection, body: UpdateSectionSettlementInput) =>
+  apiFetch<SectionSettlementSettingsDto>(`${settings}/sections/${section}`, { method: "PUT", body });
+export const deleteSectionSettlement = (section: SettlementSection, currentPassword: string) =>
+  apiFetch<SectionSettlementSettingsDto>(`${settings}/sections/${section}`, {
+    method: "DELETE",
+    body: { currentPassword },
+  });

@@ -26,7 +26,8 @@ import { sniffPrivateFile } from "../../common/storage/private-file.js";
 import { StorageService } from "../../common/storage/storage.service.js";
 import { EventNotifierService } from "../notifications/event-notifier.service.js";
 import { allocateSchedule, targetedPayments } from "../payments/installment-progress.js";
-import { assertAvailable, evaluateAvailability, SCHOOL_TRANSFER_SELECT } from "./bank-transfer-availability.js";
+import { assertAvailable, evaluateAvailability } from "./bank-transfer-availability.js";
+import { settlementForInvoice } from "./settlement-routing.js";
 import { destinationFingerprint, newReferenceCode, submissionHash } from "./bank-transfer-destination.js";
 import { canResubmitClaim, toParentClaimDto, type ClaimRow } from "./bank-transfer-mappers.js";
 import { ProofScanService } from "./proof-scan.service.js";
@@ -115,8 +116,8 @@ export class BankTransferParentService {
     return withTenant(scope.schoolId, async (db) => {
       await scope.authorizeInvoice(db, studentId, invoiceId);
       const invoice = await this.loadInvoice(db, scope.schoolId, studentId, invoiceId);
-      const school = await db.school.findUniqueOrThrow({ where: { id: scope.schoolId }, select: SCHOOL_TRANSFER_SELECT });
-      const a = evaluateAvailability(this.features, school);
+      const routed = await settlementForInvoice(db, scope.schoolId, invoiceId);
+      const a = evaluateAvailability(this.features, routed.transfer);
       const claims = await this.claimsFor(db, scope, invoiceId);
       const invoiceState = invoiceStateOf(invoice);
       if (a.reason || !a.destination) {
@@ -156,12 +157,6 @@ export class BankTransferParentService {
   async paymentOptionsFor(scope: PayerScope, studentId: string): Promise<PortalPaymentOptionsDto> {
     return withTenant(scope.schoolId, async (db) => {
       await scope.authorizeInvoice(db, studentId, "");
-      const school = await db.school.findUniqueOrThrow({
-        where: { id: scope.schoolId },
-        select: { ...SCHOOL_TRANSFER_SELECT, paystackPaymentsEnabled: true, paystackSubaccountCode: true },
-      });
-      const availability = evaluateAvailability(this.features, school);
-      const paystackOn = school.paystackPaymentsEnabled && !!school.paystackSubaccountCode;
       const currentTerm = await db.term.findFirst({ where: { isCurrent: true }, select: { id: true } });
       const invoices = (
         await db.invoice.findMany({
@@ -190,6 +185,11 @@ export class BankTransferParentService {
         const targets = (await this.targets(db, scope, inv)).filter((t) => t.payableKobo > 0);
         if (targets.length === 0) continue;
         const term = termById.get(inv.termId);
+        // Methods are per invoice: a Secondary invoice and a Primary arrears
+        // invoice of the same child can route to different accounts.
+        const routed = await settlementForInvoice(db, scope.schoolId, inv.id);
+        const availability = evaluateAvailability(this.features, routed.transfer);
+        const paystackOn = routed.paystack.enabled && !!routed.paystack.subaccountCode;
         out.push({
           invoiceId: inv.id,
           termName: term?.name ?? "",
@@ -224,8 +224,8 @@ export class BankTransferParentService {
     return withTenant(scope.schoolId, async (db) => {
       await scope.authorizeInvoice(db, studentId, invoiceId);
       const invoice = await this.loadInvoice(db, scope.schoolId, studentId, invoiceId);
-      const school = await db.school.findUniqueOrThrow({ where: { id: scope.schoolId }, select: SCHOOL_TRANSFER_SELECT });
-      const destination = assertAvailable(evaluateAvailability(this.features, school));
+      const routed = await settlementForInvoice(db, scope.schoolId, invoiceId);
+      const destination = assertAvailable(evaluateAvailability(this.features, routed.transfer));
       const fingerprint = destinationFingerprint(destination);
 
       if (invoice.status === "DRAFT" || invoice.status === "CANCELLED" || invoice.status === "REFUNDED") {
@@ -432,8 +432,8 @@ export class BankTransferParentService {
           );
         }
 
-        const school = await db.school.findUniqueOrThrow({ where: { id: scope.schoolId }, select: SCHOOL_TRANSFER_SELECT });
-        const destination = assertAvailable(evaluateAvailability(this.features, school));
+        const routed = await settlementForInvoice(db, scope.schoolId, checkout.invoiceId);
+        const destination = assertAvailable(evaluateAvailability(this.features, routed.transfer));
 
         if (scope.publicLinkId) {
           const recent = await db.bankTransferClaim.count({
