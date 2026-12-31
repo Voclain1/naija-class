@@ -160,7 +160,11 @@ export class UsersService {
     reqCtx: RequestContext,
   ): Promise<InviteAdminResponse> {
     const actorRoleKeys = await getActiveUserRoleKeys(authCtx);
-    if (!actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
+    // Guided-setup support may onboard staff (2026-12-31): the route
+    // allowlist + 60-minute audited session are the boundary. Support is
+    // not an owner, so the administrator-invite and salary gates below
+    // still refuse it — payroll and top-level access stay the school's.
+    if (!authCtx.support && !actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
       throw new ForbiddenError("This action requires one of the following roles: owner, admin.");
     }
 
@@ -282,6 +286,7 @@ export class UsersService {
             // they're on the invitation row directly now. The salary itself
             // is audited as staff-salary.set when the person accepts.
             salaryPending: input.monthlyGross !== undefined,
+            ...(authCtx.support ? { supportSessionId: authCtx.support.supportSessionId } : {}),
           },
         },
       });
@@ -330,7 +335,11 @@ export class UsersService {
     reqCtx: RequestContext,
   ): Promise<ResendStaffInvitationResponse> {
     const actorRoleKeys = await getActiveUserRoleKeys(authCtx);
-    if (!actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
+    // Guided-setup support may onboard staff (2026-12-31): the route
+    // allowlist + 60-minute audited session are the boundary. Support is
+    // not an owner, so the administrator-invite and salary gates below
+    // still refuse it — payroll and top-level access stay the school's.
+    if (!authCtx.support && !actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
       throw new ForbiddenError("This action requires one of the following roles: owner, admin.");
     }
 
@@ -341,6 +350,11 @@ export class UsersService {
     const stored = await withTenant(authCtx.schoolId, (db) =>
       this.findStaffInvitation(db, invitationId),
     );
+    if (authCtx.support && stored.pendingMonthlyGross !== null) {
+      throw new ForbiddenError(
+        "This invitation carries a salary, so the school owner or an administrator must resend it.",
+      );
+    }
     await this.assertAppointmentsDelegable(
       authCtx,
       this.validateAppointmentKeys(stored.appointmentRoleKeys),
@@ -411,7 +425,7 @@ export class UsersService {
           entityType: "invitation",
           entityId: invitation.id,
           ipAddress: reqCtx.ipAddress,
-          metadata: { replaces: old.id, email: redactEmail(old.email), roleKey: old.roleKey, appointmentRoleKeys },
+          metadata: { replaces: old.id, email: redactEmail(old.email), roleKey: old.roleKey, appointmentRoleKeys, ...(authCtx.support ? { supportSessionId: authCtx.support.supportSessionId } : {}) },
         },
       });
 
@@ -443,7 +457,11 @@ export class UsersService {
     reqCtx: RequestContext,
   ): Promise<RevokeStaffInvitationResponse> {
     const actorRoleKeys = await getActiveUserRoleKeys(authCtx);
-    if (!actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
+    // Guided-setup support may onboard staff (2026-12-31): the route
+    // allowlist + 60-minute audited session are the boundary. Support is
+    // not an owner, so the administrator-invite and salary gates below
+    // still refuse it — payroll and top-level access stay the school's.
+    if (!authCtx.support && !actorRoleKeys.some((k) => k === "owner" || k === "admin")) {
       throw new ForbiddenError("This action requires one of the following roles: owner, admin.");
     }
 
@@ -478,6 +496,7 @@ export class UsersService {
             email: redactEmail(invitation.email),
             roleKey: invitation.roleKey,
             appointmentRoleKeys: invitation.appointmentRoleKeys ?? [],
+            ...(authCtx.support ? { supportSessionId: authCtx.support.supportSessionId } : {}),
           },
         },
       });
@@ -507,6 +526,13 @@ export class UsersService {
     appointmentRoleKeys: readonly InviteAppointmentRoleKey[],
   ): Promise<void> {
     if (appointmentRoleKeys.length === 0) return;
+    // Support onboarding: the platform admin holds no tenant role grants
+    // to compare against, and the school asked us to set its staff up
+    // (principal/VP/HOD duties included). The ceiling that still binds
+    // support is the administrator main role (owner-only, above) and
+    // salary (payroll permission, above); every invite is audited with
+    // the support session id.
+    if (authCtx.support) return;
     const [actorPermissions, defs] = await Promise.all([
       withTenant(authCtx.schoolId, async (db) => {
         const grants = await db.userRole.findMany({

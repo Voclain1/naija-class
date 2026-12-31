@@ -79,7 +79,7 @@ export default function GuardiansRosterPage() {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
-  const { permissions } = useAuth();
+  const { permissions, supportAccess } = useAuth();
   const canInviteParents = hasPermission(permissions, "guardian.invite");
   const statusParam = search.get("status");
   const status = PORTAL_STATUS_FILTERS.some((f) => f.value === statusParam && f.value !== "ALL")
@@ -212,12 +212,12 @@ export default function GuardiansRosterPage() {
             Parents need portal access to see released results, timetables and fees.
           </p>
         </div>
-        <Button asChild variant="outline">
+        {!supportAccess && <Button asChild variant="outline">
           <Link href="/guardians/import">
             <FileUp className="h-4 w-4" />
             Import guardians
           </Link>
-        </Button>
+        </Button>}
       </header>
 
       {canInviteParents && <ParentJoinPanel />}
@@ -320,7 +320,7 @@ export default function GuardiansRosterPage() {
               </TableHeader>
               <TableBody>
                 {rows.map((row) => {
-                  const actions = rosterActions(row.portalStatus);
+                  const actions = rosterActions(row.portalStatus).filter((a) => !supportAccess || a === "invite" || a === "resend" || a === "revoke");
                   const busy = busyId === row.id;
                   return (
                     <TableRow key={row.id}>
