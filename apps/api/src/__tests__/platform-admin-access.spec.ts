@@ -487,7 +487,7 @@ describe("Platform admin access (2026-08-02)", () => {
     expect(row.pioneerEndsAt).toBeNull();
     expect(row.pioneerActive).toBe(false);
     // Every known feature, resolved, and off for a school nobody switched on.
-    expect(row.featureSwitches).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false });
+    expect(row.featureSwitches).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false, cbt: false, "section-settlement": false, "ai-assistant": false });
   });
 
   it("GET /platform-admin/users with no filter returns users across BOTH schools; with schoolId filters to one", async () => {
@@ -886,6 +886,8 @@ describe("Platform admin access (2026-08-02)", () => {
         pioneerGrantedAt: null,
         pioneerEndsAt: null,
         pioneerActive: false,
+        pioneerLockedPlan: null,
+        pioneerLockedPricePerTermKobo: null,
       });
       expect(await listRow(schoolA)).toMatchObject({ pioneerGrantedAt: null, pioneerActive: false });
     });
@@ -1410,11 +1412,11 @@ describe("Platform admin access (2026-08-02)", () => {
         .set("Authorization", `Bearer ${platformAdminToken}`)
         .send({ key: "assistant-help", enabled: true });
       expect(on.status).toBe(200);
-      expect(on.body).toEqual({ schoolId: schoolA, featureSwitches: { "assistant-help": true, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false } });
-      expect(await listed(schoolA)).toEqual({ "assistant-help": true, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false });
+      expect(on.body).toEqual({ schoolId: schoolA, featureSwitches: { "assistant-help": true, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false, cbt: false, "section-settlement": false, "ai-assistant": false } });
+      expect(await listed(schoolA)).toEqual({ "assistant-help": true, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false, cbt: false, "section-settlement": false, "ai-assistant": false });
       // The other school is untouched.
       expect(await stored(schoolB)).toEqual({});
-      expect(await listed(schoolB)).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false });
+      expect(await listed(schoolB)).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false, cbt: false, "section-settlement": false, "ai-assistant": false });
 
       const audit = await basePrisma.auditLog.findFirst({
         where: { action: "platform_admin.schools.set-feature", entityId: schoolA },
@@ -1432,7 +1434,7 @@ describe("Platform admin access (2026-08-02)", () => {
         .set("Authorization", `Bearer ${platformAdminToken}`)
         .send({ key: "assistant-help", enabled: false });
       expect(off.status).toBe(200);
-      expect(await listed(schoolA)).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false });
+      expect(await listed(schoolA)).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false, cbt: false, "section-settlement": false, "ai-assistant": false });
       expect(await resolver.isOn(schoolA, "assistant-help")).toBe(false);
       const offAudit = await basePrisma.auditLog.findFirst({
         where: { action: "platform_admin.schools.set-feature", entityId: schoolA },
@@ -1464,7 +1466,7 @@ describe("Platform admin access (2026-08-02)", () => {
         .send({ key: "assistant-help", enabled: true })
         .expect(200);
       expect(await stored(schoolB)).toEqual({ "legacy-key": true, "assistant-help": true });
-      expect(await listed(schoolB)).toEqual({ "assistant-help": true, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false });
+      expect(await listed(schoolB)).toEqual({ "assistant-help": true, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false, cbt: false, "section-settlement": false, "ai-assistant": false });
       await basePrisma.school.update({ where: { id: schoolB }, data: { featureSwitches: {} } });
     });
 

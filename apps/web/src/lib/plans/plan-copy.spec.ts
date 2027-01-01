@@ -48,7 +48,7 @@ describe("plan copy", () => {
 describe("plan feature status", () => {
   it("says whether the school has it, has it for now, or needs a paid plan", () => {
     expect(planFeatureStatus({ included: true, available: true })).toBe("Included");
-    expect(planFeatureStatus({ included: false, available: true })).toBe("Free during early access");
+    expect(planFeatureStatus({ included: false, available: true })).toBe("Included for now");
     expect(planFeatureStatus({ included: false, available: false })).toBe("On paid plans");
   });
 });

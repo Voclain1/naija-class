@@ -98,11 +98,14 @@ test("the platform admin, and only the platform admin, switches the Assistant on
     // Help, voice, the opt-in bank-transfer feature and student credit
     // balances (flag off by default) remain in that list.
     const pilot = dialog.getByRole("region", { name: "Pilot features" });
-    await expect(pilot.getByRole("listitem")).toHaveCount(6);
+    await expect(pilot.getByRole("listitem")).toHaveCount(9);
     await expect(pilot.getByText("Direct bank transfer", { exact: true })).toBeVisible();
     await expect(pilot.getByText("Student wallet", { exact: true })).toBeVisible();
     await expect(pilot.getByText("HR core (manual grant)", { exact: true })).toBeVisible();
     await expect(pilot.getByText("Branches (manual grant)", { exact: true })).toBeVisible();
+    await expect(pilot.getByText("CBT (manual grant)", { exact: true })).toBeVisible();
+    await expect(pilot.getByText("Section settlement routing (manual grant)", { exact: true })).toBeVisible();
+    await expect(pilot.getByText("AI assistant (manual grant)", { exact: true })).toBeVisible();
 
     const release = section.getByRole("region", { name: "AI release governance" });
     const evidence = release.getByRole("textbox", { name: "Release authorisation evidence reference" });
