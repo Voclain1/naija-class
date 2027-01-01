@@ -30,6 +30,8 @@ import {
   eventField,
   useAsync,
 } from "@/components/smart-attendance/workspace";
+import { DetailSlideover, useSlideoverParam } from "@/components/shared/detail-slideover";
+import { adjacentId, positionLabel } from "@/lib/slideover/detail-slideover";
 import { listDays, listEvents } from "@/lib/smart-attendance/smart-attendance-api";
 import { todayLagos } from "@/lib/smart-attendance/logic";
 import { LogIn, LogOut, TriangleAlert } from "lucide-react";
@@ -38,7 +40,7 @@ const LIMIT = 100;
 
 export default function SmartAttendanceExceptionsPage() {
   const [day, setDay] = useState(todayLagos());
-  const [correcting, setCorrecting] = useState<NamedPresenceEvent | null>(null);
+  const slideover = useSlideoverParam("exception");
 
   const data = useAsync(async () => {
     const [alreadyIn, noOpenVisit, studentDays, staffDays] = await Promise.all([
@@ -58,30 +60,15 @@ export default function SmartAttendanceExceptionsPage() {
     };
   }, [day]);
 
-  const correction = correcting && eventField(correcting, "id") ? (
-    <CorrectionForm
-      eventId={eventField(correcting, "id") as string}
-      onDone={() => {
-        setCorrecting(null);
-        data.reload();
-      }}
-      onCancel={() => setCorrecting(null)}
-    />
-  ) : null;
-
+  const queue = data.data ? [...data.data.alreadyIn.data, ...data.data.noOpenVisit.data] : [];
+  const queueIds = queue.map((e) => eventField(e, "id")).filter((id): id is string => Boolean(id));
+  const selected = queue.find((e) => eventField(e, "id") === slideover.selectedId) ?? null;
   const actionFor = (event: NamedPresenceEvent) => {
     const id = eventField(event, "id");
     if (!id) return null;
-    const open = correcting === event;
     return (
-      <Button
-        type="button"
-        size="sm"
-        variant={open ? "default" : "outline"}
-        aria-expanded={open}
-        onClick={() => setCorrecting(open ? null : event)}
-      >
-        {open ? "Close" : "Correct"}
+      <Button type="button" size="sm" variant="outline" onClick={() => slideover.open(id)}>
+        Review
       </Button>
     );
   };
@@ -103,7 +90,6 @@ export default function SmartAttendanceExceptionsPage() {
             value={day}
             onChange={(e) => {
               setDay(e.target.value || todayLagos());
-              setCorrecting(null);
             }}
           />
         </Field>
@@ -139,7 +125,6 @@ export default function SmartAttendanceExceptionsPage() {
             />
           </div>
 
-          {correction}
 
           <Panel
             title="Already in"
@@ -186,6 +171,35 @@ export default function SmartAttendanceExceptionsPage() {
             )}
           </Panel>
         </>
+      ) : null}
+      {selected ? (
+        <DetailSlideover
+          label="Attendance exception detail"
+          eyebrow="Gate attendance exception"
+          title={selected.person?.displayName ?? "Unmatched credential"}
+          subtitle={`${day} · ${eventField(selected, "outcome") ?? ""} · Gate scan, not classroom attendance`}
+          position={positionLabel(queueIds, slideover.selectedId ?? "")}
+          onPrev={adjacentId(queueIds, slideover.selectedId ?? "", -1) ? () => slideover.step(adjacentId(queueIds, slideover.selectedId ?? "", -1)!) : null}
+          onNext={adjacentId(queueIds, slideover.selectedId ?? "", 1) ? () => slideover.step(adjacentId(queueIds, slideover.selectedId ?? "", 1)!) : null}
+          prevLabel="Previous exception"
+          nextLabel="Next exception"
+          onClose={slideover.close}
+        >
+          <div className="flex min-w-0 flex-col gap-4">
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div><dt className="text-muted-foreground">Direction</dt><dd className="font-medium">{eventField(selected, "action", "direction") ?? "—"}</dd></div>
+              <div><dt className="text-muted-foreground">Outcome</dt><dd className="font-medium">{eventField(selected, "outcome") ?? "—"}</dd></div>
+              <div><dt className="text-muted-foreground">Recorded by</dt><dd className="font-medium break-words">{selected.actorDisplayName ?? "—"}</dd></div>
+              <div><dt className="text-muted-foreground">Person type</dt><dd className="font-medium">{eventField(selected, "holderKind") ?? "—"}</dd></div>
+            </dl>
+            <p className="text-sm text-muted-foreground">A missing gate scan is not an absence. Correct only with a verified reason; the server re-checks your review permission.</p>
+            <CorrectionForm
+              eventId={eventField(selected, "id") as string}
+              onDone={() => { slideover.close(); data.reload(); }}
+              onCancel={slideover.close}
+            />
+          </div>
+        </DetailSlideover>
       ) : null}
     </SmartAttendanceShell>
   );
