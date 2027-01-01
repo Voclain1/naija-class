@@ -15,6 +15,7 @@ import type { AuthContext } from "../../common/auth/auth-context.js";
 import { verifyPassword } from "../../common/auth/password.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
+import { schoolEntitlement } from "../../common/plans/entitlement.js";
 import { hrLeaveWorkingDays } from "./hr.service.js";
 
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
@@ -171,10 +172,21 @@ export class HrPayrollService {
   constructor(private readonly switches: FeatureSwitchesService) {}
 
   private async assertEntitled(authCtx: AuthContext): Promise<void> {
-    const school = await withTenant(authCtx.schoolId, (db) =>
-      db.school.findFirst({ where: { id: authCtx.schoolId }, select: { plan: true } }));
-    if ((school?.plan ?? "FREE") !== "FREE") return;
-    if (await this.switches.isOn(authCtx.schoolId, "hr")) return;
+    // Same entitlement as the rest of HR — paid plan OR pioneer-active OR
+    // manual `hr` switch (common/plans/entitlement.ts), not a private copy.
+    const entitlement = await schoolEntitlement(
+      () =>
+        withTenant(authCtx.schoolId, (db) =>
+          db.school.findFirst({
+            where: { id: authCtx.schoolId },
+            select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true },
+          }),
+        ),
+      this.switches,
+      authCtx.schoolId,
+      "hr",
+    );
+    if (entitlement.entitled) return;
     throw new ForbiddenError("HR_NOT_ENTITLED",
       "HR payroll is available on paid plans and for pioneer schools. Upgrade the school plan or ask the platform team to enable the pioneer HR grant.");
   }

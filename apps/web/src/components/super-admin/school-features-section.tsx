@@ -13,6 +13,8 @@ import {
   type PlatformAdminSchoolDto,
   type PlatformAdminSetPlanInput,
   type PlatformAdminSetPlanResponse,
+  type PlatformAdminSetPioneerInput,
+  type PlatformAdminSetPioneerResponse,
   FEATURE_KEYS,
   FEATURE_LABELS,
   type FeatureKey,
@@ -289,6 +291,170 @@ export function PlanSection({
         <p className="text-sm text-destructive">
           Enter a whole number of students, up to {PLATFORM_ADMIN_STUDENT_CAP_MAX.toLocaleString("en-NG")}, or leave it blank.
         </p>
+      ) : null}
+    </section>
+  );
+}
+
+// Pioneer status (Phase A), directly after Plan: commercial status together.
+// Deliberately NOT inside Pilot features (pioneer is a dated status on the
+// school, not a switch) and NOT merged into the early-access marker row in
+// SchoolSwitchesSection (that marker is inert; this one entitles HR and
+// Branches on the Free plan). The manual `hr`/`branches` pilot switches stay
+// independent grants, so this section names them when they are also on:
+// ending pioneer does not switch them off.
+const fmtPioneerDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+export function PioneerSection({
+  school,
+  onChanged,
+}: {
+  school: PlatformAdminSchoolDto;
+  onChanged: (patch: Partial<PlatformAdminSchoolDto>) => void;
+}) {
+  const [endsDate, setEndsDate] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState<PlatformAdminSetPioneerInput["action"] | null>(null);
+
+  useEffect(() => {
+    // Stored ends are end-of-day Lagos instants (22:59 UTC), so the UTC
+    // date part is the day the operator picked.
+    setEndsDate(school.pioneerEndsAt ? school.pioneerEndsAt.slice(0, 10) : "");
+    setReason("");
+  }, [school.schoolId, school.pioneerGrantedAt, school.pioneerEndsAt]);
+
+  const manualGrants = [
+    school.featureSwitches.hr ? "HR core" : null,
+    school.featureSwitches.branches ? "Branches" : null,
+  ].filter((label): label is string => label !== null);
+  const reasonReady = reason.trim().length >= 3;
+
+  async function send(action: PlatformAdminSetPioneerInput["action"]) {
+    if (action === "end" || action === "revoke") {
+      const verb = action === "end" ? "End pioneer for" : "Revoke pioneer for";
+      if (
+        !window.confirm(
+          `${verb} ${school.name}? HR and Branches stay on only if the school is on a paid plan or the manual pilot switch is on.`,
+        )
+      ) {
+        return;
+      }
+    }
+    setBusy(action);
+    try {
+      const payload: PlatformAdminSetPioneerInput =
+        action === "mark"
+          ? {
+              action,
+              // End of the chosen day in Lagos (UTC+1, no daylight saving),
+              // sent as an explicit instant — never a bare date.
+              endsAt: endsDate ? new Date(`${endsDate}T23:59:59.999+01:00`).toISOString() : null,
+            }
+          : { action, reason: reason.trim() };
+      const res = await proxyFetch<PlatformAdminSetPioneerResponse>(
+        `/api/platform-admin/schools/${school.schoolId}/pioneer`,
+        { method: "PATCH", body: JSON.stringify(payload) },
+      );
+      onChanged({
+        pioneerGrantedAt: res.pioneerGrantedAt,
+        pioneerEndsAt: res.pioneerEndsAt,
+        pioneerActive: res.pioneerActive,
+      });
+      setReason("");
+      toast.success(
+        action === "mark"
+          ? `${school.name} is a pioneer school${res.pioneerEndsAt ? ` until ${fmtPioneerDate(res.pioneerEndsAt)}` : ""}.`
+          : action === "end"
+            ? `Pioneer ended for ${school.name}.`
+            : `Pioneer revoked for ${school.name}.`,
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not update pioneer status.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const state = !school.pioneerGrantedAt
+    ? "Not a pioneer school. Marking it pioneer switches HR and Branches on while it stays on the Free plan."
+    : school.pioneerActive
+      ? `Pioneer since ${fmtPioneerDate(school.pioneerGrantedAt)}${school.pioneerEndsAt ? `, ends ${fmtPioneerDate(school.pioneerEndsAt)}` : ", open-ended"}. HR and Branches are on while pioneer is active.`
+      : `Pioneer since ${fmtPioneerDate(school.pioneerGrantedAt)}, ended ${school.pioneerEndsAt ? fmtPioneerDate(school.pioneerEndsAt) : ""}. HR and Branches now need a paid plan or the manual pilot switch.`;
+
+  return (
+    <section className="flex flex-col gap-3 border-t pt-4" aria-labelledby="manage-pioneer">
+      <h3 id="manage-pioneer" className="flex items-center gap-2 font-medium">
+        Pioneer
+        <Badge variant={school.pioneerActive ? "success" : "muted"}>
+          {school.pioneerActive ? "Active" : school.pioneerGrantedAt ? "Ended" : "No"}
+        </Badge>
+      </h3>
+      <p className="text-sm text-muted-foreground">
+        {state} Separate from the early-access marker, which switches nothing on.
+        {manualGrants.length > 0
+          ? ` Manual grant also on: ${manualGrants.join(" and ")} (Pilot features below) — ending pioneer will not switch ${manualGrants.length === 1 ? "it" : "them"} off.`
+          : ""}
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pioneer-ends-date">Pioneer end date (optional)</Label>
+          <Input
+            id="pioneer-ends-date"
+            type="date"
+            value={endsDate}
+            onChange={(e) => setEndsDate(e.target.value)}
+            className="w-44"
+          />
+        </div>
+        <Button type="button" disabled={busy !== null} onClick={() => void send("mark")}>
+          {busy === "mark" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+          {school.pioneerActive
+            ? "Save end date"
+            : school.pioneerGrantedAt
+              ? "Mark as pioneer again"
+              : "Mark as pioneer"}
+        </Button>
+      </div>
+      {school.pioneerGrantedAt ? (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pioneer-reason">Reason for ending or revoking</Label>
+            <Input
+              id="pioneer-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Recorded in the audit history"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {school.pioneerActive ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy !== null || !reasonReady}
+                onClick={() => void send("end")}
+              >
+                {busy === "end" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+                End now
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy !== null || !reasonReady}
+              onClick={() => void send("revoke")}
+            >
+              {busy === "revoke" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+              Revoke
+            </Button>
+          </div>
+          {!reasonReady ? (
+            <p className="text-sm text-muted-foreground">
+              Write a short reason first — ending or revoking pioneer is recorded with it.
+            </p>
+          ) : null}
+        </>
       ) : null}
     </section>
   );

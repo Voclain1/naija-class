@@ -16,6 +16,15 @@ export function describeAuditEntry(e: Pick<PlatformAdminAuditEntryDto, "action" 
       return "Created the school and invited its owner";
     case "platform_admin.schools.set-early-access":
       return m.to ? "Marked as early access" : "Removed early access";
+    case "platform_admin.schools.set-pioneer": {
+      const to = (m.to ?? {}) as { pioneerEndsAt?: string | null };
+      const reason = typeof m.reason === "string" && m.reason ? ` — “${m.reason}”` : "";
+      if (m.action === "revoke") return `Revoked pioneer${reason}`;
+      if (m.action === "end") return `Ended pioneer${reason}`;
+      return to.pioneerEndsAt
+        ? `Marked as pioneer (until ${new Date(to.pioneerEndsAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })})${reason}`
+        : `Marked as pioneer${reason}`;
+    }
     case "platform_admin.schools.set-ai-enabled":
       return m.from === m.to ? `Confirmed AI is ${onOff(m.to)}` : `Turned AI ${onOff(m.to)}`;
     case "platform_admin.schools.set-plan": {

@@ -111,6 +111,61 @@ export function planFeatureAvailable(plan: SchoolPlan, feature: PlanFeature, enf
   return enforcement === "warn" || planIncludesFeature(plan, feature);
 }
 
+// ---------------------------------------------------------------------------
+// Pioneer status and HR/Branches entitlement (Phase A).
+//
+// Pioneer is a dated, operator-set status on the school
+// (School.pioneerGrantedAt / pioneerEndsAt), distinct from the inert
+// earlyAccessGrantedAt marker and from the manual `hr` / `branches` feature
+// switches. It entitles exactly the two features that used to be granted by
+// those switches alone — HR core (with payroll) and Branches. It does NOT
+// lift student caps, PLAN_FEATURES or announcement limits: those stay
+// governed by the plan and PLAN_ENFORCEMENT exactly as before.
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether the school's pioneer period is live at `now`. No grant stamp is
+ * never pioneer; a future grant stamp is not yet pioneer; a null end is
+ * open-ended until the operator ends or revokes it; the end instant itself
+ * is already over (endsAt is exclusive), so "ends 31 Jan" stored as the
+ * first instant of 1 Feb covers the whole of 31 Jan.
+ */
+export function isPioneerActive(
+  school: { pioneerGrantedAt: Date | string | null; pioneerEndsAt: Date | string | null },
+  now: Date = new Date(),
+): boolean {
+  if (!school.pioneerGrantedAt) return false;
+  const grantedAt = new Date(school.pioneerGrantedAt).getTime();
+  if (Number.isNaN(grantedAt) || grantedAt > now.getTime()) return false;
+  if (!school.pioneerEndsAt) return true;
+  const endsAt = new Date(school.pioneerEndsAt).getTime();
+  return !Number.isNaN(endsAt) && now.getTime() < endsAt;
+}
+
+/**
+ * Why a school is (or is not) entitled to HR / Branches. "manual" is the
+ * operator-set `hr` / `branches` feature switch on its own — before Phase A
+ * that reported as "pioneer", which made a hand-granted switch
+ * indistinguishable from a real pioneer period.
+ */
+export type EntitlementSource = "paid" | "pioneer" | "manual" | "none";
+
+/**
+ * The one entitlement rule: paid plan OR pioneer-active OR manual switch.
+ * Precedence (paid > pioneer > manual) decides only the reported source;
+ * entitlement itself is the OR of the three.
+ */
+export function resolveEntitlement(input: {
+  plan: SchoolPlan;
+  pioneerActive: boolean;
+  manualSwitchOn: boolean;
+}): { entitled: boolean; source: EntitlementSource } {
+  if (input.plan !== "FREE") return { entitled: true, source: "paid" };
+  if (input.pioneerActive) return { entitled: true, source: "pioneer" };
+  if (input.manualSwitchOn) return { entitled: true, source: "manual" };
+  return { entitled: false, source: "none" };
+}
+
 export interface SchoolPlanFeatureDto {
   feature: PlanFeature;
   label: string;

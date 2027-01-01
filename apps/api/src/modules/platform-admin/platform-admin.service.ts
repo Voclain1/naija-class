@@ -11,6 +11,7 @@ import {
   type PaystackSetupStatus,
   PLATFORM_AUDIT_PAGE_SIZE,
   PLATFORM_AUDIT_VIEW_ACTIONS,
+  isPioneerActive,
   studentCapFor,
   type PlatformAdminAuditEntryDto,
   type PlatformAdminAuditLogQuery,
@@ -52,6 +53,8 @@ import {
   type SmsSenderStatus,
   type PlatformAdminSetEarlyAccessInput,
   type PlatformAdminSetEarlyAccessResponse,
+  type PlatformAdminSetPioneerInput,
+  type PlatformAdminSetPioneerResponse,
   type PlatformAdminUserDto,
   AI_DATA_CLASSIFICATIONS,
   type AiReleaseAttestInput,
@@ -165,6 +168,8 @@ interface ListSchoolsRow {
   sms_sender_status: SmsSenderStatus;
   // JSONB; read through parseFeatureSwitches, never trusted as typed.
   feature_switches: unknown;
+  pioneer_granted_at: Date | null;
+  pioneer_ends_at: Date | null;
 }
 
 // Mirrors platform_admin_list_paystack_setup_requests()'s columns.
@@ -300,6 +305,7 @@ const SCHOOLS_LIST_AUDIT_ACTION = "platform_admin.schools.list";
 const USERS_LIST_AUDIT_ACTION = "platform_admin.users.list";
 const SCHOOLS_CREATE_AUDIT_ACTION = "platform_admin.schools.create";
 const SCHOOLS_SET_EARLY_ACCESS_AUDIT_ACTION = "platform_admin.schools.set-early-access";
+const SCHOOLS_SET_PIONEER_AUDIT_ACTION = "platform_admin.schools.set-pioneer";
 const SCHOOLS_SET_AI_ENABLED_AUDIT_ACTION = "platform_admin.schools.set-ai-enabled";
 const SCHOOLS_SET_STAFF_MOBILE_AUDIT_ACTION = "platform_admin.schools.set-staff-mobile";
 const SCHOOLS_SET_INTERNAL_TEST_AUDIT_ACTION = "platform_admin.schools.set-internal-test";
@@ -447,6 +453,14 @@ export class PlatformAdminService {
       smsSenderId: r.sms_sender_id,
       smsSenderStatus: r.sms_sender_status,
       featureSwitches: parseFeatureSwitches(r.feature_switches),
+      pioneerGrantedAt: r.pioneer_granted_at ? r.pioneer_granted_at.toISOString() : null,
+      pioneerEndsAt: r.pioneer_ends_at ? r.pioneer_ends_at.toISOString() : null,
+      // Computed here, on the API clock — one clock source for "active",
+      // the same isPioneerActive the entitlement resolver runs.
+      pioneerActive: isPioneerActive({
+        pioneerGrantedAt: r.pioneer_granted_at,
+        pioneerEndsAt: r.pioneer_ends_at,
+      }),
     }));
   }
 
@@ -699,6 +713,135 @@ export class PlatformAdminService {
       earlyAccessGrantedAt: updated.earlyAccessGrantedAt
         ? updated.earlyAccessGrantedAt.toISOString()
         : null,
+    };
+  }
+
+  // PATCH /platform-admin/schools/:schoolId/pioneer — mark, end or revoke a
+  // school's pioneer period (Phase A). Unlike early-access this is live
+  // entitlement (HR and Branches on the Free plan), so it follows
+  // setFeatureSwitch's transactional pattern, not setEarlyAccess/setPlan's
+  // update-then-audit: row lock, compute the next state from the locked
+  // row, update and audit in the same transaction, so a change can never
+  // land without its audit row and two operators cannot race a transition.
+  // `schools` has no RLS, so no SECURITY DEFINER function and no GUC.
+  //
+  // Transitions (platform-admin-set-pioneer.dto.ts):
+  //   mark    not active (never marked, ended or revoked): grant = now,
+  //           end = input.endsAt ?? null. Already active: the grant stamp
+  //           does NOT move (unlike early-access re-stamping); only the end
+  //           adjusts, and only when endsAt is supplied (null re-opens it).
+  //   end     keep the grant, end = input.endsAt ?? now (future schedules
+  //           the end, past records when it ended). Never-pioneer is a
+  //           conflict, not a silent no-op.
+  //   revoke  clear both stamps — the mark was a mistake. Audited even
+  //           when already clear ("an operator asserted this state").
+  // Reason is required for end/revoke (the internal-test precedent); the
+  // DTO enforces it and this re-checks, so a direct service caller cannot
+  // skip it. Marking pioneer never touches earlyAccessGrantedAt or the
+  // manual hr/branches switches, and ending/revoking never switches those
+  // off — they are independent grants, surfaced side by side in Manage.
+  async setPioneer(
+    schoolId: string,
+    input: PlatformAdminSetPioneerInput,
+    adminCtx: PlatformAdminContext,
+    reqCtx: RequestContext,
+  ): Promise<PlatformAdminSetPioneerResponse> {
+    const reason = input.reason?.trim() ? input.reason.trim() : null;
+    if ((input.action === "end" || input.action === "revoke") && !reason) {
+      throw new ValidationError(
+        "PIONEER_REASON_REQUIRED",
+        "A reason is required to end or revoke pioneer status.",
+      );
+    }
+    const now = new Date();
+    const endsAt = input.endsAt ? new Date(input.endsAt) : null;
+
+    const next = await basePrisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<
+        { pioneer_granted_at: Date | null; pioneer_ends_at: Date | null }[]
+      >`
+        SELECT pioneer_granted_at, pioneer_ends_at FROM schools WHERE id = ${schoolId} FOR UPDATE
+      `;
+      const row = locked[0];
+      if (!row) throw new NotFoundError("School not found.");
+      const from = {
+        pioneerGrantedAt: row.pioneer_granted_at,
+        pioneerEndsAt: row.pioneer_ends_at,
+      };
+
+      let to: { pioneerGrantedAt: Date | null; pioneerEndsAt: Date | null };
+      if (input.action === "mark") {
+        if (endsAt && endsAt.getTime() <= now.getTime()) {
+          throw new ValidationError(
+            "PIONEER_ENDS_AT_INVALID",
+            "The pioneer end date must be in the future. To finish pioneer now, use end instead of mark.",
+          );
+        }
+        to = isPioneerActive(from, now)
+          ? {
+              pioneerGrantedAt: from.pioneerGrantedAt,
+              pioneerEndsAt: input.endsAt === undefined ? from.pioneerEndsAt : endsAt,
+            }
+          : { pioneerGrantedAt: now, pioneerEndsAt: endsAt };
+      } else if (input.action === "end") {
+        if (!from.pioneerGrantedAt) {
+          throw new ConflictError(
+            "PIONEER_NOT_ACTIVE",
+            "This school is not marked pioneer, so there is no pioneer period to end.",
+          );
+        }
+        const end = endsAt ?? now;
+        if (end.getTime() <= from.pioneerGrantedAt.getTime()) {
+          throw new ValidationError(
+            "PIONEER_ENDS_AT_INVALID",
+            "The pioneer end date must be after the date pioneer was granted.",
+          );
+        }
+        to = { pioneerGrantedAt: from.pioneerGrantedAt, pioneerEndsAt: end };
+      } else {
+        to = { pioneerGrantedAt: null, pioneerEndsAt: null };
+      }
+
+      const updated = await tx.school.update({
+        where: { id: schoolId },
+        data: { pioneerGrantedAt: to.pioneerGrantedAt, pioneerEndsAt: to.pioneerEndsAt },
+        select: { pioneerGrantedAt: true, pioneerEndsAt: true },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          // schoolId: null, as for every action on this surface: audit_logs'
+          // RLS only lets null-schoolId rows through a GUC-less read. The
+          // school is identified by entityId.
+          schoolId: null,
+          userId: adminCtx.userId,
+          action: SCHOOLS_SET_PIONEER_AUDIT_ACTION,
+          entityType: "school",
+          entityId: schoolId,
+          ipAddress: reqCtx.ipAddress,
+          metadata: {
+            field: "pioneer",
+            action: input.action,
+            from: {
+              pioneerGrantedAt: from.pioneerGrantedAt?.toISOString() ?? null,
+              pioneerEndsAt: from.pioneerEndsAt?.toISOString() ?? null,
+            },
+            to: {
+              pioneerGrantedAt: updated.pioneerGrantedAt?.toISOString() ?? null,
+              pioneerEndsAt: updated.pioneerEndsAt?.toISOString() ?? null,
+            },
+            reason,
+          },
+        },
+      });
+      return updated;
+    });
+
+    return {
+      schoolId,
+      pioneerGrantedAt: next.pioneerGrantedAt ? next.pioneerGrantedAt.toISOString() : null,
+      pioneerEndsAt: next.pioneerEndsAt ? next.pioneerEndsAt.toISOString() : null,
+      pioneerActive: isPioneerActive(next, now),
     };
   }
 

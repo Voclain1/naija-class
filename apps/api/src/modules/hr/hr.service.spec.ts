@@ -13,7 +13,7 @@ import { HrService, hrLeaveWorkingDays } from "./hr.service.js";
 
 const admin = { sessionId: "s1", userId: "admin-1", schoolId: "school-1" };
 
-function makeDb(plan = "STARTER") {
+function makeDb(plan = "STARTER", pioneer: { pioneerGrantedAt: Date | null; pioneerEndsAt: Date | null } = { pioneerGrantedAt: null, pioneerEndsAt: null }) {
   const departments: any[] = [];
   const employees: any[] = [];
   const documents: any[] = [];
@@ -35,7 +35,7 @@ function makeDb(plan = "STARTER") {
   const match = (row: any, where: any) => Object.entries(where).every(([k, v]) =>
     v === undefined || row[k] === v);
   const db: any = {
-    school: { findFirst: vi.fn(async () => ({ plan })) },
+    school: { findFirst: vi.fn(async () => ({ plan, ...pioneer })) },
     user: { findFirst: vi.fn(async ({ where }: any) => users.find((u) => match(u, where)) ?? null) },
     hrDepartment: {
       findMany: vi.fn(async () => departments.map((d) => ({
@@ -130,8 +130,8 @@ function makeDb(plan = "STARTER") {
   return { db, departments, employees, documents, tasks, audits, users, leaveTypes, leaveRequests, attendance, covers };
 }
 
-function service(pioneer = false) {
-  return new HrService({ isOn: async () => pioneer } as any);
+function service(manualSwitchOn = false) {
+  return new HrService({ isOn: async () => manualSwitchOn } as any);
 }
 
 describe("HrService entitlement", () => {
@@ -143,13 +143,33 @@ describe("HrService entitlement", () => {
       .rejects.toMatchObject({ code: "HR_NOT_ENTITLED" });
   });
 
-  it("paid plan is entitled; pioneer switch entitles a free school", async () => {
+  it("paid plan is entitled; the manual switch entitles a free school as manual", async () => {
     makeDb("STARTER");
     await expect(service(false).entitlement(admin))
       .resolves.toEqual({ entitled: true, plan: "STARTER", source: "paid" });
     makeDb("FREE");
     await expect(service(true).entitlement(admin))
+      .resolves.toEqual({ entitled: true, plan: "FREE", source: "manual" });
+  });
+
+  it("pioneer-active entitles a free school with the switch off; ended falls back to the switch", async () => {
+    const day = 86_400_000;
+    makeDb("FREE", { pioneerGrantedAt: new Date(Date.now() - day), pioneerEndsAt: new Date(Date.now() + day) });
+    await expect(service(false).entitlement(admin))
       .resolves.toEqual({ entitled: true, plan: "FREE", source: "pioneer" });
+    // Open-ended pioneer is active too.
+    makeDb("FREE", { pioneerGrantedAt: new Date(Date.now() - day), pioneerEndsAt: null });
+    await expect(service(false).entitlement(admin))
+      .resolves.toEqual({ entitled: true, plan: "FREE", source: "pioneer" });
+    // Ended pioneer: manual switch on reports manual, off reports none and blocks.
+    makeDb("FREE", { pioneerGrantedAt: new Date(Date.now() - 2 * day), pioneerEndsAt: new Date(Date.now() - day) });
+    await expect(service(true).entitlement(admin))
+      .resolves.toEqual({ entitled: true, plan: "FREE", source: "manual" });
+    const svc = service(false);
+    await expect(svc.entitlement(admin))
+      .resolves.toEqual({ entitled: false, plan: "FREE", source: "none" });
+    await expect(svc.createDepartment(admin, { name: "Academics" }))
+      .rejects.toMatchObject({ code: "HR_NOT_ENTITLED" });
   });
 });
 

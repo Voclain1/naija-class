@@ -452,7 +452,14 @@ The whole list, with where each step is done and its status, is
     customisation and AI comment drafts require Starter and up under enforce;
   - other feature limits by plan (parent communication, staff management,
     finance dashboard, API access): needs its own plan once the list is final;
-  - billing schools, and tracking the free term;
+  - billing schools, and tracking the free term (pioneer status itself is
+    built — Phase A, `docs/modules/plans.md` D6: dated
+    `pioneerGrantedAt`/`pioneerEndsAt`, HR/Branches entitlement, audited
+    mark/end/revoke, backfilled from nothing. Still open: converting
+    existing manual `hr`/`branches` switch grants to pioneer dates and
+    switching them off, per school; whether pioneer should ever lift caps
+    or plan features; retiring or merging the `earlyAccessGrantedAt`
+    marker now that pioneer is authoritative);
   - backfilling `earlyAccessGrantedAt`.
 - [ ] **Platform admin decisions:**
   - **Impersonation:** read-only or read-write, notification, audit, consent.

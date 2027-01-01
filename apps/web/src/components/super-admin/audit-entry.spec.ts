@@ -36,6 +36,30 @@ describe("describeAuditEntry", () => {
       "Sent a new owner invitation to a corrected address",
     );
     expect(d("platform_admin.schools.set-early-access", { from: null, to: "2026-10-07T00:00:00.000Z" })).toBe("Marked as early access");
+    expect(
+      d("platform_admin.schools.set-pioneer", {
+        action: "mark",
+        to: { pioneerGrantedAt: "2027-01-01T00:00:00.000Z", pioneerEndsAt: null },
+        reason: null,
+      }),
+    ).toBe("Marked as pioneer");
+    expect(
+      d("platform_admin.schools.set-pioneer", {
+        action: "mark",
+        to: { pioneerGrantedAt: "2027-01-01T00:00:00.000Z", pioneerEndsAt: "2027-04-01T22:59:59.999Z" },
+        reason: null,
+      }),
+    ).toContain("Marked as pioneer (until ");
+    expect(d("platform_admin.schools.set-pioneer", { action: "end", reason: "Term finished" })).toBe(
+      "Ended pioneer — “Term finished”",
+    );
+    expect(d("platform_admin.schools.set-pioneer", { action: "revoke", reason: "Marked in error" })).toBe(
+      "Revoked pioneer — “Marked in error”",
+    );
+    // Manual grants read with the renamed label, including on old rows.
+    expect(d("platform_admin.schools.set-feature", { key: "hr", from: false, to: true })).toBe(
+      "Turned HR core (manual grant) on",
+    );
   });
 
   it("copes with missing metadata", () => {

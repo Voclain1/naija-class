@@ -87,8 +87,9 @@ published terms move a school up "from the following billing period" anyway.
   parent communication, staff management, the finance dashboard, API access
   and so on. Only report cards (D5) are limited; the rest needs its own plan,
   once the owner confirms the feature list is final.
-- **Billing.** No invoices to schools, no Paystack subscription, no free-term
-  tracking. The pioneer "one term free" is honoured by the operator.
+- **Billing.** No invoices to schools, no Paystack subscription. The pioneer
+  "one term free" is still honoured by the operator: pioneer status (D6)
+  records the period, but nothing bills or counts a free term against it.
 - **Automatic plan changes.** A school over its cap is shown the notice; the
   operator moves it up.
 
@@ -119,6 +120,43 @@ carries the API's enforcement setting. Logos and student photos are embedded
 from canonical tenant storage keys, outside the database transaction; arbitrary
 stored image URLs are never fetched by the document.
 
+### D6. Pioneer status is a dated period on the school (Phase A)
+
+`School.pioneerGrantedAt` / `pioneerEndsAt` (migration
+`20270413120000_school_pioneer`, backfills nothing), set only by the operator
+from the Manage dialog's Pioneer section
+(`PATCH /platform-admin/schools/:schoolId/pioneer` — mark / end / revoke,
+transactional, audited as `platform_admin.schools.set-pioneer`, reason
+required to end or revoke). Both null = not pioneer; a null end is
+open-ended; the end instant is exclusive; re-marking while active does not
+move the grant stamp.
+
+A pioneer-active school is entitled to **HR core (with payroll) and
+Branches** on the Free plan. The one rule, shared by all three callers
+(`resolveEntitlement` in `@school-kit/types`, run by
+`apps/api/src/common/plans/entitlement.ts`): **paid plan OR pioneer-active OR
+manual feature switch**, reported as source `paid` / `pioneer` / `manual` /
+`none`. Before Phase A the manual `hr`/`branches` switch reported as
+`pioneer`; it now reports as `manual`, so the roster and audit can answer
+"why is this school entitled".
+
+Boundaries, deliberate:
+
+- Pioneer does **not** lift student caps, `PLAN_FEATURES` or announcement
+  limits, and does not change `PLAN_ENFORCEMENT`. Caps and plan features
+  stay governed by D1–D5.
+- Pioneer is independent of `earlyAccessGrantedAt` (the inert "who was here
+  early" marker) and of the manual `hr`/`branches` switches: marking,
+  ending or revoking one never touches the others. Ending pioneer does not
+  switch a manual grant off — the Manage dialog names a manual grant that
+  is also on.
+- `FEATURES_DISABLED=hr` / `=branches` kills only the manual path. Paid and
+  pioneer schools bypass it, exactly as paid plans already did; it is not a
+  full HR/Branches kill.
+- Nothing is backfilled or auto-converted: existing switch grants keep
+  working as manual grants until an operator marks the school pioneer and
+  turns the switch off. Converting them is a later, per-school decision.
+
 ## Surfaces
 
 | Surface | Who | What |
@@ -127,7 +165,8 @@ stored image URLs are never fetched by the document.
 | Settings → Plan (`/settings/plan`) | owner, admin | the same, in words |
 | Students page notice | owner, admin | at `near` and `over`; on the website and, since 2026-10-14, on the app's Students screen (`PlanNotice`, the same sentences) |
 | `PATCH /platform-admin/schools/:schoolId/plan` | platform admin | `{ plan, studentCapOverride }` |
-| `platform_admin_list_schools()` | platform admin | adds `plan`, `student_cap_override`, `students_on_roll` |
+| `PATCH /platform-admin/schools/:schoolId/pioneer` | platform admin | `{ action: "mark" \| "end" \| "revoke", endsAt?, reason? }` (D6) |
+| `platform_admin_list_schools()` | platform admin | adds `plan`, `student_cap_override`, `students_on_roll`; 13th revision appends `pioneer_granted_at`, `pioneer_ends_at` |
 
 ## Switching enforcement on
 

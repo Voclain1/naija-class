@@ -437,9 +437,19 @@ describe("Platform admin access (2026-08-02)", () => {
     //     test/demo/QA tenancy is not a blind write. Operator-set status
     //     about the tenancy, like staffMobileEnabled; it changes only the
     //     school's search state, never its access.
+    //   - pioneerGrantedAt, pioneerEndsAt, pioneerActive
+    //                                     Phase A (migration
+    //     20270413120000_school_pioneer, roster fn 13th revision): the read
+    //     for PATCH .../pioneer, so marking/ending/revoking pioneer is not
+    //     a blind write, and the roster can badge pioneer schools.
+    //     Operator-set commercial status about the tenancy, like plan;
+    //     pioneerActive is computed by the API from the two stamps.
     expect(Object.keys(row).sort()).toEqual(
       [
         "featureSwitches",
+        "pioneerGrantedAt",
+        "pioneerEndsAt",
+        "pioneerActive",
         "isInternalTestSchool",
         "aiEnabled",
         "smsSenderId",
@@ -472,6 +482,10 @@ describe("Platform admin access (2026-08-02)", () => {
     expect(row.slug).toBe(`platform-admin-a-${runId}`);
     expect(row.hasOwner).toBe(true);
     expect(row.isInternalTestSchool).toBe(false);
+    // Nobody backfilled pioneer: a school nobody marked is not pioneer.
+    expect(row.pioneerGrantedAt).toBeNull();
+    expect(row.pioneerEndsAt).toBeNull();
+    expect(row.pioneerActive).toBe(false);
     // Every known feature, resolved, and off for a school nobody switched on.
     expect(row.featureSwitches).toEqual({ "assistant-help": false, "assistant-billing": false, "student-intake": false, "reminder-campaigns": false, "student-corrections": false, "assistant-workspace": false, "assistant-model-routing": false, "assistant-voice": false, "direct-bank-transfer": false, "student-credit": false, hr: false, branches: false });
   });
@@ -791,6 +805,101 @@ describe("Platform admin access (2026-08-02)", () => {
         .set("Authorization", `Bearer ${platformAdminToken}`)
         .send({ earlyAccess: true });
       expect(res.status).toBe(404);
+    });
+  });
+
+  // ---- Pioneer status (Phase A) — live entitlement, unlike early-access ----
+  //
+  // Mark/end/revoke round-trip through the roster, audit rows carry the
+  // transition, reason is required to end/revoke, a past end on mark is
+  // refused, and re-marking while active does not move the grant stamp.
+  describe("PATCH /platform-admin/schools/:schoolId/pioneer", () => {
+    const url = (schoolId: string) => `/api/v1/platform-admin/schools/${schoolId}/pioneer`;
+    const send = (schoolId: string, body: unknown, token = platformAdminToken) =>
+      request(app.getHttpServer()).patch(url(schoolId)).set("Authorization", `Bearer ${token}`).send(body as object);
+    const listRow = async (schoolId: string) => {
+      const res = await request(app.getHttpServer())
+        .get("/api/v1/platform-admin/schools")
+        .set("Authorization", `Bearer ${platformAdminToken}`);
+      expect(res.status).toBe(200);
+      return res.body.find((r: { schoolId: string }) => r.schoolId === schoolId);
+    };
+
+    it("is refused to school staff and without a token", async () => {
+      expect((await send(schoolA, { action: "mark" }, ownerAToken)).status).toBe(403);
+      const unauthorized = await request(app.getHttpServer()).patch(url(schoolA)).send({ action: "mark" });
+      expect(unauthorized.status).toBe(401);
+    });
+
+    it("marks, re-marks without moving the grant, ends and revokes — audited, read back each time", async () => {
+      const endsAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
+      const marked = await send(schoolA, { action: "mark", endsAt });
+      expect(marked.status).toBe(200);
+      expect(marked.body).toMatchObject({ schoolId: schoolA, pioneerEndsAt: endsAt, pioneerActive: true });
+      expect(marked.body.pioneerGrantedAt).not.toBeNull();
+      const grantedAt = marked.body.pioneerGrantedAt as string;
+      expect(await listRow(schoolA)).toMatchObject({
+        pioneerGrantedAt: grantedAt,
+        pioneerEndsAt: endsAt,
+        pioneerActive: true,
+      });
+      // The other school is untouched, and early access was not set for it.
+      expect(await listRow(schoolB)).toMatchObject({ pioneerGrantedAt: null, pioneerActive: false });
+
+      // Re-mark while active with no end supplied: grant stamp and end stay.
+      const remarked = await send(schoolA, { action: "mark" });
+      expect(remarked.status).toBe(200);
+      expect(remarked.body).toMatchObject({ pioneerGrantedAt: grantedAt, pioneerEndsAt: endsAt, pioneerActive: true });
+
+      // Re-mark adjusting the end to open-ended: grant still does not move.
+      const reopened = await send(schoolA, { action: "mark", endsAt: null });
+      expect(reopened.body).toMatchObject({ pioneerGrantedAt: grantedAt, pioneerEndsAt: null, pioneerActive: true });
+
+      // End now, with a reason: grant kept, no longer active.
+      const ended = await send(schoolA, { action: "end", reason: "Pioneer term finished" });
+      expect(ended.status).toBe(200);
+      expect(ended.body.pioneerGrantedAt).toBe(grantedAt);
+      expect(ended.body.pioneerEndsAt).not.toBeNull();
+      expect(ended.body.pioneerActive).toBe(false);
+      expect(await listRow(schoolA)).toMatchObject({ pioneerGrantedAt: grantedAt, pioneerActive: false });
+
+      const audit = await basePrisma.auditLog.findFirst({
+        where: { action: "platform_admin.schools.set-pioneer", entityId: schoolA },
+        orderBy: { createdAt: "desc" },
+      });
+      expect(audit).toMatchObject({ schoolId: null, userId: platformAdminUserId, entityType: "school" });
+      expect(audit?.metadata).toMatchObject({
+        field: "pioneer",
+        action: "end",
+        from: { pioneerGrantedAt: grantedAt, pioneerEndsAt: null },
+        to: { pioneerGrantedAt: grantedAt },
+        reason: "Pioneer term finished",
+      });
+
+      // Marking again after an end starts a new period; revoke clears both.
+      const again = await send(schoolA, { action: "mark" });
+      expect(again.body.pioneerActive).toBe(true);
+      expect(again.body.pioneerGrantedAt).not.toBe(grantedAt);
+      const revoked = await send(schoolA, { action: "revoke", reason: "Marked in error" });
+      expect(revoked.body).toEqual({
+        schoolId: schoolA,
+        pioneerGrantedAt: null,
+        pioneerEndsAt: null,
+        pioneerActive: false,
+      });
+      expect(await listRow(schoolA)).toMatchObject({ pioneerGrantedAt: null, pioneerActive: false });
+    });
+
+    it("requires a reason to end or revoke, refuses a past end on mark, and 404s unknown schools", async () => {
+      expect((await send(schoolA, { action: "end" })).status).toBe(400);
+      expect((await send(schoolA, { action: "revoke", reason: "x" })).status).toBe(400);
+      expect((await send(schoolA, { action: "mark", endsAt: new Date(Date.now() - 1000).toISOString() })).status).toBe(400);
+      expect((await send(schoolA, { action: "mark", pioneerGrantedAt: new Date().toISOString() })).status).toBe(400);
+      // Ending a school that was never marked is a conflict, not a no-op.
+      const endNever = await send(schoolB, { action: "end", reason: "No period to end" });
+      expect(endNever.status).toBe(409);
+      expect(endNever.body.error.code).toBe("PIONEER_NOT_ACTIVE");
+      expect((await send("does-not-exist", { action: "mark" })).status).toBe(404);
     });
   });
 
@@ -1651,6 +1760,7 @@ describe("Platform admin access (2026-08-02)", () => {
     expect(actions.has("platform_admin.users.list")).toBe(true);
     expect(actions.has("platform_admin.schools.create")).toBe(true);
     expect(actions.has("platform_admin.schools.set-early-access")).toBe(true);
+    expect(actions.has("platform_admin.schools.set-pioneer")).toBe(true);
     expect(actions.has("platform_admin.schools.set-ai-enabled")).toBe(true);
     expect(actions.has("platform_admin.schools.set-staff-mobile")).toBe(true);
     expect(actions.has("platform_admin.schools.set-ai-budget")).toBe(true);

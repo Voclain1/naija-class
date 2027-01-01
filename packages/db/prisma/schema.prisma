@@ -302,6 +302,26 @@ model School {
   //                          not run.
   plan                         SchoolPlan      @default(FREE) @map("plan")
   studentCapOverride           Int?            @map("student_cap_override")
+  //   pioneerGrantedAt / pioneerEndsAt   the school's pioneer period
+  //                          (Phase A). Set only by the platform operator
+  //                          (PATCH /platform-admin/schools/:id/pioneer,
+  //                          audited), read only through the entitlement
+  //                          resolver (isPioneerActive / resolveEntitlement
+  //                          in @school-kit/types): a pioneer-active school
+  //                          is entitled to HR and Branches on the Free
+  //                          plan. Both null = not pioneer (never marked,
+  //                          or revoked); a null end with a grant stamp =
+  //                          open-ended until ended or revoked; the end
+  //                          instant is exclusive. CHECK in migration
+  //                          20270413120000 keeps an end from existing
+  //                          without a grant, or before it. This is NOT
+  //                          earlyAccessGrantedAt above — that stays an
+  //                          inert marker, neither field sets the other,
+  //                          and the manual `hr`/`branches` feature
+  //                          switches keep working independently. Pioneer
+  //                          does not lift student caps or plan features.
+  pioneerGrantedAt             DateTime?       @map("pioneer_granted_at")
+  pioneerEndsAt                DateTime?       @map("pioneer_ends_at")
   //   smsSender*           the school's own SMS sender name (2026-10-11,
   //                          docs/modules/school-identity.md slice 2). The
   //                          school asks; the platform operator submits it to

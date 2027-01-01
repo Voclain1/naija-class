@@ -32,11 +32,11 @@ export interface MeResponse {
   /** Every staff membership for this email; the Branches switcher switches with that school's password. */
   memberships?: Array<StaffMembershipChoiceDto & { isCurrent: boolean }>;
   /**
-   * Branches entitlement for THIS school (2026-12-30): paid plans are
-   * entitled automatically; a free-plan pioneer school is entitled via
-   * the operator-set `branches` feature switch. After the pioneer
-   * period, branches are a paying-school feature only. The switcher
-   * box is hidden when not entitled; the API refuses add/switch too.
+   * Branches entitlement for THIS school (2026-12-30): paid plans and
+   * pioneer-active schools are entitled automatically; a free-plan school
+   * that is neither is entitled only via the operator-set `branches`
+   * feature switch, reported as source "manual". The switcher box is
+   * hidden when not entitled; the API refuses add/switch too.
    */
   branches?: BranchesEntitlementDto;
 }
@@ -44,5 +44,5 @@ export interface MeResponse {
 export interface BranchesEntitlementDto {
   entitled: boolean;
   plan: string;
-  source: "paid" | "pioneer" | "none";
+  source: "paid" | "pioneer" | "manual" | "none";
 }

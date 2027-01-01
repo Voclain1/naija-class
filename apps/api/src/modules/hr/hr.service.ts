@@ -30,6 +30,7 @@ import {
 } from "@school-kit/types";
 import type { AuthContext } from "../../common/auth/auth-context";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service";
+import { schoolEntitlement } from "../../common/plans/entitlement.js";
 import { assertUserActiveAndHasOneOf } from "../../common/auth/role-check.js";
 
 type TenantDb = Parameters<Parameters<typeof withTenant>[1]>[0];
@@ -76,14 +77,20 @@ export class HrService {
   constructor(private readonly switches: FeatureSwitchesService) {}
 
   async entitlement(authCtx: AuthContext): Promise<HrEntitlementDto> {
-    const school = await withTenant(authCtx.schoolId, (db) =>
-      db.school.findFirst({ where: { id: authCtx.schoolId }, select: { plan: true } }));
-    const plan = school?.plan ?? "FREE";
-    if (plan !== "FREE") return { entitled: true, plan, source: "paid" };
-    if (await this.switches.isOn(authCtx.schoolId, "hr")) {
-      return { entitled: true, plan, source: "pioneer" };
-    }
-    return { entitled: false, plan, source: "none" };
+    // Paid plan OR pioneer-active OR manual `hr` switch — the one rule in
+    // common/plans/entitlement.ts, shared with payroll and Branches.
+    return schoolEntitlement(
+      () =>
+        withTenant(authCtx.schoolId, (db) =>
+          db.school.findFirst({
+            where: { id: authCtx.schoolId },
+            select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true },
+          }),
+        ),
+      this.switches,
+      authCtx.schoolId,
+      "hr",
+    );
   }
 
   private async assertEntitled(authCtx: AuthContext): Promise<void> {

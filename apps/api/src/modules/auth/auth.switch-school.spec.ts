@@ -12,9 +12,11 @@ import { AuthService } from "./auth.service";
 // Branches: one administrator, two separate schools. Switching must
 // re-prove the target school's password; sharing an email across
 // memberships must never by itself grant entry to the other school.
-// Entitlement (2026-12-30): free for pioneer schools (operator
-// `branches` grant on a free plan), a paying-school feature after the
-// pioneer period — a free school with no grant is refused add/switch.
+// Entitlement (2026-12-30): free for pioneer schools, a paying-school
+// feature after the pioneer period — a free school with no entitlement is
+// refused add/switch. Phase A: pioneer is a dated status on the school
+// (pioneerGrantedAt/pioneerEndsAt); the operator `branches` switch remains
+// as an independent manual grant (source "manual").
 
 describe("AuthService.switchSchool (branches)", () => {
   const runId = Math.random().toString(36).slice(2, 8);
@@ -78,7 +80,7 @@ describe("AuthService.switchSchool (branches)", () => {
     const a = await signup("Branch Nursery", `branch-a-${runId}`, passwordA, "+2348050000011");
     schoolA = a.school.id;
     userA = a.user.id;
-    // Pioneer grant: school A is on the free plan, entitled only while
+    // Manual grant: school A is on the free plan, entitled only while
     // the operator's `branches` switch is on for it.
     await basePrisma.school.update({
       where: { id: schoolA },
@@ -192,6 +194,76 @@ describe("AuthService.switchSchool (branches)", () => {
       throw new Error("expected session");
     }
     expect(switched.school.id).toBe(schoolB);
+  });
+
+  it("pioneer-active free school can switch with the manual switch off; ended cannot", async () => {
+    const day = 86_400_000;
+    // Free plan, manual switch off, pioneer period live: entitled as pioneer.
+    await basePrisma.school.update({
+      where: { id: schoolA },
+      data: {
+        plan: "FREE",
+        featureSwitches: {},
+        pioneerGrantedAt: new Date(Date.now() - day),
+        pioneerEndsAt: new Date(Date.now() + day),
+      },
+    });
+    expect(await service.branchesEntitlement(schoolA)).toMatchObject({
+      entitled: true,
+      source: "pioneer",
+    });
+    const authCtx = await loginA();
+    const switched = await service.switchSchool(
+      authCtx,
+      { schoolCode: `branch-b-${runId}`, password: passwordB },
+      ctx,
+    );
+    if (switched.requiresTwoFactor || switched.passwordUpdateRequired) {
+      throw new Error("expected session");
+    }
+    expect(switched.school.id).toBe(schoolB);
+
+    // Pioneer ended, still free, switch still off: refused again. The
+    // either-side rule does not save it — school B is free and unmarked.
+    await basePrisma.school.update({
+      where: { id: schoolA },
+      data: { pioneerEndsAt: new Date(Date.now() - 1000) },
+    });
+    expect(await service.branchesEntitlement(schoolA)).toMatchObject({
+      entitled: false,
+      source: "none",
+    });
+    const backCtx = await loginA();
+    await expect(
+      service.switchSchool(backCtx, { schoolCode: `branch-b-${runId}`, password: passwordB }, ctx),
+    ).rejects.toMatchObject({ code: "BRANCHES_NOT_ENTITLED" });
+
+    // Either side entitled is enough: pioneer on the TARGET side alone
+    // lets the (unentitled) current school switch into it.
+    await basePrisma.school.update({
+      where: { id: schoolB },
+      data: { pioneerGrantedAt: new Date(Date.now() - day), pioneerEndsAt: null },
+    });
+    const eitherCtx = await loginA();
+    const either = await service.switchSchool(
+      eitherCtx,
+      { schoolCode: `branch-b-${runId}`, password: passwordB },
+      ctx,
+    );
+    if (either.requiresTwoFactor || either.passwordUpdateRequired) {
+      throw new Error("expected session");
+    }
+    expect(either.school.id).toBe(schoolB);
+
+    // Leave the fixtures as the previous test left them.
+    await basePrisma.school.update({
+      where: { id: schoolA },
+      data: { plan: "STARTER", pioneerGrantedAt: null, pioneerEndsAt: null },
+    });
+    await basePrisma.school.update({
+      where: { id: schoolB },
+      data: { pioneerGrantedAt: null, pioneerEndsAt: null },
+    });
   });
 
   it("support sessions cannot switch", async () => {

@@ -6,13 +6,16 @@ import, and an employee detail slideover. Phase 2 (below) adds leave, cover,
 attendance exceptions and self-service. Phase 3 (below) adds connected
 payroll. Performance is a later phase.
 
-## Entitlement (paid / pioneer)
+## Entitlement (paid / pioneer / manual)
 
 HR is entitled when the school is on a paid plan (`plan !== FREE`, source
-`paid`) or when the platform operator switches on the `hr` feature switch for
-a free school (source `pioneer`, for pioneer schools). Otherwise the API
-returns `HR_NOT_ENTITLED` and the web page shows an upgrade/pioneer message.
-`GET /hr/entitlement` returns `{ entitled, plan, source }` without throwing.
+`paid`), is pioneer-active (`School.pioneerGrantedAt`/`pioneerEndsAt`, source
+`pioneer`), or has the operator-set `hr` feature switch on as a manual grant
+(source `manual`) — the one rule in `docs/modules/plans.md` D6, shared with
+payroll and Branches. Otherwise the API returns `HR_NOT_ENTITLED` and the web
+page shows an upgrade/pioneer message. `FEATURES_DISABLED=hr` kills only the
+manual path, never a paid or pioneer school. `GET /hr/entitlement` returns
+`{ entitled, plan, source }` without throwing.
 
 ## Permissions
 
@@ -70,7 +73,7 @@ permissions to existing system roles. Health data is not part of HR leave.
 ## Phase 3: connected payroll
 
 Payroll connected to the HR employee record, under the same entitlement as
-the rest of HR (paid plan, or pioneer `hr` switch; otherwise
+the rest of HR (paid plan, pioneer-active, or manual `hr` switch; otherwise
 `HR_NOT_ENTITLED`). Migration `20270403120000_hr_payroll` adds the tables
 with RLS tenant isolation on `school_id`. All money is integer kobo, never
 floats. Run creation and other money-moving or repeatable actions carry
