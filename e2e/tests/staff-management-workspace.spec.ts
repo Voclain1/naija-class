@@ -43,12 +43,12 @@ test("owner finds staff, edits their profile and manages an invitation", async (
 
     await page.goto("/staff/staff");
     const search = page.getByRole("searchbox", { name: "Search" });
-    await expect(page.getByRole("button", { name: "Mariam Fictional" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mariam Fictional", exact: true })).toBeVisible();
     await search.fill(teacher.email);
     await expect(page.getByText("Second Fictional", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Clear filters" }).click();
     await page.getByLabel("Account status").selectOption("ACTIVE");
-    await expect(page.getByRole("button", { name: "Mariam Fictional" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mariam Fictional", exact: true })).toBeVisible();
     await expect(page.getByText("Second Fictional", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Clear filters" }).click();
 
@@ -66,7 +66,7 @@ test("owner finds staff, edits their profile and manages an invitation", async (
       }
     }
 
-    await page.getByRole("button", { name: "Mariam Fictional" }).click();
+    await page.getByRole("button", { name: "Mariam Fictional", exact: true }).click();
     const staffDialog = page.getByRole("dialog", { name: "Staff detail" });
     await expect(staffDialog).toBeVisible();
     await staffDialog.getByRole("link", { name: "Open full profile" }).click();
@@ -118,10 +118,10 @@ test("owner finds staff, edits their profile and manages an invitation", async (
     await expect(page.getByText(/Mathematics/)).toBeVisible();
     await page.getByRole("link", { name: "Back to staff" }).click();
     await search.fill(`QA-${suffix}`);
-    await expect(page.getByRole("button", { name: "Mariam Fictional" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mariam Fictional", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();
     await page.getByLabel("Class teacher for").selectOption(arm.id);
-    await expect(page.getByRole("button", { name: "Mariam Fictional" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mariam Fictional", exact: true })).toBeVisible();
     await expect(page.getByText("Second Fictional", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Clear filters" }).click();
 

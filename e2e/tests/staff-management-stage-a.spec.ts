@@ -248,7 +248,7 @@ test("directory export, filtering and activity work across API pages", async ({ 
     if (!path) throw new Error("Expected a CSV file.");
     expect(await readFile(path, "utf8")).toContain("Test roster 101 Page fixture");
     await page.getByRole("searchbox", { name: "Search", exact: true }).fill("Test roster 101 Page fixture");
-    await expect(page.getByRole("button", { name: "Test roster 101 Page fixture" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Test roster 101 Page fixture", exact: true })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Staff pages" }).getByText("1–1 of 1")).toBeVisible();
 
     for (let index = 1; index <= 26; index++) {
