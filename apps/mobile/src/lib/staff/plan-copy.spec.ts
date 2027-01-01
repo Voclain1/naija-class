@@ -13,6 +13,7 @@ const plan = (over: Partial<SchoolPlanDto>): SchoolPlanDto => ({
   status: "ok",
   features: [],
   announcementEmailsPerDay: 200,
+  pioneerActive: false, pioneerGrantedAt: null, pioneerEndsAt: null, pioneerLockedPlan: null, pioneerLockedPricePerTermKobo: null,
   ...over,
 });
 

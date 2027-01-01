@@ -147,7 +147,7 @@ export function paperFigures(paper: PaperRow) {
 export class CbtSittingsService {
   constructor(
     private readonly questions: QuestionBankService,
-    private readonly features: FeatureSwitchesService,
+    @Optional() private readonly features?: FeatureSwitchesService,
     @Optional() private readonly paidNotifications?: PaidMessagingService,
   ) {}
 
@@ -170,7 +170,7 @@ export class CbtSittingsService {
   private async assertCbtEntitled(schoolId: string): Promise<void> {
     await assertPaidEntitlement(
       () => withTenant(schoolId, (db) => db.school.findUnique({ where: { id: schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } })),
-      this.features, schoolId, "cbt", "Online exams (CBT)", currentPlanEnforcement());
+      this.features ?? { isOn: async () => false }, schoolId, "cbt", "Online exams (CBT)", currentPlanEnforcement());
   }
   private inScope(scope: Scope, classLevelId: string, subjectId: string): boolean {
     return scope.all || scope.pairs.has(pairKey(classLevelId, subjectId));
