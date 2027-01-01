@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight, FileUp, MoreHorizontal, UserCog, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ClassArmDto, PendingInvitationDto, StaffListItemDto, StaffLifecycleState } from "@school-kit/types";
 
@@ -14,7 +14,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
 import { usePhotoUrls } from "@/lib/photos/use-photo-urls";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { StaffInvitationDialog } from "@/components/staff/staff-invitation-dialog";
+import { StaffSlideover } from "@/components/staff/staff-slideover";
 import { StaffJoinPanel } from "@/components/staff/staff-join-panel";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { StaffAvatar } from "@/components/staff/staff-avatar";
@@ -74,6 +76,21 @@ const STAFF_EXPORT_COLUMNS: CsvColumn<StaffRow>[] = [
 ];
 
 export default function StaffRosterPage() {
+  // useSearchParams (the ?staff= slideover deep link) needs a Suspense
+  // boundary; the directory itself is unchanged behind it.
+  return (
+    <Suspense fallback={null}>
+      <StaffRosterInner />
+    </Suspense>
+  );
+}
+
+function StaffRosterInner() {
+  // Row click opens the read-only staff slideover over this directory
+  // (?staff=<id>): search, filters and scroll stay put, Back closes the
+  // panel, Prev/Next steps within the filtered directory. Support
+  // sessions never open it (hideDetail below), as with staff detail.
+  const slideover = useSlideoverParam("staff");
   const [users, setUsers] = useState<StaffListItemDto[]>([]);
   const [invitations, setInvitations] = useState<PendingInvitationDto[]>([]);
   const [classArms, setClassArms] = useState<ClassArmDto[]>([]);
@@ -354,7 +371,7 @@ export default function StaffRosterPage() {
         </div>
       ) : (
         <>
-          <div className="print:hidden"><StaffTable rows={visibleRows} hideDetail={Boolean(supportAccess)} onManageInvitation={canInvite ? setSelectedInvitationId : undefined} /></div>
+          <div className="print:hidden"><StaffTable rows={visibleRows} hideDetail={Boolean(supportAccess)} onOpenStaff={supportAccess ? undefined : slideover.open} onManageInvitation={canInvite ? setSelectedInvitationId : undefined} /></div>
           <div className="hidden print:block"><StaffTable rows={filtered} printOnly /></div>
           <nav aria-label="Staff pages" className="flex flex-wrap items-center justify-between gap-3 print:hidden">
             <p className="text-sm text-muted-foreground" aria-live="polite">
@@ -374,6 +391,15 @@ export default function StaffRosterPage() {
           </nav>
         </>
       )}
+      {slideover.selectedId && !supportAccess ? (
+        <StaffSlideover
+          key={slideover.selectedId}
+          staffId={slideover.selectedId}
+          ids={filtered.filter((r) => r.kind === "user").map((r) => r.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
       {canInvite && selectedInvitation && (
         <StaffInvitationDialog
           invitation={selectedInvitation}
@@ -397,11 +423,12 @@ function lifecycleLabel(state: StaffLifecycleState) {
   return { ACTIVE: "Active", SUSPENDED: "Suspended", ENDED: "Employment ended", ARCHIVED: "Archived" }[state];
 }
 
-function StaffTable({ rows, printOnly = false, hideDetail = false, onManageInvitation }: {
+function StaffTable({ rows, printOnly = false, hideDetail = false, onOpenStaff, onManageInvitation }: {
   rows: StaffRow[];
   printOnly?: boolean;
   // Support sessions cannot open staff detail (outside setup scope).
   hideDetail?: boolean;
+  onOpenStaff?: (id: string) => void;
   onManageInvitation?: (id: string) => void;
 }) {
   const urls = usePhotoUrls("staff", printOnly ? [] : rows.filter((row) => row.hasPhoto).map((row) => row.id));
@@ -423,8 +450,8 @@ function StaffTable({ rows, printOnly = false, hideDetail = false, onManageInvit
                 <div className="flex min-w-0 items-start gap-2">
                   {!printOnly && <StaffAvatar name={r.name} url={urls[r.id]} />}
                   <div className="min-w-0 space-y-0.5">
-                    {r.kind === "user" && !printOnly && !hideDetail ? (
-                      <Link className="break-words font-medium underline-offset-4 hover:underline" href={`/staff/${r.id}`}>{r.name}</Link>
+                    {r.kind === "user" && !printOnly && !hideDetail && onOpenStaff ? (
+                      <button type="button" className="break-words text-left font-medium underline-offset-4 hover:underline" onClick={() => onOpenStaff(r.id)}>{r.name}</button>
                     ) : <span className="break-words font-medium">{r.name}</span>}
                     {r.email && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.email}</p>}
                     {r.department && <p className="break-words text-xs text-muted-foreground">{r.department}</p>}
@@ -463,7 +490,8 @@ function StaffTable({ rows, printOnly = false, hideDetail = false, onManageInvit
                     <DropdownMenuContent align="end">
                       {r.kind === "user" ? (
                         <>
-                          <DropdownMenuItem asChild><Link href={`/staff/${r.id}`}>View staff</Link></DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => onOpenStaff?.(r.id)}>View staff</DropdownMenuItem>
+                          <DropdownMenuItem asChild><Link href={`/staff/${r.id}`}>Open full profile</Link></DropdownMenuItem>
                         </>
                       ) : (
                         <DropdownMenuItem onSelect={() => onManageInvitation?.(r.id)}>Manage invitation</DropdownMenuItem>

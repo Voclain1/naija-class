@@ -10,6 +10,8 @@ import { STORE_ORDER_BILLING_LABELS, type StoreOrderSummaryDto } from "@school-k
 import { EmptyState, PageHeader } from "@/components/layout/page-primitives";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { ListExportMenu } from "@/components/shared/list-export-menu";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
+import { StoreOrderSlideover } from "@/components/store/order-slideover";
 import { StoreNav } from "@/components/store/store-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,6 +58,9 @@ function OrdersPageInner() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [orders, setOrders] = useState<StoreOrderSummaryDto[] | null>(null);
+  // ?order= slideover deep link (wave 7): Back closes the panel, the
+  // filtered list behind keeps its place.
+  const slideover = useSlideoverParam("order");
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -165,9 +170,14 @@ function OrdersPageInner() {
                 return (
                   <tr key={o.id} className={cn(o.status === "CANCELLED" && "text-muted-foreground")}>
                     <td className="px-3 py-2">
-                      <Link href={`/store/orders/${o.id}`} className="font-mono font-medium hover:underline">
+                      <button
+                        type="button"
+                        onClick={() => slideover.open(o.id)}
+                        aria-haspopup="dialog"
+                        className="font-mono font-medium hover:underline"
+                      >
                         {o.number}
-                      </Link>
+                      </button>
                       {o.status === "CANCELLED" && (
                         <Badge variant="muted" className="ml-2">
                           Cancelled
@@ -199,6 +209,15 @@ function OrdersPageInner() {
           </table>
         </div>
       )}
+      {slideover.selectedId ? (
+        <StoreOrderSlideover
+          key={slideover.selectedId}
+          orderId={slideover.selectedId}
+          ids={(orders ?? []).map((o) => o.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
     </div>
   );
 }

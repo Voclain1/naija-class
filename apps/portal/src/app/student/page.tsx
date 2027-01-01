@@ -6,12 +6,15 @@
 // and medical records stay with parents (Voclain, 2026-12-19).
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import type {
   StudentAttendanceResponse,
   StudentMeResponse,
 } from "@school-kit/types";
+
+import { BottomSheet, useBottomSheetParam } from "@/components/bottom-sheet";
+import { adjacentId, positionLabel } from "@/lib/bottom-sheet";
 
 type State =
   | { kind: "loading" }
@@ -20,7 +23,18 @@ type State =
   | { kind: "loaded"; me: StudentMeResponse; attendance: StudentAttendanceResponse | null };
 
 export default function StudentHomePage() {
+  // useSearchParams (the ?term= bottom-sheet deep link, wave 12) needs a
+  // Suspense boundary; the page itself is unchanged behind it.
+  return (
+    <Suspense fallback={null}>
+      <StudentHome />
+    </Suspense>
+  );
+}
+
+function StudentHome() {
   const router = useRouter();
+  const sheet = useBottomSheetParam("term");
   const [state, setState] = useState<State>({ kind: "loading" });
 
   useEffect(() => {
@@ -78,6 +92,11 @@ export default function StudentHomePage() {
     );
   }
 
+  const selectedTerm =
+    state.attendance && sheet.selectedId
+      ? (state.attendance.data.find((item) => item.termId === sheet.selectedId) ??
+        null)
+      : null;
   const { student, school } = state.me;
   const enrollment = student.currentEnrollment;
 
@@ -115,10 +134,13 @@ export default function StudentHomePage() {
         ) : (
           <ul className="mt-4 flex flex-col gap-3">
             {state.attendance.data.map((term) => (
-              <li
-                key={term.termId}
-                className="rounded-3xl bg-gradient-to-br from-emerald-700/[0.07] to-amber-500/[0.07] p-4 ring-1 ring-emerald-950/5"
-              >
+              <li key={term.termId}>
+                <button
+                  type="button"
+                  onClick={() => sheet.open(term.termId)}
+                  aria-label={`View your ${term.termName} attendance`}
+                  className="flex min-h-11 w-full min-w-0 flex-col gap-3 rounded-3xl bg-gradient-to-br from-emerald-700/[0.07] to-amber-500/[0.07] p-4 text-left ring-1 ring-emerald-950/5 transition hover:ring-emerald-900/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
                 <span>
                   <span className="block font-semibold">
                     {term.termName} · {term.academicYearLabel}
@@ -134,14 +156,79 @@ export default function StudentHomePage() {
                     {(term.attendanceRate / 100).toFixed(1)}%
                   </span>
                 </span>
-                <span aria-hidden className="mt-3 block h-2 overflow-hidden rounded-full bg-emerald-900/10">
+                <span aria-hidden className="block h-2 overflow-hidden rounded-full bg-emerald-900/10">
                   <span className="block h-full rounded-full bg-gradient-to-r from-emerald-600 to-amber-400" style={{ width: `${Math.min(100, Math.max(0, term.attendanceRate / 100))}%` }} />
                 </span>
+                </button>
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      {/* Wave 12 (student): one term's attendance as a bottom sheet,
+          from the same student-session read above. Attendance only —
+          no fees, health or store data exists on this surface and
+          none is fetched or shown here. */}
+      {state.attendance && selectedTerm
+        ? (() => {
+            const terms = state.attendance.data;
+            const term = selectedTerm;
+            const ids = terms.map((item) => item.termId);
+            const prev = adjacentId(ids, term.termId, -1);
+            const next = adjacentId(ids, term.termId, 1);
+            const rate = Math.min(100, Math.max(0, term.attendanceRate / 100));
+            return (
+              <BottomSheet
+                label="Your attendance"
+                eyebrow="Your attendance"
+                title={`${term.termName} · ${term.academicYearLabel}`}
+                subtitle={`${term.daysMarked} school day${term.daysMarked === 1 ? "" : "s"} marked`}
+                status={
+                  <span className="rounded-full bg-emerald-800 px-3 py-1 text-xs font-bold text-white">
+                    {rate.toFixed(1)}% attendance
+                  </span>
+                }
+                position={positionLabel(ids, term.termId)}
+                onPrev={prev ? () => sheet.step(prev) : null}
+                onNext={next ? () => sheet.step(next) : null}
+                prevLabel="Previous term"
+                nextLabel="Next term"
+                onClose={sheet.close}
+              >
+                <div className="space-y-4 text-sm">
+                  <span aria-hidden className="block h-2.5 overflow-hidden rounded-full bg-emerald-900/10">
+                    <span
+                      className="block h-full rounded-full bg-gradient-to-r from-emerald-600 to-amber-400"
+                      style={{ width: `${rate}%` }}
+                    />
+                  </span>
+                  <dl className="grid grid-cols-2 gap-3">
+                    {(
+                      [
+                        ["Present", term.presentCount],
+                        ["Late", term.lateCount],
+                        ["Absent", term.absentCount],
+                        ["Excused", term.excusedCount],
+                      ] as const
+                    ).map(([label, count]) => (
+                      <div key={label} className="rounded-2xl bg-muted/40 p-3">
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          {label}
+                        </dt>
+                        <dd className="mt-1 text-2xl font-bold tabular-nums">{count}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="text-muted-foreground">
+                    Present and late count towards your attendance rate, the
+                    same way your teachers see it.
+                  </p>
+                </div>
+              </BottomSheet>
+            );
+          })()
+        : null}
 
       <button
         type="button"

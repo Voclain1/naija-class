@@ -14,7 +14,7 @@
 import { InstallmentRequests } from "./installment-requests";
 import Link from "@/components/portal-link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import type {
   PaystackInitResponseDto,
@@ -47,6 +47,8 @@ import { TransportCard } from "@/components/transport-card";
 import { StudentPortalAccess } from "@/components/student-portal-access";
 import type { PortalPaymentOptionDto, PortalPaymentOptionsDto } from "@school-kit/types";
 import { portalJson } from "@/lib/portal-api";
+import { useBottomSheetParam } from "@/components/bottom-sheet";
+import { InvoiceBottomSheet } from "@/components/finance/invoice-bottom-sheet";
 import { ReceiptDownload } from "@/components/finance/receipt-download";
 import { StudentCreditCard } from "@/components/finance/student-credit-card";
 import { GuardianDirectBankTransfer, type GuardianPaymentSelection } from "@/components/finance/direct-bank-transfer";
@@ -150,7 +152,18 @@ async function parseErrorMessage(res: Response): Promise<string> {
 }
 
 export default function StudentDetailPage() {
+  // useSearchParams (the ?invoice= / ?homework= bottom-sheet deep links,
+  // wave 11) needs a Suspense boundary; the page is unchanged behind it.
+  return (
+    <Suspense fallback={null}>
+      <StudentDetail />
+    </Suspense>
+  );
+}
+
+function StudentDetail() {
   const params = useParams<{ id: string }>();
+  const invoiceSheet = useBottomSheetParam("invoice");
   const router = usePortalRouter();
   const [options, setOptions] = useState<{ studentId: string; invoices: PortalPaymentOptionDto[] }>();
   const [optionsFailed, setOptionsFailed] = useState(false);
@@ -293,6 +306,12 @@ export default function StudentDetailPage() {
       cancelled = true;
     };
   }, [params.id, router, invoiceRefresh]);
+
+  const selectedInvoice =
+    state.kind === "loaded" && invoiceSheet.selectedId
+      ? (state.invoices.find((item) => item.id === invoiceSheet.selectedId) ??
+        null)
+      : null;
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10 lg:has-[[data-payment-checkout]]:max-w-5xl">
@@ -451,11 +470,24 @@ export default function StudentDetailPage() {
             )}
 
             {state.invoices.map((invoice) => (
-              <InvoiceCard key={invoice.id} invoice={invoice} methodsLoading={options?.studentId !== params.id && !optionsFailed}
+              <InvoiceCard key={invoice.id} invoice={invoice} onViewSummary={() => invoiceSheet.open(invoice.id)} methodsLoading={options?.studentId !== params.id && !optionsFailed}
                 methodsFailed={optionsFailed} onRetryMethods={() => { setOptionsFailed(false); setOptionsRetry((n) => n + 1); }}
                 onStaleBalance={() => { setInvoiceRefresh((n) => n + 1); setOptionsRetry((n) => n + 1); }}
                 option={options?.studentId === params.id ? options.invoices.find((item) => item.invoiceId === invoice.id) : undefined} />
             ))}
+
+            {/* Wave 11 (parent only): read-only invoice summary sheet.
+                Paying stays on the cards above; the sheet starts no
+                checkout and fetches nothing new. */}
+            {selectedInvoice ? (
+              <InvoiceBottomSheet
+                invoice={selectedInvoice}
+                childFirstName={state.student.firstName}
+                ids={state.invoices.map((item) => item.id)}
+                onClose={invoiceSheet.close}
+                onStep={invoiceSheet.step}
+              />
+            ) : null}
 
             {state.withdrawnPendingTransferCount > 0 && (
               <p className="rounded-lg border border-amber-300 p-3 text-sm" role="status">
@@ -593,8 +625,9 @@ type PayState =
 // already paid — shown inline via the server's own message, not a generic
 // failure, matching how INVOICE_ALREADY_PAID's error message reads as
 // production copy already ("This invoice is already fully paid.").
-function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMethods, onStaleBalance }: {
+function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMethods, onStaleBalance, onViewSummary }: {
   invoice: PortalInvoiceDto; option?: PortalPaymentOptionDto; methodsLoading: boolean; methodsFailed: boolean; onRetryMethods: () => void; onStaleBalance: () => void;
+  onViewSummary: () => void;
 }) {
   const [payState, setPayState] = useState<PayState>({ kind: "idle" });
   const paying = useRef(false);
@@ -749,10 +782,20 @@ function InvoiceCard({ invoice, option, methodsLoading, methodsFailed, onRetryMe
             </span>
           )}
         </div>
-        <span
-          className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[invoice.status]}`}
-        >
-          {invoiceStatusLabel[invoice.status]}
+        <span className="flex shrink-0 flex-col items-end gap-1">
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[invoice.status]}`}
+          >
+            {invoiceStatusLabel[invoice.status]}
+          </span>
+          <button
+            type="button"
+            onClick={onViewSummary}
+            aria-label={`View summary of ${invoice.term.name} invoice`}
+            className="flex min-h-11 items-center rounded-md px-2 text-sm font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            View summary
+          </button>
         </span>
       </div>
       {invoice.status !== "DRAFT" && (

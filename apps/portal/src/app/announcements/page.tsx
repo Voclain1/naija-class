@@ -10,12 +10,14 @@
 // unread, which is the safe direction).
 
 import Link from "@/components/portal-link";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { callSchoolHref, type AnnouncementFeedItemDto, type AnnouncementFeedResponse, type SchoolContactResponse } from "@school-kit/types";
 
 import { Appear, EmptyState, PageHeader, PageSkeleton } from "@school-kit/ui";
 
+import { AnnouncementBottomSheet } from "@/components/announcement-bottom-sheet";
+import { useBottomSheetParam } from "@/components/bottom-sheet";
 import { SignOutButton } from "@/components/sign-out-button";
 import { buildLoginUrl, errorCodeFromBody, reasonFromErrorCode } from "@/lib/session-end";
 import { SchoolBanner } from "@/components/school-banner";
@@ -37,7 +39,18 @@ function when(value: string | Date): string {
 }
 
 export default function AnnouncementsPage() {
+  // useSearchParams (the ?notice= bottom-sheet deep link) needs a
+  // Suspense boundary; the list itself is unchanged behind it.
+  return (
+    <Suspense fallback={null}>
+      <AnnouncementsList />
+    </Suspense>
+  );
+}
+
+function AnnouncementsList() {
   const router = usePortalRouter();
+  const sheet = useBottomSheetParam("notice");
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   // Fetched separately and silent on failure: the messages are what this page
   // is for, and a missing number means no button rather than an error.
@@ -103,6 +116,11 @@ export default function AnnouncementsPage() {
     };
   }, [router]);
 
+  const selectedNotice =
+    state.kind === "loaded" && sheet.selectedId
+      ? (state.items.find((i) => i.id === sheet.selectedId) ?? null)
+      : null;
+
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
       <SchoolBanner />
@@ -137,16 +155,20 @@ export default function AnnouncementsPage() {
         <Appear>
           <ul className="flex flex-col gap-3">
             {state.items.map((item) => (
-              <li
-                key={item.id}
-                // Unread is a tinted background plus the "New" badge — never a
-                // coloured edge; the project does not use accent borders
-                // (2026-10-02, CLAUDE.md "Design system").
-                className={[
-                  "flex flex-col gap-1 rounded-lg border p-4 shadow-sm",
-                  item.readAt === null ? "bg-primary/5" : "bg-card",
-                ].join(" ")}
-              >
+              <li key={item.id}>
+                {/* Unread is a tinted background plus the "New" badge — never a
+                    coloured edge; the project does not use accent borders
+                    (2026-10-02, CLAUDE.md "Design system"). Tapping opens
+                    the full notice in a bottom sheet (wave 11). */}
+                <button
+                  type="button"
+                  onClick={() => sheet.open(item.id)}
+                  aria-label={`Read notice: ${item.title}`}
+                  className={[
+                    "flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-lg border p-4 text-left shadow-sm transition hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    item.readAt === null ? "bg-primary/5" : "bg-card",
+                  ].join(" ")}
+                >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 break-words font-medium">{item.title}</span>
                   {item.urgent && (
@@ -159,7 +181,8 @@ export default function AnnouncementsPage() {
                   )}
                 </div>
                 <span className="text-xs text-muted-foreground">{when(item.createdAt)}</span>
-                <p className="whitespace-pre-wrap break-words text-sm">{item.body}</p>
+                <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm">{item.body}</p>
+                </button>
               </li>
             ))}
           </ul>
@@ -177,6 +200,14 @@ export default function AnnouncementsPage() {
         >
           Call the school
         </a>
+      ) : null}
+      {state.kind === "loaded" && selectedNotice ? (
+        <AnnouncementBottomSheet
+          item={selectedNotice}
+          ids={state.items.map((i) => i.id)}
+          onClose={sheet.close}
+          onStep={sheet.step}
+        />
       ) : null}
     </main>
   );

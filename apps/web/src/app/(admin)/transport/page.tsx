@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { formatKobo, type CopyPlacesResultDto, type TermDto, type TransportRouteDto } from "@school-kit/types";
 
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
+import { TransportRouteSlideover } from "@/components/transport/route-slideover";
 import { SELECT_CLASSES, TermPicker, useTermPicker } from "@/components/transport/term-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,12 +27,14 @@ function message(e: unknown): string {
   return e instanceof ApiError ? e.message : "Something went wrong. Please try again.";
 }
 
-export default function TransportPage() {
+function TransportPageInner() {
   const { permissions } = useAuth();
   const canManage = hasPermission(permissions, "transport.manage");
   const picker = useTermPicker();
   const [routes, setRoutes] = useState<TransportRouteDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // ?route= slideover deep link (wave 8).
+  const slideover = useSlideoverParam("route");
 
   const load = useCallback(async () => {
     setError(null);
@@ -72,10 +76,21 @@ export default function TransportPage() {
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {routes.map((r) => (
-            <RouteCard key={r.id} route={r} termChosen={!!picker.termId} termId={picker.termId} />
+            <RouteCard key={r.id} route={r} termChosen={!!picker.termId} onOpen={() => slideover.open(r.id)} />
           ))}
         </ul>
       )}
+
+      {slideover.selectedId ? (
+        <TransportRouteSlideover
+          key={slideover.selectedId}
+          routeId={slideover.selectedId}
+          ids={(routes ?? []).map((r) => r.id)}
+          termId={picker.termId}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
 
       {canManage && <NewRoute />}
       {canManage && picker.termId && <CopyToNextTerm fromTermId={picker.termId} onDone={load} />}
@@ -83,17 +98,19 @@ export default function TransportPage() {
   );
 }
 
-function RouteCard({ route, termChosen, termId }: { route: TransportRouteDto; termChosen: boolean; termId: string }) {
+function RouteCard({ route, termChosen, onOpen }: { route: TransportRouteDto; termChosen: boolean; onOpen: () => void }) {
   const full = route.seats > 0 && route.placesTaken >= route.seats;
   return (
     <li className="space-y-2 rounded-md border bg-card p-4 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Link
-          href={`/transport/routes/${route.id}${termId ? `?termId=${termId}` : ""}`}
-          className="min-w-0 break-words font-medium text-primary underline-offset-2 hover:underline"
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-haspopup="dialog"
+          className="min-w-0 break-words text-left font-medium text-primary underline-offset-2 hover:underline"
         >
           {route.name}
-        </Link>
+        </button>
         <span className="tabular-nums">{route.fee > 0 ? `${formatKobo(route.fee)} a term` : "Free"}</span>
       </div>
       <p className="text-muted-foreground">
@@ -221,5 +238,15 @@ function CopyToNextTerm({ fromTermId, onDone }: { fromTermId: string; onDone: ()
         </Button>
       </div>
     </section>
+  );
+}
+
+export default function TransportPage() {
+  // useSearchParams (the ?route= slideover deep link) needs a Suspense
+  // boundary, as on the students list.
+  return (
+    <Suspense fallback={null}>
+      <TransportPageInner />
+    </Suspense>
   );
 }

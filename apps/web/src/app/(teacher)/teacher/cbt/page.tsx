@@ -3,10 +3,12 @@
 import { Loader2, MonitorCheck, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import type { CbtSchedulablePaperDto, CbtSittingSummaryDto } from "@school-kit/types";
 
+import { CbtSittingSlideover } from "@/components/cbt/cbt-sitting-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +25,18 @@ const SELECT =
   "h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
 export default function CbtSittingsPage() {
+  // useSearchParams (the ?sitting= slideover deep link) needs a Suspense
+  // boundary; the list itself is unchanged behind it.
+  return (
+    <Suspense fallback={null}>
+      <CbtSittingsList />
+    </Suspense>
+  );
+}
+
+function CbtSittingsList() {
   const router = useRouter();
+  const slideover = useSlideoverParam("sitting");
   const [sittings, setSittings] = useState<CbtSittingSummaryDto[] | null>(null);
   const [papers, setPapers] = useState<CbtSchedulablePaperDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -209,8 +222,13 @@ export default function CbtSittingsPage() {
         ) : (
           <ul className="flex flex-col divide-y rounded-md border">
             {sittings.map((s) => (
-              <li key={s.id}>
-                <Link href={`/teacher/cbt/${s.id}`} className="flex items-center justify-between gap-4 p-4 hover:bg-muted/40">
+              <li key={s.id} className="flex items-center gap-2 pr-2 hover:bg-muted/40">
+                <button
+                  type="button"
+                  onClick={() => slideover.open(s.id)}
+                  aria-label={`View summary of ${s.title}`}
+                  className="flex min-w-0 flex-1 items-center justify-between gap-4 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
                   <div className="flex min-w-0 items-start gap-3">
                     <MonitorCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                     <div className="flex min-w-0 flex-col gap-1">
@@ -224,12 +242,26 @@ export default function CbtSittingsPage() {
                   <Badge variant={s.status === "PUBLISHED" ? "success" : s.status === "CLOSED" ? "muted" : "outline"}>
                     {cbtStatusLabel(s.status)}
                   </Badge>
+                </button>
+                <Link
+                  href={`/teacher/cbt/${s.id}`}
+                  className="flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Open
                 </Link>
               </li>
             ))}
           </ul>
         )}
       </section>
+      {slideover.selectedId ? (
+        <CbtSittingSlideover
+          sittingId={slideover.selectedId}
+          ids={(sittings ?? []).map((s) => s.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
     </div>
   );
 }

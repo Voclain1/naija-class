@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   BEHAVIOUR_INCIDENT_MAX_STUDENTS,
@@ -13,6 +13,8 @@ import {
   type BehaviourSettingsDto,
 } from "@school-kit/types";
 
+import { IncidentSlideover } from "@/components/behaviour/incident-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +69,19 @@ interface Chosen {
 }
 
 export function IncidentsPanel() {
+  // useSearchParams (the ?incident= slideover deep link) needs a Suspense
+  // boundary on both the admin and teacher behaviour pages.
+  return (
+    <Suspense fallback={null}>
+      <IncidentsPanelInner />
+    </Suspense>
+  );
+}
+
+function IncidentsPanelInner() {
+  // Card click opens the incident slideover over this list
+  // (?incident=<id>): Back closes it, Prev/Next steps within the list.
+  const slideover = useSlideoverParam("incident");
   const [incidents, setIncidents] = useState<BehaviourIncidentDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -136,32 +151,71 @@ export function IncidentsPanel() {
         ) : (
           <ul className="flex flex-col gap-3">
             {incidents.map((incident) => (
-              <IncidentCard key={incident.id} incident={incident} onWithdraw={() => void withdraw(incident)} />
+              <IncidentCard
+                key={incident.id}
+                incident={incident}
+                onOpen={() => slideover.open(incident.id)}
+                onWithdraw={() => void withdraw(incident)}
+              />
             ))}
           </ul>
         )}
       </section>
+      {slideover.selectedId ? (
+        <IncidentSlideover
+          key={slideover.selectedId}
+          incidentId={slideover.selectedId}
+          incident={incidents?.find((i) => i.id === slideover.selectedId) ?? null}
+          listLoaded={incidents !== null}
+          ids={(incidents ?? []).map((i) => i.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+          onWithdraw={(incident) => void withdraw(incident)}
+        />
+      ) : null}
     </div>
   );
 }
 
-function IncidentCard({ incident, onWithdraw }: { incident: BehaviourIncidentDto; onWithdraw: () => void }) {
+function IncidentCard({
+  incident,
+  onOpen,
+  onWithdraw,
+}: {
+  incident: BehaviourIncidentDto;
+  onOpen: () => void;
+  onWithdraw: () => void;
+}) {
   const withdrawn = incident.withdrawnAt !== null;
   return (
     <li className={cn("flex flex-col gap-3 rounded-lg border p-4", withdrawn ? "bg-card opacity-60" : "bg-destructive/5")}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col">
-          <p className={cn("break-words text-sm font-medium", withdrawn && "line-through")}>{incident.place}</p>
+          <button
+            type="button"
+            onClick={onOpen}
+            className={cn(
+              "break-words text-left text-sm font-medium underline-offset-4 hover:underline",
+              withdrawn && "line-through",
+            )}
+          >
+            {incident.place}
+          </button>
           <p className="text-xs text-muted-foreground">
             {formatDay(incident.occurredOn)} · recorded by {incident.recordedByName ?? "staff"}
             {withdrawn ? " · withdrawn" : ""}
           </p>
         </div>
-        {incident.canWithdraw && (
-          <Button type="button" size="sm" variant="outline" onClick={onWithdraw}>
-            Withdraw
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={onOpen}>
+            View details
           </Button>
-        )}
+          {incident.canWithdraw && (
+            <Button type="button" size="sm" variant="outline" onClick={onWithdraw}>
+              Withdraw
+            </Button>
+          )}
+        </div>
       </div>
       <p className="whitespace-pre-wrap break-words text-sm">{incident.description}</p>
       <div className="flex flex-col gap-1">

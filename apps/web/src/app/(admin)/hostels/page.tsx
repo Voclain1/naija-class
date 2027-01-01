@@ -1,11 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { formatKobo, HOSTEL_GENDER_LABEL, type CopyBedsResultDto, type HostelDto, type HostelGender, type TermDto } from "@school-kit/types";
 
+import { HostelSlideover } from "@/components/hostels/hostel-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { SELECT_CLASSES, TermPicker, useTermPicker } from "@/components/transport/term-picker";
 import { Button } from "@/components/ui/button";
@@ -26,12 +27,14 @@ function message(e: unknown): string {
   return e instanceof ApiError ? e.message : "Something went wrong. Please try again.";
 }
 
-export default function HostelsPage() {
+function HostelsPageInner() {
   const { permissions } = useAuth();
   const canManage = hasPermission(permissions, "hostel.manage");
   const picker = useTermPicker();
   const [hostels, setHostels] = useState<HostelDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // ?hostel= slideover deep link (wave 8).
+  const slideover = useSlideoverParam("hostel");
 
   const load = useCallback(async () => {
     setError(null);
@@ -72,12 +75,14 @@ export default function HostelsPage() {
             return (
               <li key={h.id} className="space-y-2 rounded-md border bg-card p-4 text-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <Link
-                    href={`/hostels/${h.id}${picker.termId ? `?termId=${picker.termId}` : ""}`}
-                    className="min-w-0 break-words font-medium text-primary underline-offset-2 hover:underline"
+                  <button
+                    type="button"
+                    onClick={() => slideover.open(h.id)}
+                    aria-haspopup="dialog"
+                    className="min-w-0 break-words text-left font-medium text-primary underline-offset-2 hover:underline"
                   >
                     {h.name}
-                  </Link>
+                  </button>
                   <span className="tabular-nums">{h.fee > 0 ? `${formatKobo(h.fee)} a term` : "No fee"}</span>
                 </div>
                 <p className="text-muted-foreground">
@@ -94,6 +99,17 @@ export default function HostelsPage() {
           })}
         </ul>
       )}
+
+      {slideover.selectedId ? (
+        <HostelSlideover
+          key={slideover.selectedId}
+          hostelId={slideover.selectedId}
+          ids={(hostels ?? []).map((h) => h.id)}
+          termId={picker.termId}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
 
       {canManage && <NewHostel />}
       {canManage && picker.termId && <CopyToNextTerm fromTermId={picker.termId} onDone={load} />}
@@ -218,5 +234,15 @@ function CopyToNextTerm({ fromTermId, onDone }: { fromTermId: string; onDone: ()
         </Button>
       </div>
     </section>
+  );
+}
+
+export default function HostelsPage() {
+  // useSearchParams (the ?hostel= slideover deep link) needs a Suspense
+  // boundary, as on the students list.
+  return (
+    <Suspense fallback={null}>
+      <HostelsPageInner />
+    </Suspense>
   );
 }
