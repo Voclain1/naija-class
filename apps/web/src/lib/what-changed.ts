@@ -48,6 +48,48 @@ export interface WhatChangedRelease {
 /** Newest first. The page starts at 18 December 2026 — nothing earlier. */
 export const WHAT_CHANGED_RELEASES: WhatChangedRelease[] = [
   {
+    date: "2026-12-31",
+    dateLabel: "31 December 2026",
+    sections: [
+      { heading: "New", items: [
+        { title: "Branches — two schools, one administrator", body: "If you run a nursery/primary school and a college, or schools in two places, you can now add the second school under the same administrator and switch between them from the sidebar. Each school keeps its own students, classes, fees, staff and results — nothing mixes. Free for Pioneer schools for now; after Pioneer, available on paid plans." },
+        { title: "Start in one screen", body: "New schools now start on one simple screen: pick the classes you run, confirm your term dates, and start adding students. No long wizard, and no setup call standing in your way." },
+        { title: "Students go straight into their class", body: "When you add or import students and name their class, they are placed in that class for the current term automatically. Arms are never required." },
+      ]},
+    ],
+  },
+  {
+    date: "2026-12-30",
+    dateLabel: "30 December 2026",
+    sections: [
+      { heading: "New", items: [
+        { title: "Parents can pay by direct bank transfer", body: "Save your school bank details and show them to parents, and parents will see Bank transfer in their portal — even if you do not use Paystack. Parents transfer, upload their receipt, and you confirm it." },
+        { title: "Staff bank account for salary", body: "Owners and administrators can now save each staff member's bank name, account number and account name beside their salary, so payroll shows where each salary should go. Account numbers stay hidden except the last four digits." },
+        { title: "Real demo video", body: "Watch a real school being set up on SchoolKit, step by step, at schoolkit.ng/demo." },
+      ]},
+      { heading: "Improved", items: [
+        { title: "Everyday things first", body: "The menu now puts Dashboard, Fees & payments, Students, Academics, Staff and Communication at the top, with the rest below — nothing was removed. The dashboard buttons now show only day-to-day work: Attendance, Payments, Students, Parents and Messages first." },
+      ]},
+      { heading: "Fixed", items: [
+        { title: "No more silent ₦0 invoices", body: "If fees have not been set, SchoolKit now stops and tells you plainly instead of creating ₦0 invoices. A genuinely free term still works after you confirm it on purpose." },
+      ]},
+    ],
+  },
+  {
+    date: "2026-12-29",
+    dateLabel: "28–29 December 2026",
+    sections: [
+      { heading: "New", items: [
+        { title: "Install SchoolKit on your phone", body: "Staff can now install SchoolKit like an app from the browser, with an Install app button always at the top." },
+        { title: "Branded exports", body: "PDF and Excel exports now carry your school name and logo with SchoolKit branding. CSV stays plain for your records." },
+        { title: "Import students from the files you already have", body: "Student lists can now come from Excel, Word, PDF, CSV and more, including several files at once. Blank dates of birth are fine — add them later." },
+      ]},
+      { heading: "Improved", items: [
+        { title: "Student sign-in, tidied", body: "Clearer student login page, and signing out returns students to the right login with their school code already filled in." },
+      ]},
+    ],
+  },
+  {
     date: "2026-12-23",
     dateLabel: "23 December 2026",
     sections: [

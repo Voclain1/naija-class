@@ -22,11 +22,16 @@ describe("what's new content", () => {
     expect(oldest.dateLabel).toBe("18 December 2026");
   });
 
-  it("lists releases newest first, each with New / Improved / Fixed sections", () => {
+  it("lists releases newest first, sections in New / Improved / Fixed order", () => {
     const dates = WHAT_CHANGED_RELEASES.map((r) => r.date);
     expect(dates).toEqual([...dates].sort().reverse());
+    const order = ["New", "Improved", "Fixed"];
     for (const release of WHAT_CHANGED_RELEASES) {
-      expect(release.sections.map((s) => s.heading)).toEqual(["New", "Improved", "Fixed"]);
+      // A release only carries the sections it actually has (e.g. a day
+      // with only new features), always in the same order.
+      const headings = release.sections.map((s) => s.heading);
+      expect(headings.length, release.date).toBeGreaterThan(0);
+      expect(headings).toEqual(order.filter((h) => headings.includes(h as never)));
       for (const section of release.sections) {
         expect(section.items.length, `${release.date} ${section.heading}`).toBeGreaterThan(0);
         for (const item of section.items) {
