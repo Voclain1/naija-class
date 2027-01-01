@@ -93,6 +93,8 @@ test("owner sets a bell schedule, hits a real clash naming the other class, move
     await openFromMenu(page, "Timetable");
     await expect(page.getByRole("heading", { name: "Timetable", level: 1 })).toBeVisible({ timeout: 60_000 });
     await page.getByLabel("Class").selectOption({ label: classA });
+    await expect(page).toHaveURL(/[?&]class=/);
+    await expect(page.getByRole("button", { name: "Create whole-year timetable" })).toBeVisible();
     await page.getByRole("button", { name: "Create whole-year timetable" }).click();
     await page.getByRole("button", { name: "Monday Period 1: add lesson" }).click();
     const dialog = page.getByRole("dialog");
@@ -108,6 +110,8 @@ test("owner sets a bell schedule, hits a real clash naming the other class, move
     // cannot be misread as a save.
     await expect(page.getByText("Timetable saved.")).toHaveCount(0, { timeout: 15_000 });
     await page.getByLabel("Class").selectOption({ label: classB });
+    await expect(page).toHaveURL(/[?&]class=/);
+    await expect(page.getByRole("button", { name: "Create whole-year timetable" })).toBeVisible();
     await page.getByRole("button", { name: "Create whole-year timetable" }).click();
     await page.getByRole("button", { name: "Monday Period 1: add lesson" }).click();
     await dialog.getByLabel("Subject").selectOption({ label: subjectName });
