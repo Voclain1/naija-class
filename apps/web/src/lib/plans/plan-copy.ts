@@ -1,4 +1,4 @@
-import type { SchoolPlanDto, SchoolPlanFeatureDto } from "@school-kit/types";
+import type { PlanStatusDto, SchoolPlanDto, SchoolPlanFeatureDto } from "@school-kit/types";
 
 // The words for a school's plan usage, in one place so Settings → Plan and the
 // Students notice say the same thing. Pure, so it is unit-tested.
@@ -30,5 +30,18 @@ export function planConsequenceSentence(p: SchoolPlanDto): string | null {
 /** A plan feature's state in words: in the plan, free for now, or not in the plan. */
 export function planFeatureStatus(f: Pick<SchoolPlanFeatureDto, "included" | "available">): string {
   if (f.included) return "Included";
-  return f.available ? "Free during early access" : "On paid plans";
+  return f.available ? "Included for now" : "On paid plans";
+}
+
+export function pioneerSentence(p: Pick<SchoolPlanDto,"pioneerActive"|"pioneerEndsAt"|"pioneerLockedPlan"|"pioneerLockedPricePerTermKobo">): string | null {
+  if (!p.pioneerActive && !p.pioneerEndsAt) return null;
+  const end = p.pioneerEndsAt ? new Date(p.pioneerEndsAt).toLocaleDateString("en-NG",{day:"numeric",month:"long",year:"numeric"}) : null;
+  const locked = p.pioneerLockedPricePerTermKobo != null ? ` Locked Pioneer price: ₦${n(Math.round(p.pioneerLockedPricePerTermKobo/100))} per term${p.pioneerLockedPlan?` (${p.pioneerLockedPlan})`:""}, honoured even if prices rise.` : "";
+  return p.pioneerActive
+    ? `Pioneer school: paid features included and no student limit during your free term${end?`, which ends ${end}`:""}.${locked}`
+    : `Your Pioneer free term ended${end?` on ${end}`:""}. Paid features now follow your plan.${locked}`;
+}
+export function planStatusChipLabel(s: PlanStatusDto): string {
+  if (s.pioneerActive) return s.pioneerEndsAt ? `Pioneer · ends ${new Date(s.pioneerEndsAt).toLocaleDateString("en-NG",{day:"numeric",month:"short"})}` : "Pioneer school";
+  return `${s.label} plan`;
 }

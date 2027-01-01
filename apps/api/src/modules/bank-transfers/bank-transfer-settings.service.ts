@@ -19,6 +19,8 @@ import { PaystackService } from "../../common/paystack/paystack.service.js";
 import { completeDestination } from "./bank-transfer-destination.js";
 import { evaluateAvailability, SCHOOL_TRANSFER_SELECT } from "./bank-transfer-availability.js";
 import { assertReauthenticated, destinationDiffers, supersedeOpenCheckouts } from "./bank-destination-change.js";
+import { assertPaidEntitlement } from "../../common/plans/entitlement.js";
+import { currentPlanEnforcement } from "../../common/plans/plan-limits.js";
 
 const AUDIT_SETTINGS = "bank-transfer.settings.update";
 
@@ -136,6 +138,11 @@ export class BankTransferSettingsService {
     reqCtx: RequestContext,
   ): Promise<SectionSettlementSettingsDto> {
     await assertUserActiveAndHasOneOf(authCtx, ["owner", "admin"]);
+    // Phase B: configuring section routing is paid; reading it and deleting
+    // it (back to school-level) stay open, existing routing keeps working.
+    await assertPaidEntitlement(
+      () => withTenant(authCtx.schoolId, (db) => db.school.findUnique({ where: { id: authCtx.schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } })),
+      this.features, authCtx.schoolId, "section-settlement", "Separate accounts by section", currentPlanEnforcement());
     const before = await withTenant(authCtx.schoolId, (db) =>
       db.schoolSettlementAccount.findUnique({
         where: { schoolId_section: { schoolId: authCtx.schoolId, section } },

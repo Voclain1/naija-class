@@ -6,6 +6,8 @@ import type { AssistantBlocker, AssistantCapabilitiesDto } from "@school-kit/typ
 import { AiGenerationService } from "../../../common/ai/ai-generation.service.js";
 import { readSchoolAiGovernance, type SchoolAiGovernance } from "../../../common/ai-release/ai-governance.js";
 import { FeatureSwitchesService } from "../../../common/features/feature-switches.service.js";
+import { schoolEntitlement } from "../../../common/plans/entitlement.js";
+import { currentPlanEnforcement } from "../../../common/plans/plan-limits.js";
 
 /**
  * The CLAUDE.md allowlist approval (AO-1) for the `assistant-orchestrator`
@@ -80,11 +82,18 @@ export class ModelRoutingGate {
     if (!switchOn) return { available: false, reason: "FEATURE_OFF" };
     if (termsBlocking) return { available: false, reason: "TERMS_NOT_ACCEPTED" };
     const { platformEnabled, providerConfigured } = this.ai.availability();
-    const school = await withTenant(schoolId, (db) => db.school.findUnique({ where: { id: schoolId }, select: { aiEnabled: true } }));
+    const school = await withTenant(schoolId, (db) => db.school.findUnique({ where: { id: schoolId }, select: { aiEnabled: true, plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } }));
     const blockers = modelRoutingBlockers({
       switchOn, platformDisabled, releaseBlocking: false, termsBlocking: false,
       aiPlatformEnabled: platformEnabled, providerConfigured, schoolAiEnabled: school?.aiEnabled === true,
     });
-    return blockers.length === 0 ? { available: true, reason: null } : { available: false, reason: "AI_UNAVAILABLE" };
+    if (blockers.length > 0) return { available: false, reason: "AI_UNAVAILABLE" };
+    // Phase B: AI assistant is paid/Pioneer (pilot switches above still apply).
+    // Bites only under PLAN_ENFORCEMENT=enforce; voice inherits via model routing.
+    if (currentPlanEnforcement() === "enforce") {
+      const e = await schoolEntitlement(async () => school, this.features, schoolId, "ai-assistant");
+      if (!e.entitled) return { available: false, reason: "AI_UNAVAILABLE" };
+    }
+    return { available: true, reason: null };
   }
 }

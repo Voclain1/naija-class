@@ -8,6 +8,8 @@ import { useAuth } from "@/lib/auth/use-auth";
 
 import { isSchoolModuleVisible, LATER_PHASE_ITEMS, NAV_ITEMS, type NavItem } from "./nav-items";
 import { BranchSwitcher } from "./branch-switcher";
+import { PlanStatusChip } from "@/components/plans/plan-status-chip";
+
 import { NavList } from "./nav-list";
 
 // The (admin) shell is no longer owner/admin-exclusive — bursar reaches it
@@ -52,6 +54,7 @@ export function AdminSidebar() {
         <SchoolBrand />
       </div>
       <BranchSwitcher />
+      <PlanStatusChip />
       <NavList pathname={pathname} items={items} laterPhaseItems={laterPhaseItems} />
       <PoweredBySchoolKit />
     </aside>

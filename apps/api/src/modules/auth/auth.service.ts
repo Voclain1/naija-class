@@ -27,6 +27,9 @@ import {
   type SwitchSchoolInput,
   type SwitchSchoolResponse,
   type MeResponse,
+  type PlanStatusDto,
+  PLAN_LABELS,
+  isPioneerActive,
   type ResetPasswordInput,
   type ResetPasswordResponse,
   type SignupOwnerInput,
@@ -57,6 +60,7 @@ import { portalBaseUrl } from "../../common/portal-url";
 import { generateUniqueSchoolSlug } from "../../common/slug/school-slug.js";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service";
 import { schoolEntitlement } from "../../common/plans/entitlement.js";
+import { currentPlanEnforcement } from "../../common/plans/plan-limits.js";
 import { TotpService } from "./totp.service.js";
 import { deliverWelcomeEmail } from "./welcome-email.js";
 import { SUPPORT_SETUP_PERMISSIONS } from "../../common/auth/support-access";
@@ -588,6 +592,17 @@ export class AuthService {
     );
   }
 
+  async planStatus(schoolId: string): Promise<PlanStatusDto> {
+    const s = await basePrisma.school.findUnique({ where: { id: schoolId },
+      select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true, pioneerLockedPlan: true, pioneerLockedPricePerTermKobo: true } });
+    const plan = s?.plan ?? "FREE";
+    return { plan, label: PLAN_LABELS[plan], pioneerActive: s ? isPioneerActive(s) : false,
+      pioneerGrantedAt: s?.pioneerGrantedAt?.toISOString() ?? null,
+      pioneerEndsAt: s?.pioneerEndsAt?.toISOString() ?? null,
+      pioneerLockedPlan: s?.pioneerLockedPlan ?? null,
+      pioneerLockedPricePerTermKobo: s?.pioneerLockedPricePerTermKobo ?? null,
+      enforcement: currentPlanEnforcement() };
+  }
   private async assertBranchesEntitled(schoolIds: string[]): Promise<void> {
     for (const schoolId of schoolIds) {
       if ((await this.branchesEntitlement(schoolId)).entitled) return;
@@ -1197,6 +1212,7 @@ export class AuthService {
         context: { kind: "STAFF", schoolId: authCtx.schoolId, schoolName: school.name },
         memberships: [{ schoolId: authCtx.schoolId, schoolName: school.name, schoolCode: school.slug, isCurrent: true }],
         branches: await this.branchesEntitlement(authCtx.schoolId),
+        planStatus: await this.planStatus(authCtx.schoolId),
       };
     }
     type Grant = Prisma.UserRoleGetPayload<{ select: typeof ROLE_GRANT_SELECT }>;
@@ -1298,6 +1314,7 @@ export class AuthService {
       context: { kind: "STAFF", schoolId: school.id, schoolName: school.name },
       memberships,
       branches: await this.branchesEntitlement(school.id),
+      planStatus: await this.planStatus(school.id),
     };
   }
 

@@ -111,6 +111,38 @@ export function planFeatureAvailable(plan: SchoolPlan, feature: PlanFeature, enf
   return enforcement === "warn" || planIncludesFeature(plan, feature);
 }
 
+/** Phase B (2027-01-01): pioneer-active schools get every paid feature. */
+export function planFeatureAvailableForSchool(
+  school: { plan: SchoolPlan; pioneerGrantedAt: Date | string | null; pioneerEndsAt: Date | string | null },
+  feature: PlanFeature,
+  enforcement: PlanEnforcement,
+  now: Date = new Date(),
+): boolean {
+  return isPioneerActive(school, now) || planFeatureAvailable(school.plan, feature, enforcement);
+}
+
+/** Paid/Pioneer-active feature set decided 2027-01-01. Store is FREE. */
+export const PAID_FEATURES = [
+  "hr", "branches", "reportCardBranding", "aiReportComments", "aiMarkingFeedback",
+  "sectionSettlementRouting", "cbt", "aiAssistant",
+] as const;
+export const FREE_FEATURES = [
+  "students", "classes", "terms", "attendance", "fees", "directTransfer",
+  "parentPortalBasics", "standardReports", "joinLinks", "imports",
+  "admissions", "announcements", "store",
+] as const;
+/** Finite pioneer announcement tier (every email costs money): Professional. */
+export const PIONEER_ANNOUNCEMENT_EMAILS_PER_DAY = PLAN_ANNOUNCEMENT_EMAILS_PER_DAY.PROFESSIONAL;
+export function announcementEmailsPerDayFor(school:{plan:SchoolPlan;pioneerGrantedAt:Date|string|null;pioneerEndsAt:Date|string|null},now=new Date()):number{
+  return isPioneerActive(school,now)?PIONEER_ANNOUNCEMENT_EMAILS_PER_DAY:PLAN_ANNOUNCEMENT_EMAILS_PER_DAY[school.plan];
+}
+export interface PlanStatusDto {
+  plan: SchoolPlan; label: string; pioneerActive: boolean;
+  pioneerGrantedAt: string | null; pioneerEndsAt: string | null;
+  pioneerLockedPlan: SchoolPlan | null; pioneerLockedPricePerTermKobo: number | null;
+  enforcement: PlanEnforcement;
+}
+
 // ---------------------------------------------------------------------------
 // Pioneer status and HR/Branches entitlement (Phase A).
 //
@@ -185,8 +217,12 @@ export interface SchoolPlanDto {
   enforcement: PlanEnforcement;
   status: PlanUsageStatus;
   features: SchoolPlanFeatureDto[];
-  /** CP8.3: announcement emails a day on this plan. */
   announcementEmailsPerDay: number;
+  pioneerActive: boolean;
+  pioneerGrantedAt: string | null;
+  pioneerEndsAt: string | null;
+  pioneerLockedPlan: SchoolPlan | null;
+  pioneerLockedPricePerTermKobo: number | null;
 }
 
 // PATCH /platform-admin/schools/:schoolId/plan

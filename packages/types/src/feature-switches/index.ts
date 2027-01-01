@@ -82,6 +82,10 @@ export const FEATURE_KEYS = [
   // new grants/applies/reallocations but never strands existing credit
   // (balance reads, reversals and refund-out still work).
   "student-credit",
+  // Phase B paid features: paid/pioneer entitled automatically; manual grant only.
+  "cbt",
+  "section-settlement",
+  "ai-assistant",
 ] as const;
 
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
@@ -105,6 +109,9 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   branches: "Branches (manual grant)",
   "direct-bank-transfer": "Direct bank transfer",
   "student-credit": "Student wallet",
+  cbt: "CBT (manual grant)",
+  "section-settlement": "Section settlement routing (manual grant)",
+  "ai-assistant": "AI assistant (manual grant)",
 };
 
 /** Narrows an arbitrary string (an audit row, an env entry) to a known key. */

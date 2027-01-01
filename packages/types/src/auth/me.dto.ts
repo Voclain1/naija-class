@@ -1,4 +1,5 @@
 import type { SchoolMeDto } from "../onboarding/school.dto.js";
+import type { PlanStatusDto } from "../plans/index.js";
 import type { SignupOwnerUserDto } from "./signup-owner.dto.js";
 import type { SupportAccessMeDto } from "../platform-admin/platform-support-access.dto.js";
 import type { StaffMembershipChoiceDto } from "./login.dto.js";
@@ -39,6 +40,8 @@ export interface MeResponse {
    * hidden when not entitled; the API refuses add/switch too.
    */
   branches?: BranchesEntitlementDto;
+  /** Phase B: plan/Pioneer status, always visible to owner/admin in staff app. */
+  planStatus?: PlanStatusDto;
 }
 
 export interface BranchesEntitlementDto {

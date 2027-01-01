@@ -322,6 +322,10 @@ model School {
   //                          does not lift student caps or plan features.
   pioneerGrantedAt             DateTime?       @map("pioneer_granted_at")
   pioneerEndsAt                DateTime?       @map("pioneer_ends_at")
+  // Phase B: price locked at pioneer marking, honoured after expiry even
+  // if list prices rise. Operator-set; null = not recorded yet.
+  pioneerLockedPlan            SchoolPlan?     @map("pioneer_locked_plan")
+  pioneerLockedPricePerTermKobo Int?           @map("pioneer_locked_price_per_term_kobo")
   //   smsSender*           the school's own SMS sender name (2026-10-11,
   //                          docs/modules/school-identity.md slice 2). The
   //                          school asks; the platform operator submits it to

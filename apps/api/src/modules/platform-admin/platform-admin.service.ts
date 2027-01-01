@@ -758,9 +758,9 @@ export class PlatformAdminService {
 
     const next = await basePrisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<
-        { pioneer_granted_at: Date | null; pioneer_ends_at: Date | null }[]
+        { pioneer_granted_at: Date | null; pioneer_ends_at: Date | null; pioneer_locked_plan: string | null; pioneer_locked_price_per_term_kobo: number | null }[]
       >`
-        SELECT pioneer_granted_at, pioneer_ends_at FROM schools WHERE id = ${schoolId} FOR UPDATE
+        SELECT pioneer_granted_at, pioneer_ends_at, pioneer_locked_plan, pioneer_locked_price_per_term_kobo FROM schools WHERE id = ${schoolId} FOR UPDATE
       `;
       const row = locked[0];
       if (!row) throw new NotFoundError("School not found.");
@@ -804,8 +804,11 @@ export class PlatformAdminService {
 
       const updated = await tx.school.update({
         where: { id: schoolId },
-        data: { pioneerGrantedAt: to.pioneerGrantedAt, pioneerEndsAt: to.pioneerEndsAt },
-        select: { pioneerGrantedAt: true, pioneerEndsAt: true },
+        data: { pioneerGrantedAt: to.pioneerGrantedAt, pioneerEndsAt: to.pioneerEndsAt,
+          ...(input.action === "mark" && input.lockedPlan !== undefined ? { pioneerLockedPlan: input.lockedPlan } : {}),
+          ...(input.action === "mark" && input.lockedPricePerTermKobo !== undefined ? { pioneerLockedPricePerTermKobo: input.lockedPricePerTermKobo } : {}),
+          ...(input.action === "revoke" ? { pioneerLockedPlan: null, pioneerLockedPricePerTermKobo: null } : {}) },
+        select: { pioneerGrantedAt: true, pioneerEndsAt: true, pioneerLockedPlan: true, pioneerLockedPricePerTermKobo: true },
       });
 
       await tx.auditLog.create({
@@ -842,6 +845,8 @@ export class PlatformAdminService {
       pioneerGrantedAt: next.pioneerGrantedAt ? next.pioneerGrantedAt.toISOString() : null,
       pioneerEndsAt: next.pioneerEndsAt ? next.pioneerEndsAt.toISOString() : null,
       pioneerActive: isPioneerActive(next, now),
+      pioneerLockedPlan: next.pioneerLockedPlan,
+      pioneerLockedPricePerTermKobo: next.pioneerLockedPricePerTermKobo,
     };
   }
 

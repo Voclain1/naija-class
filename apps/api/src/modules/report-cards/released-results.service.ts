@@ -3,7 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma, withTenant } from "@school-kit/db";
 import {
   ForbiddenError,
-  planFeatureAvailable,
+  planFeatureAvailableForSchool,
   readCumulativeSubjects,
   readReportProfile,
   NotFoundError,
@@ -206,7 +206,7 @@ export class ReleasedResultsService {
       // ReportCardService.getRenderData.
       db.school.findUnique({
         where: { id: card.schoolId },
-        select: { name: true, positionVisibleToFamilies: true, plan: true },
+        select: { name: true, positionVisibleToFamilies: true, plan: true, pioneerGrantedAt: true, pioneerEndsAt: true },
       }),
       db.term.findUnique({ where: { id: card.termId }, select: { name: true, endDate: true } }),
       db.academicYear.findUnique({ where: { id: card.academicYearId }, select: { label: true } }),
@@ -239,7 +239,7 @@ export class ReleasedResultsService {
     const subjectName = new Map(subjectRows.map((s) => [s.id, s.name]));
     // Standard positions and cumulative results are included on every plan.
     // The school's family-visibility switch remains authoritative.
-    const ranked = planFeatureAvailable(school.plan, "reportCardPositions", currentPlanEnforcement());
+    const ranked = planFeatureAvailableForSchool(school, "reportCardPositions", currentPlanEnforcement());
     const showPosition = school.positionVisibleToFamilies && ranked;
     const cumulativeBySubject = new Map(
       (ranked ? readCumulativeSubjects(card.cumulativeSubjects) : []).map((c) => [c.subjectId, c]),
@@ -267,7 +267,7 @@ export class ReleasedResultsService {
       profile.nextTermDate = nextTerm?.startDate.toISOString().slice(0, 10) ?? null;
     }
     return {
-      reportProfile: { ...profile, customFields: planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement()) ? profile.customFields : [] },
+      reportProfile: { ...profile, customFields: planFeatureAvailableForSchool(school, "reportCardBranding", currentPlanEnforcement()) ? profile.customFields : [] },
       reportCardId: card.id,
       termId: card.termId,
       termName: term.name,

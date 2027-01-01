@@ -314,6 +314,8 @@ export function PioneerSection({
   onChanged: (patch: Partial<PlatformAdminSchoolDto>) => void;
 }) {
   const [endsDate, setEndsDate] = useState("");
+  const [lockedPlan, setLockedPlan] = useState("");
+  const [lockedPrice, setLockedPrice] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<PlatformAdminSetPioneerInput["action"] | null>(null);
 
@@ -350,6 +352,8 @@ export function PioneerSection({
               // End of the chosen day in Lagos (UTC+1, no daylight saving),
               // sent as an explicit instant — never a bare date.
               endsAt: endsDate ? new Date(`${endsDate}T23:59:59.999+01:00`).toISOString() : null,
+              ...(lockedPlan ? { lockedPlan: lockedPlan as PlatformAdminSetPioneerInput["lockedPlan"] } : {}),
+              ...(lockedPrice ? { lockedPricePerTermKobo: Math.round(Number(lockedPrice) * 100) } : {}),
             }
           : { action, reason: reason.trim() };
       const res = await proxyFetch<PlatformAdminSetPioneerResponse>(
@@ -406,6 +410,14 @@ export function PioneerSection({
             onChange={(e) => setEndsDate(e.target.value)}
             className="w-44"
           />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pioneer-locked-plan">Locked plan</Label>
+          <Input id="pioneer-locked-plan" value={lockedPlan} onChange={(e)=>setLockedPlan(e.target.value.toUpperCase())} placeholder="STARTER" className="w-36" />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pioneer-locked-price">Locked ₦ / term</Label>
+          <Input id="pioneer-locked-price" type="number" min="0" value={lockedPrice} onChange={(e)=>setLockedPrice(e.target.value)} placeholder="45000" className="w-36" />
         </div>
         <Button type="button" disabled={busy !== null} onClick={() => void send("mark")}>
           {busy === "mark" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}

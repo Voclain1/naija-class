@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SCHOOL_PLANS, type SchoolPlan } from "../plans/index.js";
 
 // PATCH /platform-admin/schools/:schoolId/pioneer — mark, end or revoke a
 // school's pioneer period (Phase A). Pioneer is live entitlement (HR and
@@ -30,6 +31,9 @@ export const platformAdminSetPioneerSchema = z
     endsAt: z.string().datetime({ offset: true }).nullable().optional(),
     /** Required for revoke/end (enforced below and again in the service). */
     reason: z.string().trim().min(3).max(500).optional(),
+    /** Phase B locked price, mark only; honoured after expiry. */
+    lockedPlan: z.enum(SCHOOL_PLANS).nullable().optional(),
+    lockedPricePerTermKobo: z.number().int().nonnegative().max(100_000_000).nullable().optional(),
   })
   .strict()
   .superRefine((input, ctx) => {
@@ -57,4 +61,6 @@ export interface PlatformAdminSetPioneerResponse {
   pioneerEndsAt: string | null;
   /** Pioneer period live right now, computed by the API (isPioneerActive). */
   pioneerActive: boolean;
+  pioneerLockedPlan: SchoolPlan | null;
+  pioneerLockedPricePerTermKobo: number | null;
 }

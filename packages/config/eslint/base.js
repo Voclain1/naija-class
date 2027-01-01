@@ -231,6 +231,12 @@ export const baseConfig = [
       // read and written through withTenant per school. It replaced the
       // one-shot onboarding-nudge.service.ts that held this entry before.
       "**/modules/activation/activation.service.ts",
+      // pioneer-reminders.service.ts — Pioneer expiry reminders (Phase B).
+      // Same category: a daily system cron that iterates every school.
+      // basePrisma reads ONLY `schools` (non-RLS: Pioneer dates/locked
+      // price); the owner contact and the reminder audit rows are read and
+      // written through withTenant per school.
+      "**/modules/plans/pioneer-reminders.service.ts",
       // activation-platform.service.ts — the platform admin's Getting started
       // list: basePrisma reads `schools` only, then withTenant per school.
       "**/modules/activation/activation-platform.service.ts",

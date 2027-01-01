@@ -3,13 +3,14 @@ import {
   ForbiddenError,
   ON_ROLL_STUDENT_STATUSES,
   PLAN_ERROR_CODES,
-  PLAN_ANNOUNCEMENT_EMAILS_PER_DAY,
   PLAN_FEATURES,
   PLAN_FEATURE_LABELS,
   PLAN_FEATURE_MIN_PLAN,
   PLAN_LABELS,
   parsePlanEnforcement,
-  planFeatureAvailable,
+  announcementEmailsPerDayFor,
+  isPioneerActive,
+  planFeatureAvailableForSchool,
   planIncludesFeature,
   planUsageStatus,
   studentCapFor,
@@ -37,12 +38,13 @@ export async function readSchoolPlan(
 ): Promise<SchoolPlanDto> {
   const school = await db.school.findUniqueOrThrow({
     where: { id: schoolId },
-    select: { plan: true, studentCapOverride: true },
+    select: { plan: true, studentCapOverride: true, pioneerGrantedAt: true, pioneerEndsAt: true, pioneerLockedPlan: true, pioneerLockedPricePerTermKobo: true },
   });
   const studentsOnRoll = await db.student.count({
     where: { schoolId, status: { in: [...ON_ROLL_STUDENT_STATUSES] } },
   });
-  const studentCap = studentCapFor(school.plan, school.studentCapOverride);
+  const pioneerActive = isPioneerActive(school);
+  const studentCap = pioneerActive ? null : studentCapFor(school.plan, school.studentCapOverride);
   return {
     plan: school.plan,
     label: PLAN_LABELS[school.plan],
@@ -54,9 +56,14 @@ export async function readSchoolPlan(
       feature,
       label: PLAN_FEATURE_LABELS[feature],
       included: planIncludesFeature(school.plan, feature),
-      available: planFeatureAvailable(school.plan, feature, enforcement),
+      available: planFeatureAvailableForSchool(school, feature, enforcement),
     })),
-    announcementEmailsPerDay: PLAN_ANNOUNCEMENT_EMAILS_PER_DAY[school.plan],
+    announcementEmailsPerDay: announcementEmailsPerDayFor(school),
+    pioneerActive,
+    pioneerGrantedAt: school.pioneerGrantedAt?.toISOString() ?? null,
+    pioneerEndsAt: school.pioneerEndsAt?.toISOString() ?? null,
+    pioneerLockedPlan: school.pioneerLockedPlan,
+    pioneerLockedPricePerTermKobo: school.pioneerLockedPricePerTermKobo,
   };
 }
 
@@ -97,8 +104,8 @@ export async function schoolHasPlanFeature(
   enforcement: PlanEnforcement = currentPlanEnforcement(),
 ): Promise<boolean> {
   if (enforcement === "warn") return true;
-  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { plan: true } });
-  return planFeatureAvailable(school.plan, feature, enforcement);
+  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } });
+  return planFeatureAvailableForSchool(school, feature, enforcement);
 }
 
 /** Refuses with 403 PLAN_FEATURE_UNAVAILABLE when the school's plan leaves the feature out. */
