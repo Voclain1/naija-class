@@ -32,7 +32,7 @@ import { PlatformActivity } from "./platform-activity";
 import { SchoolAddressSection } from "./school-address-section";
 import { WebsiteReviewPanel } from "./website-review";
 import { AssistantActivationSection } from "./assistant-activation-section";
-import { FeatureSwitchesSection, PlanSection, SmartImportSection, SmsSenderSection } from "./school-features-section";
+import { FeatureSwitchesSection, PioneerSection, PlanSection, SmartImportSection, SmsSenderSection } from "./school-features-section";
 import { DeleteSchoolSection, SchoolAccessSection } from "./school-lifecycle-sections";
 import { SchoolSwitchesSection } from "./school-switches-section";
 import { SupportAccessSection } from "./support-access-section";
@@ -271,6 +271,7 @@ export function SchoolManageDialog({ school, onClose, onChanged, onDeleted }: Pr
         </section>
 
         <PlanSection school={school} onChanged={onChanged} />
+        <PioneerSection school={school} onChanged={onChanged} />
         <SmartImportSection school={school} onChanged={onChanged} />
         <AssistantActivationSection school={school} onChanged={onChanged} />
         <FeatureSwitchesSection school={school} onChanged={onChanged} />

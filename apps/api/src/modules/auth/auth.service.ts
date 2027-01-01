@@ -56,6 +56,7 @@ import { redactEmail } from "../../common/redact";
 import { portalBaseUrl } from "../../common/portal-url";
 import { generateUniqueSchoolSlug } from "../../common/slug/school-slug.js";
 import { FeatureSwitchesService } from "../../common/features/feature-switches.service";
+import { schoolEntitlement } from "../../common/plans/entitlement.js";
 import { TotpService } from "./totp.service.js";
 import { deliverWelcomeEmail } from "./welcome-email.js";
 import { SUPPORT_SETUP_PERMISSIONS } from "../../common/auth/support-access";
@@ -566,24 +567,25 @@ export class AuthService {
 
   // Branches entitlement (2026-12-30, Voclain's call): free for pioneer
   // schools for now, a paying-school feature after the pioneer period.
-  // Same shape as HR: a paid plan (plan != FREE) is entitled
-  // automatically; a free-plan pioneer school is entitled only while
-  // the operator has the `branches` feature switch on for it. Turning
-  // that switch off (or the school staying on Free after pioneer) ends
-  // the free ride — each school can still be signed into directly, so
-  // nobody is locked out of their own school, they just cannot use the
-  // one-administrator switcher / add-another-school flow.
+  // Same rule as HR (common/plans/entitlement.ts): a paid plan or a
+  // pioneer-active school is entitled automatically; a free-plan school
+  // that is neither is entitled only while the operator has the manual
+  // `branches` feature switch on for it (source "manual"). Ending pioneer
+  // and turning that switch off ends the free ride — each school can
+  // still be signed into directly, so nobody is locked out of their own
+  // school, they just cannot use the one-administrator switcher /
+  // add-another-school flow.
   async branchesEntitlement(schoolId: string): Promise<BranchesEntitlementDto> {
-    const school = await basePrisma.school.findUnique({
-      where: { id: schoolId },
-      select: { plan: true },
-    });
-    const plan = school?.plan ?? "FREE";
-    if (plan !== "FREE") return { entitled: true, plan, source: "paid" };
-    if (await this.switches.isOn(schoolId, "branches")) {
-      return { entitled: true, plan, source: "pioneer" };
-    }
-    return { entitled: false, plan, source: "none" };
+    return schoolEntitlement(
+      () =>
+        basePrisma.school.findUnique({
+          where: { id: schoolId },
+          select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true },
+        }),
+      this.switches,
+      schoolId,
+      "branches",
+    );
   }
 
   private async assertBranchesEntitled(schoolIds: string[]): Promise<void> {

@@ -217,7 +217,7 @@ export function BranchSwitcher() {
         <p className="px-2.5 text-xs text-muted-foreground">
           Running a second school or branch? Add it with this same email and switch between them
           here. Each school keeps its own students and fees.
-          {branches.source === "pioneer" ? " Free while you are a pioneer school." : ""}
+          {branches.source === "pioneer" ? " Free while you are a pioneer school." : branches.source === "manual" ? " Free while the manual Branches grant is on." : ""}
         </p>
       )}
 

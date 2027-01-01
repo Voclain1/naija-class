@@ -31,6 +31,7 @@ import {
   platformAdminSetAiBudgetSchema,
   platformAdminSetAiEnabledSchema,
   platformAdminSetEarlyAccessSchema,
+  platformAdminSetPioneerSchema,
   platformAdminSetStaffMobileSchema,
   platformAdminSetInternalTestSchema,
   platformAdminSetPlanSchema,
@@ -73,6 +74,8 @@ import {
   type PlatformAdminDecideSmsSenderResponse,
   type PlatformAdminSetEarlyAccessInput,
   type PlatformAdminSetEarlyAccessResponse,
+  type PlatformAdminSetPioneerInput,
+  type PlatformAdminSetPioneerResponse,
   type PlatformAdminSetStaffMobileInput,
   type PlatformAdminSetStaffMobileResponse,
   type PlatformAdminSetInternalTestInput,
@@ -618,6 +621,27 @@ export class PlatformAdminController {
     @Req() req: Request,
   ): Promise<PlatformAdminSetEarlyAccessResponse> {
     return this.platformAdminService.setEarlyAccess(schoolId, dto, adminCtx, {
+      ipAddress: ip,
+      userAgent: req.header("user-agent") ?? null,
+    });
+  }
+
+  // PATCH /platform-admin/schools/:schoolId/pioneer — mark, end or revoke
+  // the school's pioneer period (Phase A). Unlike early-access above this
+  // is live entitlement: a pioneer-active school gets HR and Branches on
+  // the Free plan. Same throttle as the other per-school writes.
+  @Patch("schools/:schoolId/pioneer")
+  @UseGuards(PlatformAdminGuard)
+  @Throttle({ default: { ttl: 60000, limit: 20 } })
+  async setPioneer(
+    @Param("schoolId") schoolId: string,
+    @Body(new ZodValidationPipe(platformAdminSetPioneerSchema))
+    dto: PlatformAdminSetPioneerInput,
+    @CurrentPlatformAdmin() adminCtx: PlatformAdminContext,
+    @Ip() ip: string,
+    @Req() req: Request,
+  ): Promise<PlatformAdminSetPioneerResponse> {
+    return this.platformAdminService.setPioneer(schoolId, dto, adminCtx, {
       ipAddress: ip,
       userAgent: req.header("user-agent") ?? null,
     });

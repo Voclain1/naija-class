@@ -93,4 +93,18 @@ export interface PlatformAdminSchoolDto {
    * as PATCH .../ai does not report AI_ENABLED.
    */
   featureSwitches: FeatureSwitchMap;
+  /**
+   * Pioneer status (Phase A): when the operator marked the school pioneer,
+   * and when that period ends (null end = open-ended; both null = never
+   * marked or revoked). Unlike earlyAccessGrantedAt above this IS read to
+   * make a decision — a pioneer-active school is entitled to HR and
+   * Branches on the Free plan (resolveEntitlement). Set via
+   * PATCH /platform-admin/schools/:schoolId/pioneer. Independent of the
+   * early-access marker and of the manual `hr`/`branches` switches:
+   * marking one never sets the others.
+   */
+  pioneerGrantedAt: string | null;
+  pioneerEndsAt: string | null;
+  /** Pioneer period live right now, computed by the API (isPioneerActive). */
+  pioneerActive: boolean;
 }

@@ -276,6 +276,18 @@ export function SchoolsPanel() {
                             ? ` · ${school.studentsOnRoll}/${school.studentCap}`
                             : ""}
                         </span>
+                        {school.pioneerGrantedAt ? (
+                          <Badge
+                            variant={school.pioneerActive ? "success" : "muted"}
+                            className="mt-1"
+                          >
+                            {school.pioneerActive
+                              ? school.pioneerEndsAt
+                                ? `Pioneer · ends ${new Date(school.pioneerEndsAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`
+                                : "Pioneer"
+                              : "Pioneer ended"}
+                          </Badge>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {school.staffCount}

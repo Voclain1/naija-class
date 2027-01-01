@@ -133,7 +133,7 @@ function HrPageInner() {
     <div className="space-y-6 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold">HR</h1>
-        <Badge variant="outline">{entitlement.source === "pioneer" ? "Pioneer grant" : `${entitlement.plan} plan`}</Badge>
+        <Badge variant="outline">{entitlement.source === "pioneer" ? "Pioneer" : entitlement.source === "manual" ? "Manual grant" : `${entitlement.plan} plan`}</Badge>
         <span className="text-sm text-muted-foreground">{employees.length} employees - {departments.length} departments - {probationCount} onboarding or on probation</span>
       </div>
       {error ? <InlineAlert tone="destructive" title="HR action failed">{error}</InlineAlert> : null}

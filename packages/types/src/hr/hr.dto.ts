@@ -1,10 +1,11 @@
 import { z } from "zod";
 
-// HR core Phase 1 DTOs. Entitlement: paid plans (plan != FREE) are entitled
-// automatically; free-plan pioneer schools are entitled via the operator-set
-// `hr` feature switch.
+// HR core Phase 1 DTOs. Entitlement: paid plans (plan != FREE) and
+// pioneer-active schools are entitled automatically; a free-plan school
+// that is neither is entitled only via the operator-set `hr` feature
+// switch, reported as source "manual" (see resolveEntitlement).
 
-export type HrEntitlementSource = "paid" | "pioneer" | "none";
+export type HrEntitlementSource = "paid" | "pioneer" | "manual" | "none";
 
 export interface HrEntitlementDto {
   entitled: boolean;

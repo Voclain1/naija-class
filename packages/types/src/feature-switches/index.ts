@@ -58,13 +58,15 @@ export const FEATURE_KEYS = [
   // (ASSISTANT_VOICE_APPROVAL, pending) and the API refuses it in production for LIVE schools while pending; FICTIONAL pilot only
   // until that is recorded. Off by default and for every school.
   "assistant-voice",
-  // HR core: paid plans are entitled automatically; this switch is the
-  // pioneer grant for free-plan pioneer schools (operator-set).
+  // HR core: paid plans and pioneer-active schools are entitled
+  // automatically (see resolveEntitlement in plans/index.ts); this switch
+  // is the remaining manual grant for a free-plan school that is neither
+  // (operator-set). FEATURES_DISABLED=hr kills only this manual path.
   "hr",
-  // Branches (separate schools under one administrator): paid plans are
-  // entitled automatically; this switch is the pioneer grant for
-  // free-plan pioneer schools (operator-set, 2026-12-30). After the
-  // pioneer period it is a paying-school feature only.
+  // Branches (separate schools under one administrator): paid plans and
+  // pioneer-active schools are entitled automatically; this switch is the
+  // manual grant for a free-plan school that is neither (operator-set,
+  // 2026-12-30). FEATURES_DISABLED=branches kills only this manual path.
   "branches",
   // Direct Bank Transfer (docs/direct-bank-transfer-api.md): parents transfer to
   // the school's own account and submit a claim; finance staff confirm the real
@@ -99,8 +101,8 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   "assistant-workspace": "SchoolKit Assistant",
   "assistant-model-routing": "SchoolKit Assistant: AI understanding",
   "assistant-voice": "SchoolKit Assistant: voice",
-  hr: "HR core (pioneer grant)",
-  branches: "Branches (pioneer grant)",
+  hr: "HR core (manual grant)",
+  branches: "Branches (manual grant)",
   "direct-bank-transfer": "Direct bank transfer",
   "student-credit": "Student wallet",
 };
