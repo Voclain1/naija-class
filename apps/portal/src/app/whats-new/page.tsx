@@ -8,6 +8,18 @@ import { SignOutButton } from "@/components/sign-out-button";
 // words. Staff entries live on the staff page (docs/modules/what-changed.md).
 const ENTRIES = [
   {
+    dateLabel: "30 December 2026",
+    items: [
+      ["Pay by direct bank transfer", "If your school shows its bank details, you will see Bank transfer as a payment option here — transfer to the school's account, upload your receipt, and the school confirms it."],
+    ],
+  },
+  {
+    dateLabel: "28–29 December 2026",
+    items: [
+      ["Student sign-in, tidied", "The student login page is clearer, and signing out returns students to the right login with their school code already filled in."],
+    ],
+  },
+  {
     dateLabel: "23 December 2026",
     items: [
       ["Student wallet", "If your school turns on student wallets, money paid above an invoice can be held in your child's wallet for a later invoice. You will see the wallet balance and history on your child's page. Nothing changes unless your school turns it on."],

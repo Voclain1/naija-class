@@ -1,10 +1,14 @@
 // Least-scope setup permissions for a platform support session.
-// Includes student CSV import only (name/class/gender, DOB optional) so
-// guided onboarding does not wait on an owner invite. Deliberately excludes:
-// student/guardian records beyond that import and same-year TERM_ROLL
-// (PromotionsService refuses year promotion/graduate/repeat/arm change
-// for support), health, payroll, finance
-// transactions/invoices/payments, messaging, roles/users, bank destination.
+// Includes student CSV import (name/class/gender, DOB optional) and, since
+// 2026-12-31, staff + parents onboarding (invite staff, staff/parent join
+// links and their approval queues, invite existing guardians) so guided
+// onboarding we promised a school does not wait on the owner doing it.
+// Deliberately excludes: student records beyond that import and same-year
+// TERM_ROLL (PromotionsService refuses year promotion/graduate/repeat/arm
+// change for support), health, payroll (UsersService refuses support a
+// salary and an administrator invite), finance
+// transactions/invoices/payments, messaging, role changes/suspend/delete,
+// guardian portal deactivate/reset, bank destination.
 // Fee CATALOGUE (categories/items) is setup; charging/collecting is not.
 export const SUPPORT_SETUP_PERMISSIONS = [
   "school.read", "school.update",
@@ -18,6 +22,11 @@ export const SUPPORT_SETUP_PERMISSIONS = [
   "fee-item.read", "fee-item.create", "fee-item.update",
   "student.import",
   "promotion.read", "promotion.commit",
+  // Staff + parents onboarding only (routes below narrow this further:
+  // no staff detail/activity, no role change, no guardian delete/portal
+  // control, no teacher/guardian CSV import).
+  "user.read", "user.invite",
+  "guardian.read", "guardian.invite",
 ] as const;
 
 // Deny-by-default route allowlist for support sessions. AuthGuard attaches
@@ -66,6 +75,37 @@ export const SUPPORT_SETUP_ROUTES: ReadonlyArray<readonly [string, string]> = [
   // (same academic year, same arm, PROMOTE/EXCLUDE only), not by route alone.
   ["GET", "/promotions/preview"],
   ["POST", "/promotions/commit"],
+  // Staff onboarding: directory list + invitations + join link queue.
+  // Detail/activity/roles/suspend/reactivate/sessions stay excluded, as
+  // does teacher CSV import. UsersService refuses support an
+  // administrator invite and any salary (payroll stays excluded).
+  ["GET", "/staff"],
+  ["GET", "/users"], ["GET", "/users/invitations"],
+  ["POST", "/users/invite"],
+  ["POST", "/users/invitations/:id/resend"],
+  ["POST", "/users/invitations/:id/revoke"],
+  ["POST", "/staff-join/links"], ["GET", "/staff-join/links"],
+  ["POST", "/staff-join/links/:id/revoke"],
+  ["GET", "/staff-join/requests"],
+  ["POST", "/staff-join/requests/:id/approve"],
+  ["POST", "/staff-join/requests/:id/reject"],
+  // Parents onboarding: guardian roster + invite/resend/revoke + parent
+  // join link queue (incl. bulk-approve strong and unlink of a wrong
+  // approval). Guardian create/update/delete, student linking, portal
+  // deactivate/reactivate/password-reset and guardian CSV import stay
+  // excluded — parents arrive through the join link approval, which
+  // creates/links the guardian in that one audited transaction.
+  ["GET", "/guardians"],
+  ["POST", "/guardians/:id/invite"],
+  ["POST", "/guardians/:id/invite/resend"],
+  ["POST", "/guardians/:id/invite/revoke"],
+  ["POST", "/parent-join/links"], ["GET", "/parent-join/links"],
+  ["POST", "/parent-join/links/:id/revoke"],
+  ["GET", "/parent-join/requests"],
+  ["POST", "/parent-join/requests/bulk-approve-strong"],
+  ["POST", "/parent-join/requests/:id/approve"],
+  ["POST", "/parent-join/requests/:id/reject"],
+  ["POST", "/parent-join/requests/:id/unlink"],
 ];
 
 export function supportRouteAllowed(method: string, path: string): boolean {
