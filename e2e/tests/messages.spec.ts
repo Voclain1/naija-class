@@ -41,6 +41,7 @@ test("a parent writes to the school admin; the admin replies; the parent reads i
     await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
     await page.getByText(`Uniform size ${suffix}`).click();
     await expect(page.getByText("Good morning. Which size of uniform should we buy?")).toBeVisible();
+    await page.getByRole("link", { name: "Open full conversation" }).click();
     await expect(page.getByText(/Ngozi Adeleke \(Mother\)/)).toBeVisible();
     await page.getByLabel("Reply").fill("Size 8 for her class. The shop opens at 8am.");
     await page.getByRole("button", { name: "Send reply" }).click();
@@ -103,6 +104,7 @@ test("a photo, a safeguarding flag the admin clears, and a parent's report", asy
     await expect(page.getByRole("button", { name: "Flagged", pressed: true })).toBeVisible();
     await page.getByText(`Bus ${suffix}`).click();
     await expect(page.getByText(/Flagged: Safeguarding words/)).toBeVisible();
+    await page.getByRole("link", { name: "Open full conversation" }).click();
     await expect(page.getByText("Safeguarding word", { exact: true })).toBeVisible();
     await expect(page.getByRole("img", { name: "Photo 1" })).toBeVisible();
     await page.getByRole("button", { name: "Clear flag" }).click();
