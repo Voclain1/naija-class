@@ -39,6 +39,9 @@ import {
 } from "../cbt-delivery/cbt-attempt-ingest.js";
 import { QuestionBankService, type RequestMeta } from "../question-bank/question-bank.service.js";
 import { buildPackEnvelope, newAccessCode, newUnlockCode } from "./cbt-pack-crypto.js";
+import { FeatureSwitchesService } from "../../common/features/feature-switches.service.js";
+import { assertPaidEntitlement } from "../../common/plans/entitlement.js";
+import { currentPlanEnforcement } from "../../common/plans/plan-limits.js";
 
 // ---------------------------------------------------------------------------
 // Online exams (CBT1) — sittings (docs/modules/cbt.md D1–D4).
@@ -144,6 +147,7 @@ export function paperFigures(paper: PaperRow) {
 export class CbtSittingsService {
   constructor(
     private readonly questions: QuestionBankService,
+    private readonly features: FeatureSwitchesService,
     @Optional() private readonly paidNotifications?: PaidMessagingService,
   ) {}
 
@@ -161,6 +165,13 @@ export class CbtSittingsService {
     return { all: false, pairs: new Set(scope.pairs.map((p) => pairKey(p.classLevelId, p.subjectId))) };
   }
 
+  /** Phase B: new/changed sittings are paid; reads, results and delivery of
+   *  already-published packs are never stranded. Bites only under enforce. */
+  private async assertCbtEntitled(schoolId: string): Promise<void> {
+    await assertPaidEntitlement(
+      () => withTenant(schoolId, (db) => db.school.findUnique({ where: { id: schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } })),
+      this.features, schoolId, "cbt", "Online exams (CBT)", currentPlanEnforcement());
+  }
   private inScope(scope: Scope, classLevelId: string, subjectId: string): boolean {
     return scope.all || scope.pairs.has(pairKey(classLevelId, subjectId));
   }
@@ -306,6 +317,7 @@ export class CbtSittingsService {
 
   async create(authCtx: AuthContext, input: CreateCbtSittingInput, meta: RequestMeta): Promise<CbtSittingDto> {
     const scope = await this.resolveScope(authCtx);
+    await this.assertCbtEntitled(authCtx.schoolId);
     return withTenant(authCtx.schoolId, async (db) => {
       const paper = await db.examPaper.findUnique({ where: { id: input.paperId }, include: PAPER_INCLUDE });
       if (!paper || !this.inScope(scope, paper.classLevelId, paper.subjectId)) {
@@ -332,6 +344,7 @@ export class CbtSittingsService {
 
   async update(authCtx: AuthContext, id: string, input: UpdateCbtSittingInput, meta: RequestMeta): Promise<CbtSittingDto> {
     const scope = await this.resolveScope(authCtx);
+    await this.assertCbtEntitled(authCtx.schoolId);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await this.load(db, scope, id);
       this.assertDraft(row);
@@ -369,6 +382,7 @@ export class CbtSittingsService {
   /** DRAFT → PUBLISHED: freeze the candidates and build the pack (D2, D3). */
   async publish(authCtx: AuthContext, id: string, meta: RequestMeta): Promise<CbtSittingDto> {
     const scope = await this.resolveScope(authCtx);
+    await this.assertCbtEntitled(authCtx.schoolId);
     return withTenant(authCtx.schoolId, async (db) => {
       const row = await this.load(db, scope, id);
       this.assertDraft(row);

@@ -12,7 +12,7 @@ import {
 import {
   ConflictError,
   ForbiddenError,
-  planFeatureAvailable,
+  planFeatureAvailableForSchool,
   readReportCardDesign,
   DEFAULT_REPORT_CARD_DESIGN,
   NotFoundError,
@@ -826,8 +826,8 @@ export class SchoolsService {
   ): Promise<SchoolMeDto> {
     return withTenant(authCtx.schoolId, async (db) => {
       if (data.reportCardDesign !== undefined && JSON.stringify(data.reportCardDesign) !== JSON.stringify(DEFAULT_REPORT_CARD_DESIGN)) {
-        const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true } });
-        if (!planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement())) {
+        const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } });
+        if (!planFeatureAvailableForSchool(school, "reportCardBranding", currentPlanEnforcement())) {
           throw new ForbiddenError("PLAN_FEATURE_UNAVAILABLE", "Report card design customisation requires a paid plan.");
         }
       }

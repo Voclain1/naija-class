@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type {
   AuthMeRoleDto,
   BranchesEntitlementDto,
+  PlanStatusDto,
   LoginInput,
   MeResponse,
   SchoolMeDto,
@@ -57,6 +58,7 @@ export interface AuthState {
   // free pioneer schools via the operator grant, otherwise not
   // entitled and the Branches box stays hidden.
   branches: BranchesEntitlementDto | null;
+  planStatus: PlanStatusDto | null;
 }
 
 export interface AuthContextValue extends AuthState {
@@ -109,6 +111,7 @@ const initialState: AuthState = {
   supportAccess: null,
   memberships: [],
   branches: null,
+  planStatus: null,
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -123,6 +126,7 @@ function applyMeToState(me: MeResponse): AuthState {
     supportAccess: me.supportAccess ?? null,
     memberships: me.memberships ?? [],
     branches: me.branches ?? null,
+    planStatus: me.planStatus ?? null,
   };
 }
 

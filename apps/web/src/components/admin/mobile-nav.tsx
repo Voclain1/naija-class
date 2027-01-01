@@ -9,6 +9,8 @@ import { PoweredBySchoolKit, SchoolBrand } from "@/components/school/school-bran
 import { Button } from "@/components/ui/button";
 
 import { BranchSwitcher } from "./branch-switcher";
+import { PlanStatusChip } from "@/components/plans/plan-status-chip";
+
 import type { NavItem } from "./nav-items";
 import { NavList } from "./nav-list";
 
@@ -95,6 +97,7 @@ export function MobileNav({
                 </Button>
               </div>
               <BranchSwitcher />
+      <PlanStatusChip />
               <NavList
                 pathname={pathname}
                 onNavigate={() => onOpenChange(false)}

@@ -5,7 +5,7 @@ import type { Queue } from "bullmq";
 import { Prisma, withTenant, type PrismaClient } from "@school-kit/db";
 import {
   NotFoundError,
-  PLAN_ANNOUNCEMENT_EMAILS_PER_DAY,
+  announcementEmailsPerDayFor,
   type AnnouncementBouncedDto,
   type AnnouncementEmailPreviewDto,
   type AnnouncementEmailPreviewInput,
@@ -308,15 +308,15 @@ function emptySummary(): AnnouncementEmailSummaryDto {
 }
 
 async function allowance(db: Db, schoolId: string): Promise<{ limit: number; used: number }> {
-  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { plan: true } });
+  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } });
   const row = await db.announcementEmailCounter.findUnique({ where: { schoolId_day: { schoolId, day: lagosToday() } }, select: { sent: true } });
-  return { limit: PLAN_ANNOUNCEMENT_EMAILS_PER_DAY[school.plan], used: row?.sent ?? 0 };
+  return { limit: announcementEmailsPerDayFor(school), used: row?.sent ?? 0 };
 }
 
 /** Takes up to `wanted` of today's allowance; returns how many it took. Runs under the caller's transaction. */
 async function takeAllowance(db: Db, schoolId: string, wanted: number): Promise<number> {
-  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { plan: true } });
-  const limit = PLAN_ANNOUNCEMENT_EMAILS_PER_DAY[school.plan];
+  const school = await db.school.findUniqueOrThrow({ where: { id: schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true } });
+  const limit = announcementEmailsPerDayFor(school);
   const day = lagosToday();
   await db.$executeRaw(Prisma.sql`
     INSERT INTO announcement_email_counters (school_id, day, sent) VALUES (${schoolId}, ${day}::date, 0)

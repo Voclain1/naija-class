@@ -9,7 +9,7 @@ import { ApiError } from "@/lib/api-client";
 import { hasPermission } from "@/lib/auth/has-permission";
 import { useAuth } from "@/lib/auth/use-auth";
 import { getSchoolPlan } from "@/lib/plans/plans-api";
-import { planConsequenceSentence, planFeatureStatus, planUsageSentence } from "@/lib/plans/plan-copy";
+import { pioneerSentence, planConsequenceSentence, planFeatureStatus, planUsageSentence } from "@/lib/plans/plan-copy";
 import { cn } from "@/lib/utils";
 
 // /settings/plan — the school's plan, its student limit and where the school
@@ -98,6 +98,11 @@ export default function PlanPage() {
           </p>
           <p className="text-sm text-muted-foreground">
             Students who have withdrawn or graduated don&apos;t count. To change your plan, contact the SchoolKit team.
+          </p>
+          {pioneerSentence(plan) ? <p className="text-sm font-medium">{pioneerSentence(plan)}</p> : null}
+          <p className="text-sm">
+            <a className="underline" href="https://wa.me/2347049677393?text=Hello%20SchoolKit%2C%20about%20our%20plan" target="_blank" rel="noreferrer">Message SchoolKit on WhatsApp about your plan</a>
+            {" · "}<a className="underline" href="mailto:hello@schoolkit.ng">hello@schoolkit.ng</a>
           </p>
         </section>
       )}

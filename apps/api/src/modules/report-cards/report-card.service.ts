@@ -11,7 +11,7 @@ import {
   cumulativeAverage,
   cumulativeSubjects,
   rankSparse,
-  planFeatureAvailable,
+  planFeatureAvailableForSchool,
   readCumulativeSubjects,
   readReportProfile,
   withDerivedReportLevel,
@@ -410,14 +410,14 @@ export class ReportCardService {
         card.classArmId,
         card.gradingRevisionId,
       );
-      const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, reportCardDesign: true } });
+      const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true, reportCardDesign: true } });
       // #628: the report level comes from the pupil's class stage, never the
       // stored profile default (which said Secondary for a Primary pupil).
       const armStage = await db.classArm.findUnique({
         where: { id: card.classArmId },
         select: { classLevel: { select: { stage: true } } },
       });
-      const customFieldDefinitions = planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement())
+      const customFieldDefinitions = planFeatureAvailableForSchool(school, "reportCardBranding", currentPlanEnforcement())
         ? readReportCardDesign(school.reportCardDesign).customFields : [];
       const dto = toReportCardDto(card);
       dto.reportProfile = withDerivedReportLevel(
@@ -627,7 +627,7 @@ export class ReportCardService {
       // schools has no RLS → MUST filter by the card's school_id explicitly.
       db.school.findUnique({
         where: { id: card.schoolId },
-        select: { name: true, motto: true, logoUrl: true, primaryColor: true, plan: true, positionOnReportCardPdf: true, address: true, phone: true, email: true, reportCardDesign: true },
+        select: { name: true, motto: true, logoUrl: true, primaryColor: true, plan: true, pioneerGrantedAt: true, pioneerEndsAt: true, positionOnReportCardPdf: true, address: true, phone: true, email: true, reportCardDesign: true },
       }),
       db.term.findUnique({ where: { id: card.termId }, select: { name: true, startDate: true, endDate: true } }),
       db.academicYear.findUnique({ where: { id: card.academicYearId }, select: { label: true } }),
@@ -638,8 +638,8 @@ export class ReportCardService {
 
     // Plans (plans.md D5): what the school's plan leaves off the card is
     // removed here, so every PDF is covered by one decision.
-    const branded = planFeatureAvailable(school.plan, "reportCardBranding", enforcement);
-    const ranked = planFeatureAvailable(school.plan, "reportCardPositions", enforcement);
+    const branded = planFeatureAvailableForSchool(school, "reportCardBranding", enforcement);
+    const ranked = planFeatureAvailableForSchool(school, "reportCardPositions", enforcement);
 
     const subjects = await this.buildSubjectBreakdown(
       db,

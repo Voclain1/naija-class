@@ -5,7 +5,7 @@ import {
   ConflictError,
   ForbiddenError,
   ValidationError,
-  planFeatureAvailable,
+  planFeatureAvailableForSchool,
   readReportCardDesign,
   NotFoundError,
   type PrincipalNoteResultDto,
@@ -402,8 +402,8 @@ export class ReportCardWorkflowService {
 
       const profile = input.reportProfile;
       if (profile && profile.customFields.length > 0) {
-        const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, reportCardDesign: true } });
-        if (!planFeatureAvailable(school.plan, "reportCardBranding", currentPlanEnforcement())) {
+        const school = await db.school.findUniqueOrThrow({ where: { id: authCtx.schoolId }, select: { plan: true, pioneerGrantedAt: true, pioneerEndsAt: true, reportCardDesign: true } });
+        if (!planFeatureAvailableForSchool(school, "reportCardBranding", currentPlanEnforcement())) {
           throw new ForbiddenError("PLAN_FEATURE_UNAVAILABLE", "Custom report card fields require a paid plan.");
         }
         const definitions = readReportCardDesign(school.reportCardDesign).customFields;

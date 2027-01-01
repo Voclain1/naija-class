@@ -17,7 +17,7 @@ import {
   NotFoundError,
   ValidationError,
   ASSIGNMENT_LIMITS,
-  planFeatureAvailable,
+  planFeatureAvailableForSchool,
   type AiMarkingSettingsDto,
   type DraftFeedbackResultDto,
   type SchoolPlan,
@@ -171,12 +171,12 @@ export class AssignmentFeedbackService {
   private async readSettings(db: Db, schoolId: string): Promise<AiMarkingSettingsDto> {
     const school = await db.school.findUnique({
       where: { id: schoolId },
-      select: { assignmentFeedbackAiEnabled: true, aiEnabled: true, plan: true },
+      select: { assignmentFeedbackAiEnabled: true, aiEnabled: true, plan: true, pioneerGrantedAt: true, pioneerEndsAt: true },
     });
     return {
       enabled: school?.assignmentFeedbackAiEnabled ?? false,
       aiEnabled: school?.aiEnabled ?? false,
-      planIncludes: planFeatureAvailable((school?.plan ?? "FREE") as SchoolPlan, "aiMarkingFeedback", currentPlanEnforcement()),
+      planIncludes: planFeatureAvailableForSchool(school ?? { plan: "FREE" as SchoolPlan, pioneerGrantedAt: null, pioneerEndsAt: null }, "aiMarkingFeedback", currentPlanEnforcement()),
       aiConfigured: this.ai.isConfigured(),
     };
   }

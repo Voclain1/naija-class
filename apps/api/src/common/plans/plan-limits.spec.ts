@@ -102,6 +102,8 @@ describe("plan limits against the database", () => {
         { feature: "aiMarkingFeedback", label: "AI drafts of marking feedback", included: false, available: true },
       ],
       announcementEmailsPerDay: 200,
+      pioneerActive: false, pioneerGrantedAt: null, pioneerEndsAt: null,
+      pioneerLockedPlan: null, pioneerLockedPricePerTermKobo: null,
     });
     // Under enforce, standard academic results remain included on Free.
     const enforced = await withTenant(schoolId, (db) => readSchoolPlan(db, schoolId, "enforce"));
@@ -139,6 +141,15 @@ describe("plan limits against the database", () => {
     await expect(refused).rejects.toThrow(/room for 2 more, not 3/);
   });
 
+  it("pioneer-active has no cap under enforce; expired pioneer is capped again", async () => {
+    await basePrisma.school.update({ where: { id: schoolId }, data: { plan: "FREE", studentCapOverride: 3, pioneerGrantedAt: new Date(Date.now()-86400000), pioneerEndsAt: new Date(Date.now()+86400000) } });
+    await expect(withTenant(schoolId, (db) => assertRoomForStudents(db, schoolId, 10000, "enforce"))).resolves.toBeUndefined();
+    const plan = await withTenant(schoolId, (db) => readSchoolPlan(db, schoolId, "enforce"));
+    expect(plan.studentCap).toBeNull(); expect(plan.pioneerActive).toBe(true);
+    expect(plan.features.map(f=>f.available)).toEqual([true,true,true,true]);
+    await basePrisma.school.update({ where: { id: schoolId }, data: { pioneerEndsAt: new Date(Date.now()-3600000) } });
+    await expect(withTenant(schoolId, (db) => assertRoomForStudents(db, schoolId, 1, "enforce"))).rejects.toMatchObject({ code: "PLAN_STUDENT_LIMIT" });
+  });
   it("under enforce, an Enterprise school with no override has no cap", async () => {
     await basePrisma.school.update({ where: { id: schoolId }, data: { plan: "ENTERPRISE", studentCapOverride: null } });
     await expect(withTenant(schoolId, (db) => assertRoomForStudents(db, schoolId, 10_000, "enforce"))).resolves.toBeUndefined();

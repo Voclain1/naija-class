@@ -176,3 +176,16 @@ Boundaries, deliberate:
 2. Tell schools that are over, before switching.
 3. `flyctl secrets set PLAN_ENFORCEMENT=enforce -a school-kit-api`.
 4. To undo: set it back to `warn`. Nothing is stored by the switch.
+
+## Phase B (2027-01-01, Voclain decisions)
+Paid/Pioneer-active: HR/payroll, Branches, report branding + AI comments/marking,
+section settlement routing, CBT (create/update/publish; reads/results/delivery
+never stranded), AI assistant (model/voice; pilot switches still apply).
+Store is FREE. Free core unchanged; email/in-app free, SMS/WhatsApp by use.
+Pioneer: no student cap in free term, announcement quota at Professional tier,
+locked plan/price stored at marking and honoured after expiry, reminders at
+30/14/7 days and expiry (PIONEER_REMINDERS_ENABLED=true arms sending; default
+off). Plan/Pioneer status always visible to owner/admin (sidebar chip +
+Settings → Plan). New gates bite only under PLAN_ENFORCEMENT=enforce;
+production stays warn until operator flips it after marking + notice.
+Existing data is never deleted; expired Pioneer drops to plan/Free limits.
