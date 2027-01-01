@@ -597,7 +597,7 @@ export class AuthService {
   }
 
   // Switch the signed-in person to another school they belong to — the
-  // branch/annex case: Standard Nursery & Primary and Standard Model
+  // branch/annex case: Cedar Grove Nursery & Primary and Cedar Grove
   // College are two separate schools (tenants), run by one administrator
   // who switches between them. Nothing merges: students, fees, staff and
   // results stay inside each school.
