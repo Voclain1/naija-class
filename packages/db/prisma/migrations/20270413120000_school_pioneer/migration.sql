@@ -74,30 +74,6 @@ ALTER TABLE "schools" ADD CONSTRAINT "schools_pioneer_window"
 -- -------------------------------------------------------------------------
 -- 2. platform_admin_list_schools() — 13th revision
 -- -------------------------------------------------------------------------
-DROP FUNCTION platform_admin_list_schools(); then recreate the
---      11th revision — the CREATE FUNCTION + REVOKE/GRANT block in
---      20261203120000_school_feature_switches/migration.sql, verbatim —
---      if the roster read must keep working without the column.
---   3. ALTER TABLE "schools" DROP COLUMN "is_internal_test_school";
--- No school data is mutated by rollback beyond losing flags operators
--- set since deploy; those are recoverable from the audit rows
--- (platform_admin.schools.set-internal-test, with reasons) — there is no
--- backfill rule to re-derive them from, by design.
---
--- Deployment: standard migration deploy (migrations run before the new
--- code in the VPS deploy). No env changes. The new code reads the column
--- through Prisma, so the API must not be deployed ahead of this
--- migration. After deploy, flagging is a separate, per-school operator
--- decision from the verified inventory — never a bulk update.
-
--- -------------------------------------------------------------------------
--- 1. schools.is_internal_test_school
--- -------------------------------------------------------------------------
-ALTER TABLE "schools" ADD COLUMN "is_internal_test_school" BOOLEAN NOT NULL DEFAULT false;
-
--- -------------------------------------------------------------------------
--- 2. platform_admin_list_schools() — 12th revision
--- -------------------------------------------------------------------------
 DROP FUNCTION platform_admin_list_schools();
 
 CREATE FUNCTION platform_admin_list_schools()
