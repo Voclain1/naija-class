@@ -67,7 +67,9 @@ test("owner finds staff, edits their profile and manages an invitation", async (
     }
 
     await page.getByRole("button", { name: "Mariam Fictional" }).click();
-    await page.getByRole("link", { name: "Open full profile" }).click();
+    const staffDialog = page.getByRole("dialog", { name: "Staff detail" });
+    await expect(staffDialog).toBeVisible();
+    await staffDialog.getByRole("link", { name: "Open full profile" }).click();
     await page.getByRole("tab", { name: "Roles and access" }).click();
     await expect(page.getByRole("tabpanel").getByText("Teacher", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Create profile" }).click();
