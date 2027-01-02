@@ -43,6 +43,7 @@ const COOKIE_NAME = "sk_portal_session";
 const COOKIE_MAX_AGE = 2_592_000; // 30 days — matches GUARDIAN_SESSION_TTL_MS server-side
 const PRODUCTION_HOST = "portal.schoolkit.ng";
 const MULTIPART_PATH = "messages/images";
+const PHOTO_UPLOAD = /^students\/[a-f0-9-]+\/photo$/i;
 const TRANSFER_UPLOAD = /^bank-transfer\/(?:checkouts\/[a-f0-9-]+\/claims|claims\/[a-f0-9-]+\/resubmit)$/i;
 
 // The only sub-paths the proxy streams back as a file rather than JSON: a
@@ -239,7 +240,7 @@ export async function POST(req: NextRequest, ctx: Context): Promise<NextResponse
     }
     return forward("POST", subPath, body, sessionToken, host, forwardedFor, incomingType, req.headers.get("idempotency-key") ?? undefined);
   }
-  if (subPath === MULTIPART_PATH && incomingType.startsWith("multipart/form-data")) {
+  if ((subPath === MULTIPART_PATH || PHOTO_UPLOAD.test(subPath)) && incomingType.startsWith("multipart/form-data")) {
     return forward("POST", subPath, await req.arrayBuffer(), sessionToken, host, forwardedFor, incomingType);
   }
   const body = await req.text();

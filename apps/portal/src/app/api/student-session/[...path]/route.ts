@@ -17,7 +17,7 @@ const COOKIE_NAME = "sk_student_session";
 
 function isAllowed(segments: string[], method: string): boolean {
   const path = segments.join("/");
-  if (method === "POST") return path === "login" || path === "logout";
+  if (method === "POST") return path === "login" || path === "logout" || path === "me/photo";
   if (method === "GET")
     return path === "me" || path === "me/attendance" || path === "me/results";
   return false;
@@ -43,13 +43,15 @@ async function forward(req: NextRequest, segments: string[]): Promise<NextRespon
     const resp = await fetch(`${API_BASE}/student-portal/${path}`, {
       method: req.method,
       headers: {
-        "Content-Type": "application/json",
+        ...(path === "me/photo" ? { "Content-Type": req.headers.get("content-type") ?? "multipart/form-data" } : { "Content-Type": "application/json" }),
         ...clientIpHeaders((name) => req.headers.get(name)),
         ...(token && path !== "login" ? { Authorization: `Bearer ${token}` } : {}),
       },
       ...(req.method === "POST" && path === "login"
         ? { body: await req.text() }
-        : {}),
+        : req.method === "POST" && path === "me/photo"
+          ? { body: await req.arrayBuffer() }
+          : {}),
     });
     const text = await resp.text();
 

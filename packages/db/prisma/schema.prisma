@@ -1140,6 +1140,10 @@ model Student {
   photoUrl        String?         @map("photo_url") // string only; upload UI deferred (Phase 2/4)
   // 2026-10-19 — an uploaded passport photo exists (storage key student-photo).
   photoUploadedAt DateTime?       @map("photo_uploaded_at")
+  // Parent/student-submitted photo awaiting school approval (2027-01-02).
+  photoPendingUploadedAt DateTime? @map("photo_pending_uploaded_at")
+  photoPendingSource     String?   @map("photo_pending_source") // guardian | student
+  photoPendingSubmittedBy String?  @map("photo_pending_submitted_by")
   address         String?
   phone           String?
   email           String?

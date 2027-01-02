@@ -48,6 +48,7 @@ import {
   WEBSITE_MANAGE_PERMISSIONS,
   FINANCE_VISIBILITY_PERMISSIONS,
   STUDENT_CREDIT_PERMISSIONS,
+  STUDENT_PHOTO_PERMISSIONS,
   STAFF_ATTENDANCE_PERMISSIONS,
   STAFF_ATTENDANCE_CLOCK_PERMISSIONS,
   HR_LEAVE_PERMISSIONS,
@@ -245,6 +246,7 @@ const ADMIN_PERMISSIONS: readonly string[] = [
   // prisma/migrations/20270323120000_student_credit_phase_b (admin) and
   // 20270324120000_student_credit_bursar_grant (bursar).
   ...STUDENT_CREDIT_PERMISSIONS,
+  ...STUDENT_PHOTO_PERMISSIONS,
 ];
 
 // System roles are global (school_id = NULL, is_system = true) and referenced

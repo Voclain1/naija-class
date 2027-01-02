@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   Ip,
   Param,
@@ -17,6 +18,8 @@ import {
   PHOTO_MAX_BYTES,
   ValidationError,
   photoUrlsSchema,
+  type PendingPhotoSubmissionDto,
+  type PendingStudentPhotosDto,
   type PhotoStatusDto,
   type PhotoUrlsDto,
   type PhotoUrlsInput,
@@ -27,6 +30,12 @@ import { AuthGuard } from "../../common/auth/auth.guard.js";
 import { CurrentUser } from "../../common/auth/current-user.decorator.js";
 import { Permissions } from "../../common/auth/permissions.decorator.js";
 import { PermissionsGuard } from "../../common/auth/permissions.guard.js";
+import { CurrentGuardian } from "../../common/auth/current-guardian.decorator.js";
+import { CurrentStudent } from "../../common/auth/current-student.decorator.js";
+import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context.js";
+import { GuardianAuthGuard } from "../../common/auth/guardian-auth.guard.js";
+import type { StudentAuthContext } from "../../common/auth/student-auth-context.js";
+import { StudentAuthGuard } from "../../common/auth/student-auth.guard.js";
 import { UploadErrorFilter } from "../../common/upload-error.filter.js";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe.js";
 import { PhotosService } from "./photos.service.js";
@@ -57,9 +66,29 @@ export class StudentPhotosController {
     return this.service.studentPhotoUrls(authCtx, body.ids);
   }
 
+  @Get("photo-pending")
+  @Permissions("student.photo.approve")
+  async pending(@CurrentUser() authCtx: AuthContext): Promise<PendingStudentPhotosDto> {
+    return this.service.listPendingStudentPhotos(authCtx);
+  }
+
+  @Post(":id/photo/approve")
+  @HttpCode(200)
+  @Permissions("student.photo.approve")
+  async approve(@CurrentUser() authCtx: AuthContext, @Param("id", ParseUUIDPipe) id: string, @Ip() ip: string): Promise<PhotoStatusDto> {
+    return this.service.approvePendingStudentPhoto(authCtx, id, { ipAddress: ip });
+  }
+
+  @Post(":id/photo/reject")
+  @HttpCode(200)
+  @Permissions("student.photo.approve")
+  async reject(@CurrentUser() authCtx: AuthContext, @Param("id", ParseUUIDPipe) id: string, @Ip() ip: string): Promise<PhotoStatusDto> {
+    return this.service.rejectPendingStudentPhoto(authCtx, id, { ipAddress: ip });
+  }
+
   @Post(":id/photo")
   @HttpCode(200)
-  @Permissions("student.update")
+  @Permissions("student.photo.update")
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: PHOTO_MAX_BYTES } }))
   @UseFilters(new UploadErrorFilter("5 MB"))
   async upload(
@@ -72,7 +101,7 @@ export class StudentPhotosController {
   }
 
   @Delete(":id/photo")
-  @Permissions("student.update")
+  @Permissions("student.photo.update")
   async remove(
     @CurrentUser() authCtx: AuthContext,
     @Param("id", ParseUUIDPipe) id: string,
@@ -136,5 +165,35 @@ export class StaffPhotosController {
     @Ip() ip: string,
   ): Promise<PhotoStatusDto> {
     return this.service.removeStaffPhoto(authCtx, id, { ipAddress: ip });
+  }
+}
+
+// Parent submits a linked child's photo for school approval.
+@Controller("portal")
+@UseGuards(GuardianAuthGuard)
+export class GuardianStudentPhotoController {
+  constructor(private readonly service: PhotosService) {}
+
+  @Post("students/:id/photo")
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: PHOTO_MAX_BYTES } }))
+  @UseFilters(new UploadErrorFilter("5 MB"))
+  async submit(@CurrentGuardian() ctx: GuardianAuthContext, @Param("id", ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File | undefined, @Ip() ip: string): Promise<PendingPhotoSubmissionDto> {
+    return this.service.submitGuardianStudentPhoto(ctx, id, requireFile(file), { ipAddress: ip });
+  }
+}
+
+// Student submits own photo for school approval. /me only, by design.
+@Controller("student-portal")
+export class StudentOwnPhotoController {
+  constructor(private readonly service: PhotosService) {}
+
+  @Post("me/photo")
+  @HttpCode(200)
+  @UseGuards(StudentAuthGuard)
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: PHOTO_MAX_BYTES } }))
+  @UseFilters(new UploadErrorFilter("5 MB"))
+  async submit(@CurrentStudent() ctx: StudentAuthContext, @UploadedFile() file: Express.Multer.File | undefined, @Ip() ip: string): Promise<PendingPhotoSubmissionDto> {
+    return this.service.submitOwnStudentPhoto(ctx, requireFile(file), { ipAddress: ip });
   }
 }

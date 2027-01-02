@@ -106,6 +106,7 @@ export type StorageObjectKey =
   // person, so a new photo overwrites the old in place (the extension never
   // changes, unlike school-logo). Private; read through short-lived links.
   | { kind: "student-photo"; studentId: string }
+  | { kind: "student-photo-pending"; studentId: string }
   | { kind: "staff-photo"; userId: string }
   // 2026-10-22 — a photo on the school's public website
   // (docs/modules/school-website.md). Layout:
