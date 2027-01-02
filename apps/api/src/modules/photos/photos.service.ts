@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-import { withTenant } from "@school-kit/db";
+import { withTenant, type Prisma } from "@school-kit/db";
 import {
   ForbiddenError,
   NotFoundError,
@@ -119,7 +119,7 @@ export class PhotosService {
    *  A teacher holding only the photo permission is scoped to pupils in
    *  their own form class (current term, ENROLLED, classTeacherId = them);
    *  secretary/front desk is whole-school. Returns the student row. */
-  private async assertMayChangeStudentPhoto(authCtx: AuthContext, db: any, studentId: string) {
+  private async assertMayChangeStudentPhoto(authCtx: AuthContext, db: Prisma.TransactionClient, studentId: string) {
     const roleKeys = await getActiveUserRoleKeys(authCtx);
     const student = await db.student.findUnique({ where: { id: studentId }, select: { id: true, photoUploadedAt: true } });
     if (!student) throw new NotFoundError("Student not found.");
@@ -161,7 +161,7 @@ export class PhotosService {
     });
   }
 
-  private async storePending(schoolId: string, studentId: string, buffer: Buffer, source: "guardian" | "student", submittedBy: string, userId: string | null, reqCtx: RequestContext, db: any): Promise<PendingPhotoSubmissionDto> {
+  private async storePending(schoolId: string, studentId: string, buffer: Buffer, source: "guardian" | "student", submittedBy: string, userId: string | null, reqCtx: RequestContext, db: Prisma.TransactionClient): Promise<PendingPhotoSubmissionDto> {
     await this.storage.put(schoolId, { kind: "student-photo-pending", studentId }, buffer, "image/jpeg");
     const row = await db.student.update({
       where: { id: studentId },
