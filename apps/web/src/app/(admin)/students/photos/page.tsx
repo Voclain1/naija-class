@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/layout/page-primitives";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
 import { admissionNumberFromFileName, encodeCrop, initialCrop, loadImage } from "@/lib/photos/crop";
-import { uploadStudentPhoto } from "@/lib/photos/photos-api";
+import { approvePendingStudentPhoto, listPendingStudentPhotos, rejectPendingStudentPhoto, uploadStudentPhoto } from "@/lib/photos/photos-api";
 import { forgetPhoto } from "@/lib/photos/use-photo-urls";
 import { listStudents } from "@/lib/students/students-api";
 
@@ -107,6 +107,7 @@ export default function BulkStudentPhotosPage() {
         <ArrowLeft className="h-4 w-4" />
         Back to students
       </Link>
+      <PendingPhotos />
       <PageHeader
         title="Upload student photos"
         subtitle="Choose many photos at once. Name each file by the student's admission number, for example SKA-0042.jpg."
@@ -208,4 +209,38 @@ function RowStatus({ row }: { row: Row }) {
     default:
       return <span className="text-muted-foreground">{row.student?.hasPhoto ? "Has a photo" : "Ready"}</span>;
   }
+}
+
+
+function PendingPhotos() {
+  const [items, setItems] = useState<Awaited<ReturnType<typeof listPendingStudentPhotos>>["data"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => listPendingStudentPhotos().then((r) => setItems(r.data)).catch(() => setItems([]));
+  useEffect(() => { void load(); }, []);
+  if (!items || items.length === 0) return null;
+  async function act(id: string, approve: boolean) {
+    try {
+      if (approve) await approvePendingStudentPhoto(id); else await rejectPendingStudentPhoto(id);
+      forgetPhoto("student", id);
+      await load();
+    } catch (e) { setError(e instanceof ApiError ? e.message : "Could not update."); }
+  }
+  return (
+    <section className="flex flex-col gap-3 rounded-md border bg-card p-4">
+      <h2 className="font-medium">Photos waiting for approval ({items.length})</h2>
+      <p className="text-sm text-muted-foreground">Sent by parents or students. Approve to make it the pupil photo.</p>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <ul className="flex flex-col divide-y">
+        {items.map((item) => (
+          <li key={item.studentId} className="flex flex-wrap items-center gap-3 py-3">
+            {/* eslint-disable-next-line @next/next/no-img-element -- signed link */}
+            <img src={item.url} alt={`Pending photo of ${item.firstName} ${item.lastName}`} className="h-[90px] w-[70px] rounded-md border object-cover" />
+            <span className="min-w-0 flex-1 text-sm"><span className="font-medium">{item.firstName} {item.lastName}</span> <span className="text-muted-foreground">({item.admissionNumber}) · from {item.source ?? "family"}</span></span>
+            <Button size="sm" onClick={() => void act(item.studentId, true)}>Approve</Button>
+            <Button size="sm" variant="outline" onClick={() => void act(item.studentId, false)}>Reject</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }

@@ -1,4 +1,4 @@
-import type { PhotoStatusDto, PhotoUrlsDto } from "@school-kit/types";
+import type { PendingStudentPhotosDto, PhotoStatusDto, PhotoUrlsDto } from "@school-kit/types";
 
 import { apiFetch } from "@/lib/api-client";
 
@@ -30,3 +30,9 @@ export const uploadOwnPhoto = (jpeg: Blob) =>
 export const removeOwnPhoto = () => apiFetch<PhotoStatusDto>("/users/me/photo", { method: "DELETE" });
 export const staffPhotoUrls = (ids: string[]) =>
   apiFetch<PhotoUrlsDto>("/users/photo-urls", { method: "POST", body: { ids } });
+
+export const listPendingStudentPhotos = () => apiFetch<PendingStudentPhotosDto>("/students/photo-pending");
+export const approvePendingStudentPhoto = (studentId: string) =>
+  apiFetch<PhotoStatusDto>(`/students/${id(studentId)}/photo/approve`, { method: "POST" });
+export const rejectPendingStudentPhoto = (studentId: string) =>
+  apiFetch<PhotoStatusDto>(`/students/${id(studentId)}/photo/reject`, { method: "POST" });

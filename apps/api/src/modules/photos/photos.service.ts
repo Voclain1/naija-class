@@ -6,11 +6,15 @@ import {
   NotFoundError,
   PHOTO_MAX_BYTES,
   ValidationError,
+  type PendingPhotoSubmissionDto,
+  type PendingStudentPhotosDto,
   type PhotoStatusDto,
   type PhotoUrlsDto,
 } from "@school-kit/types";
 
 import type { AuthContext } from "../../common/auth/auth-context.js";
+import type { GuardianAuthContext } from "../../common/auth/guardian-auth-context.js";
+import type { StudentAuthContext } from "../../common/auth/student-auth-context.js";
 import { getActiveUserRoleKeys, userHoldsPermission } from "../../common/auth/role-check.js";
 import { sniffPrivateFile } from "../../common/storage/private-file.js";
 import { StorageService } from "../../common/storage/storage.service.js";
@@ -66,11 +70,9 @@ export class PhotosService {
     buffer: Buffer,
     reqCtx: RequestContext,
   ): Promise<PhotoStatusDto> {
-    await assertHolds(authCtx, "student.update");
     assertPhotoJpeg(buffer);
     return withTenant(authCtx.schoolId, async (db) => {
-      const student = await db.student.findUnique({ where: { id: studentId }, select: { id: true } });
-      if (!student) throw new NotFoundError("Student not found.");
+      await this.assertMayChangeStudentPhoto(authCtx, db, studentId);
       await this.storage.put(authCtx.schoolId, { kind: "student-photo", studentId }, buffer, "image/jpeg");
       const row = await db.student.update({
         where: { id: studentId },
@@ -93,13 +95,8 @@ export class PhotosService {
   }
 
   async removeStudentPhoto(authCtx: AuthContext, studentId: string, reqCtx: RequestContext): Promise<PhotoStatusDto> {
-    await assertHolds(authCtx, "student.update");
     return withTenant(authCtx.schoolId, async (db) => {
-      const student = await db.student.findUnique({
-        where: { id: studentId },
-        select: { photoUploadedAt: true },
-      });
-      if (!student) throw new NotFoundError("Student not found.");
+      const student = await this.assertMayChangeStudentPhoto(authCtx, db, studentId);
       if (student.photoUploadedAt === null) return { hasPhoto: false, photoUploadedAt: null };
       await this.storage.delete(authCtx.schoolId, { kind: "student-photo", studentId });
       await db.student.update({ where: { id: studentId }, data: { photoUploadedAt: null } });
@@ -114,6 +111,117 @@ export class PhotosService {
         },
       });
       return { hasPhoto: false, photoUploadedAt: null };
+    });
+  }
+
+
+  /** Direct add: student.update (owner/admin) or student.photo.update.
+   *  A teacher holding only the photo permission is scoped to pupils in
+   *  their own form class (current term, ENROLLED, classTeacherId = them);
+   *  secretary/front desk is whole-school. Returns the student row. */
+  private async assertMayChangeStudentPhoto(authCtx: AuthContext, db: any, studentId: string) {
+    const roleKeys = await getActiveUserRoleKeys(authCtx);
+    const student = await db.student.findUnique({ where: { id: studentId }, select: { id: true, photoUploadedAt: true } });
+    if (!student) throw new NotFoundError("Student not found.");
+    if (await userHoldsPermission(authCtx, "student.update")) return student;
+    if (!(await userHoldsPermission(authCtx, "student.photo.update"))) {
+      throw new ForbiddenError("You do not have permission to do that.");
+    }
+    if (roleKeys.includes("secretary") || roleKeys.includes("admin") || roleKeys.includes("owner")) return student;
+    if (roleKeys.includes("teacher")) {
+      const enrolment = await db.enrollment.findFirst({
+        where: { studentId, status: "ENROLLED", term: { isCurrent: true }, classArm: { classTeacherId: authCtx.userId } },
+        select: { id: true },
+      });
+      if (enrolment) return student;
+      throw new ForbiddenError("You can add photos only for pupils in your form class.");
+    }
+    throw new ForbiddenError("You do not have permission to do that.");
+  }
+
+  /** Parent submits a linked child's photo; live only after school approval. */
+  async submitGuardianStudentPhoto(ctx: GuardianAuthContext, studentId: string, buffer: Buffer, reqCtx: RequestContext): Promise<PendingPhotoSubmissionDto> {
+    assertPhotoJpeg(buffer);
+    return withTenant(ctx.schoolId, async (db) => {
+      const student = await db.student.findUnique({ where: { id: studentId }, select: { id: true } });
+      if (!student) throw new NotFoundError("Student not found.");
+      const link = await db.studentGuardian.findFirst({ where: { studentId, guardianId: ctx.guardianId }, select: { id: true } });
+      if (!link) throw new ForbiddenError("You can add a photo only for your linked child.");
+      return this.storePending(ctx.schoolId, studentId, buffer, "guardian", ctx.guardianId, null, reqCtx, db);
+    });
+  }
+
+  /** Student submits own photo; live only after school approval. */
+  async submitOwnStudentPhoto(ctx: StudentAuthContext, buffer: Buffer, reqCtx: RequestContext): Promise<PendingPhotoSubmissionDto> {
+    assertPhotoJpeg(buffer);
+    return withTenant(ctx.schoolId, async (db) => {
+      const student = await db.student.findUnique({ where: { id: ctx.studentId }, select: { id: true } });
+      if (!student) throw new NotFoundError("Student not found.");
+      return this.storePending(ctx.schoolId, ctx.studentId, buffer, "student", ctx.studentId, null, reqCtx, db);
+    });
+  }
+
+  private async storePending(schoolId: string, studentId: string, buffer: Buffer, source: "guardian" | "student", submittedBy: string, userId: string | null, reqCtx: RequestContext, db: any): Promise<PendingPhotoSubmissionDto> {
+    await this.storage.put(schoolId, { kind: "student-photo-pending", studentId }, buffer, "image/jpeg");
+    const row = await db.student.update({
+      where: { id: studentId },
+      data: { photoPendingUploadedAt: new Date(), photoPendingSource: source, photoPendingSubmittedBy: submittedBy },
+      select: { photoPendingUploadedAt: true },
+    });
+    await db.auditLog.create({ data: { schoolId, userId, action: "student.photo.submit", entityType: "student", entityId: studentId, ipAddress: reqCtx.ipAddress, metadata: { source, submittedBy, size: buffer.length } } });
+    return { pending: true, submittedAt: row.photoPendingUploadedAt!, source };
+  }
+
+  async listPendingStudentPhotos(authCtx: AuthContext): Promise<PendingStudentPhotosDto> {
+    await assertHolds(authCtx, "student.photo.approve");
+    const rows = await withTenant(authCtx.schoolId, (db) =>
+      db.student.findMany({
+        where: { photoPendingUploadedAt: { not: null } },
+        select: { id: true, firstName: true, lastName: true, admissionNumber: true, photoPendingUploadedAt: true, photoPendingSource: true },
+        orderBy: { photoPendingUploadedAt: "asc" },
+        take: 200,
+      }),
+    );
+    const data = [];
+    for (const r of rows) {
+      data.push({
+        studentId: r.id, firstName: r.firstName, lastName: r.lastName, admissionNumber: r.admissionNumber,
+        submittedAt: r.photoPendingUploadedAt!, source: r.photoPendingSource,
+        url: await this.storage.signUrl(authCtx.schoolId, { kind: "student-photo-pending", studentId: r.id }, PHOTO_URL_TTL_SECONDS),
+      });
+    }
+    return { data };
+  }
+
+  async approvePendingStudentPhoto(authCtx: AuthContext, studentId: string, reqCtx: RequestContext): Promise<PhotoStatusDto> {
+    await assertHolds(authCtx, "student.photo.approve");
+    return withTenant(authCtx.schoolId, async (db) => {
+      const student = await db.student.findUnique({ where: { id: studentId }, select: { photoPendingUploadedAt: true, photoPendingSource: true, photoPendingSubmittedBy: true } });
+      if (!student) throw new NotFoundError("Student not found.");
+      if (!student.photoPendingUploadedAt) throw new NotFoundError("No pending photo for this student.");
+      const buffer = await this.storage.get(authCtx.schoolId, { kind: "student-photo-pending", studentId });
+      await this.storage.put(authCtx.schoolId, { kind: "student-photo", studentId }, buffer, "image/jpeg");
+      await this.storage.delete(authCtx.schoolId, { kind: "student-photo-pending", studentId });
+      const row = await db.student.update({
+        where: { id: studentId },
+        data: { photoUploadedAt: new Date(), photoPendingUploadedAt: null, photoPendingSource: null, photoPendingSubmittedBy: null },
+        select: { photoUploadedAt: true },
+      });
+      await db.auditLog.create({ data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action: "student.photo.approve", entityType: "student", entityId: studentId, ipAddress: reqCtx.ipAddress, metadata: { source: student.photoPendingSource, submittedBy: student.photoPendingSubmittedBy } } });
+      return { hasPhoto: true, photoUploadedAt: row.photoUploadedAt };
+    });
+  }
+
+  async rejectPendingStudentPhoto(authCtx: AuthContext, studentId: string, reqCtx: RequestContext): Promise<PhotoStatusDto> {
+    await assertHolds(authCtx, "student.photo.approve");
+    return withTenant(authCtx.schoolId, async (db) => {
+      const student = await db.student.findUnique({ where: { id: studentId }, select: { photoUploadedAt: true, photoPendingUploadedAt: true, photoPendingSource: true, photoPendingSubmittedBy: true } });
+      if (!student) throw new NotFoundError("Student not found.");
+      if (!student.photoPendingUploadedAt) throw new NotFoundError("No pending photo for this student.");
+      await this.storage.delete(authCtx.schoolId, { kind: "student-photo-pending", studentId });
+      await db.student.update({ where: { id: studentId }, data: { photoPendingUploadedAt: null, photoPendingSource: null, photoPendingSubmittedBy: null } });
+      await db.auditLog.create({ data: { schoolId: authCtx.schoolId, userId: authCtx.userId, action: "student.photo.reject", entityType: "student", entityId: studentId, ipAddress: reqCtx.ipAddress, metadata: { source: student.photoPendingSource, submittedBy: student.photoPendingSubmittedBy } } });
+      return { hasPhoto: student.photoUploadedAt !== null, photoUploadedAt: student.photoUploadedAt };
     });
   }
 

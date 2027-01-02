@@ -33,3 +33,24 @@ export interface PhotoStatusDto {
   hasPhoto: boolean;
   photoUploadedAt: string | Date | null;
 }
+
+/** A parent/student photo waiting for the school to approve it. */
+export interface PendingPhotoSubmissionDto {
+  pending: true;
+  submittedAt: string | Date;
+  source: "guardian" | "student";
+}
+
+export interface PendingStudentPhotoDto {
+  studentId: string;
+  firstName: string;
+  lastName: string;
+  admissionNumber: string;
+  submittedAt: string | Date;
+  source: string | null;
+  url: string;
+}
+
+export interface PendingStudentPhotosDto {
+  data: PendingStudentPhotoDto[];
+}

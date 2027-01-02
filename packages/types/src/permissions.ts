@@ -591,7 +591,7 @@ export const GUIDANCE_COUNSELLOR_PERMISSIONS = [
 // CREATE is deliberately not granted: there is no draft state, creating
 // sends — drafting for leadership is a documented follow-up, not faked.
 export const SECRETARY_PERMISSIONS = [
-  "student.read", "guardian.read", "enrollment.read", "admission.read",
+  "student.read", "student.photo.update", "student.photo.approve", "guardian.read", "enrollment.read", "admission.read",
   "class-arm.read", "class-level.read", "subject.read", "class-subject.read",
   "academic-year.read", "term.read", "user.read",
   "messages.read", "messages.reply", "messages.start",
@@ -807,6 +807,8 @@ export const PHASE_2_TEACHER_PERMISSIONS = [
   "report-card.form-review",
   "report-card.comment",
   "grading-scheme.read",
+  // Pupil photo for own form class only (service-scoped).
+  "student.photo.update",
 ] as const;
 
 // Smart Student Import (2026-08-20) — camera-captured student registers.
@@ -1169,6 +1171,12 @@ export const ASSET_PERMISSIONS = ["asset.read", "asset.manage"] as const;
 // it. Owner and admin.
 export const WEBSITE_MANAGE_PERMISSIONS = ["website.manage"] as const;
 
+// Pupil photos (Voclain, 2027-01-02): front desk (secretary) and a form
+// teacher (service-scoped to their own arm) may add a pupil photo directly,
+// without the broad student.update. Parents/students submit to pending and
+// the school approves (admin/owner + secretary) before it goes live.
+export const STUDENT_PHOTO_PERMISSIONS = ["student.photo.update", "student.photo.approve"] as const;
+
 export const PRESENCE_PERMISSIONS = ["presence.read", "presence.review", "presence.export"] as const;
 
 // Student credit (docs/modules/student-credit.md): manual grant / adjust /
@@ -1235,6 +1243,7 @@ export const ALL_PERMISSIONS = [
   ...STAFF_ATTENDANCE_PERMISSIONS,
   ...HR_LEAVE_PERMISSIONS,
   ...STUDENT_CREDIT_PERMISSIONS,
+  ...STUDENT_PHOTO_PERMISSIONS,
   /* extend per phase */
 ] as const;
 

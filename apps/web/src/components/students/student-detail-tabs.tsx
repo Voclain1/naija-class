@@ -129,7 +129,7 @@ function BioPanel({
           id={student.id}
           name={`${student.firstName} ${student.lastName}`}
           hasPhoto={student.hasPhoto}
-          canEdit={hasPermission(permissions, "student.update")}
+          canEdit={hasPermission(permissions, "student.photo.update")}
           onChange={onPhotoChanged}
         />
       </Field>

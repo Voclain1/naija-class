@@ -71,6 +71,7 @@ async function addPeople(schoolId: string, tag: string) {
       adminId: await staff("admin"),
       teacherId: await staff("teacher"),
       bursarId: await staff("bursar"),
+      secretaryId: await staff("secretary"),
       studentId: student.id,
     };
   });
@@ -80,7 +81,7 @@ describe("PhotosService (integration)", () => {
   const storageRoot = mkdtempSync(join(tmpdir(), "photos-"));
   const service = new PhotosService(new StorageService(new FilesystemStorageDriver(storageRoot)));
   const schoolIds = new Set<string>();
-  let A: { schoolId: string; ownerId: string; adminId: string; teacherId: string; bursarId: string; studentId: string };
+  let A: { schoolId: string; ownerId: string; adminId: string; teacherId: string; bursarId: string; secretaryId: string; studentId: string };
   let B: { schoolId: string; ownerId: string; adminId: string; studentId: string };
 
   beforeAll(async () => {
@@ -128,7 +129,7 @@ describe("PhotosService (integration)", () => {
       );
     });
 
-    it("a teacher cannot change it", async () => {
+    it("a teacher who is not the form teacher cannot change it", async () => {
       await expect(service.setStudentPhoto(ctx(A.schoolId, A.teacherId), A.studentId, JPEG, reqCtx)).rejects.toBeInstanceOf(
         ForbiddenError,
       );
@@ -139,6 +140,43 @@ describe("PhotosService (integration)", () => {
       await expect(service.setStudentPhoto(ctx(B.schoolId, B.adminId), A.studentId, JPEG, reqCtx)).rejects.toBeInstanceOf(
         NotFoundError,
       );
+    });
+
+
+    it("front desk (secretary) adds directly; form teacher adds for own class only", async () => {
+      const status = await service.setStudentPhoto(ctx(A.schoolId, A.secretaryId), A.studentId, JPEG, reqCtx);
+      expect(status.hasPhoto).toBe(true);
+      await withTenant(A.schoolId, async (db) => {
+        const level = await db.classLevel.findFirstOrThrow({ where: { schoolId: A.schoolId }, orderBy: { orderIndex: "asc" } });
+        const arm = await db.classArm.create({ data: { schoolId: A.schoolId, classLevelId: level.id, name: `Form ${runId}`, code: `form-${runId}`, classTeacherId: A.teacherId } });
+        const year = await db.academicYear.create({ data: { schoolId: A.schoolId, label: `Y-${runId}`, startDate: new Date("2026-09-01"), endDate: new Date("2027-07-01") } });
+        const term = await db.term.create({ data: { schoolId: A.schoolId, academicYearId: year.id, sequence: 1, name: "First Term", startDate: new Date("2026-09-01"), endDate: new Date("2026-12-01"), isCurrent: true } });
+        await db.enrollment.create({ data: { schoolId: A.schoolId, studentId: A.studentId, termId: term.id, academicYearId: year.id, classArmId: arm.id, status: "ENROLLED" } });
+      });
+      expect((await service.setStudentPhoto(ctx(A.schoolId, A.teacherId), A.studentId, JPEG, reqCtx)).hasPhoto).toBe(true);
+    });
+
+    it("parent linked child + student self submit pending; school approves/rejects", async () => {
+      const guardianId = await withTenant(A.schoolId, async (db) => {
+        const g = await db.guardian.create({ data: { schoolId: A.schoolId, firstName: "Mama", lastName: "Pupil", relationship: "MOTHER", phone: `+23498${Math.floor(Math.random()*100000000).toString().padStart(8,"0")}` }, select: { id: true } });
+        await db.studentGuardian.create({ data: { schoolId: A.schoolId, studentId: A.studentId, guardianId: g.id } });
+        return g.id;
+      });
+      const gCtx = { sessionId: `g-${runId}`, schoolId: A.schoolId, guardianId };
+      const submitted = await service.submitGuardianStudentPhoto(gCtx, A.studentId, JPEG, reqCtx);
+      expect(submitted.pending).toBe(true);
+      // Unlinked guardian refused.
+      await expect(service.submitGuardianStudentPhoto({ ...gCtx, guardianId: A.adminId }, A.studentId, JPEG, reqCtx)).rejects.toBeInstanceOf(ForbiddenError);
+      const pending = await service.listPendingStudentPhotos(ctx(A.schoolId, A.secretaryId));
+      expect(pending.data.map((d) => d.studentId)).toContain(A.studentId);
+      expect((await service.approvePendingStudentPhoto(ctx(A.schoolId, A.secretaryId), A.studentId, reqCtx)).hasPhoto).toBe(true);
+      expect((await service.listPendingStudentPhotos(ctx(A.schoolId, A.adminId))).data).toEqual([]);
+      // Student self, then reject keeps existing live photo.
+      await service.submitOwnStudentPhoto({ sessionId: `s-${runId}`, schoolId: A.schoolId, studentId: A.studentId }, JPEG, reqCtx);
+      const rejected = await service.rejectPendingStudentPhoto(ctx(A.schoolId, A.adminId), A.studentId, reqCtx);
+      expect(rejected.hasPhoto).toBe(true);
+      const audits = await withTenant(A.schoolId, (db) => db.auditLog.findMany({ where: { entityId: A.studentId, action: { in: ["student.photo.submit", "student.photo.approve", "student.photo.reject"] } }, select: { action: true } }));
+      expect(audits.map((a) => a.action).sort()).toEqual(["student.photo.approve", "student.photo.reject", "student.photo.submit", "student.photo.submit"]);
     });
 
     it("removing it deletes the file and the link", async () => {

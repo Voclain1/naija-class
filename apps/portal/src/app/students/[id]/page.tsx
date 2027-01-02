@@ -45,6 +45,7 @@ import { dueDateLabel, familyBalanceKobo, lagosTodayIso } from "@/lib/parent-hom
 import { LibraryCard } from "@/components/library-card";
 import { TransportCard } from "@/components/transport-card";
 import { StudentPortalAccess } from "@/components/student-portal-access";
+import { PhotoSubmit } from "@/components/photo-submit";
 import type { PortalPaymentOptionDto, PortalPaymentOptionsDto } from "@school-kit/types";
 import { portalJson } from "@/lib/portal-api";
 import { useBottomSheetParam } from "@/components/bottom-sheet";
@@ -362,6 +363,7 @@ function StudentDetail() {
             studentId={state.student.id}
             firstName={state.student.firstName}
           />
+          <PhotoSubmit endpoint={`/api/portal/students/${state.student.id}/photo`} title="Child photo" />
 
           {/* Phase 9 / CP2.3: approved suspensions and exclusions. Absent when
               there are none. */}

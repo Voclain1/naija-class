@@ -14,6 +14,7 @@ import type {
 } from "@school-kit/types";
 
 import { BottomSheet, useBottomSheetParam } from "@/components/bottom-sheet";
+import { PhotoSubmit } from "@/components/photo-submit";
 import { adjacentId, positionLabel } from "@/lib/bottom-sheet";
 
 type State =
@@ -121,6 +122,7 @@ function StudentHome() {
         </div>
       </section>
 
+      <PhotoSubmit endpoint="/api/student-session/me/photo" title="Your photo" />
       <section aria-label="Your attendance" className="rounded-[2rem] border border-emerald-950/5 bg-card p-5 shadow-lg shadow-emerald-950/5 sm:p-6">
         <h2 className="text-lg font-bold tracking-tight">Your attendance</h2>
         {state.attendance === null ? (
