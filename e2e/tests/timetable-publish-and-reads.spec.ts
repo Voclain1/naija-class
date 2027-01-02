@@ -102,6 +102,7 @@ test("publish is what families see; an unpublished edit stays invisible until re
     await page.goto("/timetable");
     await expect(page.getByRole("heading", { name: "Timetable", level: 1 })).toBeVisible({ timeout: 60_000 });
     await page.getByLabel("Class").selectOption({ label: classA });
+    await expect(page).toHaveURL(/[?&]class=/);
     await expect(panel.getByRole("status")).toContainText("Not published");
     await panel.getByRole("button", { name: "Publish" }).click();
     await expect(panel.getByRole("status")).toContainText("students and parents see exactly this");

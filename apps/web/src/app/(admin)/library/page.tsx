@@ -1,13 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import type { LibraryBookSummaryDto, LibraryContextDto } from "@school-kit/types";
 
+import { LibraryBookSlideover } from "@/components/library/book-slideover";
 import { BookForm } from "@/components/library/book-form";
 import { LibraryHeader, message } from "@/components/library/library-shared";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { SELECT_CLASSES } from "@/components/transport/term-picker";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,7 @@ import { createBook, getLibraryContext, listBooks } from "@/lib/library/library-
 // Search by title, author, ISBN or a copy's accession number; add a book with
 // its copies. Every count is the API's.
 
-export default function LibraryPage() {
+function LibraryPageInner() {
   const router = useRouter();
   const { permissions } = useAuth();
   const canManage = hasPermission(permissions, "library.manage");
@@ -31,6 +32,8 @@ export default function LibraryPage() {
   const [subjectId, setSubjectId] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // ?book= slideover deep link (wave 7).
+  const slideover = useSlideoverParam("book");
 
   const load = useCallback(async (search: string, subject: string) => {
     setError(null);
@@ -120,9 +123,14 @@ export default function LibraryPage() {
           {books.map((b) => (
             <li key={b.id} className="flex flex-col gap-1 p-4 text-sm sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0 space-y-0.5">
-                <Link href={`/library/books/${b.id}`} className="break-words font-medium text-primary underline-offset-2 hover:underline">
+                <button
+                  type="button"
+                  onClick={() => slideover.open(b.id)}
+                  aria-haspopup="dialog"
+                  className="break-words text-left font-medium text-primary underline-offset-2 hover:underline"
+                >
                   {b.title}
-                </Link>
+                </button>
                 <p className="break-words text-muted-foreground">
                   {[b.authors, b.subjectName, b.shelfLocation].filter(Boolean).join(" · ") || "No details yet"}
                 </p>
@@ -140,6 +148,25 @@ export default function LibraryPage() {
           ))}
         </ul>
       )}
+      {slideover.selectedId ? (
+        <LibraryBookSlideover
+          key={slideover.selectedId}
+          bookId={slideover.selectedId}
+          ids={(books ?? []).map((b) => b.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
     </div>
+  );
+}
+
+export default function LibraryPage() {
+  // useSearchParams (the ?book= slideover deep link) needs a Suspense
+  // boundary, as on the students list.
+  return (
+    <Suspense fallback={null}>
+      <LibraryPageInner />
+    </Suspense>
   );
 }

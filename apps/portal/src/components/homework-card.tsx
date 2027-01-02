@@ -13,6 +13,9 @@
 
 import { useEffect, useState } from "react";
 
+import { BottomSheet, useBottomSheetParam } from "@/components/bottom-sheet";
+import { adjacentId, positionLabel } from "@/lib/bottom-sheet";
+
 import {
   describeSubmissionFile,
   describeWorkStatus,
@@ -79,6 +82,11 @@ function WorkLine({ w, studentId }: { w: FamilyAssignmentDto; studentId: string 
 }
 
 export function HomeworkCard({ studentId }: { studentId: string }) {
+  // Wave 11 (parent): tapping a homework row opens its full instructions
+  // and handed-in status in a bottom sheet (?homework=, Back closes).
+  // Same guardian-gated reads as the card; nothing new is fetched, and
+  // handing in work stays in the child's own app, as the card says.
+  const sheet = useBottomSheetParam("homework");
   const [homework, setHomework] = useState<HomeworkFeedItemDto[] | null>(null);
   const [work, setWork] = useState<FamilyAssignmentDto[]>([]);
 
@@ -103,6 +111,9 @@ export function HomeworkCard({ studentId }: { studentId: string }) {
   }, [studentId]);
 
   if (!homework) return null;
+  const selectedHomework = sheet.selectedId
+    ? (homework.find((item) => item.id === sheet.selectedId) ?? null)
+    : null;
   const workById = new Map(work.map((w) => [w.assignmentId, w]));
   const shown = new Set(homework.map((h) => h.id));
   const earlier = work.filter((w) => !shown.has(w.assignmentId));
@@ -118,13 +129,22 @@ export function HomeworkCard({ studentId }: { studentId: string }) {
             const w = workById.get(h.id);
             const handedIn = w !== undefined && w.status !== "NOT_SUBMITTED" && w.status !== "RETURNED";
             return (
-              <li key={h.id} className="flex flex-col gap-1">
-                <p className="break-words text-sm font-medium">{h.title}</p>
-                <p className="text-xs text-muted-foreground">
-                  {h.subjectName} · due {formatDue(h.dueDate)}
-                  {h.overdue && !handedIn ? <span className="font-medium text-amber-800 dark:text-amber-200"> · overdue</span> : null}
-                </p>
-                {h.instructions && <p className="whitespace-pre-wrap break-words text-sm">{h.instructions}</p>}
+              <li key={h.id} className="flex min-w-0 flex-col gap-1">
+                <button
+                  type="button"
+                  onClick={() => sheet.open(h.id)}
+                  aria-label={`View homework: ${h.title}`}
+                  className="flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="break-words text-sm font-medium">{h.title}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {h.subjectName} · due {formatDue(h.dueDate)}
+                    {h.overdue && !handedIn ? <span className="font-medium text-amber-800 dark:text-amber-200"> · overdue</span> : null}
+                  </span>
+                  {h.instructions && (
+                    <span className="line-clamp-2 whitespace-pre-wrap break-words text-sm">{h.instructions}</span>
+                  )}
+                </button>
                 {w && <WorkLine w={w} studentId={studentId} />}
               </li>
             );
@@ -148,6 +168,57 @@ export function HomeworkCard({ studentId }: { studentId: string }) {
         </div>
       )}
       <p className="text-xs text-muted-foreground">Your child hands in work from their own SchoolKit app.</p>
+      {selectedHomework
+        ? (() => {
+            const h = selectedHomework;
+            const ids = homework.map((item) => item.id);
+            const prev = adjacentId(ids, h.id, -1);
+            const next = adjacentId(ids, h.id, 1);
+            const w = workById.get(h.id);
+            const handedIn =
+              w !== undefined && w.status !== "NOT_SUBMITTED" && w.status !== "RETURNED";
+            return (
+              <BottomSheet
+                label="Homework detail"
+                eyebrow={h.subjectName}
+                title={h.title}
+                subtitle={`Due ${formatDue(h.dueDate)}${h.className ? ` · ${h.className}` : ""}`}
+                status={
+                  h.overdue && !handedIn ? (
+                    <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-200">
+                      Overdue
+                    </span>
+                  ) : null
+                }
+                position={positionLabel(ids, h.id)}
+                onPrev={prev ? () => sheet.step(prev) : null}
+                onNext={next ? () => sheet.step(next) : null}
+                prevLabel="Previous homework"
+                nextLabel="Next homework"
+                onClose={sheet.close}
+                footer={
+                  <p className="text-center text-sm text-muted-foreground">
+                    Your child hands in work from their own SchoolKit app.
+                  </p>
+                }
+              >
+                <div className="space-y-4 text-sm">
+                  {h.instructions ? (
+                    <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+                      {h.instructions}
+                    </p>
+                  ) : (
+                    <p className="text-muted-foreground">No extra instructions.</p>
+                  )}
+                  {h.postedByName ? (
+                    <p className="text-muted-foreground">Set by {h.postedByName}</p>
+                  ) : null}
+                  {w ? <WorkLine w={w} studentId={studentId} /> : null}
+                </div>
+              </BottomSheet>
+            );
+          })()
+        : null}
     </section>
   );
 }

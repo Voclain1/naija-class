@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import {
   formatSickbayTime,
@@ -12,7 +12,9 @@ import {
   type HouseHostelDto,
 } from "@school-kit/types";
 
+import { BoarderSlideover } from "@/components/hostels/boarder-slideover";
 import { ExeatsSection } from "@/components/hostels/exeats-section";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { SELECT_CLASSES } from "@/components/transport/term-picker";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +34,17 @@ function message(e: unknown): string {
 }
 
 export function BoardingPanel() {
+  // useSearchParams (the ?boarder= slideover deep link, wave 8) needs a
+  // Suspense boundary; wrapping here covers the admin and teacher pages
+  // that both render this panel.
+  return (
+    <Suspense fallback={null}>
+      <BoardingPanelInner />
+    </Suspense>
+  );
+}
+
+function BoardingPanelInner() {
   const [hostels, setHostels] = useState<HouseHostelDto[] | null>(null);
   const [hostelId, setHostelId] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +88,7 @@ export function BoardingPanel() {
 }
 
 function HostelBoarding({ hostelId }: { hostelId: string }) {
+  const slideover = useSlideoverParam("boarder");
   const [data, setData] = useState<HouseBoardersDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,6 +101,8 @@ function HostelBoarding({ hostelId }: { hostelId: string }) {
   if (error) return <InlineAlert>{error}</InlineAlert>;
   if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>;
   const sentHome = data.boarders.filter((b) => b.sentHomeToday).length;
+  const openBoarder =
+    data.boarders.find((b) => b.bedId === slideover.selectedId) ?? null;
 
   return (
     <>
@@ -106,7 +122,14 @@ function HostelBoarding({ hostelId }: { hostelId: string }) {
             {data.boarders.map((b) => (
               <li key={b.bedId} className={`flex flex-wrap items-center justify-between gap-2 p-3 text-sm ${b.sentHomeToday ? "bg-amber-50 dark:bg-amber-950/40" : ""}`}>
                 <div className="min-w-0">
-                  <p className="break-words font-medium">{b.studentName}</p>
+                  <button
+                    type="button"
+                    onClick={() => slideover.open(b.bedId)}
+                    aria-haspopup="dialog"
+                    className="break-words text-left font-medium text-primary underline-offset-2 hover:underline"
+                  >
+                    {b.studentName}
+                  </button>
                   <p className="text-muted-foreground">
                     {b.admissionNumber}
                     {b.classArm ? ` · ${b.classArm}` : ""} · {b.roomName}, bed {b.bedNumber}
@@ -118,6 +141,17 @@ function HostelBoarding({ hostelId }: { hostelId: string }) {
           </ul>
         )}
       </section>
+      {openBoarder ? (
+        <BoarderSlideover
+          key={openBoarder.bedId}
+          boarder={openBoarder}
+          boarders={data.boarders}
+          hostel={data.hostel}
+          termName={data.term?.name ?? null}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
       <ExeatsSection hostelId={hostelId} boarders={data.boarders} />
       <VisitorLog hostelId={hostelId} boarders={data.boarders} />
     </>

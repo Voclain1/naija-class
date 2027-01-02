@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { lagosTodayIso, type ClassArmDto, type HomeworkDto } from "@school-kit/types";
 
+import { HomeworkSlideover } from "@/components/homework/homework-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { ApiError } from "@/lib/api-client";
 import { hasPermission } from "@/lib/auth/has-permission";
@@ -12,6 +15,7 @@ import { useAuth } from "@/lib/auth/use-auth";
 import { listClassArms } from "@/lib/class-arms/class-arms-api";
 import { listHomework } from "@/lib/homework/homework-api";
 import { RECENT_DAYS, splitHomeworkForLookup } from "@/lib/homework/homework-lookup";
+import { slideoverUrl } from "@/lib/slideover/detail-slideover";
 
 // /homework — the counter lookup (docs/modules/the-school-day.md Part B).
 //
@@ -30,12 +34,19 @@ function formatDue(dueDate: string): string {
   });
 }
 
-function HomeworkRow({ item, today }: { item: HomeworkDto; today: string }) {
+function HomeworkRow({ item, today, onOpen }: { item: HomeworkDto; today: string; onOpen: () => void }) {
   const { permissions } = useAuth();
   const due = item.dueDate === today ? "due today" : `due ${formatDue(item.dueDate)}`;
   return (
     <li className="flex flex-col gap-1 py-3">
-      <p className="break-words font-medium">{item.title}</p>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-haspopup="dialog"
+        className="break-words text-left font-medium text-primary underline-offset-2 hover:underline"
+      >
+        {item.title}
+      </button>
       <p className="text-sm text-muted-foreground">
         {item.subjectName} · {due}
         {item.postedByName ? ` · set by ${item.postedByName}` : ""}
@@ -51,10 +62,16 @@ function HomeworkRow({ item, today }: { item: HomeworkDto; today: string }) {
   );
 }
 
-export default function HomeworkLookupPage() {
+function HomeworkLookupPageInner() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  // ?homework= slideover deep link (wave 9); the class rides in ?class= so
+  // a shared link reopens the same lookup with the panel up.
+  const slideover = useSlideoverParam("homework");
   const [arms, setArms] = useState<ClassArmDto[] | null>(null);
   const [armsError, setArmsError] = useState<string | null>(null);
-  const [classArmId, setClassArmId] = useState("");
+  const [classArmId, setClassArmId] = useState(searchParams.get("class") ?? "");
   const [items, setItems] = useState<HomeworkDto[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,6 +107,8 @@ export default function HomeworkLookupPage() {
 
   const today = lagosTodayIso();
   const lookup = useMemo(() => (items ? splitHomeworkForLookup(items, today) : null), [items, today]);
+  const listed = lookup ? [...lookup.upcoming, ...lookup.recent] : [];
+  const openItem = listed.find((i) => i.id === slideover.selectedId) ?? null;
 
   return (
     <div className="flex w-full max-w-3xl flex-col gap-6">
@@ -107,7 +126,13 @@ export default function HomeworkLookupPage() {
         <select
           className="h-10 rounded-md border border-input bg-background px-3 text-sm"
           value={classArmId}
-          onChange={(e) => setClassArmId(e.target.value)}
+          onChange={(e) => {
+            setClassArmId(e.target.value);
+            router.replace(
+              slideoverUrl(pathname, searchParams.toString(), "class", e.target.value || null),
+              { scroll: false },
+            );
+          }}
           disabled={!arms || arms.length === 0}
         >
           <option value="">{arms ? "Choose a class" : "Loading classes…"}</option>
@@ -143,7 +168,7 @@ export default function HomeworkLookupPage() {
               ) : (
                 <ul className="divide-y">
                   {lookup.upcoming.map((item) => (
-                    <HomeworkRow key={item.id} item={item} today={today} />
+                    <HomeworkRow key={item.id} item={item} today={today} onOpen={() => slideover.open(item.id)} />
                   ))}
                 </ul>
               )}
@@ -157,7 +182,7 @@ export default function HomeworkLookupPage() {
               ) : (
                 <ul className="divide-y">
                   {lookup.recent.map((item) => (
-                    <HomeworkRow key={item.id} item={item} today={today} />
+                    <HomeworkRow key={item.id} item={item} today={today} onOpen={() => slideover.open(item.id)} />
                   ))}
                 </ul>
               )}
@@ -165,6 +190,26 @@ export default function HomeworkLookupPage() {
           </>
         )
       )}
+      {openItem ? (
+        <HomeworkSlideover
+          key={openItem.id}
+          item={openItem}
+          items={listed}
+          today={today}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
     </div>
+  );
+}
+
+export default function HomeworkLookupPage() {
+  // useSearchParams (the ?homework= slideover deep link) needs a Suspense
+  // boundary, as on the students list.
+  return (
+    <Suspense fallback={null}>
+      <HomeworkLookupPageInner />
+    </Suspense>
   );
 }

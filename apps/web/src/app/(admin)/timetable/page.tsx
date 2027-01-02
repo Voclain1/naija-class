@@ -2,7 +2,8 @@
 
 import { CalendarClock, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -17,10 +18,12 @@ import {
   type TimetableViewDto,
 } from "@school-kit/types";
 
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { CopyProblemsList, problemsOf } from "@/components/timetable/copy-problems";
 import { CopyTimetableDialog } from "@/components/timetable/copy-timetable-dialog";
 import { LessonEditorModal, type LessonTarget } from "@/components/timetable/lesson-editor-modal";
+import { LessonSlideover, type LessonSlideoverEntry } from "@/components/timetable/lesson-slideover";
 import { PublicationPanel } from "@/components/timetable/publication-panel";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
@@ -37,6 +40,7 @@ import {
 } from "@/lib/timetable/timetable-api";
 import { buildGrid } from "@/lib/timetable/timetable-grid";
 import { hasPermission } from "@/lib/auth/has-permission";
+import { slideoverUrl } from "@/lib/slideover/detail-slideover";
 
 // /timetable — Phase 8 / CP3 timetable builder (docs/modules/phase-8.md §17 D36).
 //
@@ -52,8 +56,17 @@ import { hasPermission } from "@/lib/auth/has-permission";
 
 const SELECT = "h-10 rounded-md border border-input bg-background px-3 text-sm";
 
-export default function TimetablePage() {
+function TimetablePageInner() {
   const { permissions } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  // ?lesson= slideover deep link (wave 9, read-only). The year/term/class
+  // ride in the URL too, so a shared link reopens the same week's grid.
+  const slideover = useSlideoverParam("lesson");
+  // Read once: later URL changes are the slideover opening/closing and
+  // must not re-run the options load or reset the selection.
+  const initialParamsRef = useRef(searchParams);
   const canRead = hasPermission(permissions, "timetable.read");
   const canManage = hasPermission(permissions, "timetable.manage");
 
@@ -80,12 +93,15 @@ export default function TimetablePage() {
         const [o, s] = await Promise.all([getTimetableOptions(), listSubjects().catch(() => [] as SubjectDto[])]);
         setOptions(o);
         setSubjects(s.filter((x) => x.isActive));
-        const year = o.academicYears.find((y) => y.isCurrent) ?? o.academicYears[0];
+        const wantedYear = o.academicYears.find((y) => y.id === initialParamsRef.current.get("year"));
+        const year = wantedYear ?? o.academicYears.find((y) => y.isCurrent) ?? o.academicYears[0];
         if (year) {
           setYearId(year.id);
-          setTermId((year.terms.find((t) => t.isCurrent) ?? year.terms[0])?.id ?? "");
+          const wantedTerm = year.terms.find((t) => t.id === initialParamsRef.current.get("term"));
+          setTermId((wantedTerm ?? year.terms.find((t) => t.isCurrent) ?? year.terms[0])?.id ?? "");
         }
-        setClassArmId(o.classArms[0]?.id ?? "");
+        const wantedClass = o.classArms.find((a) => a.id === initialParamsRef.current.get("class"));
+        setClassArmId(wantedClass?.id ?? o.classArms[0]?.id ?? "");
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Could not load the timetable.");
       } finally {
@@ -119,6 +135,41 @@ export default function TimetablePage() {
 
   const lessonSlots = view?.slots.filter((s) => s.kind === "LESSON") ?? [];
   const grid = useMemo(() => (view ? buildGrid(view.slots, view.schoolWeekDays, view.lessons) : []), [view]);
+
+  // The week's visible lessons in day, then period order — the slideover's
+  // Prev/Next list. A merged double period is one entry (its first lesson),
+  // exactly as the grid draws it.
+  const lessonEntries = useMemo<LessonSlideoverEntry[]>(() => {
+    if (!view) return [];
+    const entries: LessonSlideoverEntry[] = [];
+    view.slots.forEach((slot, si) => {
+      view.schoolWeekDays.forEach((day, di) => {
+        const cell = grid[si]?.[di];
+        if (cell?.type === "lesson" && cell.lesson.dayOfWeek === day) {
+          entries.push({ lesson: cell.lesson, slot, span: cell.rowSpan });
+        }
+      });
+    });
+    return entries.sort(
+      (a, b) =>
+        a.lesson.dayOfWeek - b.lesson.dayOfWeek ||
+        a.slot.position - b.slot.position,
+    );
+  }, [view, grid]);
+  const openLesson =
+    lessonEntries.find((e) => e.lesson.id === slideover.selectedId) ?? null;
+
+  const syncSelection = useCallback(
+    (updates: Record<string, string | null>) => {
+      let url = `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`;
+      for (const [param, value] of Object.entries(updates)) {
+        const [path, query = ""] = url.split("?");
+        url = slideoverUrl(path!, query, param, value);
+      }
+      router.replace(url, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
 
   async function create(forTerm: boolean) {
     if (!view) return;
@@ -241,8 +292,10 @@ export default function TimetablePage() {
                 value={yearId}
                 onChange={(e) => {
                   const y = options.academicYears.find((x) => x.id === e.target.value);
+                  const nextTermId = (y?.terms.find((t) => t.isCurrent) ?? y?.terms[0])?.id ?? "";
                   setYearId(e.target.value);
-                  setTermId((y?.terms.find((t) => t.isCurrent) ?? y?.terms[0])?.id ?? "");
+                  setTermId(nextTermId);
+                  syncSelection({ year: e.target.value, term: nextTermId || null, lesson: null });
                 }}
               >
                 {options.academicYears.map((y) => (
@@ -255,7 +308,7 @@ export default function TimetablePage() {
             </label>
             <label className="flex flex-1 flex-col gap-1 text-sm">
               <span className="font-medium">Term</span>
-              <select aria-label="Term" className={SELECT} value={termId} onChange={(e) => setTermId(e.target.value)} disabled={!year?.terms.length}>
+              <select aria-label="Term" className={SELECT} value={termId} onChange={(e) => { setTermId(e.target.value); syncSelection({ term: e.target.value || null, lesson: null }); }} disabled={!year?.terms.length}>
                 {!year?.terms.length && <option value="">No terms yet</option>}
                 {year?.terms.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -267,7 +320,7 @@ export default function TimetablePage() {
             </label>
             <label className="flex flex-1 flex-col gap-1 text-sm">
               <span className="font-medium">Class</span>
-              <select aria-label="Class" className={SELECT} value={classArmId} onChange={(e) => setClassArmId(e.target.value)}>
+              <select aria-label="Class" className={SELECT} value={classArmId} onChange={(e) => { setClassArmId(e.target.value); syncSelection({ class: e.target.value || null, lesson: null }); }}>
                 {options.classArms.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
@@ -434,10 +487,10 @@ export default function TimetablePage() {
                                   <td key={d} rowSpan={cell.rowSpan} className="border-b border-l p-1 align-top">
                                     <button
                                       type="button"
-                                      disabled={!canManage}
-                                      onClick={() => setTarget({ dayOfWeek: d, bellSlotId: slot.id, lesson: l, span: cell.rowSpan })}
+                                      onClick={() => slideover.open(l.id)}
+                                      aria-haspopup="dialog"
                                       aria-label={`${dayLabel} ${slot.label}: ${l.subjectName}`}
-                                      className="flex h-full min-h-[3rem] w-full flex-col items-start rounded bg-primary/10 p-2 text-left hover:bg-primary/15 disabled:cursor-default"
+                                      className="flex h-full min-h-[3rem] w-full flex-col items-start rounded bg-primary/10 p-2 text-left hover:bg-primary/15"
                                     >
                                       <span className="font-medium">{l.subjectName}</span>
                                       <span className="text-xs text-muted-foreground">
@@ -492,6 +545,30 @@ export default function TimetablePage() {
                 />
               )}
 
+              {openLesson ? (
+                <LessonSlideover
+                  key={openLesson.lesson.id}
+                  entry={openLesson}
+                  entries={lessonEntries}
+                  className={className}
+                  termName={term?.name ?? ""}
+                  canManage={canManage}
+                  onEdit={() => {
+                    // The builder stays the existing editor modal; close
+                    // the panel first so Back and focus stay simple.
+                    slideover.close();
+                    setTarget({
+                      dayOfWeek: openLesson.lesson.dayOfWeek,
+                      bellSlotId: openLesson.slot.id,
+                      lesson: openLesson.lesson,
+                      span: openLesson.span,
+                    });
+                  }}
+                  onClose={slideover.close}
+                  onStep={slideover.step}
+                />
+              ) : null}
+
               {view.inForce && (
                 <LessonEditorModal
                   target={target}
@@ -513,5 +590,15 @@ export default function TimetablePage() {
         </>
       )}
     </div>
+  );
+}
+
+export default function TimetablePage() {
+  // useSearchParams (the ?lesson= slideover deep link) needs a Suspense
+  // boundary, as on the students list.
+  return (
+    <Suspense fallback={null}>
+      <TimetablePageInner />
+    </Suspense>
   );
 }

@@ -3,10 +3,12 @@
 import { FileText, Loader2, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import type { ExamPaperSummaryDto, GradingComponentDto, QuestionScopeDto } from "@school-kit/types";
 
+import { ExamPaperSlideover } from "@/components/exam-papers/exam-paper-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +28,18 @@ const SELECT =
   "h-10 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
 export default function ExamPapersPage() {
+  // useSearchParams (the ?paper= slideover deep link) needs a Suspense
+  // boundary; the list itself is unchanged behind it.
+  return (
+    <Suspense fallback={null}>
+      <ExamPapersList />
+    </Suspense>
+  );
+}
+
+function ExamPapersList() {
   const router = useRouter();
+  const slideover = useSlideoverParam("paper");
   const [papers, setPapers] = useState<ExamPaperSummaryDto[] | null>(null);
   const [scope, setScope] = useState<QuestionScopeDto | null>(null);
   const [term, setTerm] = useState<{ id: string; name: string } | null | undefined>(undefined);
@@ -206,8 +219,13 @@ export default function ExamPapersPage() {
             ) : (
               <ul className="flex flex-col divide-y rounded-md border">
                 {(papers ?? []).map((p) => (
-                  <li key={p.id}>
-                    <Link href={`/teacher/exam-papers/${p.id}`} className="flex items-center justify-between gap-4 p-4 hover:bg-muted/40">
+                  <li key={p.id} className="flex items-center gap-2 pr-2 hover:bg-muted/40">
+                    <button
+                      type="button"
+                      onClick={() => slideover.open(p.id)}
+                      aria-label={`View summary of ${p.title}`}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-4 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
                       <div className="flex min-w-0 items-start gap-3">
                         <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                         <div className="flex min-w-0 flex-col gap-1">
@@ -219,6 +237,12 @@ export default function ExamPapersPage() {
                         </div>
                       </div>
                       {p.status === "FINAL" ? <Badge variant="success">Final</Badge> : <Badge variant="outline">Draft</Badge>}
+                    </button>
+                    <Link
+                      href={`/teacher/exam-papers/${p.id}`}
+                      className="flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Open
                     </Link>
                   </li>
                 ))}
@@ -227,6 +251,14 @@ export default function ExamPapersPage() {
           </section>
         </>
       )}
+      {slideover.selectedId ? (
+        <ExamPaperSlideover
+          paperId={slideover.selectedId}
+          ids={(papers ?? []).map((p) => p.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
+      ) : null}
     </div>
   );
 }

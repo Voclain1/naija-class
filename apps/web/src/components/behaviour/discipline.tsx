@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   DISCIPLINE_REASON_MAX,
   describeDisciplineAction,
@@ -10,6 +10,8 @@ import {
   type DisciplineActionType,
 } from "@school-kit/types";
 
+import { DisciplineSlideover } from "@/components/behaviour/discipline-slideover";
+import { useSlideoverParam } from "@/components/shared/detail-slideover";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/shared/inline-alert";
 import { ApiError } from "@/lib/api-client";
@@ -56,10 +58,13 @@ export function DisciplineActionItem({
   action,
   showStudent,
   onChanged,
+  onOpen,
 }: {
   action: DisciplineActionDto;
   showStudent: boolean;
   onChanged: () => Promise<void> | void;
+  /** Queue only: open the read-only detail slideover for this action. */
+  onOpen?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
@@ -144,6 +149,11 @@ export function DisciplineActionItem({
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          {onOpen && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={onOpen}>
+              View details
+            </Button>
+          )}
           {action.canDecide && !rejecting && (
             <>
               <Button size="sm" disabled={busy} onClick={approve}>
@@ -407,6 +417,19 @@ export function DisciplineSection({ studentId }: { studentId: string }) {
  * sees every one; a teacher sees the ones they proposed.
  */
 export function DecisionsQueue() {
+  // useSearchParams (the ?discipline= slideover deep link) needs a
+  // Suspense boundary on both the admin and teacher behaviour pages.
+  return (
+    <Suspense fallback={null}>
+      <DecisionsQueueInner />
+    </Suspense>
+  );
+}
+
+function DecisionsQueueInner() {
+  // "View details" opens the action slideover over this queue
+  // (?discipline=<id>): Back closes it, Prev/Next steps within the queue.
+  const slideover = useSlideoverParam("discipline");
   const [actions, setActions] = useState<DisciplineActionDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -440,13 +463,30 @@ export function DecisionsQueue() {
       ) : actions && actions.length > 0 ? (
         <ul className="flex flex-col gap-3">
           {actions.map((a) => (
-            <DisciplineActionItem key={a.id} action={a} showStudent onChanged={load} />
+            <DisciplineActionItem
+              key={a.id}
+              action={a}
+              showStudent
+              onChanged={load}
+              onOpen={() => slideover.open(a.id)}
+            />
           ))}
         </ul>
       ) : actions ? (
         <div className="rounded-md border border-dashed bg-muted/30 p-4 text-sm text-muted-foreground">
           Nothing is waiting for a decision.
         </div>
+      ) : null}
+      {slideover.selectedId ? (
+        <DisciplineSlideover
+          key={slideover.selectedId}
+          actionId={slideover.selectedId}
+          action={actions?.find((a) => a.id === slideover.selectedId) ?? null}
+          listLoaded={actions !== null}
+          ids={(actions ?? []).map((a) => a.id)}
+          onClose={slideover.close}
+          onStep={slideover.step}
+        />
       ) : null}
     </section>
   );
