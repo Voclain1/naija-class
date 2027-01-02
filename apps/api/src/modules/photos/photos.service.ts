@@ -7,6 +7,7 @@ import {
   PHOTO_MAX_BYTES,
   ValidationError,
   type PendingPhotoSubmissionDto,
+  type PendingStudentPhotoDto,
   type PendingStudentPhotosDto,
   type PhotoStatusDto,
   type PhotoUrlsDto,
@@ -182,7 +183,7 @@ export class PhotosService {
         take: 200,
       }),
     );
-    const data = [];
+    const data: PendingStudentPhotoDto[] = [];
     for (const r of rows) {
       data.push({
         studentId: r.id, firstName: r.firstName, lastName: r.lastName, admissionNumber: r.admissionNumber,
